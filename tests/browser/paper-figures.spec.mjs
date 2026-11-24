@@ -46,6 +46,7 @@ test('an uncurated paper recovers its cover and keeps gallery position when swit
   if(isMobile){
     await next.tap();
   }else{
+    await page.mouse.move(1,1);
     await expect(next).toHaveCSS('opacity','0');
     await rail.hover();
     await expect(next).toHaveCSS('opacity','1');
