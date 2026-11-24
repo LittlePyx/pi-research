@@ -23,7 +23,8 @@ test('a library record saved from an arXiv preprint displays verified journal PD
  const architecture=gallery.getByRole('img',{name:/双层架构示意/});
  await expect.poll(()=>architecture.evaluate(img=>img.naturalWidth)).toBeGreaterThan(1000);
  await expect(gallery.locator('.pi-figure-gallery-position')).toHaveText('1 / 3');
- await expect(gallery.getByRole('link',{name:'查看 PDF 原页'})).toHaveAttribute('href',/hierarchical\.pdf#page=5$/);
+ const lead=gallery.locator('.pi-figure-slide').filter({has:page.getByRole('img',{name:/双层架构示意/})});
+ await expect(lead.getByRole('link',{name:'查看 PDF 原页'})).toHaveAttribute('href',/hierarchical\.pdf#page=5$/);
  await gallery.getByRole('button',{name:'图 6',exact:true}).click();
  await expect(gallery.getByRole('button',{name:'图 6',exact:true})).toHaveAttribute('aria-current','true');
  await expect(gallery.getByRole('img',{name:/串接码的三个层次/})).toBeInViewport();

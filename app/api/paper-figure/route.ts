@@ -69,7 +69,7 @@ async function findFigures(db:FigureDatabase,doi:string|null,id:string,title:str
  return preprint;
 }
 
-async function findPreprint(db:FigureDatabase,id:string,title:string,signal:AbortSignal,confirmed=false) {
+async function findPreprint(db:FigureDatabase,id:string,title:string,signal:AbortSignal,confirmed=false):Promise<PaperFigureResult> {
  const fetchHtml=(url:string)=>fetchExternalSource(url,{redirect:'manual',headers:{Accept:'text/html'},signal},
   {database:db,sourceKey:'arxiv-figure-html',maxRetries:0,maxInlineWaitMs:2500});
  let resolvedId=id,response=await fetchHtml('https://arxiv.org/html/'+id);
