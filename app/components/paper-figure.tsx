@@ -165,7 +165,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,originalUr
  if(publicPdf&&source){
   const guides=detail?result.linkedFigures:result.linkedFigures?.slice(0,1);
   return <div className="pi-paper-figure-state pi-public-figure-source" data-status="source_only">
-   {detail&&<strong>{zh?'论文原图':'Original figures'}</strong>}
+   <strong>{zh?'出版方 PDF 图表':'Figures in the publisher PDF'}</strong>
    <div className="pi-public-figure-links">
     {guides?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
     {detail&&<a href={source} target="_blank" rel="noreferrer">{zh?'打开公开全文 PDF':'Open the public PDF'} ↗</a>}

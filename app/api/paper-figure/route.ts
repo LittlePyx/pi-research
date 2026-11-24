@@ -12,7 +12,7 @@ export async function GET(request:Request) {
  const db=getDatabase();await ensureSchema(db);
  const paper=await db.prepare('SELECT p.url,p.doi,p.title FROM monitored_papers p JOIN research_spaces s ON s.id=p.space_id WHERE p.id=? AND p.space_id=? AND s.owner_user_id=?').bind(paperId,spaceId,user.userId).first<{url:string;doi:string|null;title:string}>();
  if(!paper)return Response.json({error:'Paper not found'},{status:404});
- const editorial=editorialPaperFigure(paper.doi);
+ const editorial=editorialPaperFigure(paper.doi,paper.url);
  if(editorial?.status==='source_only'||(editorial?.figure&&(!params.has('gallery')||editorial.moreFigures?.length)))
   return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});
  const id=figureArxivId(paper.url,paper.doi),doi=paper.doi?.trim().toLowerCase()||null;

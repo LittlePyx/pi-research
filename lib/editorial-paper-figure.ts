@@ -1,10 +1,45 @@
 import { quantumEditorial } from "./quantum-experiment-preview.mjs";
-import type { PaperFigure, PaperFigureResult } from "./paper-figure";
+import { figureArxivId, type PaperFigure, type PaperFigureResult } from "./paper-figure.ts";
 
 const chipHomFullText = "https://www.researching.cn/ArticlePdf/m00072/2026/14/12/5262.pdf";
 
-export function editorialPaperFigure(doi?: string | null): PaperFigureResult | null {
-  if (doi?.trim().toLowerCase()==="10.1364/prj.601824") return {
+// Unmodified publisher PNGs. Each figure is covered by the article's CC BY 4.0 license.
+const verifiedNatureSources = [
+  {
+    article:"s41586-024-07107-7", arxivId:"2308.07915", pmcId:"PMC10972743",
+    asset:"fault-tolerant-quantum-memory", credit:"Bravyi et al.",
+    captions:[
+      ["量子低密度奇偶校验码的连线结构，以及它与表面码的连接方式。","Connectivity of the quantum LDPC code and its interface with a surface code."],
+      ["一个综合征测量周期内，数据比特与辅助比特的八轮操作。","Eight rounds of operations on data and ancilla qubits in one syndrome measurement cycle."],
+    ],
+  },
+  {
+    article:"s41586-022-04592-6", arxivId:"2112.03923", pmcId:"PMC9021024",
+    asset:"coherent-atom-array-transport", credit:"Bluvstein et al.",
+    captions:[
+      ["光镊在二维阵列中搬运纠缠原子，以及搬运前后的相干性测量。","Optical-tweezer transport of entangled atoms in a two-dimensional array and coherence measurements with and without motion."],
+      ["利用原子搬运制备一维簇态和七比特 Steane 码态的电路与测量。","Circuits and measurements for a one-dimensional cluster state and a seven-qubit Steane code state."],
+    ],
+  },
+];
+
+export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): PaperFigureResult | null {
+  const normalizedDoi=(doi?.trim()||sourceUrl?.match(/^https:\/\/doi\.org\/(10\.\d+\/[^?#]+)/i)?.[1])?.toLowerCase()||null;
+  const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s41586-[\w-]+)(?:[/?#]|$)/i)?.[1]?.toLowerCase();
+  const arxivId=!normalizedDoi||normalizedDoi.startsWith("10.48550/arxiv.")
+    ?figureArxivId(normalizedDoi?"":sourceUrl||"",normalizedDoi).replace(/v\d+$/,""):"";
+  const known=verifiedNatureSources.find(source=>normalizedDoi==="10.1038/"+source.article
+    || (!normalizedDoi&&natureArticle===source.article)
+    || arxivId===source.arxivId);
+  if(known){
+    const [figure,...moreFigures]=known.captions.map(([caption,captionEn],index):PaperFigure=>{
+      const label=String(index+1);
+      return {url:"/brief-demo/"+known.asset+"-figure-"+label+".png",label,caption,captionEn,
+        credit:known.credit,license:"by/4.0",sourceUrl:"https://pmc.ncbi.nlm.nih.gov/articles/"+known.pmcId+"/#Fig"+label};
+    });
+    return {status:"available",figure,moreFigures};
+  }
+  if (normalizedDoi==="10.1364/prj.601824") return {
     status:"source_only",figure:null,sourceNote:"public_pdf",sourceUrl:chipHomFullText,
     linkedFigures:[
       ["1",2,"芯片与实验装置","Photonic chip and experimental setup"],
@@ -15,7 +50,7 @@ export function editorialPaperFigure(doi?: string | null): PaperFigureResult | n
       label:String(label),sourceUrl:chipHomFullText+"#page="+page,caption:String(caption),captionEn:String(captionEn),
     })),
   };
-  const editorial = quantumEditorial(doi);
+  const editorial = quantumEditorial(normalizedDoi);
   if (!editorial) return null;
   if (editorial.publisherFigures) {
     const [figure, ...moreFigures] = editorial.publisherFigures as PaperFigure[];

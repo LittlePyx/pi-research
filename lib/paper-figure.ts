@@ -1,4 +1,4 @@
-import {normalizeWorkTitle} from './discovery/arxiv';
+import {normalizeWorkTitle} from './discovery/arxiv.ts';
 export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'preprint';license?:'by/4.0'|'by-nc-nd/4.0'};
 export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
 export type PaperFigureResult={

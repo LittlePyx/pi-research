@@ -5148,7 +5148,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const paperReadingFocus = locale === "zh" ? selectedMonitorPaper?.readingFocusZh : selectedMonitorPaper?.readingFocusEn;
   const paperLimits = locale === "zh" ? selectedMonitorPaper?.limitationsZh : selectedMonitorPaper?.limitationsEn;
   const overviewParagraph=paperOverview(selectedMonitorPaper,locale);
-  const paperFigureSource = editorialPaperFigure(selectedMonitorPaper?.doi);
+  const paperFigureSource = editorialPaperFigure(selectedMonitorPaper?.doi, selectedMonitorPaper?.url);
   const paperSourceUrl = paperFigureSource?.sourceNote === "public_pdf" ? paperFigureSource.sourceUrl
     : /^https?:\/\//i.test(selectedMonitorPaper?.url || "") ? selectedMonitorPaper?.url
     : selectedMonitorPaper?.doi ? "https://doi.org/" + selectedMonitorPaper.doi : undefined;

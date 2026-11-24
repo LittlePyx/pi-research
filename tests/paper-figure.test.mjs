@@ -113,6 +113,11 @@ test('owned paper lookup gates external fetching, caches known images, and block
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('public-pdf','s',?,?,?)").run(
   'High-dimensional Hong–Ou–Mandel interference of twisted photons in a photonic chip','https://doi.org/10.1364/prj.601824','10.1364/PRJ.601824',
  );
+ const storedNaturePapers=[
+  ["nature-memory","High-threshold and low-overhead fault-tolerant quantum memory","https://doi.org/10.1038/s41586-024-07107-7","10.1038/s41586-024-07107-7","fault-tolerant-quantum-memory","PMC10972743"],
+  ["nature-atoms","A quantum processor based on coherent transport of entangled atom arrays","https://arxiv.org/abs/2112.03923v3","10.48550/arXiv.2112.03923","coherent-atom-array-transport","PMC9021024"],
+ ];
+ for(const [id,title,url,doi] of storedNaturePapers)sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s',?,?,?)").run(id,title,url,doi);
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
  let calls=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
@@ -130,6 +135,19 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(openPdf.sourceNote,'public_pdf');
  assert.equal(openPdf.sourceUrl,'https://www.researching.cn/ArticlePdf/m00072/2026/14/12/5262.pdf');
  assert.deepEqual(openPdf.linkedFigures.map(item=>[item.label,item.sourceUrl]),['2','4','5','6'].map((page,index)=>[String(index+1),openPdf.sourceUrl+'#page='+page]));
+ for(const [id,,,,asset,pmc] of storedNaturePapers){
+  const presentation=await (await get(request('owner','s',id))).json();
+  assert.equal(presentation.status,'available');
+  assert.equal(presentation.moreFigures.length,1);
+  for(const [index,figure] of [presentation.figure,...presentation.moreFigures].entries()){
+   const label=String(index+1);
+   assert.equal(figure.license,'by/4.0');
+   assert.equal(figure.url,'/brief-demo/'+asset+'-figure-'+label+'.png');
+   assert.equal(figure.sourceUrl,'https://pmc.ncbi.nlm.nih.gov/articles/'+pmc+'/#Fig'+label);
+   const png=readFileSync(new URL('../public'+figure.url,import.meta.url));
+   assert.equal(png.toString('hex',0,8),'89504e470d0a1a0a');
+  }
+ }
  assert.equal(calls,0,'a sourced local figure must not call arXiv');
  assert.ok((await (await get(request('owner'))).json()).figure);await get(request('owner'));assert.equal(calls,1);
  assert.equal((await (await get(request('owner','s','p2'))).json()).status,'unavailable');assert.equal(calls,2);sqlite.close();

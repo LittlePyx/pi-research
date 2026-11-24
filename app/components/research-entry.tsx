@@ -208,7 +208,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       </button>}:undefined}
       papers={readError||!result?[]:digestPapers.map((p,index)=>{
         const meta=metadataFor(p.id), sample=demo?sampleHeadlines[p.id]:undefined;
-        const editorial=quantumEditorial(meta?.doi), sourceFigure=editorialPaperFigure(meta?.doi);
+        const editorial=quantumEditorial(meta?.doi), sourceFigure=editorialPaperFigure(meta?.doi,meta?.url);
         const evidence=editorial&&'evidence' in editorial&&typeof editorial.evidence==='string'?editorial.evidence:undefined;
         const figure=sourceFigure||index===0||fieldEdition
           ?<PaperFigure key={spaceId+p.id} spaceId={spaceId} paperId={p.id} demo={demo} locale={locale}
