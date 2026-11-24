@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
-import type {PaperFigure as Figure,PaperFigureResult} from '../../lib/paper-figure';
+import type {PaperFigure as Figure,PaperFigureLink,PaperFigureResult} from '../../lib/paper-figure';
 
 const https=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\//i.test(value);
 const asset=(url:unknown)=>https(url)||(typeof url==='string'&&/^\/brief-demo\/[\w.-]+\.png$/.test(url));
@@ -15,8 +15,17 @@ function readFigureResult(value:unknown):PaperFigureResult {
  const raw=[figure,...(Array.isArray(moreFigures)?moreFigures:[])].filter(valid);
  return {status:raw.length?'available':status==='no_figure'||status==='source_only'?status:'unavailable',
   figure:raw[0]||null,moreFigures:raw.slice(1),sourceUrl:https(sourceUrl)?sourceUrl:undefined,
-  sourceNote:sourceNote==='subscription'||sourceNote==='reuse'?sourceNote:undefined,
-  linkedFigures:Array.isArray(linkedFigures)?linkedFigures.filter(item=>item&&typeof item.label==='string'&&https(item.sourceUrl)):[]};
+  sourceNote:sourceNote==='subscription'||sourceNote==='reuse'||sourceNote==='public_pdf'?sourceNote:undefined,
+  linkedFigures:Array.isArray(linkedFigures)?linkedFigures.filter(item=>item&&typeof item.label==='string'&&https(item.sourceUrl)
+   &&[item.caption,item.captionEn].every(text=>text===undefined||typeof text==='string')):[]};
+}
+
+function FigureSourceLink({item,zh}:{item:PaperFigureLink;zh:boolean}) {
+ const caption=zh?item.caption:item.captionEn;
+ const label=(zh?'图 ':'Fig. ')+item.label;
+ return <a className="pi-figure-source-link" href={item.sourceUrl} target="_blank" rel="noreferrer">
+  {caption?label+' · '+caption:zh?'到原文查看'+label:'View '+label+' at the source'} ↗
+ </a>;
 }
 
 function OriginalFigure({figure,locale,detail,lazy=false}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean}) {
@@ -141,19 +150,28 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,originalUr
   if(!detail||!result.moreFigures?.length)return figure;
   return <div className="pi-paper-figures">
    <PaperFigureGallery figures={[result.figure,...result.moreFigures]} locale={locale}/>
-   {result.linkedFigures?.map(item=><a className="pi-figure-source-link" key={item.sourceUrl} href={item.sourceUrl} target="_blank" rel="noreferrer">
-    {zh?'到原文查看图 ':'View figure '}{item.label}{zh?' ↗':' at the source ↗'}
-   </a>)}
+   {result.linkedFigures?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
   </div>;
  }
  const source=result?.sourceUrl||initial?.sourceUrl||originalUrl;
  const sourceOnly=result?.status==='source_only';
  const loading=!demo&&!loaded&&!sourceOnly;
  const noFigure=result?.status==='no_figure';
+ const publicPdf=result?.sourceNote==='public_pdf';
  const sourceMessage=result?.sourceNote==='subscription'
   ?(zh?'期刊全文需要机构订阅。':'Full text requires an institutional subscription.')
   :(zh?'已找到原文图，当前版本仅提供原图链接。':'Figures are available at the source.');
  if(!detail&&(noFigure||!source))return null;
+ if(publicPdf&&source){
+  const guides=detail?result.linkedFigures:result.linkedFigures?.slice(0,1);
+  return <div className="pi-paper-figure-state pi-public-figure-source" data-status="source_only">
+   {detail&&<strong>{zh?'论文原图':'Original figures'}</strong>}
+   <div className="pi-public-figure-links">
+    {guides?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
+    {detail&&<a href={source} target="_blank" rel="noreferrer">{zh?'打开公开全文 PDF':'Open the public PDF'} ↗</a>}
+   </div>
+  </div>;
+ }
  return <div className="pi-paper-figure-state" role="status" data-status={noFigure?'no_figure':sourceOnly?'source_only':loading?'loading':'unavailable'}>
   {detail&&<><strong>{zh?'论文配图':'Paper figures'}</strong>
    <p>{loading?(zh?'正在查找论文原图…':'Looking up the original figures…'):noFigure?(zh?'已核对的全文版本无配图。':'The checked full-text version has no figures.'):sourceOnly?sourceMessage:(zh?'暂未取得可在此展示的原文图。':'No displayable original figures could be retrieved.')}</p></>}

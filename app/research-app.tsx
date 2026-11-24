@@ -117,6 +117,7 @@ const AnswerMarkdown = lazy(() => import("./components/answer-markdown").then(mo
 const GraphResearchDesk = lazy(() => import("./components/graph-research-desk").then(module => ({ default: module.GraphResearchDesk })));
 const LibraryExplorer = lazy(() => import("./components/library-explorer").then(module => ({ default: module.LibraryExplorer })));
 const PaperReadingContent = lazy(() => import("./components/paper-reading-content").then(module => ({ default: module.PaperReadingContent })));
+const PaperEvidenceCitation = lazy(() => import("./components/paper-reading-content").then(module => ({ default: module.PaperEvidenceCitation })));
 const PaperFigure = lazy(() => import("./components/paper-figure").then(module => ({ default: module.PaperFigure })));
 const ReadingCalendar = lazy(() => import("./components/reading-calendar").then(module => ({ default: module.ReadingCalendar })));
 const ResearchEntry = lazy(() => import("./components/research-entry").then(module => ({ default: module.ResearchEntry })));
@@ -1327,15 +1328,6 @@ function PaperFreshnessBadge({ paper, locale }: { paper: MonitorPaper; locale: L
         ? (locale === "zh" ? "近期优质" : "Recent quality")
         : (locale === "zh" ? "核心补读" : "Core catch-up");
   return <span className={`v2-freshness-badge ${paper.horizon || "years"}`}>{label}</span>;
-}
-
-function monitorPaperHorizonLabel(paper: MonitorPaper, locale: Locale) {
-  if (paper.discoveryOrigin?.kind === "route_foundation") {
-    return locale === "zh" ? "历史奠基文献" : "Historical foundation";
-  }
-  if (paper.horizon === "days") return locale === "zh" ? "近 14 天" : "Past 14 days";
-  if (paper.horizon === "months") return locale === "zh" ? "近 6 个月" : "Past 6 months";
-  return locale === "zh" ? "近 5 年" : "Past 5 years";
 }
 
 function RouteOperationalBadge({ track, locale }: { track: ResearchTrack; locale: Locale }) {
@@ -5146,9 +5138,18 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const paperReadingFocus = locale === "zh" ? selectedMonitorPaper?.readingFocusZh : selectedMonitorPaper?.readingFocusEn;
   const paperLimits = locale === "zh" ? selectedMonitorPaper?.limitationsZh : selectedMonitorPaper?.limitationsEn;
   const overviewParagraph=paperOverview(selectedMonitorPaper,locale);
-  const paperSourceUrl = /^https?:\/\//i.test(selectedMonitorPaper?.url || "") ? selectedMonitorPaper?.url
+  const paperFigureSource = editorialPaperFigure(selectedMonitorPaper?.doi);
+  const paperSourceUrl = paperFigureSource?.sourceNote === "public_pdf" ? paperFigureSource.sourceUrl
+    : /^https?:\/\//i.test(selectedMonitorPaper?.url || "") ? selectedMonitorPaper?.url
     : selectedMonitorPaper?.doi ? "https://doi.org/" + selectedMonitorPaper.doi : undefined;
+  const paperWhyRead = (locale === "zh" ? selectedMonitorPaper?.whyReadZh : selectedMonitorPaper?.whyReadEn)?.trim();
+  const paperProblemImpact = selectedMonitorPaper?.researchProblemId
+    ? (locale === "zh" ? selectedMonitorPaper.researchProblemImpactZh : selectedMonitorPaper.researchProblemImpactEn)?.trim() : "";
+  const paperDecision = selectedMonitorPaper?.researchProblemId
+    ? (locale === "zh" ? selectedMonitorPaper.researchDecisionZh : selectedMonitorPaper.researchDecisionEn)?.trim() : "";
   const paperQuestions = (locale === "zh" ? selectedMonitorPaper?.researchQuestionsZh : selectedMonitorPaper?.researchQuestionsEn) || [];
+  const paperRouteImpact = selectedMonitorPaper && monitorPaperRouteDiscovery(selectedMonitorPaper, locale);
+  const paperDiscoveryLabels = [...new Set((selectedMonitorPaper?.discoverySources || []).map(source=>locale==="zh"?source.labelZh:source.labelEn).filter(Boolean))];
   const navItems: Array<{ id: View; label: string; mark: InterfaceIconName }> = [
     { id: "today", label: t.today, mark: "today" },
     { id: "threads", label: t.threads, mark: "route" },
@@ -5991,7 +5992,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               const focus = step.guidanceStatus === "grounded" && step.resources.some(resource => learningResourcePaperId(resource) === selectedMonitorPaper.id) ? (locale === "zh" ? step.readFocusZh : step.readFocusEn) : "";
               return <aside className="pi-paper-study-context"><span>{activeLearningState.path.target} / {locale === "zh" ? step.titleZh : step.titleEn}</span>{focus && <p><strong>{locale === "zh" ? "本次阅读重点：" : "Reading focus: "}</strong><MathText inline>{focus}</MathText></p>}<button type="button" onClick={() => navigate("learn")}>{locale === "zh" ? "返回学习阶段" : "Return to stage"} →</button></aside>;
             })()}
-            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions"><a className="v2-original-link" href={selectedMonitorPaper.url || (selectedMonitorPaper.doi ? "https://doi.org/" + selectedMonitorPaper.doi : "#")} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{t.openOriginal} ↗</a><button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions"><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div>{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => returnPaperToInbox(selectedMonitorPaper)}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "relevant")}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => saveFeedback(selectedMonitorPaper, "later")}>◷ {t.readLater}</button><button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "not_relevant")}>× {t.notRelevant}</button><button type="button" onClick={() => shareSnapshot("paper", [selectedMonitorPaper])} disabled={Boolean(sharingSnapshot)}>↗ {sharingSnapshot === selectedMonitorPaper.id ? t.creatingShare : t.sharePaper}</button></div></details></div></div>
+            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions"><a className="v2-original-link" href={paperSourceUrl || "#"} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{t.openOriginal} ↗</a><button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions"><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div>{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => returnPaperToInbox(selectedMonitorPaper)}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "relevant")}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => saveFeedback(selectedMonitorPaper, "later")}>◷ {t.readLater}</button><button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "not_relevant")}>× {t.notRelevant}</button><button type="button" onClick={() => shareSnapshot("paper", [selectedMonitorPaper])} disabled={Boolean(sharingSnapshot)}>↗ {sharingSnapshot === selectedMonitorPaper.id ? t.creatingShare : t.sharePaper}</button></div></details></div></div>
             <div className="v2-paper-detail-grid">
               <div className="pi-paper-panel" hidden={paperPanel!=="reading"}>
                 {paperPanel === "reading" && <>
@@ -6000,7 +6001,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   <p><MathText inline>{overviewParagraph||(locale==="zh"?"暂未保存可核实的介绍。下方可以查看已有的原文摘要或节选。":"A verified overview is unavailable. See the abstract or excerpt below for available source material.")}</MathText></p>
                 </section>
                 <div className="pi-paper-lead">
-                <DeferredWorkspacePanel locale={locale}><PaperFigure key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} demo={demo} detail originalUrl={paperSourceUrl} initial={editorialPaperFigure(selectedMonitorPaper.doi)}/></DeferredWorkspacePanel>
+                <DeferredWorkspacePanel locale={locale}><PaperFigure key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} demo={demo} detail originalUrl={paperSourceUrl} initial={paperFigureSource}/></DeferredWorkspacePanel>
                 {(paperReadingFocus?.trim() || paperLimits?.trim()) && <section className="pi-reading-brief" aria-labelledby="pi-reading-brief-title">
                   <h2 id="pi-reading-brief-title">{locale === "zh" ? "阅读要点" : "Reading pointers"}</h2>
                   <dl>
@@ -6008,8 +6009,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                     {paperLimits?.trim() && <div><dt>{locale === "zh" ? "适用边界" : "Limits"}</dt><dd><MathText inline>{paperLimits}</MathText></dd></div>}
                   </dl>
                 </section>}
-                </div></>}
+                </div>
                 <DeferredWorkspacePanel locale={locale}><PaperReadingContent showReview={false} key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} stage={selectedMonitorPaper.qualityStage} reason={selectedMonitorPaper.screeningReason} onReviewStage={updateOpenedPaperReviewStage} onReviewUpdated={demo ? undefined : refreshOpenedPaperReview} /></DeferredWorkspacePanel>
+                </>}
 
               </div>
 
@@ -6018,21 +6020,43 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 {selectedMonitorPaper.qualityStage === "recommended" && paperReturnView !== "learn" && <DeferredWorkspacePanel locale={locale}><ResearchStart key={activeSpace.id+selectedMonitorPaper.id} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} onRead={() => {changePaperPanel("reading");requestAnimationFrame(()=>document.querySelector(".pi-paper-overview")?.scrollIntoView({behavior:"smooth"}));}} onStart={startRecommendedResearch} /></DeferredWorkspacePanel>}
 
               </div>
-              <div className="pi-paper-panel" hidden={paperPanel!=="record"}>
-                <section className="v2-content-section"><h2>{locale==="zh"?"来源与核验":"Source & verification"}</h2><PaperDiscoverySourceBadge paper={selectedMonitorPaper} locale={locale}/><RecommendationVerificationBadge paper={selectedMonitorPaper} locale={locale}/></section>
-                {isRecommendationQualityStage(selectedMonitorPaper.qualityStage) && <section className="v2-content-section v2-paper-record">
-                  <h2>{locale === "zh" ? "推荐依据" : "Recommendation context"}</h2>
-                  {selectedMonitorPaper.researchProblemId && <div className="pi-paper-problem-impact">
-                    <p><MathText>{locale === "zh" ? selectedMonitorPaper.researchProblemImpactZh : selectedMonitorPaper.researchProblemImpactEn}</MathText></p>
-                    <p><MathText>{locale === "zh" ? selectedMonitorPaper.researchDecisionZh : selectedMonitorPaper.researchDecisionEn}</MathText></p>
-                  </div>}
-                  {paperQuestions.length>0 && <ul>{paperQuestions.map(question => <li key={question}><MathText inline>{question}</MathText></li>)}</ul>}
-                  <RecommendationMemoryLink locale={locale} example={demo ? selectedMonitorPaper.demoReadingContext : null} onPaper={id => void openRoutePaper(id, "memory")} onMemory={() => void openRecommendationMemory()} />
+              {paperPanel==="record" && <div className="pi-paper-panel pi-paper-evidence">
+                {(paperWhyRead || paperProblemImpact || paperDecision || paperQuestions.length>0 || paperRouteImpact?.impact) && <section className="pi-paper-evidence-section">
+                  <h2>{selectedMonitorPaper.qualityStage==="recommended" ? (locale==="zh"?"推荐依据":"Why it was selected") : (locale==="zh"?"相关依据":"Relevance")}</h2>
+                  {paperWhyRead&&<p><MathText inline>{paperWhyRead}</MathText></p>}
+                  {(paperProblemImpact||paperDecision)&&<dl>
+                    {paperProblemImpact&&<div><dt>{locale==="zh"?"与研究问题的关系":"Research question"}</dt><dd><MathText inline>{paperProblemImpact}</MathText></dd></div>}
+                    {paperDecision&&<div><dt>{locale==="zh"?"读后核对":"Check after reading"}</dt><dd><MathText inline>{paperDecision}</MathText></dd></div>}
+                  </dl>}
+                  {paperRouteImpact?.impact&&<RouteImpactNote paper={selectedMonitorPaper} locale={locale}/>}
+                  {paperQuestions.length>0&&<details><summary>{locale==="zh"?"后续可查的问题":"Questions to pursue"}</summary>
+                    <ul>{paperQuestions.map(question=><li key={question}><MathText inline>{question}</MathText></li>)}</ul>
+                  </details>}
+                  {demo&&selectedMonitorPaper.demoReadingContext&&<RecommendationMemoryLink locale={locale} example={selectedMonitorPaper.demoReadingContext} onPaper={id=>void openRoutePaper(id,"memory")} onMemory={()=>void openRecommendationMemory()}/>}
                 </section>}
-                {monitorPaperRouteDiscovery(selectedMonitorPaper, locale)?.impact && <section className="v2-content-section v2-paper-record"><h2>{locale === "zh" ? "与路线的关联" : "Route connection"}</h2><RouteImpactNote paper={selectedMonitorPaper} locale={locale} /></section>}
-                {!demo && <section className="v2-content-section v2-paper-record"><h2>{locale==="zh"?"发现与评审记录":"Discovery & review"}</h2><p>{archiveQualityStagePresentation(selectedMonitorPaper.qualityStage, locale).label}</p>{selectedMonitorPaper.screeningReason&&<p><MathText>{selectedMonitorPaper.screeningReason}</MathText></p>}<dl className="v2-real-signals"><div><dt>{t.relevanceScoreLabel}</dt><dd>{selectedMonitorPaper.relevanceScore}</dd></div>{selectedMonitorPaper.qualityStage === "recommended" && <div><dt>{t.qualityScore}</dt><dd>{displayQualityScore(selectedMonitorPaper.qualityScore)}</dd></div>}<div><dt>{t.citations}</dt><dd>{selectedMonitorPaper.citationCount}</dd></div><div><dt>{t.prioritySources}</dt><dd>{selectedMonitorPaper.priorityVenue ? t.priorityVenueLabel : "—"}</dd></div><div><dt>{t.sourceRecord}</dt><dd>{selectedMonitorPaper.discoverySources?.length ? selectedMonitorPaper.discoverySources.map((source) => locale === "zh" ? source.labelZh : source.labelEn).join(" · ") : selectedMonitorPaper.analysisSource === "deepseek" ? t.aiBrief : t.metadataBrief}</dd></div></dl></section>}
-              <section className="v2-content-section v2-paper-record pi-bibliography"><h2>{locale === "zh" ? "书目信息" : "Bibliographic details"}</h2><dl><div><dt>{locale === "zh" ? "检索时间范围" : "Discovery horizon"}</dt><dd>{monitorPaperHorizonLabel(selectedMonitorPaper, locale)}</dd></div>{isRecommendationQualityStage(selectedMonitorPaper.qualityStage) ? <div><dt>{locale === "zh" ? "建议投入" : "Suggested time"}</dt><dd>{selectedMonitorPaper.readMinutes || 15} min · {readDepthLabel(selectedMonitorPaper.readDepth || "focused", locale)}</dd></div> : !demo && <div><dt>{locale === "zh" ? "评审状态" : "Review state"}</dt><dd>{archiveQualityStagePresentation(selectedMonitorPaper.qualityStage, locale).label}</dd></div>}<div><dt>{locale === "zh" ? "期刊与会议" : "Venue"}</dt><dd>{selectedMonitorPaper.venue || "—"}</dd></div><div><dt>{locale === "zh" ? "发表日期" : "Published"}</dt><dd>{formatPaperDate(selectedMonitorPaper.publishedAt, locale)}</dd></div>{selectedMonitorPaper.doi && <div><dt>DOI</dt><dd>{selectedMonitorPaper.doi}</dd></div>}</dl></section>
-              </div>
+                <DeferredWorkspacePanel locale={locale}>
+                  <PaperEvidenceCitation key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale}
+                    originalUrl={paperSourceUrl} figureLink={paperFigureSource?.linkedFigures?.[0]||paperFigureSource?.figure||undefined}/>
+                </DeferredWorkspacePanel>
+                <details className="pi-paper-evidence-details">
+                  <summary>{locale==="zh"?"来源与书目信息":"Discovery and bibliographic details"}</summary>
+                  <dl>
+                    <div><dt>{locale==="zh"?"评审状态":"Review state"}</dt><dd>
+                      {selectedMonitorPaper.qualityStage==="recommended" ? (locale==="zh"?"已入选推荐":"Selected for recommendation")
+                        : selectedMonitorPaper.qualityStage==="reviewing" ? (locale==="zh"?"评审进行中":"Review in progress")
+                          : archiveQualityStagePresentation(selectedMonitorPaper.qualityStage,locale).label}
+                      {selectedMonitorPaper.analysisSource==="manual_editorial"&&(locale==="zh"?" · 人工选编":" · Editorial selection")}
+                      {selectedMonitorPaper.verificationCoverageScore>0&&<RecommendationVerificationBadge paper={selectedMonitorPaper} locale={locale}/>}
+                    </dd></div>
+                    {paperDiscoveryLabels.length>0&&<div><dt>{locale==="zh"?"发现渠道":"Discovery channel"}</dt><dd>{paperDiscoveryLabels.join(locale==="zh"?"、":", ")}</dd></div>}
+                    {selectedMonitorPaper.venue&&<div><dt>{locale==="zh"?"期刊与会议":"Venue"}</dt><dd>{selectedMonitorPaper.venue}</dd></div>}
+                    {selectedMonitorPaper.publishedAt&&<div><dt>{locale==="zh"?"发表日期":"Published"}</dt><dd>{formatPaperDate(selectedMonitorPaper.publishedAt,locale)}</dd></div>}
+                    {selectedMonitorPaper.doi&&<div><dt>DOI</dt><dd><a href={"https://doi.org/"+selectedMonitorPaper.doi} target="_blank" rel="noreferrer">{selectedMonitorPaper.doi} ↗</a></dd></div>}
+                    {selectedMonitorPaper.citationCount>0&&<div><dt>{t.citations}</dt><dd>{selectedMonitorPaper.citationCount}</dd></div>}
+                  </dl>
+                  {selectedMonitorPaper.screeningReason&&selectedMonitorPaper.qualityStage!=="recommended"&&<p><MathText>{selectedMonitorPaper.screeningReason}</MathText></p>}
+                </details>
+              </div>}
             </div>
           </main>
         )}

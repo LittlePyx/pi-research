@@ -14,6 +14,40 @@ type ReadingSummary = { zh: string; en: string; sourceUrl: string } & (
 type ReadingResponse = { paper?: { abstractText?: string; analysisSource?: string; readingSummary?: ReadingSummary }; recovery?: { status: string; attempted_json?: string; source_url: string; retry_at: number; related?: { abstractText: string; sourceUrl: string; doi: string } | null } | null };
 const showsStoredAbstract = (summary?: ReadingSummary | null) => !summary || (summary.kind === "source-excerpt" && summary.expandAbstract === true);
 
+export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figureLink}:{
+  spaceId:string; paperId:string; locale:"zh"|"en"; originalUrl?:string; figureLink?:{sourceUrl:string;label?:string};
+}) {
+  const [summary,setSummary]=useState<ReadingSummary|null|undefined>(undefined);
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]);
+    fetch("/api/paper-reading?"+new URLSearchParams({spaceId,paperId}),{signal})
+      .then(async response=>{
+        if(!response.ok)throw new Error("read_failed");
+        const data=await response.json() as ReadingResponse;
+        if(!controller.signal.aborted)setSummary(data.paper?.readingSummary||null);
+      })
+      .catch(()=>{if(!controller.signal.aborted){setFailed(true);setSummary(null)}});
+    return ()=>controller.abort();
+  },[spaceId,paperId]);
+  const zh=locale==="zh";
+  const excerpt=summary?.kind==="source-excerpt"?summary:null;
+  return <section className="pi-paper-evidence-section" aria-labelledby="pi-paper-citation-title">
+    <h2 id="pi-paper-citation-title">{zh?"原文依据":"Source evidence"}</h2>
+    {excerpt?<blockquote cite={excerpt.sourceUrl} lang={excerpt.quoteLanguage||"en"}><MathText>{zh?excerpt.zh:excerpt.en}</MathText></blockquote>:
+      <p role={summary===undefined?"status":undefined}>{summary===undefined?(zh?"正在读取已保存的出处…":"Loading saved evidence…"):
+        failed?(zh?"暂时无法读取已保存的出处。":"Saved evidence is temporarily unavailable."):(zh?"当前记录暂无可定位的原文节选。":"No located source excerpt is saved for this paper.")}</p>}
+    <div className="pi-paper-evidence-links">
+      {excerpt?<a href={excerpt.sourceUrl} target="_blank" rel="noreferrer">{zh?excerpt.locatorZh:excerpt.locatorEn} ↗</a>:
+        originalUrl&&<a href={originalUrl} target="_blank" rel="noreferrer">{zh?"打开论文原文":"Open paper"} ↗</a>}
+      {figureLink&&<a href={figureLink.sourceUrl} target="_blank" rel="noreferrer">
+        {figureLink.label?(zh?"查看原文图 ":"View original figure ")+figureLink.label:(zh?"查看原文图":"View original figure")} ↗
+      </a>}
+    </div>
+  </section>;
+}
+
 export function PaperReadingContent({ spaceId, paperId, locale, stage, reason, onReviewStage, onReviewUpdated, showReview=true }: {
   spaceId: string; paperId: string; locale: "zh" | "en"; stage?: string|null; reason: string; onReviewStage?: (paperId: string, stage: "queued") => void; onReviewUpdated?: () => Promise<void>; showReview?:boolean;
 }) {

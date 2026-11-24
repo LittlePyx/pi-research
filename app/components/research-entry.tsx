@@ -215,7 +215,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
             initial={sourceFigure} originalUrl={meta?.url&&/^https:\/\//i.test(meta.url)?meta.url:undefined}/>:undefined;
         return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:sample?.[zh?2:3]||(zh?editorial?.role:undefined)||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
           authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:editorial?.date||meta?.publishedAt?.slice(0,4),
-          source:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,
+          source:sourceFigure?.sourceNote==='public_pdf'?sourceFigure.sourceUrl:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,
           finding:zh?p.contributionZh:p.contributionEn,reason:zh?p.whyZh:p.whyEn,focus:zh?p.focusZh:p.focusEn,limit:zh?p.checkZh:p.checkEn,
           figure,evidenceUrl:sourceFigure?.figure?.sourceUrl||evidence};
       })}

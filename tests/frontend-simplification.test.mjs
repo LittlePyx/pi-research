@@ -85,13 +85,14 @@ test("library and paper detail keep reading primary while management and audit s
   assert.doesNotMatch(paperHead, /askAboutMonitorPaper/);
   assert.match(paperDetail, /论文速览[\s\S]*pi-reading-brief[\s\S]*阅读要点[\s\S]*适用边界[\s\S]*PaperReadingContent/);
   assert.doesNotMatch(paperDetail, /pi-reading-source-note|v2-paper-analysis|为什么值得读/);
-  assert.match(paperDetail, /paperPanel!=="record"[\s\S]*推荐依据/);
+  assert.match(paperDetail, /paperPanel==="record"[\s\S]*推荐依据[\s\S]*PaperEvidenceCitation/);
   assert.doesNotMatch(paperDetail, /<h2>\{isRecommendationQualityStage/);
   assert.match(paperDetail, /<PaperPanelNavigation/);
-  for(const panel of ['reading','notes','record'])assert.ok(paperDetail.includes(`hidden={paperPanel!=="${panel}"}`));
-  assert.match(paperDetail, /与路线的关联[\s\S]*<RouteImpactNote paper=\{selectedMonitorPaper\}/);
+  for(const panel of ['reading','notes'])assert.ok(paperDetail.includes(`hidden={paperPanel!=="${panel}"}`));
+  assert.match(paperDetail, /paperRouteImpact\?\.impact&&<RouteImpactNote paper=\{selectedMonitorPaper\}/);
   assert.match(paperDetail, /pi-paper-reading-tools/);
-  assert.match(paperDetail, /paperPanel!=="record"[\s\S]*来源与核验[\s\S]*书目信息/);
+  assert.match(paperDetail, /paperPanel==="record"[\s\S]*pi-paper-evidence-details[\s\S]*来源与书目信息/);
+  assert.doesNotMatch(paperDetail, /v2-real-signals|来源与核验|发现与评审记录/);
   assert.doesNotMatch(paperDetail, /RouteImpactNote paper=\{selectedMonitorPaper\} locale=\{locale\} detail/);
   assert.match(css, /@media \(max-width: 760px\)[\s\S]*\.v2-paper-top \{ align-items: flex-start; flex-wrap: wrap; \}/);
 });

@@ -110,6 +110,9 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const sqlite=new DatabaseSync(':memory:');sqlite.exec(`CREATE TABLE research_spaces(id TEXT PRIMARY KEY,owner_user_id TEXT);CREATE TABLE monitored_papers(id TEXT PRIMARY KEY,space_id TEXT,title TEXT,url TEXT,doi TEXT);INSERT INTO research_spaces VALUES('s','owner');INSERT INTO monitored_papers VALUES('p','s','A real paper','https://arxiv.org/abs/2401.12345v2',NULL);INSERT INTO monitored_papers VALUES('p2','s','A real paper','https://arxiv.org/abs/2401.54321',NULL);`);
  const editorial=quantumPapers[0];
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('curated','s',?,?,?)").run(editorial.title,'https://doi.org/'+editorial.doi,editorial.doi);
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('public-pdf','s',?,?,?)").run(
+  'High-dimensional Hong–Ou–Mandel interference of twisted photons in a photonic chip','https://doi.org/10.1364/prj.601824','10.1364/PRJ.601824',
+ );
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
  let calls=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
@@ -123,6 +126,10 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(curated.url,'/brief-demo/'+editorial.image.file);
  assert.equal(curated.sourceUrl,editorial.image.source);
  assert.equal(curated.label,'1');
+ const openPdf=(await (await get(request('owner','s','public-pdf'))).json());
+ assert.equal(openPdf.sourceNote,'public_pdf');
+ assert.equal(openPdf.sourceUrl,'https://www.researching.cn/ArticlePdf/m00072/2026/14/12/5262.pdf');
+ assert.deepEqual(openPdf.linkedFigures.map(item=>[item.label,item.sourceUrl]),['2','4','5','6'].map((page,index)=>[String(index+1),openPdf.sourceUrl+'#page='+page]));
  assert.equal(calls,0,'a sourced local figure must not call arXiv');
  assert.ok((await (await get(request('owner'))).json()).figure);await get(request('owner'));assert.equal(calls,1);
  assert.equal((await (await get(request('owner','s','p2'))).json()).status,'unavailable');assert.equal(calls,2);sqlite.close();

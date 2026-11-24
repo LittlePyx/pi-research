@@ -1,13 +1,13 @@
 import {normalizeWorkTitle} from './discovery/arxiv';
 export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'preprint';license?:'by/4.0'|'by-nc-nd/4.0'};
-export type PaperFigureLink={label:string;sourceUrl:string};
+export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
 export type PaperFigureResult={
  status:'available'|'no_figure'|'unavailable'|'source_only';
  figure:PaperFigure|null;
  moreFigures?:PaperFigure[];
  sourceUrl?:string;
  linkedFigures?:PaperFigureLink[];
- sourceNote?:'subscription'|'reuse';
+ sourceNote?:'subscription'|'reuse'|'public_pdf';
 };
 export const MAX_PAPER_FIGURES=12;
 
