@@ -1,6 +1,42 @@
 import {test,expect} from '@playwright/test';
 import sample from '../fixtures/library-comparison.json' with {type:'json'};
 
+test('two browsers reconcile the latest issue on focus and keep a pinned issue unchanged',async({browser,baseURL})=>{
+ const first=await browser.newPage({baseURL}),second=await browser.newPage({baseURL});
+ try{
+  const editions=sample.sources.slice(0,2).map((paper,index)=>{
+   const id='shared-edition-'+index,capturedAt='2026-10-2'+index+'T08:00:00Z';
+   return {snapshotId:id,capturedAt,job:{trigger:'manual'},scope:{problemId:null},summary:{briefDate:capturedAt.slice(0,10)},
+    records:[{paperId:paper.id,title:paper.title,selected:true,signalZh:'冻结的推荐理由',url:paper.url}],currentStates:[]};
+  });
+  let latest=editions[0];
+  const scans=[];
+  for(const page of [first,second]){
+   await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>{
+    const id=new URL(route.request().url()).searchParams.get('editionId');
+    return route.fulfill({json:{brief:id?editions.find(item=>item.snapshotId===id):latest,archive:{
+     currentId:latest.snapshotId,changes:null,editions:editions.slice(0,latest===editions[0]?1:2).reverse().map(item=>({id:item.snapshotId,publishedAt:item.capturedAt,trigger:'manual'})),
+    }}});
+   });
+   page.on('request',request=>{if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/monitor')scans.push(request.postDataJSON())});
+   await page.goto('/__acceptance/start');
+   await page.goto('/#today?space=acceptance-library');
+   await expect(page.getByRole('region',{name:'本期主推',exact:true})).toContainText(sample.sources[0].title);
+  }
+  latest=editions[1];
+  const focus=page=>page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await focus(first);
+  await expect(first.getByRole('region',{name:'本期主推',exact:true})).toContainText(sample.sources[1].title);
+  await focus(second);
+  await expect(second.getByRole('region',{name:'本期主推',exact:true})).toContainText(sample.sources[1].title);
+  await first.getByRole('combobox',{name:'快报期次',exact:true}).selectOption(editions[0].snapshotId);
+  await focus(first);
+  await expect(first.getByRole('region',{name:'本期主推',exact:true})).toContainText(sample.sources[0].title);
+  await expect(first).toHaveURL(/edition=shared-edition-0/);
+  expect(scans).toEqual([]);
+ }finally{await Promise.all([first.close(),second.close()]);}
+});
+
 test('Today reads one published issue across routes and only changes after a manual scan',async({page})=>{
  const [first,second]=sample.sources;
  const issue=(source,id,day)=>({snapshotId:id,capturedAt:`2026-10-${day}T08:00:00Z`,job:{trigger:'manual'},scope:{problemId:null},

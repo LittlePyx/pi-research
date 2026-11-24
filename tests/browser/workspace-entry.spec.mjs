@@ -1,5 +1,40 @@
 import { test, expect } from '@playwright/test';
 
+test('an owned deep link takes priority over the browser default and a foreign link offers recovery',async({page})=>{
+  const own='acceptance-second-space',other='acceptance-unavailable-space';
+  await page.goto('/__acceptance/start');
+  await page.evaluate(()=>localStorage.setItem('pi-active-space','acceptance-library'));
+  await page.route('**/api/spaces',async route=>{
+    if(route.request().method()!=='GET')return route.continue();
+    const response=await route.fetch(),body=await response.json();
+    return route.fulfill({response,json:{...body,spaces:[...body.spaces,{...body.spaces[0],id:own,name:'链接指定的空间'}]}});
+  });
+  await page.goto('/?acceptance=linked#today?space='+own);
+  await expect(page.locator('.v2-space-switch')).toContainText('链接指定的空间');
+  await expect(page.locator('.pi-navigation-notice')).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp('space='+own+'$'));
+
+  await page.goto('/?acceptance=unavailable#today?space='+other);
+  const notice=page.getByRole('alert').filter({hasText:'当前工作区无法访问这个链接'});
+  await expect(notice).toBeVisible();
+  await expect(page.locator('main.v2-today')).toBeHidden();
+  await notice.getByRole('button',{name:'访问与恢复',exact:true}).click();
+  const signIn=page.getByRole('link',{name:'登录 ChatGPT',exact:true});
+  const url=new URL(await signIn.getAttribute('href'),page.url());
+  expect(url.searchParams.get('return_to')).toBe('/?workspace-access=1#today?space='+other);
+  await expect(page).toHaveURL(new RegExp('space='+other+'$'));
+});
+
+test('a fresh browser opening a Today link reaches account recovery with the original link',async({page})=>{
+  const foreign='acceptance-unavailable-space';
+  await page.goto('/#today?space='+foreign);
+  await expect(page.getByRole('heading',{name:'回到你的研究',exact:true})).toBeVisible();
+  const signIn=page.getByRole('link',{name:'登录 ChatGPT',exact:true});
+  const url=new URL(await signIn.getAttribute('href'),page.url());
+  expect(url.searchParams.get('return_to')).toBe('/?workspace-access=1#today?space='+foreign);
+  await expect(page.getByRole('textbox',{name:'空间名称'})).toBeHidden();
+});
+
 async function research(page) {
   await page.locator('.v2-app.pi-workspace').waitFor();
   const menu=page.getByRole('button',{name:'Menu',exact:true});

@@ -2485,7 +2485,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         || timeValue(first.firstShownAt) - timeValue(second.firstShownAt);
     });
   }, [historyPapers, inboxFilter, libraryFilter, librarySearch, librarySort, libraryStageFilter,libraryTag]);
-  const taskBriefState=useTaskBrief(activeSpace.id,view==='today'&&todaySurface==='home'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),monitor?.lastRunAt||'',demo?undefined:todayEdition);
+  const taskBriefState=useTaskBrief(activeSpace.id,view==='today'&&todaySurface==='home'&&navigationIssue!=='space'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),monitor?.lastRunAt||'',demo?undefined:todayEdition);
   const libraryPage=useLibrarySearch<MonitorPaper>({spaceId:activeSpace.id,collection:libraryCollection,enabled:!demo&&view==='library'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),q:librarySearch,filter:libraryFilter,stage:libraryStageFilter,inbox:inboxFilter,sort:librarySort,tag:libraryTag,page:libraryPageNumber,onPage:page=>{setLibraryPageNumber(page);updateWorkspaceHash({libraryPage:page},'push');},refresh:JSON.stringify([libraryRevision,monitor?.lastRunAt,monitor?.historyCounts,selectedMonitorPaper?.id,selectedMonitorPaper?.feedback,selectedMonitorPaper?.saved,selectedMonitorPaper?.readingStatus,selectedMonitorPaper?.readingNote])});
   const visibleLibraryPapers = demo?libraryPapers.slice(0,libraryVisibleCount):libraryPage.data?.papers||[];
   const libraryTotal=demo?libraryPapers.length:libraryPage.data?.total;
@@ -2947,7 +2947,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         if (data.spaces?.length) {
           let savedSpace:string|null=null;
           try{savedSpace=window.localStorage.getItem(demo ? "pi-demo-active-space" : "pi-active-space")}catch{/* Keep owned server spaces accessible. */}
-          setActiveSpaceId(data.spaces.find(space=>space.id===savedSpace)?.id||data.spaces[0].id);
+          const requestedSpace=readWorkspaceLocation(window.location.hash).space;
+          setActiveSpaceId(data.spaces.find(space=>space.id===requestedSpace)?.id||data.spaces.find(space=>space.id===savedSpace)?.id||data.spaces[0].id);
           const workspaceParams=new URLSearchParams(window.location.search);
           if(!demo&&workspaceParams.get('workspace-access')==='1'){setSpaceSection('identity');setSpaceDialog(true)}
           else if(!demo&&workspaceParams.get('space-template')==='quantum-experiments'){setSpaceSection('new');setSpaceDialog(true)}
@@ -5284,7 +5285,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   }, [activeDialogKind]);
 
   if(!workspaceReady&&!workspaceLoadFailed)return <main className="pi-workspace-welcome"><header><div className="pi-welcome-brand"><span className="pi-welcome-mark" aria-hidden="true"/><strong>Pi Research</strong></div></header><section className="pi-welcome-layout" role="status"><div className="pi-welcome-heading"><h1>{locale==='zh'?'正在读取你的工作区':'Loading your workspace'}</h1><p>{locale==='zh'?'先核对访问身份与已有空间。':'Checking workspace access and saved spaces.'}</p></div></section></main>;
-  if(workspaceReady&&workspaceEmpty)return <WorkspaceWelcome locale={locale} onLocale={setLocale} session={workspaceSession} demo={demo} deletedSpaces={deletedSpaces} onRestored={space=>changeSpaceList(space,false)} onCreated={space=>{setSpaces(current=>[...current,space]);setWorkspaceEmpty(false);switchSpace(space)}}/>;
+  const link=typeof window==="undefined"?null:readWorkspaceLocation(window.location.hash);
+  const recoveryHash=!demo&&link?.view==="today"&&link.space?workspaceHash(link):"";
+  if(workspaceReady&&workspaceEmpty)return <WorkspaceWelcome locale={locale} onLocale={setLocale} session={workspaceSession} demo={demo} returnHash={recoveryHash} deletedSpaces={deletedSpaces} onRestored={space=>changeSpaceList(space,false)} onCreated={space=>{setSpaces(current=>[...current,space]);setWorkspaceEmpty(false);switchSpace(space)}}/>;
+  const linkedSpace=navigationIssue==="space"?spaces.find(space=>space.id===requestedLocation?.space):undefined;
   return (
     <div className="v2-app pi-workspace pi-product">
       <a className="pi-skip-link" href="#workspace-content" onClick={event => { event.preventDefault(); document.getElementById("workspace-content")?.focus(); }}>{locale === "zh" ? "跳到主要内容" : "Skip to content"}</a>
@@ -5318,7 +5322,25 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       </aside>
 
       <div className="v2-main" id="workspace-content" tabIndex={-1}>
-        {navigationIssue && <section className="pi-navigation-notice" role="alert" tabIndex={-1}><strong>{navigationIssue === "space" ? (locale === "zh" ? "这个链接属于另一个研究空间" : "This link belongs to another workspace") : navigationIssue === "missing" ? (locale === "zh" ? "暂时找不到这条研究路线" : "This research route is unavailable") : (locale === "zh" ? "论文暂时无法读取" : "This paper could not be loaded")}</strong><p>{navigationIssue === "space" ? (locale === "zh" ? "当前空间没有改变。仅能切换到你有权访问的空间。" : "Your current workspace is unchanged. You can switch only to an accessible workspace.") : (locale === "zh" ? "已有内容保留，你可以重试或返回当前空间。" : "Saved content is preserved. Retry or return to your workspace.")}</p>{navigationIssue === "space" ? spaces.some(space => space.id === requestedLocation?.space) && <button type="button" onClick={() => { const target = spaces.find(space => space.id === requestedLocation?.space); if (!target || !requestedLocation) return; const destination = workspaceHash(requestedLocation); switchSpace(target); window.history.replaceState(null, "", destination); requestLocationRestore(); }}>{locale === "zh" ? "切换并打开链接" : "Switch and open link"}</button> : <button type="button" onClick={() => { if (navigationIssue === "missing") navigate("threads"); else { if (requestedLocation) window.history.pushState(null, "", workspaceHash(requestedLocation)); requestLocationRestore(); } }}>{navigationIssue === "missing" ? (locale === "zh" ? "查看路线总览" : "View routes") : (locale === "zh" ? "重试" : "Retry")}</button>}<button type="button" onClick={() => navigate("today")}>{locale === "zh" ? "返回当前空间" : "Return to current workspace"}</button></section>}
+        {navigationIssue && <section className="pi-navigation-notice" role="alert" tabIndex={-1}>
+          <strong>{navigationIssue==="space"?(linkedSpace?(locale==="zh"?"打开另一个研究空间":"Open another workspace"):(locale==="zh"?"当前工作区无法访问这个链接":"This link is unavailable in your current workspace")):
+            navigationIssue==="missing"?(locale==="zh"?"暂时找不到这条研究路线":"This research route is unavailable"):(locale==="zh"?"论文暂时无法读取":"This paper could not be loaded")}</strong>
+          <p>{navigationIssue==="space"?(linkedSpace?(locale==="zh"?`切换到「${linkedSpace.name}」后即可打开此链接。`:`Switch to “${linkedSpace.name}” to open this link.`):
+            (locale==="zh"?"不同浏览器可能使用不同的工作区。请用原账号登录或恢复已连接的工作区。":"Different browsers may use different workspaces. Sign in with the original account or restore the connected workspace.")):
+            (locale==="zh"?"已有内容保留，你可以重试或返回当前空间。":"Saved content is preserved. Retry or return to your workspace.")}</p>
+          {navigationIssue==="space"?(linkedSpace?<button type="button" onClick={()=>{
+            if(!requestedLocation)return;
+            const destination=workspaceHash(requestedLocation);
+            switchSpace(linkedSpace);
+            window.history.replaceState(null,"",destination);
+            requestLocationRestore();
+          }}>{locale==="zh"?"切换并打开链接":"Switch and open link"}</button>:!demo&&<button type="button" onClick={()=>{setSpaceSection("identity");setSpaceDialog(true)}}>{locale==="zh"?"访问与恢复":"Access & recovery"}</button>):
+          <button type="button" onClick={()=>{
+            if(navigationIssue==="missing")navigate("threads");
+            else if(requestedLocation){window.history.pushState(null,"",workspaceHash(requestedLocation));requestLocationRestore();}
+          }}>{navigationIssue==="missing"?(locale==="zh"?"查看路线总览":"View routes"):(locale==="zh"?"重试":"Retry")}</button>}
+          <button type="button" onClick={()=>navigate("today")}>{locale==="zh"?"返回当前空间":"Return to current workspace"}</button>
+        </section>}
 
         <header className="v2-topbar">
           <button className="v2-mobile-menu" type="button" aria-label="Menu" onClick={() => setMobileNav(true)}>≡</button>
@@ -5331,7 +5353,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         </header>
 
         {view === "today" && (
-          <main className={`v2-page v2-today pi-editorial-today pi-focus-today pi-today-${todaySurface}`}>
+          <main hidden={navigationIssue==="space"} className={`v2-page v2-today pi-editorial-today pi-focus-today pi-today-${todaySurface}`}>
 
             {monitorReadNotice}
             <section className="pi-home-heading">
@@ -6073,7 +6095,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
           <div className="v2-space-modal">
             <div className="v2-modal-head"><div><h2>{t.spaceDialogTitle}</h2><p>{t.spaceDialogIntro}</p></div><button type="button" aria-label={t.close} onClick={() => setSpaceDialog(false)}>×</button></div>
             <nav className="pi-dialog-nav" aria-label={locale === "zh" ? "空间管理" : "Manage spaces"}>{[["existing", "切换空间", "Switch space"], ["new", "新建空间", "New space"], ["deleted", "已删除", "Deleted"], ["identity", "访问与恢复", "Access & recovery"]].map(([id, zh, en]) => <button type="button" key={id} aria-pressed={spaceSection === id} onClick={() => setSpaceSection(id)}>{locale === "zh" ? zh : en}{id==='deleted'&&deletedSpaces.length>0?` (${deletedSpaces.length})`:''}</button>)}</nav>
-            {spaceSection==='identity'&&<WorkspaceAccess session={workspaceSession} locale={locale} demo={demo}/>}
+            {spaceSection==='identity'&&<WorkspaceAccess session={workspaceSession} locale={locale} demo={demo} returnHash={navigationIssue==="space"&&requestedLocation?workspaceHash(requestedLocation):recoveryHash}/>}
             <div className="v2-space-list" hidden={spaceSection !== "existing"}>
               <SpaceManagementList spaces={spaces} activeId={activeSpace.id} locale={locale} available={spaceDeletionEnabled} onSelect={switchSpace} onChanged={changeSpaceList}/>
             </div>
