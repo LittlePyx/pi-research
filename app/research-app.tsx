@@ -1330,6 +1330,16 @@ function PaperFreshnessBadge({ paper, locale }: { paper: MonitorPaper; locale: L
   return <span className={`v2-freshness-badge ${paper.horizon || "years"}`}>{label}</span>;
 }
 
+function monitorPaperHorizonLabel(paper: MonitorPaper, locale: Locale) {
+  if (paper.discoveryOrigin?.kind === "route_foundation") {
+    return locale === "zh" ? "历史奠基文献" : "Historical foundation";
+  }
+  if (paper.horizon === "days") return locale === "zh" ? "近 14 天" : "Past 14 days";
+  if (paper.horizon === "months") return locale === "zh" ? "近 6 个月" : "Past 6 months";
+  if (paper.horizon === "years") return locale === "zh" ? "近 5 年" : "Past 5 years";
+  return "";
+}
+
 function RouteOperationalBadge({ track, locale }: { track: ResearchTrack; locale: Locale }) {
   const status = researchRouteOperationalStatus(track);
   const labels = {
@@ -5150,6 +5160,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const paperQuestions = (locale === "zh" ? selectedMonitorPaper?.researchQuestionsZh : selectedMonitorPaper?.researchQuestionsEn) || [];
   const paperRouteImpact = selectedMonitorPaper && monitorPaperRouteDiscovery(selectedMonitorPaper, locale);
   const paperDiscoveryLabels = [...new Set((selectedMonitorPaper?.discoverySources || []).map(source=>locale==="zh"?source.labelZh:source.labelEn).filter(Boolean))];
+  const paperSearchHorizon = selectedMonitorPaper&&(paperDiscoveryLabels.length>0||selectedMonitorPaper.discoveryOrigin?.kind==="route_foundation")
+    ? monitorPaperHorizonLabel(selectedMonitorPaper,locale) : "";
   const navItems: Array<{ id: View; label: string; mark: InterfaceIconName }> = [
     { id: "today", label: t.today, mark: "today" },
     { id: "threads", label: t.threads, mark: "route" },
@@ -6049,10 +6061,13 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                       {selectedMonitorPaper.verificationCoverageScore>0&&<RecommendationVerificationBadge paper={selectedMonitorPaper} locale={locale}/>}
                     </dd></div>
                     {paperDiscoveryLabels.length>0&&<div><dt>{locale==="zh"?"发现渠道":"Discovery channel"}</dt><dd>{paperDiscoveryLabels.join(locale==="zh"?"、":", ")}</dd></div>}
+                    {paperSearchHorizon&&<div><dt>{locale==="zh"?"检索时间范围":"Discovery horizon"}</dt><dd>{paperSearchHorizon}</dd></div>}
                     {selectedMonitorPaper.venue&&<div><dt>{locale==="zh"?"期刊与会议":"Venue"}</dt><dd>{selectedMonitorPaper.venue}</dd></div>}
                     {selectedMonitorPaper.publishedAt&&<div><dt>{locale==="zh"?"发表日期":"Published"}</dt><dd>{formatPaperDate(selectedMonitorPaper.publishedAt,locale)}</dd></div>}
                     {selectedMonitorPaper.doi&&<div><dt>DOI</dt><dd><a href={"https://doi.org/"+selectedMonitorPaper.doi} target="_blank" rel="noreferrer">{selectedMonitorPaper.doi} ↗</a></dd></div>}
                     {selectedMonitorPaper.citationCount>0&&<div><dt>{t.citations}</dt><dd>{selectedMonitorPaper.citationCount}</dd></div>}
+                    {selectedMonitorPaper.qualityStage==="recommended"&&selectedMonitorPaper.qualityScore>0&&
+                      <div><dt>{t.qualityScore}</dt><dd>{displayQualityScore(selectedMonitorPaper.qualityScore)}</dd></div>}
                   </dl>
                   {selectedMonitorPaper.screeningReason&&selectedMonitorPaper.qualityStage!=="recommended"&&<p><MathText>{selectedMonitorPaper.screeningReason}</MathText></p>}
                 </details>
