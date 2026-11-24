@@ -105,3 +105,26 @@ test('a temporary source failure retries once and displays an inline original wi
   await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBe(480);
   expect(attempts).toEqual([false,true]);
 });
+
+test('a journal figure that fails to load falls back to the checked open version',async({page})=>{
+ const tiers=[];
+ await page.route(url=>url.hostname==='figures.example.test',route=>{
+  if(new URL(route.request().url()).pathname==='/journal.svg')return route.fulfill({status:403});
+  return route.fulfill({contentType:'image/svg+xml',body:svg});
+ });
+ await page.route(url=>url.pathname==='/api/paper-figure',route=>{
+  const query=new URL(route.request().url()).searchParams;
+  if(query.get('paperId')!==paper.id)return route.continue();
+  const fallback=query.get('tier')==='open';
+  tiers.push(fallback?'open':'publisher');
+  return route.fulfill({json:{status:'available',figure:fallback?{...figure('1','Open original diagram'),version:'preprint'}:
+   {...figure('1','Publisher diagram'),url:images+'journal.svg',version:'published'}}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ const found=page.getByRole('img',{name:'Open original diagram'});
+ await expect(found).toBeVisible();
+ await expect.poll(()=>found.evaluate(image=>image.naturalWidth)).toBe(480);
+ await expect(page.getByText('预印本图版',{exact:false})).toBeVisible();
+ expect(tiers).toEqual(['publisher','open']);
+});

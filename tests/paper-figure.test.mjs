@@ -11,6 +11,15 @@ const context={module:{exports:{}},exports:{},URL,TextDecoder,Uint8Array};
 vm.runInNewContext(built.outputFiles[0].text,context);
 const {figureArxivId,arxivFigureResult,boundedFigureHtml,selectPaperFigures,MAX_PAPER_FIGURES}=context.module.exports;
 const html='<meta name="citation_title" content="A real paper"><figure id="S1.F1"><img src="x1.png"><figcaption><span>Figure 1:</span> Source coding model.</figcaption></figure>';
+const apsDoi='10.1103/source-test';
+const apsUrl='https://journals.aps.org/prresearch/abstract/'+apsDoi;
+const apsVariant=(id,variant)=>({uuid:id,content_type:'image/png',size:45000,meta:{number:'1',variant},parent_meta:{doi:apsDoi}});
+const apsLarge='11e11e11-2222-3333-4444-555555555555';
+const apsThumb='00e00e00-2222-3333-4444-555555555555';
+const apsFixture=(caption='Architecture of the source-coding apparatus.',credit=null,license=true)=>
+ '<meta name="citation_author" content="First Author">'+(license?'<p class="usage-statement"><a href="https://creativecommons.org/licenses/by/4.0/">CC BY</a></p>':'')+
+ '<script>window.APS = '+JSON.stringify({article:{id:apsDoi,figures:[{label:'1',xmlid:'f1',caption:{html:'<p>'+caption+'</p>'},credit,
+  variants:[apsVariant(apsThumb,'thumbnail'),apsVariant(apsLarge,'large')]}]}})+'\n</script>';
 test('figure identity accepts known arxiv paths and rejects lookalike hosts and injected identifiers',()=>{
  assert.equal(figureArxivId('https://arxiv.org/abs/2401.12345v2',null),'2401.12345v2');
  assert.equal(figureArxivId('', '10.48550/arXiv.2401.12345'),'2401.12345');
@@ -184,6 +193,33 @@ test('publisher figure discovery requires the canonical DOI, an open license and
  assert.equal(result.figure.label,'2');
  assert.match(hits[1],/\/PMC1234567\/fullTextXML$/);
 });
+test('APS resolves the article, prefers full-size official artwork, and checks reuse per figure',async()=>{
+ const compiled=await build({entryPoints:['lib/aps-paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
+ const ctx={module:{exports:{}},URL,URLSearchParams,TextDecoder,Uint8Array};
+ vm.runInNewContext(compiled.outputFiles[0].text,ctx);
+ const {parseApsPaperFigures,apsPaperFigures}=ctx.module.exports;
+ const result=parseApsPaperFigures(apsFixture(),apsUrl,apsDoi);
+ assert.match(result.figure.url,new RegExp(apsLarge+'$'));
+ assert.equal(result.figure.sourceUrl,apsUrl+'#f1');
+ assert.equal(result.figure.version,'published');
+ assert.equal(result.pdf.figures[0].label,'1');
+ assert.match(result.pdf.url,/^https:\/\/harvest\.aps\.org\//);
+ for(const restricted of [apsFixture(undefined,'courtesy of another publisher'),apsFixture('Reproduced with permission.'),apsFixture(undefined,null,false)]){
+  const denied=parseApsPaperFigures(restricted,apsUrl,apsDoi);
+  assert.equal(denied.status,'source_only');
+  assert.equal(denied.pdf,undefined);
+ }
+ assert.equal(parseApsPaperFigures(apsFixture(),apsUrl,'10.1103/different').status,'unavailable');
+ const called=[];
+ const lookedUp=await apsPaperFigures(apsDoi,'https://doi.org/'+apsDoi,async url=>{
+  called.push(url);
+  return called.length===1?new Response(null,{status:302,headers:{Location:apsUrl}}):new Response(apsFixture(),{headers:{'Content-Type':'text/html'}});
+ });
+ assert.equal(lookedUp.figure.url,result.figure.url);
+ assert.equal(called[1],apsUrl);
+ const badRedirect=await apsPaperFigures(apsDoi,'',async()=>new Response(null,{status:302,headers:{Location:'https://outside.test/'}}));
+ assert.equal(badRedirect.status,'unavailable');
+});
 test('oversized and non-HTML responses cannot become a figure document',async()=>{
  assert.equal(await boundedFigureHtml(new Response('x'.repeat(2_000_001),{headers:{'content-type':'text/html'}})),'');
  assert.equal(await boundedFigureHtml(new Response(html,{headers:{'content-type':'application/json'}})),'');
@@ -211,6 +247,7 @@ test('owned paper lookup gates external fetching, caches known images, and block
   sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s','A real paper',?,NULL)").run(key,'https://arxiv.org/abs/2401.'+id);
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('journal','s','A real paper','https://doi.org/10.1103/floquet-test','10.1103/floquet-test')").run();
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('journal-unlinked','s','A real paper','https://doi.org/10.1103/unlinked-test','10.1103/unlinked-test')").run();
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('aps','s','A real paper',?,?)").run(apsUrl,apsDoi);
  sqlite.exec("ALTER TABLE monitored_papers ADD COLUMN canonical_id TEXT NOT NULL DEFAULT ''");
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
  let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0;
@@ -219,6 +256,8 @@ test('owned paper lookup gates external fetching, caches known images, and block
   calls++;
   assert.ok(options.maxInlineWaitMs>=400,'figure requests can wait for normal provider spacing');
   assert.equal(init.redirect,'manual','the deployed Worker supports manual redirect validation');
+  if(url===apsUrl)return new Response(apsFixture(),{headers:{'Content-Type':'text/html'}});
+  if(url==='https://harvest.aps.org/v2/journals/articles/'+apsDoi)return new Response('%PDF-1.7 fixture',{headers:{'Content-Type':'application/pdf'}});
   if(url.startsWith('https://www.ebi.ac.uk/'))return new Response(null,{status:503});
   if(url.startsWith('https://api.crossref.org/'))return Response.json(url.includes('unlinked-test')
    ?{message:{DOI:'10.1103/unlinked-test',relation:{}}}
@@ -292,5 +331,15 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(outageCalls,2,'repeated clicks share a failed retry until its cooldown expires');
  assert.match((await detail('journal')).figure.url,/2401\.54325\/x1\.png$/);
  assert.match((await detail('journal-unlinked')).figure.url,/2401\.54326\/x1\.png$/);
+ const beforeAps=calls;
+ const aps=(await detail('aps'));
+ assert.equal(aps.figure.version,'published');
+ assert.equal(calls,beforeAps+1,'a usable official source does not query preprint metadata');
+ const pdfRequest=user=>new Request('https://site/api/paper-figure?spaceId=s&paperId=aps&pdf=1',{headers:{'x-user':user}});
+ assert.equal((await get(pdfRequest('other'))).status,404);
+ const pdf=await get(pdfRequest('owner'));
+ assert.equal(pdf.status,200);
+ assert.equal(pdf.headers.get('content-type'),'application/pdf');
+ assert.match(await pdf.text(),/^%PDF-/);
  sqlite.close();
 });

@@ -1,6 +1,7 @@
 import {normalizeWorkTitle} from './discovery/arxiv.ts';
-export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'preprint';license?:'by/4.0'|'by-nc-nd/4.0'};
+export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'published'|'preprint';license?:'by/4.0'|'by-nc-nd/4.0';method?:'pdf_crop'};
 export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
+export type PaperFigurePdf={url:string;sourceUrl?:string;version:'published'|'preprint';credit:string;figures:{label:string;caption:string}[]};
 export type PaperFigureResult={
  status:'available'|'no_figure'|'unavailable'|'source_only';
  figure:PaperFigure|null;
@@ -9,6 +10,7 @@ export type PaperFigureResult={
  linkedFigures?:PaperFigureLink[];
  sourceNote?:'subscription'|'reuse'|'public_pdf';
  retryAfterMs?:number;
+ pdf?:PaperFigurePdf;
 };
 export const MAX_PAPER_FIGURES=12;
 export const MAX_INLINE_FIGURE_URL=260_000;
@@ -23,7 +25,7 @@ export function paperFigureLabel(text:string) {
 }
 
 export function hasThirdPartyFigureCredit(caption:string) {
- return /©|\bcopyright\b|\bthird[- ]party\b|\b(?:reproduced|adapted)\s+(?:from|with permission)\b|\bmap data\b|\b(?:openstreetmap|mapbox|google earth|google maps)\b/i.test(caption);
+ return /©|&copy;|&#(?:169|xa9);|\bcopyright\b|\bthird[- ]party\b|\b(?:reproduced|adapted)\s+(?:from|with permission)\b|\bmap data\b|\b(?:openstreetmap|mapbox|google earth|google maps)\b/i.test(caption);
 }
 
 function figurePriority(figure:PaperFigure) {
@@ -77,20 +79,23 @@ function inlineArxivFigure(svg:string) {
  return url.length<=MAX_INLINE_FIGURE_URL?url:'';
 }
 
-export function arxivFigureResult(html:string,id:string,title:string):PaperFigureResult {
+export function arxivFigureResult(html:string,id:string,title:string,confirmedRelation=false):PaperFigureResult {
  const unavailable={status:'unavailable',figure:null} as const;
  const sourceUrl='https://arxiv.org/html/'+id;
  const meta=(html.match(/<meta\b[^>]*>/gi)||[]).find(tag=>attribute(tag,'name')==='citation_title');
  const headings=meta?[attribute(meta,'content')]:['title','h1'].map(tag=>
   html.match(new RegExp('<'+tag+'\\b[^>]*>([\\s\\S]*?)</'+tag+'>','i'))?.[1]||'');
  const workTitle=normalizeWorkTitle(title);
- if(!workTitle||!headings.some(heading=>normalizeWorkTitle(plain(heading))===workTitle))return unavailable;
+ const documentId=id.replace(/v\d+$/,'');
+ const sourceId=html.match(/id=["']watermark-tr["'][^>]*>\s*arXiv:([^\s<]+)/i)?.[1]?.replace(/v\d+$/,'');
+ if(!workTitle||!headings.some(heading=>normalizeWorkTitle(plain(heading))===workTitle)&&!(confirmedRelation&&sourceId===documentId))return unavailable;
  const article=(html.match(/<article\b[^>]*>[\s\S]*?<\/article>/gi)||[]).find(block=>attribute(block.split('>')[0],'class').split(/\s+/).includes('ltx_document'));
  const document=article||html;
- const documentId=id.replace(/v\d+$/,'');
  const openLicense=/<a\b[^>]*\bid=["']license-tr["'][^>]*>\s*License:\s*CC BY 4\.0\s*<\/a>/i.test(html);
  const figures:PaperFigure[]=[];
+ const licensedCaptions:PaperFigure[]=[];
  const linkedFigures:PaperFigureLink[]=[];
+ const author=plain(document.match(/<span\b[^>]*class=["'][^"']*\bltx_personname\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1]||'');
  let inlineBudget=650_000;
  for(const block of figureBlocks(document)){
   const caption=plain([...block.matchAll(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/gi)].at(-1)?.[1]||'');
@@ -103,6 +108,7 @@ export function arxivFigureResult(html:string,id:string,title:string):PaperFigur
    if(anchor)linkedFigures.push(link);
    continue;
   }
+  if(openLicense&&author&&/^\d+$/.test(label))licensedCaptions.push({label,url:figureUrl,sourceUrl:figureUrl,caption:caption.slice(0,800)});
   const images=[...block.matchAll(/<(img|object)\b[^>]*>/gi)].filter(([tag,kind])=>
    kind.toLowerCase()==='img'||attribute(tag,'type').toLowerCase()==='image/svg+xml');
   const urls=images.map(([tag,kind])=>{
@@ -134,11 +140,14 @@ export function arxivFigureResult(html:string,id:string,title:string):PaperFigur
   const [url,...additionalUrls]=new Set(urls);
   figures.push({url,additionalUrls,label,caption:caption.slice(0,2000),version:'preprint',sourceUrl:figureUrl,...(openLicense?{license:'by/4.0'}:{})});
  }
+ const ordered=selectPaperFigures(licensedCaptions);
+ const pdf=ordered.figure?{url:'https://arxiv.org/pdf/'+id,version:'preprint' as const,credit:author+' et al.',
+  figures:[ordered.figure,...ordered.moreFigures||[]].slice(0,4).map(({label,caption})=>({label:label!,caption}))}:undefined;
  if(figures.length){
   const result=selectPaperFigures(figures);
-  return linkedFigures.length?{...result,linkedFigures:linkedFigures.slice(0,MAX_PAPER_FIGURES)}:result;
+  return {...result,pdf,...(linkedFigures.length?{linkedFigures:linkedFigures.slice(0,MAX_PAPER_FIGURES)}:{})};
  }
- if(linkedFigures.length)return {status:'source_only',figure:null,sourceNote:'reuse',sourceUrl:linkedFigures[0].sourceUrl,linkedFigures:linkedFigures.slice(0,MAX_PAPER_FIGURES)};
+ if(linkedFigures.length)return {status:'source_only',figure:null,sourceNote:'reuse',sourceUrl:linkedFigures[0].sourceUrl,linkedFigures:linkedFigures.slice(0,MAX_PAPER_FIGURES),pdf};
  if(article&&/\bltx_section\b/.test(article)&&!/\bltx_figure\b|<(?:figure|img|svg|picture|object|canvas)\b/i.test(article))return {status:'no_figure',figure:null};
  return unavailable;
 }

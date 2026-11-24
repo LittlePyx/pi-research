@@ -65,7 +65,7 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
     const [figure,...moreFigures]=known.captions.map(([caption,captionEn],index):PaperFigure=>{
       const label=String(index+1);
       return {url:"/brief-demo/"+known.asset+"-figure-"+label+".png",label,caption,captionEn,
-        credit:known.credit,license:"by/4.0",sourceUrl:"https://pmc.ncbi.nlm.nih.gov/articles/"+known.pmcId+"/#Fig"+label};
+        credit:known.credit,license:"by/4.0",version:"published",sourceUrl:"https://pmc.ncbi.nlm.nih.gov/articles/"+known.pmcId+"/#Fig"+label};
     });
     return {status:"available",figure,moreFigures};
   }
@@ -83,14 +83,14 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const editorial = quantumEditorial(normalizedDoi);
   if (!editorial) return null;
   if (editorial.publisherFigures) {
-    const [figure, ...moreFigures] = editorial.publisherFigures as PaperFigure[];
+    const [figure, ...moreFigures] = (editorial.publisherFigures as PaperFigure[]).map(item=>({...item,version:'published' as const}));
     return {status:"available", figure, moreFigures, linkedFigures:editorial.linkedFigures};
   }
   const image = editorial.image;
   if (image) return {status:"available",figure:{
     url:"/brief-demo/"+image.file, caption:image.alt, captionEn:image.altEn,
     label:image.label, credit:image.credit, sourceUrl:image.source, license:"by/4.0",
-    version:"version" in image && image.version === "preprint" ? "preprint" : undefined,
+    version:"version" in image && image.version === "preprint" ? "preprint" : "published",
   }};
   if (editorial.figureSource) return {
     status:editorial.sourceNote?"source_only":"unavailable",

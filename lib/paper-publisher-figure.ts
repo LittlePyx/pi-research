@@ -19,6 +19,7 @@ export function openPublisherFigure(xml:string,doi:string,pmcid?:string):PaperFi
     rights.match(/https?:\/\/creativecommons\.org\/licenses\/[^\s"'<>]+/i)?.[0]||"");
   const figures=xml.matchAll(/<fig(?=[\s>])[^>]*>[\s\S]*?<\/fig>/gi);
   const available:PaperFigure[]=[];
+  const reusableFigures:PaperFigure[]=[];
   const linkedFigures:PaperFigureLink[]=[];
   for(const [entry] of figures){
     const label=paperFigureLabel(text(entry.match(/<label>([\s\S]*?)<\/label>/i)?.[1]||""));
@@ -36,6 +37,7 @@ export function openPublisherFigure(xml:string,doi:string,pmcid?:string):PaperFi
       if(sourceUrl)linkedFigures.push({label,sourceUrl});
       continue;
     }
+    if(publisherLink||archiveLink)reusableFigures.push({url:publisherLink||archiveLink!,sourceUrl:publisherLink||archiveLink!,label,caption:captionText.slice(0,800)});
     if(!file)continue;
     const stem=article?article[2]+"_20"+article[3]+"_"+Number(article[4])+"_Fig"+label+"_HTML":undefined;
     const publisherAsset=stem&&[stem+".jpg",stem+".png",stem].includes(file);
@@ -47,10 +49,17 @@ export function openPublisherFigure(xml:string,doi:string,pmcid?:string):PaperFi
       url:publisherAsset?"https://media.springernature.com/full/springer-static/image/art%3A"+encodeURIComponent(doi)+"/MediaObjects/"+stem+".png":
         "https://cdn.ncbi.nlm.nih.gov/pmc/"+archive![1],
       sourceUrl,label,caption:captionText.slice(0,500),
-      credit:surname+" et al.",license:"by/4.0",
+      credit:surname+" et al.",license:"by/4.0",version:"published",
     });
   }
-  if(available.length)return {...selectPaperFigures(available),linkedFigures:linkedFigures.slice(0,MAX_PAPER_FIGURES)};
+  const fileName=xml.match(/<self-uri\b[^>]*\bxlink:href=["']([\w.-]+\.pdf)["']/i)?.[1];
+  const ordered=selectPaperFigures(reusableFigures);
+  const pdf=canEmbed&&fileName&&pmcid&&/^PMC\d+$/.test(pmcid)&&ordered.figure?{
+    url:'https://pmc.ncbi.nlm.nih.gov/articles/'+pmcid+'/pdf/'+fileName,version:'published' as const,credit:surname+' et al.',
+    figures:[ordered.figure,...ordered.moreFigures||[]].slice(0,4).map(({label,caption})=>({label:label!,caption})),
+  }:undefined;
+  if(available.length)return {...selectPaperFigures(available),linkedFigures:linkedFigures.slice(0,MAX_PAPER_FIGURES),pdf};
+  if(pdf)return {status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:pdf.url,linkedFigures,pdf};
   if(linkedFigures.length)return {status:"source_only",figure:null,sourceNote:"reuse",sourceUrl:linkedFigures[0].sourceUrl,linkedFigures:linkedFigures.slice(0,MAX_PAPER_FIGURES)};
   if(!/<(?:fig|graphic|inline-graphic|media)(?:\s|>)/i.test(xml)&&/<body(?:\s|>)/i.test(xml))return {status:"no_figure",figure:null};
   return unavailable;
