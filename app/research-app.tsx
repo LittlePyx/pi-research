@@ -5321,7 +5321,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         </div>
       </aside>
 
-      <div className="v2-main" id="workspace-content" tabIndex={-1}>
+      <div className="v2-main" id="workspace-content" tabIndex={-1} data-workspace-link-blocked={navigationIssue==="space"||undefined}>
         {navigationIssue && <section className="pi-navigation-notice" role="alert" tabIndex={-1}>
           <strong>{navigationIssue==="space"?(linkedSpace?(locale==="zh"?"打开另一个研究空间":"Open another workspace"):(locale==="zh"?"当前工作区无法访问这个链接":"This link is unavailable in your current workspace")):
             navigationIssue==="missing"?(locale==="zh"?"暂时找不到这条研究路线":"This research route is unavailable"):(locale==="zh"?"论文暂时无法读取":"This paper could not be loaded")}</strong>
@@ -5353,7 +5353,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         </header>
 
         {view === "today" && (
-          <main hidden={navigationIssue==="space"} className={`v2-page v2-today pi-editorial-today pi-focus-today pi-today-${todaySurface}`}>
+          <main className={`v2-page v2-today pi-editorial-today pi-focus-today pi-today-${todaySurface}`}>
 
             {monitorReadNotice}
             <section className="pi-home-heading">

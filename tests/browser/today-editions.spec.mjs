@@ -7,7 +7,8 @@ test('two browsers reconcile the latest issue on focus and keep a pinned issue u
   const editions=sample.sources.slice(0,2).map((paper,index)=>{
    const id='shared-edition-'+index,capturedAt='2026-10-2'+index+'T08:00:00Z';
    return {snapshotId:id,capturedAt,job:{trigger:'manual'},scope:{problemId:null},summary:{briefDate:capturedAt.slice(0,10)},
-    records:[{paperId:paper.id,title:paper.title,selected:true,signalZh:'冻结的推荐理由',url:paper.url}],currentStates:[]};
+    records:[{paperId:paper.id,title:paper.title,selected:true,signalZh:'冻结的推荐理由',url:paper.url,queries:[]}],currentStates:[],
+    coverage:{bounded:false,capturedCount:1,candidateCount:1,reviewCount:1}};
   });
   let latest=editions[0];
   const scans=[];
@@ -24,7 +25,7 @@ test('two browsers reconcile the latest issue on focus and keep a pinned issue u
    await expect(page.getByRole('region',{name:'本期主推',exact:true})).toContainText(sample.sources[0].title);
   }
   latest=editions[1];
-  const focus=page=>page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  const focus=async page=>{await page.bringToFront();await page.evaluate(()=>window.dispatchEvent(new Event('focus')))};
   await focus(first);
   await expect(first.getByRole('region',{name:'本期主推',exact:true})).toContainText(sample.sources[1].title);
   await focus(second);

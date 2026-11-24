@@ -21,7 +21,7 @@ test('an owned deep link takes priority over the browser default and a foreign l
   await notice.getByRole('button',{name:'访问与恢复',exact:true}).click();
   const signIn=page.getByRole('link',{name:'登录 ChatGPT',exact:true});
   const url=new URL(await signIn.getAttribute('href'),page.url());
-  expect(url.searchParams.get('return_to')).toBe('/?workspace-access=1#today?space='+other);
+  expect(url.searchParams.get('return_to')).toBe('/?workspace-access=1#today?space='+other+'&tab=start');
   await expect(page).toHaveURL(new RegExp('space='+other+'$'));
 });
 
@@ -31,7 +31,7 @@ test('a fresh browser opening a Today link reaches account recovery with the ori
   await expect(page.getByRole('heading',{name:'回到你的研究',exact:true})).toBeVisible();
   const signIn=page.getByRole('link',{name:'登录 ChatGPT',exact:true});
   const url=new URL(await signIn.getAttribute('href'),page.url());
-  expect(url.searchParams.get('return_to')).toBe('/?workspace-access=1#today?space='+foreign);
+  expect(url.searchParams.get('return_to')).toBe('/?workspace-access=1#today?space='+foreign+'&tab=start');
   await expect(page.getByRole('textbox',{name:'空间名称'})).toBeHidden();
 });
 

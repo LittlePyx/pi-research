@@ -1,4 +1,5 @@
 .v2-app.pi-workspace [hidden] { display:none !important; }
+.v2-app.pi-workspace .v2-main[data-workspace-link-blocked="true"] > .v2-page { display:none !important; }
 .v2-app.pi-workspace :is(.pi-navigation-notice,.pi-draft-recovery) { padding:18px 22px; margin:16px 0; border:1px solid #cbd9e8; background:#f6f9fd; border-radius:6px; font:14px/1.7 system-ui,sans-serif; }
 .v2-app.pi-workspace .pi-navigation-notice { margin:18px 28px; scroll-margin-top:90px; position:sticky; top:80px; z-index:110; }
 .v2-app.pi-workspace :is(.pi-navigation-notice,.pi-draft-recovery) button { margin:8px 16px 0 0; border:0; padding:6px 0; background:none; color:#245dc1; }

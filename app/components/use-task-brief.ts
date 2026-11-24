@@ -23,10 +23,9 @@ export function useTaskBrief(spaceId:string,enabled:boolean,refresh:string,editi
   };
   const revalidate=()=>{if(document.visibilityState==='visible')load()};
   load();
-  if(edition===''){
-   window.addEventListener('focus',revalidate);
-   document.addEventListener('visibilitychange',revalidate);
-  }
+  if(edition!=='')return()=>abort.abort();
+  window.addEventListener('focus',revalidate);
+  document.addEventListener('visibilitychange',revalidate);
   return()=>{
    abort.abort();
    window.removeEventListener('focus',revalidate);
