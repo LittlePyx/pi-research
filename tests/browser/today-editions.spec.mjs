@@ -14,6 +14,7 @@ test('Today groups all remaining selections and unread recommendations with orig
  await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>
   route.fulfill({json:{archive,brief:new URL(route.request().url()).searchParams.get('editionId')?history:issue}}));
  const priorTitle='之前保存的未读推荐';
+ const noImageTitle='没有配图的未读推荐';
  await page.route(url=>url.pathname==='/api/paper-figure',route=>{
   const id=new URL(route.request().url()).searchParams.get('paperId');
   const figure=id==='earlier-unread'?{url:'/brief-demo/prj-601824-figure-1.png',label:'1',caption:'芯片与实验装置',
@@ -25,10 +26,11 @@ test('Today groups all remaining selections and unread recommendations with orig
   const response=await route.fetch(),body=await response.json();
   const prior={...body.monitor.historyPapers[0],id:'earlier-unread',title:priorTitle,qualityStage:'recommended',readingStatus:'unread',
    feedback:null,userState:'unseen',doi:null,url:first.url,whyReadZh:'先核对实验的基准设置。'};
+  const withoutImage={...prior,id:'earlier-unread-no-image',title:noImageTitle};
   const dailyBrief={date:'2026-10-19',updatedAt:'2026-10-19',status:'ready',isCurrent:false,model:'fixture',
    headlineZh:'旧简报标题',overviewZh:'旧简报内容',signalsZh:[],signalsEn:[],readingPlanZh:[],readingPlanEn:[],
    paperIds:[first.id,prior.id],metrics:{}};
-  return route.fulfill({response,json:{...body,monitor:{...body.monitor,dailyBrief,historyPapers:[prior,...body.monitor.historyPapers]}}});
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,dailyBrief,historyPapers:[prior,withoutImage,...body.monitor.historyPapers]}}});
  });
  await page.goto('/__acceptance/start');
  await page.goto('/#today?space=acceptance-library');
@@ -61,6 +63,18 @@ test('Today groups all remaining selections and unread recommendations with orig
  }
  const noImage=remainder.getByRole('listitem').filter({hasText:'入选论文 5'});
  await expect(noImage.locator('.pi-figure-thumbnail,.pi-paper-figure-state')).toHaveCount(0);
+ const unreadTitleWithImage=unread.getByRole('button',{name:priorTitle,exact:true});
+ const unreadTitleWithoutImage=unread.getByRole('button',{name:noImageTitle,exact:true});
+ await expect(unread.getByRole('button',{name:/阅读与笔记/})).toHaveCount(0);
+ await expect(unreadTitleWithoutImage).toBeVisible();
+ expect((await unreadTitleWithImage.boundingBox()).x).toBeCloseTo((await unreadTitleWithoutImage.boundingBox()).x);
+ for(const [title,id] of [[priorTitle,'earlier-unread'],[noImageTitle,'earlier-unread-no-image']]){
+  await unread.getByRole('button',{name:title,exact:true}).press('Enter');
+  await expect(page).toHaveURL(new RegExp('#paper/'+id+'\\?'));
+  await expect(page.getByRole('heading',{name:title,exact:true})).toBeVisible();
+  await page.goBack();
+  await expect(unread.getByRole('button',{name:title,exact:true})).toBeVisible();
+ }
  await page.getByText('简报记录与已读参考',{exact:true}).click();
  await expect(page.getByText('扫描简报 · 2026-10-19',{exact:true})).toBeVisible();
  await expect(page.locator('#today-more-reading .v2-ai-daily-brief')).toHaveCount(0);
