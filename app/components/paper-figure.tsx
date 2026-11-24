@@ -8,35 +8,40 @@ const asset=(url:unknown)=>https(url)||(typeof url==='string'&&/^\/brief-demo\/[
 
 function readFigureResult(value:unknown):PaperFigureResult {
  if(!value||typeof value!=='object')return {status:'unavailable',figure:null};
- const {figure,moreFigures,status,sourceUrl}=value as Partial<PaperFigureResult>;
+ const {figure,moreFigures,status,sourceUrl,sourceNote,linkedFigures}=value as Partial<PaperFigureResult>;
  const valid=(item:Figure|null|undefined):item is Figure=>Boolean(item&&asset(item.url)&&typeof item.caption==='string'&&https(item.sourceUrl)&&
   [item.label,item.credit,item.captionEn].every(text=>text===undefined||typeof text==='string')&&
   (item.additionalUrls===undefined||Array.isArray(item.additionalUrls)&&item.additionalUrls.every(asset)));
- const raw=[figure,...(Array.isArray(moreFigures)?moreFigures.slice(0,1):[])].filter(valid);
- return {status:raw.length?'available':status==='no_figure'?'no_figure':'unavailable',
-  figure:raw[0]||null,moreFigures:raw.slice(1),sourceUrl:https(sourceUrl)?sourceUrl:undefined};
+ const raw=[figure,...(Array.isArray(moreFigures)?moreFigures:[])].filter(valid);
+ return {status:raw.length?'available':status==='no_figure'||status==='source_only'?status:'unavailable',
+  figure:raw[0]||null,moreFigures:raw.slice(1),sourceUrl:https(sourceUrl)?sourceUrl:undefined,
+  sourceNote:sourceNote==='subscription'||sourceNote==='reuse'?sourceNote:undefined,
+  linkedFigures:Array.isArray(linkedFigures)?linkedFigures.filter(item=>item&&typeof item.label==='string'&&https(item.sourceUrl)):[]};
 }
 
-function OriginalFigure({figure,locale,detail}:{figure:Figure;locale:'zh'|'en';detail:boolean}) {
+function OriginalFigure({figure,locale,detail,lazy=false}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean}) {
  const zh=locale==='zh';
- const [failed,setFailed]=useState(false),[retry,setRetry]=useState(0);
+ const [failed,setFailed]=useState<number[]>([]),[retry,setRetry]=useState(0),[enlarged,setEnlarged]=useState(false);
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
  const title=figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
  const caption=(!zh&&figure.captionEn)||figure.caption;
  const license=figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
  const images=[figure.url,...(figure.additionalUrls||[])];
  const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
-  {images.map((url,index)=><img key={url+retry} src={retry?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
+  {images.map((url,index)=>failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
+   {zh?'分图未加载':'Panel unavailable'} · {index+1}
+  </span>:<img key={index+':'+retry} src={retry?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
    alt={images.length===1?caption:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
-   onError={inDialog?undefined:()=>setFailed(true)}/>)}
+   loading={!inDialog&&lazy?'lazy':undefined}
+   onError={inDialog?undefined:()=>setFailed(current=>current.includes(index)?current:[...current,index])}/>)}
  </div>;
- if(failed)return <div className="pi-paper-figure-state" role="status" data-status="unavailable">
+ if(failed.length===images.length)return <div className="pi-paper-figure-state" role="status" data-status="unavailable">
   <strong>{title}</strong><p>{zh?'图像暂时未加载。':'The image could not be loaded.'}</p>
-  <button type="button" onClick={()=>{setRetry(value=>value+1);setFailed(false)}}>{zh?'重新加载':'Reload figure'}</button>
+  <button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([])}}>{zh?'重新加载':'Reload figure'}</button>
   <a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图':'View original figure'}</a>
  </div>;
  return <figure className="pi-poster-figure">
-  <button type="button" onClick={()=>{dialog.current?.showModal();closeButton.current?.focus()}} aria-label={zh?'放大'+title:figure.label?'Enlarge figure '+figure.label:'Enlarge first figure'}>
+  <button type="button" onClick={()=>{setEnlarged(true);dialog.current?.showModal();closeButton.current?.focus()}} aria-label={zh?'放大'+title:figure.label?'Enlarge figure '+figure.label:'Enlarge first figure'}>
    {imagePanels(false)}
    <span>{title} · {zh?'点击放大':'Enlarge'}</span>
   </button>
@@ -45,13 +50,57 @@ function OriginalFigure({figure,locale,detail}:{figure:Figure;locale:'zh'|'en';d
    {figure.version==='preprint'&&(zh?'预印本图版 · ':'Preprint figure · ')}
    {license&&<><a href={'https://creativecommons.org/licenses/'+figure.license+'/'}>{license}</a> · </>}
    <a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图注':'View original figure caption'}</a>
+   {failed.length>0&&<button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([])}}>{zh?'重载分图':'Reload panels'}</button>}
   </small></figcaption>}
-  <dialog ref={dialog} className="pi-figure-dialog" aria-label={title} onClick={event=>{if(event.target===event.currentTarget)event.currentTarget.close()}}>
+  <dialog ref={dialog} className="pi-figure-dialog" aria-label={title} onClose={()=>setEnlarged(false)} onClick={event=>{if(event.target===event.currentTarget)event.currentTarget.close()}}>
    <button ref={closeButton} className="pi-figure-close" type="button" onClick={()=>dialog.current?.close()} aria-label={zh?'关闭图片':'Close figure'}>×</button>
-   {imagePanels(true)}
+   {enlarged&&imagePanels(true)}
    <p>{caption}</p><a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{zh?'查看原论文图注':'View original figure caption'}</a>
   </dialog>
  </figure>;
+}
+
+function PaperFigureGallery({figures,locale}:{figures:Figure[];locale:'zh'|'en'}) {
+ const zh=locale==='zh';
+ const [active,setActive]=useState(0);
+ const rail=useRef<HTMLDivElement>(null);
+ const direction=useRef(0);
+ const jump=(index:number)=>{
+  if(!rail.current||index<0||index>=figures.length)return;
+  const slide=rail.current.children[index] as HTMLElement|undefined;
+  if(!slide)return;
+  direction.current=index;
+  rail.current.scrollTo({left:slide.offsetLeft,
+   behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+ };
+ return <section className="pi-figure-gallery" aria-label={zh?'论文原图':'Original figures'}>
+  <header><h2>{zh?'论文原图':'Original figures'}</h2><div className="pi-figure-gallery-nav">
+   <button type="button" aria-label={zh?'上一张图':'Previous figure'} disabled={active===0} onClick={()=>jump(direction.current-1)}>←</button>
+   <span aria-live="polite">{active+1} / {figures.length}</span>
+   <button type="button" aria-label={zh?'下一张图':'Next figure'} disabled={active===figures.length-1} onClick={()=>jump(direction.current+1)}>→</button>
+  </div></header>
+  <div className="pi-figure-rail" ref={rail} role="group" aria-label={zh?'滑动或用方向键切换图片':'Swipe or use arrow keys to change figures'} tabIndex={0}
+   onKeyDown={event=>{
+    if(event.target!==event.currentTarget||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    event.preventDefault();
+    jump(event.key==='Home'?0:event.key==='End'?figures.length-1:direction.current+(event.key==='ArrowRight'?1:-1));
+   }}
+   onScroll={event=>{
+    const viewport=event.currentTarget;
+    const index=Math.round(viewport.scrollLeft/viewport.clientWidth);
+    setActive(index);
+    if(Math.abs(viewport.scrollLeft-index*viewport.clientWidth)<1)direction.current=index;
+   }}>
+   {figures.map((figure,index)=><div className="pi-figure-slide" key={figure.url} inert={index!==active}>
+    <OriginalFigure figure={figure} locale={locale} detail lazy={index!==0}/>
+   </div>)}
+  </div>
+  <div className="pi-figure-gallery-index" role="group" aria-label={zh?'选择图号':'Choose a figure'}>
+   {figures.map((figure,index)=><button type="button" key={figure.url} onClick={()=>jump(index)} aria-current={index===active?'true':undefined}>
+    {zh?'图 ':'Fig. '}{figure.label||index+1}
+   </button>)}
+  </div>
+ </section>;
 }
 
 export function PaperFigure({spaceId,paperId,demo,locale,detail=false,originalUrl,initial}:{
@@ -59,38 +108,42 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,originalUr
 }) {
  const [loaded,setLoaded]=useState<PaperFigureResult|null>(null),[retry,setRetry]=useState(0);
  const result=loaded??initial;
- const known=Boolean(initial?.figure);
+ const known=initial?.status==='source_only'||Boolean(initial?.figure&&(!detail||initial.moreFigures?.length));
  useEffect(()=>{
   if(demo||known)return;
   const abort=new AbortController();
   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId}),{signal,cache:retry?'reload':'default'})
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,...(detail&&initial?.figure?{gallery:'1'}:{})}),{signal,cache:retry?'reload':'default'})
    .then(async response=>response.ok?response.json():null)
-   .then(data=>{if(!abort.signal.aborted)setLoaded(readFigureResult(data))})
-   .catch(()=>{if(!abort.signal.aborted)setLoaded({status:'unavailable',figure:null})});
+   .then(data=>{if(!abort.signal.aborted)setLoaded(data?readFigureResult(data):initial??{status:'unavailable',figure:null})})
+   .catch(()=>{if(!abort.signal.aborted)setLoaded(initial??{status:'unavailable',figure:null})});
   return()=>abort.abort();
- },[spaceId,paperId,demo,known,retry]);
+ },[spaceId,paperId,demo,known,retry,detail,initial?.figure?.url]);
 
  const zh=locale==='zh';
  if(result?.figure){
   const figure=<OriginalFigure figure={result.figure} locale={locale} detail={detail}/>;
   if(!detail||!result.moreFigures?.length)return figure;
   return <div className="pi-paper-figures">
-   {figure}
-   <details><summary>{zh?'查看另一张原文图':'View the other original figure'}</summary>
-    {result.moreFigures.map(item=><OriginalFigure key={item.sourceUrl} figure={item} locale={locale} detail/>)}
-   </details>
+   <PaperFigureGallery figures={[result.figure,...result.moreFigures]} locale={locale}/>
+   {result.linkedFigures?.map(item=><a className="pi-figure-source-link" key={item.sourceUrl} href={item.sourceUrl} target="_blank" rel="noreferrer">
+    {zh?'到原文查看图 ':'View figure '}{item.label}{zh?' ↗':' at the source ↗'}
+   </a>)}
   </div>;
  }
  const source=result?.sourceUrl||initial?.sourceUrl||originalUrl;
- const loading=!demo&&!loaded;
+ const sourceOnly=result?.status==='source_only';
+ const loading=!demo&&!loaded&&!sourceOnly;
  const noFigure=result?.status==='no_figure';
+ const sourceMessage=result?.sourceNote==='subscription'
+  ?(zh?'期刊全文需要机构订阅。':'Full text requires an institutional subscription.')
+  :(zh?'已找到原文图，当前版本仅提供原图链接。':'Figures are available at the source.');
  if(!detail&&(noFigure||!source))return null;
- return <div className="pi-paper-figure-state" role="status" data-status={noFigure?'no_figure':loading?'loading':'unavailable'}>
+ return <div className="pi-paper-figure-state" role="status" data-status={noFigure?'no_figure':sourceOnly?'source_only':loading?'loading':'unavailable'}>
   {detail&&<><strong>{zh?'论文配图':'Paper figures'}</strong>
-   <p>{loading?(zh?'正在查找论文原图…':'Looking up the original figures…'):noFigure?(zh?'已核对的全文版本无配图。':'The checked full-text version has no figures.'):(zh?'暂无法在本页加载原图。':'The original figure could not be loaded here.')}</p></>}
-  {!noFigure&&source&&<a href={source} target="_blank" rel="noreferrer">{zh?'到原文查看图表':'Check figures in the paper'}</a>}
-  {detail&&!loading&&!noFigure&&!demo&&<button type="button" onClick={()=>{setLoaded(null);setRetry(value=>value+1)}}>{zh?'再查一次':'Retry lookup'}</button>}
+   <p>{loading?(zh?'正在查找论文原图…':'Looking up the original figures…'):noFigure?(zh?'已核对的全文版本无配图。':'The checked full-text version has no figures.'):sourceOnly?sourceMessage:(zh?'暂未取得可在此展示的原文图。':'No displayable original figures could be retrieved.')}</p></>}
+  {!noFigure&&source&&<a href={source} target="_blank" rel="noreferrer">{result?.sourceNote==='subscription'?(zh?'打开期刊页（需订阅）':'Open journal (subscription)'):(zh?'到原文查看图表':'Check figures in the paper')}</a>}
+  {detail&&!loading&&!noFigure&&!sourceOnly&&!demo&&<button type="button" onClick={()=>{setLoaded(null);setRetry(value=>value+1)}}>{zh?'重新查找':'Retry lookup'}</button>}
  </div>;
 }
 

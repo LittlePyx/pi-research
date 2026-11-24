@@ -1,6 +1,28 @@
 import {normalizeWorkTitle} from './discovery/arxiv';
 export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'preprint';license?:'by/4.0'|'by-nc-nd/4.0'};
-export type PaperFigureResult={status:'available'|'no_figure'|'unavailable';figure:PaperFigure|null;moreFigures?:PaperFigure[];sourceUrl?:string};
+export type PaperFigureLink={label:string;sourceUrl:string};
+export type PaperFigureResult={
+ status:'available'|'no_figure'|'unavailable'|'source_only';
+ figure:PaperFigure|null;
+ moreFigures?:PaperFigure[];
+ sourceUrl?:string;
+ linkedFigures?:PaperFigureLink[];
+ sourceNote?:'subscription'|'reuse';
+};
+export const MAX_PAPER_FIGURES=12;
+
+export function selectPaperFigures(figures:PaperFigure[]):PaperFigureResult {
+ const unique=figures.filter((figure,index)=>figures.findIndex(item=>item.label===figure.label)===index);
+ if(unique.length>MAX_PAPER_FIGURES){
+  // Keep the paper's opening figure and prioritize how the study works before choosing result figures.
+  const methods=/schemat|illustrat|concept|flow\s*chart|work\s*flow|protocol|architecture|apparatus|(?:experimental |optical )?set[ -]?up/i;
+  const [lead,...remaining]=unique;
+  const chosen=new Set([lead,...remaining.filter(item=>methods.test(item.caption)),...remaining].slice(0,MAX_PAPER_FIGURES));
+  unique.splice(0,unique.length,...unique.filter(item=>chosen.has(item)));
+ }
+ const [figure,...moreFigures]=unique;
+ return figure?{status:'available',figure,moreFigures}:{status:'unavailable',figure:null};
+}
 export function figureArxivId(url:string,doi:string|null) {
  let path='';
  try {const u=new URL(url);if(u.protocol==='https:'&&u.hostname==='arxiv.org')path=u.pathname.replace(/^\/(?:abs|pdf|html)\//,'').replace(/\.pdf$/,'')}catch{ /* A DOI can still identify an arXiv paper when its URL is absent or invalid. */ }
@@ -30,10 +52,11 @@ export function arxivFigureResult(html:string,id:string,title:string):PaperFigur
  const article=(html.match(/<article\b[^>]*>[\s\S]*?<\/article>/gi)||[]).find(block=>attribute(block.split('>')[0],'class').split(/\s+/).includes('ltx_document'));
  const document=article||html;
  const documentId=id.replace(/v\d+$/,'');
+ const figures:PaperFigure[]=[];
  for(const block of figureBlocks(document)){
   const caption=plain([...block.matchAll(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/gi)].at(-1)?.[1]||'');
   const label=caption.match(/^Figure\s+([1-9]\d*)\b/i)?.[1];
-  if(!label)continue;
+  if(!label||/©|copyright|third.party|reproduc|adapted from|map data|openstreetmap|mapbox|google earth/i.test(caption))continue;
   const images=block.match(/<img\b[^>]*>/gi)||[];
   if(images.length===0||images.length>8)continue;
   const urls=images.map(tag=>{
@@ -51,8 +74,10 @@ export function arxivFigureResult(html:string,id:string,title:string):PaperFigur
   if(urls.some(url=>!url))continue;
   const [url,...additionalUrls]=urls;
   const anchor=attribute(block.split('>')[0],'id');
-  return {status:'available',figure:{url,additionalUrls,label,caption:caption.slice(0,2000),sourceUrl:anchor?sourceUrl+'#'+encodeURIComponent(anchor):sourceUrl}};
+  figures.push({url,additionalUrls,label,caption:caption.slice(0,2000),version:'preprint',
+   sourceUrl:anchor?sourceUrl+'#'+encodeURIComponent(anchor):sourceUrl});
  }
+ if(figures.length)return selectPaperFigures(figures);
  if(article&&/\bltx_section\b/.test(article)&&!/\bltx_figure\b|<(?:figure|img|svg|picture|object|canvas)\b/i.test(article))return {status:'no_figure',figure:null};
  return unavailable;
 }

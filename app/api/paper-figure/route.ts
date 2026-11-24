@@ -1,5 +1,5 @@
 import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
-import {arxivFigureResult,boundedFigureHtml,figureArxivId,type PaperFigureResult} from '../../../lib/paper-figure';
+import {arxivFigureResult,boundedFigureHtml,figureArxivId,selectPaperFigures,type PaperFigureResult} from '../../../lib/paper-figure';
 import {fetchExternalSource} from '../../../lib/external-source-throttle';
 import {editorialPaperFigure} from '../../../lib/editorial-paper-figure';
 import {publisherPaperFigure} from '../../../lib/paper-publisher-figure';
@@ -13,7 +13,8 @@ export async function GET(request:Request) {
  const paper=await db.prepare('SELECT p.url,p.doi,p.title FROM monitored_papers p JOIN research_spaces s ON s.id=p.space_id WHERE p.id=? AND p.space_id=? AND s.owner_user_id=?').bind(paperId,spaceId,user.userId).first<{url:string;doi:string|null;title:string}>();
  if(!paper)return Response.json({error:'Paper not found'},{status:404});
  const editorial=editorialPaperFigure(paper.doi);
- if(editorial?.figure)return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});
+ if(editorial?.status==='source_only'||(editorial?.figure&&(!params.has('gallery')||editorial.moreFigures?.length)))
+  return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});
  const id=figureArxivId(paper.url,paper.doi),doi=paper.doi?.trim().toLowerCase()||null;
  const key=JSON.stringify([doi,id,paper.title]);
  let result=unavailable;
@@ -38,8 +39,12 @@ export async function GET(request:Request) {
   }catch{ /* Retain the original source link when the preprint cannot be accessed. */ }
   }
   if(figures.size>=128)figures.delete(figures.keys().next().value!);
-  figures.set(key,{result,until:Date.now()+(result.status==='unavailable'?300_000:3_600_000)});
+  figures.set(key,{result,until:Date.now()+(result.status==='unavailable'?20_000:3_600_000)});
  }}
+ if(editorial?.figure){
+  if(!result.figure)return Response.json(editorial,{headers:{'Cache-Control':'private, no-cache'}});
+  result=selectPaperFigures([editorial.figure,result.figure,...(result.moreFigures||[])]);
+ }
  return Response.json({...result,...(editorial?.sourceUrl?{sourceUrl:editorial.sourceUrl}:{})},
   {headers:{'Cache-Control':result.status==='unavailable'?'private, no-cache':'private, max-age=300'}});
 }

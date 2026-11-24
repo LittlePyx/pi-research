@@ -31,6 +31,8 @@ test('lead figure requires matching paper title and a complete set of numbered p
  assert.equal(nested.figure.caption,'Figure 1: Source coding model.');
  assert.equal(nested.figure.additionalUrls.join(','),'https://arxiv.org/html/2401.12345v2/x2.png');
  const later=html.replace('x1.png','x2.png').replace('Figure 1:','Figure 2:');
+ assert.equal(find(html+later).moreFigures.map(item=>item.label).join(','),'2');
+ assert.equal(find(html.replace('Source coding model.','Map data © OpenStreetMap')+later).figure.label,'2');
  assert.equal(find(html.replace('x1.png','https://elsewhere.test/x.png')+later).figure.label,'2');
  for(const src of ['https://evil.test/x.png','https://arxiv.org/html/2401.99999/x1.png','https://arxiv.org/html/2401.123450/x1.png','data:image/svg+xml,evil'])assert.equal(find(html.replace('x1.png',src)).status,'unavailable');
 });
@@ -52,7 +54,7 @@ test('the quantum experiment additions preserve original assets or a direct sour
    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[image.width,image.height]);
    assert.match(image.source,/^https:\/\/www\.nature\.com\/articles\/[^/]+\/figures\/\d+$/);
   }else if(publisherFigures){
-   assert.deepEqual(publisherFigures.map(item=>item.label),['4','2']);
+   assert.deepEqual(publisherFigures.map(item=>item.label),['4','2','3']);
    for(const figure of publisherFigures){
     assert.equal(figure.license,'by-nc-nd/4.0');
     assert.match(figure.url,/^https:\/\/media\.springernature\.com\//);
@@ -76,6 +78,9 @@ test('publisher figure discovery requires the canonical DOI, an open license and
  const expected=openPublisherFigure(xml,doi);
  assert.equal(expected.figure.label,'2');
  assert.match(expected.figure.url,/41467_2024_54691_Fig2_HTML\.png$/);
+ const gallery=openPublisherFigure(base+'<body>'+entry(1,'Architecture overview')+entry(2,'Experimental setup')+entry(3,'Measurement results')+'</body></article>',doi);
+ assert.equal(gallery.figure.label,'1');
+ assert.equal(gallery.moreFigures.map(item=>item.label).join(','),'2,3');
  for(const invalid of [xml.replace('by/4.0','by-nc-nd/4.0'),xml.replace(doi,'10.1038/s41467-024-54690-3'),
   xml.replace('41467_2024_54691_Fig2','41586_2024_7252_Fig2')])assert.equal(openPublisherFigure(invalid,doi).status,'unavailable');
  assert.equal(openPublisherFigure(base+'<body><p>Text only</p></body></article>',doi).status,'no_figure');

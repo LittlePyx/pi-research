@@ -1,4 +1,4 @@
-import { boundedFigureHtml, type PaperFigureResult } from "./paper-figure";
+import { boundedFigureHtml, selectPaperFigures, type PaperFigure, type PaperFigureResult } from "./paper-figure";
 
 const europePmc="https://www.ebi.ac.uk/europepmc/webservices/rest/";
 const articleCode=/^10\.1038\/(s(\d{5})-0(\d{2})-(\d{5})-[\da-z])$/i;
@@ -18,6 +18,7 @@ export function openPublisherFigure(xml:string,doi:string,pmcid?:string):PaperFi
   const surname=text(author?.[2].match(/<surname[^>]*>([^<]+)<\/surname>/i)?.[1]||"");
   if(!surname)return unavailable;
   const figures=xml.matchAll(/<fig(?=[\s>])[^>]*>[\s\S]*?<\/fig>/gi);
+  const available:PaperFigure[]=[];
   for(const [entry] of figures){
     const label=entry.match(/<label>\s*Fig(?:ure)?\.?\s*(\d+)\s*<\/label>/i)?.[1];
     const caption=text(entry.match(/<caption>([\s\S]*?)<\/caption>/i)?.[1]||"");
@@ -29,15 +30,16 @@ export function openPublisherFigure(xml:string,doi:string,pmcid?:string):PaperFi
     const matchingArchive=archive&&archive[3]===file&&pmcid==="PMC"+archive[2];
     const anchor=entry.split(">")[0].match(/\bid=["']([\w.-]+)["']/i)?.[1];
     if(!publisherAsset&&!(matchingArchive&&anchor))continue;
-    return {status:"available",figure:{
+    available.push({
       url:publisherAsset?"https://media.springernature.com/full/springer-static/image/art%3A"+encodeURIComponent(doi)+"/MediaObjects/"+stem+".png":
         "https://cdn.ncbi.nlm.nih.gov/pmc/"+archive![1],
       sourceUrl:publisherAsset?"https://www.nature.com/articles/"+article![1]+"/figures/"+label:
         "https://pmc.ncbi.nlm.nih.gov/articles/"+pmcid+"/#"+anchor,
       label,caption:caption.slice(0,500),
       credit:surname+" et al.",license:"by/4.0",
-    }};
+    });
   }
+  if(available.length)return selectPaperFigures(available);
   if(!/<fig(?:\s|>)/i.test(xml)&&/<body(?:\s|>)/i.test(xml))return {status:"no_figure",figure:null};
   return unavailable;
 }
