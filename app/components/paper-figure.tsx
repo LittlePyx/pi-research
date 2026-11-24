@@ -87,12 +87,11 @@ function PaperFigureGallery({figures,locale}:{figures:Figure[];locale:'zh'|'en'}
    behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
  };
  return <section className="pi-figure-gallery" aria-label={zh?'论文原图':'Original figures'}>
-  <header><h2>{zh?'论文原图':'Original figures'}</h2><div className="pi-figure-gallery-nav">
-   <button type="button" aria-label={zh?'上一张图':'Previous figure'} disabled={active===0} onClick={()=>jump(direction.current-1)}>←</button>
-   <span aria-live="polite">{active+1} / {figures.length}</span>
-   <button type="button" aria-label={zh?'下一张图':'Next figure'} disabled={active===figures.length-1} onClick={()=>jump(direction.current+1)}>→</button>
-  </div></header>
-  <div className="pi-figure-rail" ref={rail} role="group" aria-label={zh?'滑动或用方向键切换图片':'Swipe or use arrow keys to change figures'} tabIndex={0}
+  <header><h2>{zh?'论文原图':'Original figures'}</h2>
+   <span className="pi-figure-gallery-position" aria-live="polite">{active+1} / {figures.length}</span>
+  </header>
+  <div className="pi-figure-carousel">
+   <div className="pi-figure-rail" ref={rail} role="group" aria-label={zh?'滑动或用方向键切换图片':'Swipe or use arrow keys to change figures'} tabIndex={0}
    onTouchStart={event=>{
     const point=event.touches.length===1?event.touches[0]:null;
     touch.current=point?{x:point.clientX,y:point.clientY}:null;
@@ -121,6 +120,13 @@ function PaperFigureGallery({figures,locale}:{figures:Figure[];locale:'zh'|'en'}
    {figures.map((figure,index)=><div className="pi-figure-slide" key={figure.url} inert={index!==active}>
     <OriginalFigure figure={figure} locale={locale} detail lazy={index!==0}/>
    </div>)}
+   </div>
+   <button type="button" className="pi-figure-edge pi-figure-edge-prev" aria-label={zh?'上一张图':'Previous figure'} disabled={active===0} onClick={()=>jump(direction.current-1)}>
+    <span aria-hidden="true"/>
+   </button>
+   <button type="button" className="pi-figure-edge pi-figure-edge-next" aria-label={zh?'下一张图':'Next figure'} disabled={active===figures.length-1} onClick={()=>jump(direction.current+1)}>
+    <span aria-hidden="true"/>
+   </button>
   </div>
   <div className="pi-figure-gallery-index" role="group" aria-label={zh?'选择图号':'Choose a figure'}>
    {figures.map((figure,index)=><button type="button" key={figure.url} onClick={()=>jump(index)} aria-current={index===active?'true':undefined}>

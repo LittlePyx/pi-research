@@ -120,6 +120,8 @@
 .pi-paper-overview p { margin:0; max-width:78ch; color:#33485f; font-size:16px; line-height:1.8; overflow-wrap:anywhere; }
 .pi-paper-figures { display:grid; gap:8px; }
 .pi-figure-gallery {
+  --figure-inset:18px;
+  --figure-image-height:clamp(155px,38vw,390px);
   display:grid;
   min-width:0;
   border:1px solid #dce3ec;
@@ -135,10 +137,9 @@
   border-bottom:1px solid #e5ebf2;
 }
 .pi-figure-gallery > header h2 { margin:0; color:#23384f; font-size:17px; }
-.pi-figure-gallery-nav,.pi-figure-gallery-index { display:flex; align-items:center; gap:6px; }
-.pi-figure-gallery-nav span { min-width:3.5em; color:#526277; text-align:center; font-size:13px; font-variant-numeric:tabular-nums; }
-.pi-figure-gallery-index { flex-wrap:wrap; padding:8px 14px 11px; border-top:1px solid #e5ebf2; }
-.pi-figure-gallery :is(.pi-figure-gallery-nav,.pi-figure-gallery-index) button {
+.pi-figure-gallery-position { min-width:3.5em; color:#526277; text-align:center; font-size:13px; font-variant-numeric:tabular-nums; }
+.pi-figure-gallery-index { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:8px 14px 11px; border-top:1px solid #e5ebf2; }
+.pi-figure-gallery-index button {
   box-sizing:border-box;
   min-width:38px;
   min-height:38px;
@@ -151,8 +152,51 @@
   font-weight:600;
 }
 .pi-figure-gallery button[aria-current="true"] { border-color:#b8cbe2; background:#ebf2fb; color:#244b79; }
-.pi-figure-gallery button:disabled { opacity:.45; }
 .pi-figure-gallery :is(button,.pi-figure-rail):focus-visible { outline:2px solid #325d91; outline-offset:-2px; }
+.pi-figure-carousel { position:relative; min-width:0; }
+.pi-figure-carousel .pi-figure-edge {
+  position:absolute;
+  z-index:1;
+  top:calc(var(--figure-inset) + 9px + var(--figure-image-height) / 2);
+  transform:translateY(-50%);
+  display:grid;
+  place-items:center;
+  width:clamp(44px,7vw,60px);
+  height:clamp(64px,10vw,100px);
+  padding:0;
+  border:0;
+  color:#fff;
+  cursor:pointer;
+  touch-action:manipulation;
+  transition:opacity 140ms ease,background-color 140ms ease;
+}
+.pi-figure-edge-prev {
+  left:calc(var(--figure-inset) + 1px);
+  border-radius:8px 0 0 8px;
+  background:linear-gradient(to right,#1e304bb3,#1e304b00);
+}
+.pi-figure-edge-next {
+  right:calc(var(--figure-inset) + 1px);
+  border-radius:0 8px 8px 0;
+  background:linear-gradient(to left,#1e304bb3,#1e304b00);
+}
+.pi-figure-edge span {
+  width:10px;
+  height:10px;
+  border:solid currentColor;
+  border-width:2px 2px 0 0;
+  transform:rotate(45deg);
+}
+.pi-figure-edge-prev span { transform:rotate(-135deg); }
+.pi-figure-carousel .pi-figure-edge:enabled:hover { background-color:#263a5766; }
+@media(hover:hover) and (pointer:fine) {
+  .pi-figure-carousel .pi-figure-edge { opacity:0; }
+  .pi-figure-carousel:is(:hover,:focus-within) .pi-figure-edge:enabled { opacity:1; }
+}
+.pi-figure-carousel .pi-figure-edge:disabled { opacity:0; pointer-events:none; }
+@media(prefers-reduced-motion:reduce) {
+  .pi-figure-carousel .pi-figure-edge { transition:none; }
+}
 .pi-figure-rail {
   position:relative;
   display:flex;
@@ -166,8 +210,16 @@
 .pi-figure-rail::-webkit-scrollbar { display:none; }
 .pi-figure-slide { flex:0 0 100%; min-width:0; scroll-snap-align:start; }
 .pi-paper-lead .pi-figure-slide :is(.pi-poster-figure,.pi-paper-figure-state) { border:0; }
-.pi-figure-slide .pi-poster-figure > button { width:100%; }
-.pi-figure-slide .pi-figure-images { min-height:clamp(130px,32vw,330px); align-content:center; }
+.pi-figure-slide > .pi-paper-figure-state { min-height:calc(var(--figure-image-height) + 18px); }
+.pi-figure-slide .pi-poster-figure > button .pi-figure-images {
+  height:var(--figure-image-height);
+  grid-auto-rows:minmax(0,1fr);
+  align-items:center;
+}
+.pi-paper-workspace .pi-figure-slide .pi-poster-figure > button img {
+  height:100%;
+  max-height:100%;
+}
 .pi-figure-missing-panel { display:grid; place-items:center; padding:14px; color:#576779; font-size:13px; }
 .pi-figure-source-link { justify-self:start; color:#345c87; font-size:13px; }
 .pi-paper-figure-state :is(a,button) { display:inline-flex; padding:6px 0; margin-inline-end:14px; color:#345c87; }
@@ -217,5 +269,6 @@
   .pi-reading-brief dl div { grid-template-columns:1fr; gap:1px; }
   .pi-paper-evidence-section,.pi-paper-evidence-details { padding:14px; }
   .pi-paper-evidence-details dl { grid-template-columns:1fr; }
-  .pi-figure-gallery :is(.pi-figure-gallery-nav,.pi-figure-gallery-index) button { min-height:44px; min-width:44px; }
+  .pi-figure-gallery { --figure-inset:12px; }
+  .pi-figure-gallery-index button { min-height:44px; min-width:44px; }
 }
