@@ -52,7 +52,7 @@ test("route overview cards show one summary and one state-aware action", async (
   assert.doesNotMatch(routeOverview, /<section className="v2-route-explorer-entry">/);
 });
 
-test("Today leads with selected reading while scan detail and secondary lists stay expandable", async () => {
+test("Today exposes recommended reading while scan detail and the full brief stay expandable", async () => {
   const app = await readFile(appUrl, "utf8");
   const today = app.slice(app.indexOf('{view === "today"'), app.indexOf('{(view === "threads"'));
   const scanDetails = today.slice(today.indexOf('<details className="v2-scan-details">'), today.indexOf('</details>', today.indexOf('<details className="v2-scan-details">')));
@@ -62,7 +62,7 @@ test("Today leads with selected reading while scan detail and secondary lists st
   assert.match(today, /v2-monitor-run-funnel/);
   assert.match(scanDetails, /v2-monitor-run-funnel[\s\S]*v2-horizon-strip[\s\S]*v2-source-profile/);
   assert.match(today, /<details className="v2-route-changes v2-route-changes-compact">/);
-  assert.match(today, /<section className="v2-today-more pi-unread-recommendations">/);
+  assert.match(today, /<section id="today-unread-reading" className="v2-today-more pi-unread-recommendations"[^>]*>[\s\S]*?<details id="today-more-reading"/);
 });
 
 test("library and paper detail keep reading primary while management and audit stay on demand", async () => {
