@@ -11,8 +11,12 @@ type FigureDatabase=ReturnType<typeof getDatabase>;
 
 function lookupFailure(error:unknown):PaperFigureResult {
  if(error instanceof ExternalSourceCooldownError)return {...unavailable,retryAfterMs:error.retryAfterSeconds*1000};
- if(error instanceof Error&&/timeout|abort/i.test(error.name))return {...unavailable,retryAfterMs:3000};
+ if(error instanceof TypeError||error instanceof Error&&/timeout|abort/i.test(error.name))return {...unavailable,retryAfterMs:3000};
  return unavailable;
+}
+
+function temporaryFigureStatus(status:number){
+ return status===408||status===425||status===429||status>=500;
 }
 
 async function relatedPreprint(db:FigureDatabase,doi:string,signal:AbortSignal) {
@@ -60,33 +64,31 @@ async function findFigures(db:FigureDatabase,doi:string|null,id:string,title:str
  if(preprint.figure)return {...preprint,pdf:directAps.pdf||published.pdf||preprint.pdf};
  const pdf=directAps.pdf||published.pdf||preprint.pdf;
  if(pdf)return {status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:pdf.url,linkedFigures:directAps.linkedFigures,pdf};
- if(directAps.status==='source_only')return {...directAps,retryAfterMs:preprint.retryAfterMs||published.retryAfterMs};
- if(preprint.status==='unavailable'){
-  if(published.status!=='unavailable')return published;
-  return preprint.retryAfterMs?preprint:published;
- }
- if(!preprint.figure&&published.status==='source_only')return published;
- return preprint;
+ const retryAfterMs=Math.max(directAps.retryAfterMs||0,published.retryAfterMs||0,preprint.retryAfterMs||0)||undefined;
+ const fallback=directAps.status==='source_only'?directAps:
+  preprint.status==='unavailable'||published.status==='source_only'?published:preprint;
+ return {...(retryAfterMs&&fallback.status==='no_figure'?unavailable:fallback),retryAfterMs};
 }
 
 async function findPreprint(db:FigureDatabase,id:string,title:string,signal:AbortSignal,confirmed=false):Promise<PaperFigureResult> {
- const fetchHtml=(url:string)=>fetchExternalSource(url,{redirect:'manual',headers:{Accept:'text/html'},signal},
-  {database:db,sourceKey:'arxiv-figure-html',maxRetries:0,maxInlineWaitMs:2500});
- let resolvedId=id,response=await fetchHtml('https://arxiv.org/html/'+id);
- if(response.status>=300&&response.status<400){
+ const fetchPage=(kind:'html'|'abs',sourceId:string)=>fetchExternalSource('https://arxiv.org/'+kind+'/'+sourceId,
+  {redirect:'manual',headers:{Accept:'text/html'},signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])},
+  {database:db,sourceKey:kind==='html'?'arxiv-figure-html':'arxiv-figure-abstract',maxRetries:0,maxInlineWaitMs:700}).catch(lookupFailure);
+ let resolvedId=id,response=await fetchPage('html',id);
+ if(response instanceof Response&&response.status>=300&&response.status<400){
   const location=new URL(response.headers.get('location')||'', 'https://arxiv.org/html/'+id);
   const nextId=figureArxivId(location.href,null);
   if(location.protocol!=='https:'||location.hostname!=='arxiv.org'||location.port||location.username||location.password||!location.pathname.startsWith('/html/')||!nextId||nextId.replace(/v\d+$/,'')!==id.replace(/v\d+$/,''))throw Error('Unexpected figure redirect');
-  resolvedId=nextId;response=await fetchHtml('https://arxiv.org/html/'+resolvedId);
+  resolvedId=nextId;response=await fetchPage('html',resolvedId);
  }
- if(response.status===408||response.status>=500)return {...unavailable,retryAfterMs:3000};
- const result=arxivFigureResult(await boundedFigureHtml(response),resolvedId,title,confirmed);
+ const result=response instanceof Response?(temporaryFigureStatus(response.status)?{...unavailable,retryAfterMs:3000}:
+  arxivFigureResult(await boundedFigureHtml(response),resolvedId,title,confirmed)):response;
  if(result.pdf||result.status==='no_figure'||result.figure)return result;
- const abstract=await fetchExternalSource('https://arxiv.org/abs/'+resolvedId,
-  {redirect:'manual',headers:{Accept:'text/html'},signal:AbortSignal.any([signal,AbortSignal.timeout(2500)])},
-  {database:db,sourceKey:'arxiv-figure-abstract',maxRetries:0,maxInlineWaitMs:500}).catch(()=>null);
- const pdf=abstract&&arxivPdfSource(await boundedFigureHtml(abstract),resolvedId,title);
- return pdf?{...result,status:'source_only',pdf,sourceUrl:pdf.url,sourceNote:'public_pdf'}:result;
+ const abstract=await fetchPage('abs',resolvedId);
+ const pdf=abstract instanceof Response?arxivPdfSource(await boundedFigureHtml(abstract),resolvedId,title):undefined;
+ if(pdf)return {...result,status:'source_only',pdf,sourceUrl:pdf.url,sourceNote:'public_pdf'};
+ const abstractDelay=abstract instanceof Response?(temporaryFigureStatus(abstract.status)?3000:0):abstract.retryAfterMs||0;
+ return {...result,retryAfterMs:Math.max(result.retryAfterMs||0,abstractDelay)||undefined};
 }
 
 function lookupFigures(db:FigureDatabase,doi:string|null,id:string,title:string,paperUrl:string,gallery:boolean,retry:boolean,open:boolean) {
@@ -102,8 +104,8 @@ function lookupFigures(db:FigureDatabase,doi:string|null,id:string,title:string,
  const lookup={gallery,result:findFigures(db,doi,id,title,paperUrl,open)};
  lookup.result=lookup.result.then(result=>{
   if(figures.size>=128)figures.delete(figures.keys().next().value!);
-  figures.set(key,{result,gallery:lookup.gallery||Boolean(cached?.gallery),retried:retry||Boolean(cached?.retried),
-   until:Date.now()+(result.status==='unavailable'?(result.retryAfterMs||20_000):3_600_000)});
+  const ttl=result.retryAfterMs||(result.figure||result.pdf||result.status==='no_figure'?3_600_000:20_000);
+  figures.set(key,{result,gallery:lookup.gallery||Boolean(cached?.gallery),retried:retry||Boolean(cached?.retried),until:Date.now()+ttl});
   return result;
  }).finally(()=>inFlight.delete(key));
  inFlight.set(key,lookup);
@@ -170,5 +172,5 @@ export async function GET(request:Request) {
    linkedFigures:links.filter((link,index)=>links.findIndex(item=>item.label===link.label)===index)};
  }
  return Response.json({...result,...(editorial?.sourceUrl?{sourceUrl:editorial.sourceUrl}:{})},
-  {headers:{'Cache-Control':result.status==='unavailable'||result.retryAfterMs?'private, no-cache':'private, max-age=300'}});
+  {headers:{'Cache-Control':result.retryAfterMs||!(result.figure||result.pdf||result.status==='no_figure')?'private, no-cache':'private, max-age=300'}});
 }

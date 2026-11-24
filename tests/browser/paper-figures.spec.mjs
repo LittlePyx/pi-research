@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {fileURLToPath} from 'node:url';
 import sample from '../fixtures/library-comparison.json' with {type:'json'};
 
 const paper=sample.sources[0];
@@ -161,7 +162,7 @@ test('a failed open figure automatically requests an approved PDF and retains it
   if(query.get('paperId')!==paper.id)return route.continue();
   if(query.has('pdf')){
    stages.push('pdf');
-   return route.fulfill({status:502});
+   return route.fulfill({status:404});
   }
   const fallback=query.get('tier')==='open';
   if(query.has('gallery'))stages.push(fallback?'open':'publisher');
@@ -175,6 +176,29 @@ test('a failed open figure automatically requests an approved PDF and retains it
  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
  await expect.poll(()=>stages).toEqual(['publisher','open','pdf']);
  await expect(page.getByRole('link',{name:'到原文 PDF 查看图表'})).toHaveAttribute('href',pdfUrl);
+ await expect(page.getByRole('button',{name:'重新定位原图'})).toBeVisible();
+});
+
+test('a temporary PDF download failure recovers with the bundled PDF renderer',async({page})=>{
+ const fixture=fileURLToPath(new URL('../fixtures/paper-figure-recovery.pdf',import.meta.url));
+ const url='https://arxiv.org/pdf/2610.00440v2';
+ let downloads=0;
+ await page.route('https://cdn.jsdelivr.net/**',route=>route.abort());
+ await page.route(target=>target.pathname==='/api/paper-figure'&&target.searchParams.get('paperId')===paper.id,route=>{
+  const query=new URL(route.request().url()).searchParams;
+  if(query.has('pdf'))return ++downloads===1?route.fulfill({status:502}):route.fulfill({path:fixture,contentType:'application/pdf'});
+  return route.fulfill({json:query.has('gallery')?{status:'source_only',figure:null,sourceUrl:url,sourceNote:'public_pdf',
+   pdf:{url,version:'preprint',credit:'Test authors',figures:[]}}:{status:'unavailable',figure:null}});
+ });
+ await page.goto('/__acceptance/start');
+ const worker=page.waitForResponse(response=>/\/pdf\.worker\.min[-.]/.test(new URL(response.url()).pathname));
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ const image=page.getByRole('img',{name:'Circuit layout for robust verification.'});
+ await expect(image).toBeVisible();
+ await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBeGreaterThan(150);
+ await expect(page.getByRole('link',{name:'查看 PDF 原页'})).toHaveAttribute('href',url+'#page=1');
+ expect(downloads).toBe(2);
+ expect(new URL((await worker).url()).origin).toBe(new URL(page.url()).origin);
 });
 
 test('a publisher PDF link remains available while an alternate figure can be retried',async({page})=>{

@@ -270,6 +270,7 @@ test('owned paper lookup gates external fetching, caches known images, and block
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('journal-unlinked','s','A real paper','https://doi.org/10.1103/unlinked-test','10.1103/unlinked-test')").run();
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('aps','s','A real paper',?,?)").run(apsUrl,apsDoi);
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('pdf-only','s','A real paper',?,NULL)").run('https://arxiv.org/abs/2401.54328');
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('pdf-during-outage','s','A real paper',?,NULL)").run('https://arxiv.org/abs/2401.54329');
  const hierarchyTitle='Hierarchical memories: Simulating quantum LDPC codes with local gates';
  for(const [id,url,doi] of [
   ['hierarchy-published','https://quantum-journal.org/papers/q-2025-05-05-1728/',null],
@@ -303,6 +304,9 @@ test('owned paper lookup gates external fetching, caches known images, and block
   if(url==='https://arxiv.org/html/2401.54328')return new Response(null,{status:404});
   if(url==='https://arxiv.org/abs/2401.54328')return new Response(pdfOnlyAbstract,{headers:{'Content-Type':'text/html'}});
   if(url==='https://arxiv.org/pdf/2401.54328v2')return new Response('%PDF-1.7 fixture',{headers:{'Content-Type':'application/pdf'}});
+  if(url==='https://arxiv.org/html/2401.54329')return new Response(null,{status:503});
+  if(url==='https://arxiv.org/abs/2401.54329')return new Response(pdfOnlyAbstract.replaceAll('54328','54329'),{headers:{'Content-Type':'text/html'}});
+  if(/^https:\/\/arxiv\.org\/abs\/2401\.5432[234]$/.test(url))return new Response(null,{status:404});
   if(url.includes('54321'))return new Response(null,{status:302,headers:{location:'https://evil.test/private'}});
   if(url.includes('54322')&&++galleryCalls===1)return new Response(null,{status:503});
   if(url.includes('54323')&&++manualCalls===1)return new Response(null,{status:503});
@@ -366,7 +370,7 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(first.figure.url,'https://arxiv.org/html/2401.54322/x1.png');
  assert.deepEqual(second,first);
  assert.equal(galleryCalls,2);
- assert.equal(calls,4,'arXiv DOI lookup skips the publisher and concurrent gallery lookups share work');
+ assert.equal(calls,5,'a failed HTML lookup also checks arXiv metadata, and concurrent gallery lookups share work');
  const detail=(paper,retry=false)=>get(request('owner','s',paper,true,retry)).then(response=>response.json());
  const transient=await detail('manual-retry');
  assert.equal(transient.status,'unavailable');
@@ -415,6 +419,8 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const pdfOnly=await detail('pdf-only');
  assert.equal(pdfOnly.sourceNote,'public_pdf');
  assert.equal(pdfOnly.pdf.url,'https://arxiv.org/pdf/2401.54328v2');
+ const pdfDuringOutage=await detail('pdf-during-outage');
+ assert.equal(pdfDuringOutage.pdf.url,'https://arxiv.org/pdf/2401.54329v2');
  const downloaded=await get(new Request('https://site/api/paper-figure?spaceId=s&paperId=pdf-only&pdf=1',{headers:{'x-user':'owner'}}));
  assert.equal(downloaded.status,200);
  assert.match(await downloaded.text(),/^%PDF-/);

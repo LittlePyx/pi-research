@@ -18,7 +18,7 @@ function readFigureResult(value:unknown):PaperFigureResult {
  return {status:raw.length?'available':status==='no_figure'||status==='source_only'?status:'unavailable',
   figure:raw[0]||null,moreFigures:raw.slice(1),sourceUrl:https(sourceUrl)?sourceUrl:undefined,
   sourceNote:sourceNote==='subscription'||sourceNote==='reuse'||sourceNote==='public_pdf'?sourceNote:undefined,
-  retryAfterMs:typeof retryAfterMs==='number'&&retryAfterMs>=1000&&retryAfterMs<=30_000?retryAfterMs:undefined,
+  retryAfterMs:typeof retryAfterMs==='number'&&retryAfterMs>=1000&&retryAfterMs<=300_000?retryAfterMs:undefined,
   pdf:pdf&&https(pdf.url)&&(pdf.sourceUrl===undefined||https(pdf.sourceUrl))&&typeof pdf.credit==='string'&&
    (pdf.version==='published'||pdf.version==='preprint')&&Array.isArray(pdf.figures)&&pdf.figures.length<=4&&
    pdf.figures.every(item=>item&&typeof item.label==='string'&&typeof item.caption==='string')?pdf:undefined,
@@ -152,20 +152,31 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
 
 function PdfRecoveredFigure({pdf,endpoint,locale,detail,thumbnail}:{pdf:PaperFigurePdf;endpoint:string;locale:'zh'|'en';detail:boolean;thumbnail:boolean}){
  const [recovered,setRecovered]=useState<Figure|null|undefined>(undefined);
+ const [attempt,setAttempt]=useState(0);
  useEffect(()=>{
   const abort=new AbortController();
-  const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]);
-  import('../../lib/paper-pdf-crop').then(module=>module.cropPaperPdf(endpoint,pdf,signal))
-   .then(figure=>{if(!abort.signal.aborted)setRecovered(figure)})
-   .catch(()=>{if(!abort.signal.aborted)setRecovered(null)});
-  return()=>abort.abort();
- },[endpoint,pdf]);
+  let retryTimer:ReturnType<typeof setTimeout>|undefined;
+  const recover=(allowRetry:boolean)=>{
+   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20_000)]);
+   import('../../lib/paper-pdf-crop').then(module=>module.cropPaperPdf(endpoint,pdf,signal))
+    .then(figure=>{if(!abort.signal.aborted)setRecovered(figure)})
+    .catch(()=>{
+     if(abort.signal.aborted)return;
+     if(allowRetry)retryTimer=setTimeout(()=>recover(false),1500);
+     else setRecovered(null);
+    });
+  };
+  recover(detail);
+  return()=>{abort.abort();clearTimeout(retryTimer)};
+ },[endpoint,pdf,detail,attempt]);
  if(recovered)return <OriginalFigure figure={recovered} locale={locale} detail={detail} thumbnail={thumbnail}/>;
  if(thumbnail)return null;
  const zh=locale==='zh';
  return <div className="pi-paper-figure-state" role="status">
-  {recovered===undefined&&<p>{zh?'正在从开放 PDF 定位原图…':'Locating the original figure in the open PDF…'}</p>}
+  <p>{recovered===undefined?(zh?'正在从开放 PDF 定位原图…':'Locating the original figure in the open PDF…'):
+   (zh?'已找到原文 PDF，暂未能定位可展示的图。':'The source PDF is available. An inline figure could not be located.')}</p>
   <a href={pdf.sourceUrl||pdf.url} target="_blank" rel="noreferrer">{zh?'到原文 PDF 查看图表':'View figures in the source PDF'} ↗</a>
+  {detail&&recovered===null&&<button type="button" onClick={()=>{setRecovered(undefined);setAttempt(value=>value+1)}}>{zh?'重新定位原图':'Retry PDF figure'}</button>}
  </div>;
 }
 
@@ -196,7 +207,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   const abort=new AbortController();
   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
   let recovery:ReturnType<typeof setTimeout>|undefined;
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'6',...(openFallback?{tier:'open'}:{}),...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'7',...(openFallback?{tier:'open'}:{}),...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
    .then(async response=>response.ok?response.json():null)
    .then(data=>{
     if(abort.signal.aborted)return;

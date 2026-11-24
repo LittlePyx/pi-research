@@ -1,19 +1,9 @@
+/// <reference types="vite/client" />
 import {hasThirdPartyFigureCredit,type PaperFigure,type PaperFigurePdf} from './paper-figure';
 import {workspaceFetch} from './workspace-request';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
-type TextItem={str:string;transform:number[];width:number;height:number};
-type Page={
-  getTextContent():Promise<{items:unknown[]}>;
-  getViewport(options:{scale:number}):{width:number;height:number;convertToViewportPoint(x:number,y:number):number[]};
-  render(options:{canvasContext:CanvasRenderingContext2D;viewport:ReturnType<Page['getViewport']>;background:string}):{promise:Promise<void>;cancel():void};
-};
-type PdfEngine={
-  GlobalWorkerOptions:{workerSrc:string};
-  getDocument(input:{data:ArrayBuffer;isEvalSupported:boolean;enableXfa:boolean}):{
-    promise:Promise<{numPages:number;getPage(pageNumber:number):Promise<Page>}>;destroy():Promise<void>;
-  };
-};
-const pdfModule='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
+const recoveredFigures=new Map<string,PaperFigure>();
 const wordTokens=(value:string)=>value.normalize('NFKC').toLowerCase().match(/[a-z0-9]{3,}/g)||[];
 function matchesCaption(title:string,caption:string){
   const expected=wordTokens(caption.replace(/^fig(?:ure)?\.?\s+\d+\s*[:.]?\s*/i,'')).slice(0,5);
@@ -73,12 +63,17 @@ function artworkBounds(context:CanvasRenderingContext2D,strip:Strip){
 }
 
 export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:AbortSignal):Promise<PaperFigure|null>{
+  signal.throwIfAborted();
+  const cacheKey=JSON.stringify([source.url,source.sourceUrl,source.credit,source.version,source.figures]);
+  const cached=recoveredFigures.get(cacheKey);
+  if(cached)return cached;
   const response=await workspaceFetch(endpoint,{signal});
+  if(response.status===408||response.status===425||response.status===429||response.status>=500)throw new Error('PDF source temporarily unavailable');
   if(!response.ok||!response.headers.get('content-type')?.startsWith('application/pdf'))return null;
   const data=await response.arrayBuffer();
-  const engine=await import(/* @vite-ignore */ pdfModule) as PdfEngine;
+  const engine=await import('pdfjs-dist');
   signal.throwIfAborted();
-  engine.GlobalWorkerOptions.workerSrc=pdfModule.replace('pdf.min.mjs','pdf.worker.min.mjs');
+  engine.GlobalWorkerOptions.workerSrc=pdfWorkerUrl;
   const task=engine.getDocument({data,isEvalSupported:false,enableXfa:false});
   const abort=()=>{void task.destroy().catch(()=>undefined)};
   signal.addEventListener('abort',abort,{once:true});
@@ -88,8 +83,7 @@ export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:
     for(let pageNumber=1;pageNumber<=Math.min(pdf.numPages,14);pageNumber++){
       signal.throwIfAborted();
       const page=await pdf.getPage(pageNumber);
-      const content=(await page.getTextContent()).items.filter((item):item is TextItem=>
-        Boolean(item&&typeof item==='object'&&'str' in item&&typeof item.str==='string'&&'transform' in item));
+      const content=(await page.getTextContent()).items.filter(item=>'str' in item);
       const viewport=page.getViewport({scale:1.6});
       if(viewport.width>1800||viewport.height>2300)continue;
       const lines=content.filter(item=>item.str.trim()&&item.transform.length>=6).map(item=>{
@@ -130,8 +124,14 @@ export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:
         result.width=crop.width;result.height=crop.height;
         result.getContext('2d')?.drawImage(canvas,crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
         const url=result.toDataURL('image/png');
-        return {url,label:mark[1],caption,credit:source.credit,version:source.version,method:'pdf_crop',license:'by/4.0',
+        const figure:PaperFigure={url,label:mark[1],caption,credit:source.credit,version:source.version,method:'pdf_crop',license:'by/4.0',
           sourceUrl:(source.sourceUrl||source.url)+'#page='+pageNumber};
+        signal.throwIfAborted();
+        if(url.length<=1_000_000){
+          if(recoveredFigures.size>=8)recoveredFigures.delete(recoveredFigures.keys().next().value!);
+          recoveredFigures.set(cacheKey,figure);
+        }
+        return figure;
       }
     }
     return null;
