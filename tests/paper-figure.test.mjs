@@ -38,17 +38,39 @@ test('lead figure requires matching paper title and a complete set of numbered p
  assert.equal(withRestricted.linkedFigures[0].sourceUrl,'https://arxiv.org/html/2401.12345v2#S1.F1');
  assert.equal(find(restricted).status,'source_only');
  assert.equal(find(html.replace('x1.png','https://elsewhere.test/x.png')+later).figure.label,'2');
- for(const src of ['https://evil.test/x.png','https://arxiv.org/html/2401.99999/x1.png','https://arxiv.org/html/2401.123450/x1.png','data:image/svg+xml,evil'])assert.equal(find(html.replace('x1.png',src)).status,'unavailable');
+ for(const src of ['https://evil.test/x.png','https://arxiv.org/html/2401.99999/x1.png','https://arxiv.org/html/2401.123450/x1.png','data:image/svg+xml,evil'])assert.equal(find(html.replace('x1.png',src)).status,'source_only');
 });
-test('arXiv SVG objects are rendered as images only for the same CC BY paper',()=>{
+test('hosted arXiv SVG objects render in image mode only for the same paper',()=>{
  const license='<a id="license-tr" href="https://info.arxiv.org/help/license/index.html">License: CC BY 4.0</a>';
  const svg=license+html.replace('<img src="x1.png">','<object type="image/svg+xml" data="x1.svg"></object>');
  const find=markup=>arxivFigureResult(markup,'2401.12345v2','A real paper');
  assert.equal(find(svg).figure.url,'https://arxiv.org/html/2401.12345v2/x1.svg');
- for(const invalid of [svg.replace(license,''),svg.replace('image/svg+xml','text/html'),svg.replace('x1.svg','x1.html'),
+ assert.equal(find(svg.replace(license,'')).figure.url,'https://arxiv.org/html/2401.12345v2/x1.svg');
+ assert.equal(find(svg.replace('x1.svg','2401.12345v2/figures/x1.svg')).figure.url,'https://arxiv.org/html/2401.12345v2/figures/x1.svg');
+ for(const invalid of [svg.replace('image/svg+xml','text/html'),svg.replace('x1.svg','x1.html'),
   svg.replace('x1.svg','https://elsewhere.test/x1.svg'),svg.replace('x1.svg','2401.99999/x1.svg')]){
-   assert.equal(find(invalid).status,'unavailable');
+   assert.equal(find(invalid).status,'source_only');
  }
+});
+test('inline LaTeXML figures preserve original shape and text as bounded CC BY images',()=>{
+ const cc='<a id="license-tr">License: CC BY 4.0</a>';
+ const svg='<svg class="ltx_picture" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180"/><foreignObject width="120" height="80"><span>Protocol</span></foreignObject></svg>';
+ const find=(license,figure)=>arxivFigureResult(license+html.replace('<img src="x1.png">',figure),'2401.12345v2','A real paper');
+ const image=find(cc,svg).figure;
+ assert.equal(image.label,'1');
+ assert.equal(image.license,'by/4.0');
+ assert.match(image.url,/^data:image\/svg\+xml,/);
+ assert.match(decodeURIComponent(image.url),/<foreignObject[^>]*><span xmlns="http:\/\/www\.w3\.org\/1999\/xhtml">Protocol<\/span>/);
+ for(const unfit of [
+  svg.replace('<rect','<script>run()</script><rect'),
+  svg.replace('<rect','<rect onclick="run()"'),
+  svg.replace('<rect','<image href="https://other.test/x.png"/><rect'),
+  svg.replace('Protocol','x'.repeat(100_000)),
+ ])assert.equal(find(cc,unfit).status,'source_only');
+ assert.equal(find('',svg).status,'source_only');
+ const numbered=html.replace('<meta name="citation_title" content="A real paper">',
+  '<title>A real paper</title><h1>A real paper<span class="ltx_pubnotes">Funded by this lab.</span></h1>');
+ assert.equal(arxivFigureResult(cc+numbered,'2401.12345v2','A real paper').figure.label,'1');
 });
 test('uncurated preprints prioritize methods from the caption heading and retain paper figure numbers',()=>{
  const entry=(label,caption)=>'<figure id="figure-'+label+'"><img src="'+label.replace(/\W/g,'-')+'.png"><figcaption>'+label+': '+caption+'</figcaption></figure>';
@@ -65,6 +87,13 @@ test('uncurated preprints prioritize methods from the caption heading and retain
  assert.match(fallback.linkedFigures[0].sourceUrl,/#figure-Figure%202$/);
  const reproducible=arxivFigureResult('<h1>Generic imaging paper</h1>'+entry('Figure 1','Workflow for reproducible measurements.'),'2502.01234','Generic imaging paper');
  assert.equal(reproducible.figure.label,'1');
+ const mixedFigures='<h1>Generic imaging paper</h1>'+
+  entry('Figure 1','(a) Experimental setup. (b) Storage efficiency. (c) Schematic of the measurement protocol.')+
+  entry('Figure 2','Schematic of the acquisition system.')+
+  entry('Figure 3','Instrument workflow.');
+ const methods=arxivFigureResult(mixedFigures,'2502.01234','Generic imaging paper');
+ assert.equal(methods.figure.label,'1');
+ assert.equal(methods.moreFigures.map(item=>item.label).join(','),'2,3');
 });
 test('large galleries keep later methods figures within the cap and honor an edited lead',()=>{
  const plots=Array.from({length:14},(_,index)=>({label:String(index+1),url:'https://example.test/'+index+'.png',caption:'Measurement results.'}));
@@ -180,12 +209,18 @@ test('owned paper lookup gates external fetching, caches known images, and block
  );
  for(const [key,id] of [['manual-retry','54323'],['persistent-outage','54324']])
   sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s','A real paper',?,NULL)").run(key,'https://arxiv.org/abs/2401.'+id);
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('journal','s','A real paper','https://doi.org/10.1103/floquet-test','10.1103/floquet-test')").run();
+ sqlite.exec("ALTER TABLE monitored_papers ADD COLUMN canonical_id TEXT NOT NULL DEFAULT ''");
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
  let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0;
- const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
+ const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export class ExternalSourceCooldownError extends Error {}; export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
  const ctx={module:{exports:{}},exports:{},testDb,URL,Response,AbortSignal,TextDecoder,Uint8Array,testFetch:async (url,_init,options)=>{
   calls++;
   assert.ok(options.maxInlineWaitMs>=400,'figure requests can wait for normal provider spacing');
+  if(url.startsWith('https://www.ebi.ac.uk/'))return new Response(null,{status:503});
+  if(url.startsWith('https://api.crossref.org/'))return Response.json({message:{DOI:'10.1103/floquet-test',relation:{'has-preprint':[
+   {'id-type':'doi',id:'10.48550/arXiv.2401.54325'},
+  ]}}});
   if(url.includes('54321'))return new Response(null,{status:302,headers:{location:'https://evil.test/private'}});
   if(url.includes('54322')&&++galleryCalls===1)return new Response(null,{status:503});
   if(url.includes('54323')&&++manualCalls===1)return new Response(null,{status:503});
@@ -242,12 +277,15 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(galleryCalls,2);
  assert.equal(calls,4,'arXiv DOI lookup skips the publisher and concurrent gallery lookups share work');
  const detail=(paper,retry=false)=>get(request('owner','s',paper,true,retry)).then(response=>response.json());
- assert.equal((await detail('manual-retry')).status,'unavailable');
+ const transient=await detail('manual-retry');
+ assert.equal(transient.status,'unavailable');
+ assert.equal(transient.retryAfterMs,3000);
  const recovered=await Promise.all([detail('manual-retry',true),detail('manual-retry',true)]);
  assert.ok(recovered.every(item=>item.figure?.label==='1'));
  assert.equal(manualCalls,2);
  assert.equal((await detail('persistent-outage')).status,'unavailable');
  for(let attempt=0;attempt<4;attempt++)assert.equal((await detail('persistent-outage',true)).status,'unavailable');
  assert.equal(outageCalls,2,'repeated clicks share a failed retry until its cooldown expires');
+ assert.match((await detail('journal')).figure.url,/2401\.54325\/x1\.png$/);
  sqlite.close();
 });

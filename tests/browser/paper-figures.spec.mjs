@@ -80,3 +80,22 @@ test('detail lookup exposes a deliberate retry and reopens its original figure',
   await expect(page.getByRole('region',{name:'论文原图'}).getByRole('img',{name:'Experimental setup'})).toBeVisible();
   expect(attempts).toEqual([false,true]);
 });
+
+test('a temporary source failure retries once and displays an inline original without a click',async({page})=>{
+  const attempts=[];
+  await page.route(url=>url.pathname==='/api/paper-figure',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    if(query.get('paperId')!==paper.id)return route.continue();
+    attempts.push(query.has('retry'));
+    const inline={...figure('1','Original protocol diagram'),url:'data:image/svg+xml,'+encodeURIComponent(svg)};
+    return route.fulfill({json:query.has('retry')
+      ?{status:'available',figure:inline}
+      :{status:'unavailable',figure:null,retryAfterMs:1000}});
+  });
+  await page.goto('/__acceptance/start');
+  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+  const image=page.getByRole('img',{name:'Original protocol diagram'});
+  await expect(image).toBeVisible();
+  await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBe(480);
+  expect(attempts).toEqual([false,true]);
+});

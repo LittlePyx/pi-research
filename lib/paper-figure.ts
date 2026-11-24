@@ -8,8 +8,11 @@ export type PaperFigureResult={
  sourceUrl?:string;
  linkedFigures?:PaperFigureLink[];
  sourceNote?:'subscription'|'reuse'|'public_pdf';
+ retryAfterMs?:number;
 };
 export const MAX_PAPER_FIGURES=12;
+export const MAX_INLINE_FIGURE_URL=260_000;
+export const INLINE_FIGURE_PREFIX='data:image/svg+xml,';
 
 const numberedFigure=/^(?:(Supplementary|Extended Data)\s+)?Fig(?:ure)?\.?\s*((?:ED|S)?[1-9]\d*)\b/i;
 export function paperFigureLabel(text:string) {
@@ -25,12 +28,13 @@ export function hasThirdPartyFigureCredit(caption:string) {
 
 function figurePriority(figure:PaperFigure) {
  const opening=figure.caption.replace(numberedFigure,'').replace(/^\s*[:.—–-]?\s*/,'').split(/[.:;!?](?:\s|$)/,1)[0];
- const methods=/\b(?:schematic|illustration|concept(?:ual)? diagram|flow\s*chart|work\s*flow|protocol|architecture|apparatus|set[ -]?up|(?:chip|device|system) layout|network topology)\b/i;
- const result=/\b(?:results?|measurements?|performance|data|distributions?|histograms?|curves?)\b/i;
+ const methods=/\b(?:schematic|illustration|concept(?:ual)? diagram|flow\s*chart|work\s*flow|protocol|architecture|apparatus|set[ -]?up|(?:chip|device|system) layout|network topology|(?:families|family) of [\w -]*codes|code tilings?)\b/i;
+ const result=/\b(?:results?|measurements?|performance|data|distributions?|histograms?|curves?|autocorrelation)\b/i;
  const firstMethod=opening.search(methods),firstResult=opening.search(result);
  const describesMethod=firstMethod>=0&&(firstResult<0||firstMethod<firstResult);
  const supplement=/^(?:ED|S)\d/i.test(figure.label||'');
- return describesMethod?(supplement?1:0):(supplement?3:2);
+ if(figure.label==='1'&&(describesMethod||firstResult<0))return 0;
+ return describesMethod?(supplement?2:1):(supplement?4:3);
 }
 
 export function selectPaperFigures(figures:PaperFigure[],preserveLead=false):PaperFigureResult {
@@ -62,48 +66,73 @@ function* figureBlocks(html:string) {
   }
  }
 }
+
+function inlineArxivFigure(svg:string) {
+ // LaTeXML puts math and text in foreignObject. Keep the image self-contained.
+ if(svg.length>96_000||/<!|<(?:script|style|iframe|object|embed|animate\w*|set)\b|\son[\w:-]+\s*=|\b(?:href|src|srcset)\s*=\s*(?!["']#)|\burl\s*\(/i.test(svg))return '';
+ const image=svg.replace(/^<svg\b(?![^>]*\sxmlns=)/i,'<svg xmlns="http://www.w3.org/2000/svg"')
+  .replace(/(<foreignObject\b[^>]*>\s*)<span\b(?![^>]*\sxmlns=)/gi,'$1<span xmlns="http://www.w3.org/1999/xhtml"')
+  .replace(/<math\b(?![^>]*\sxmlns=)/gi,'<math xmlns="http://www.w3.org/1998/Math/MathML"');
+ const url=INLINE_FIGURE_PREFIX+encodeURIComponent(image);
+ return url.length<=MAX_INLINE_FIGURE_URL?url:'';
+}
+
 export function arxivFigureResult(html:string,id:string,title:string):PaperFigureResult {
  const unavailable={status:'unavailable',figure:null} as const;
  const sourceUrl='https://arxiv.org/html/'+id;
  const meta=(html.match(/<meta\b[^>]*>/gi)||[]).find(tag=>attribute(tag,'name')==='citation_title');
- const heading=html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]||'';
- if(!heading&&!meta||normalizeWorkTitle(plain(meta?attribute(meta,'content'):heading))!==normalizeWorkTitle(title))return unavailable;
+ const headings=meta?[attribute(meta,'content')]:['title','h1'].map(tag=>
+  html.match(new RegExp('<'+tag+'\\b[^>]*>([\\s\\S]*?)</'+tag+'>','i'))?.[1]||'');
+ const workTitle=normalizeWorkTitle(title);
+ if(!workTitle||!headings.some(heading=>normalizeWorkTitle(plain(heading))===workTitle))return unavailable;
  const article=(html.match(/<article\b[^>]*>[\s\S]*?<\/article>/gi)||[]).find(block=>attribute(block.split('>')[0],'class').split(/\s+/).includes('ltx_document'));
  const document=article||html;
  const documentId=id.replace(/v\d+$/,'');
- const allowSvgObjects=/<a\b[^>]*\bid=["']license-tr["'][^>]*>\s*License:\s*CC BY 4\.0\s*<\/a>/i.test(html);
+ const openLicense=/<a\b[^>]*\bid=["']license-tr["'][^>]*>\s*License:\s*CC BY 4\.0\s*<\/a>/i.test(html);
  const figures:PaperFigure[]=[];
  const linkedFigures:PaperFigureLink[]=[];
+ let inlineBudget=650_000;
  for(const block of figureBlocks(document)){
   const caption=plain([...block.matchAll(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/gi)].at(-1)?.[1]||'');
   const label=paperFigureLabel(caption);
   if(!label)continue;
   const anchor=attribute(block.split('>')[0],'id');
   const figureUrl=anchor?sourceUrl+'#'+encodeURIComponent(anchor):sourceUrl;
+  const link={label,sourceUrl:figureUrl};
   if(hasThirdPartyFigureCredit(caption)){
-   if(anchor)linkedFigures.push({label,sourceUrl:figureUrl});
+   if(anchor)linkedFigures.push(link);
    continue;
   }
   const images=[...block.matchAll(/<(img|object)\b[^>]*>/gi)].filter(([tag,kind])=>
-   kind.toLowerCase()==='img'||(allowSvgObjects&&attribute(tag,'type').toLowerCase()==='image/svg+xml'));
-  if(images.length===0||images.length>8)continue;
+   kind.toLowerCase()==='img'||attribute(tag,'type').toLowerCase()==='image/svg+xml');
   const urls=images.map(([tag,kind])=>{
    const svg=kind.toLowerCase()==='object';
    const src=attribute(tag,svg?'data':'src');
    if(!src)return '';
    try {
-    for(const base of [sourceUrl+'/',sourceUrl]){
-     const image=new URL(src,base);
-     const imageDocument=image.pathname.slice(6).replace(/\/[^/]+$/,'').replace(/v\d+$/,'');
-     if(image.protocol==='https:'&&image.hostname==='arxiv.org'&&!image.username&&!image.password&&!image.port&&imageDocument===documentId
-      &&/^\/html\/[\w./-]+\.(?:png|jpe?g|webp|svg)$/i.test(image.pathname)&&(!svg||/\.svg$/i.test(image.pathname)))return image.href;
-    }
+    const carriesDocument=/^(?:\.\/)?(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7})(?:v\d+)?\//.test(src);
+    const image=new URL(carriesDocument?'/html/'+src.replace(/^\.\//,''):src,sourceUrl+'/');
+    const path=image.pathname.slice(6);
+    const assetPath=path.slice(documentId.length).replace(/^v\d+(?=\/)/,'');
+    if(image.protocol==='https:'&&image.hostname==='arxiv.org'&&!image.username&&!image.password&&!image.port
+     &&image.pathname.startsWith('/html/'+documentId)&&/^\/[\w./-]+\.(?:png|jpe?g|webp|svg)$/i.test(assetPath)
+     &&(!svg||/\.svg$/i.test(assetPath)))return image.href;
    }catch{ /* Another numbered figure may have usable assets. */ }
    return '';
   });
-  if(urls.some(url=>!url))continue;
+  // Original hosted SVGs load as img just like PNG. Only copy inline vector markup from CC BY papers.
+  const vectorMarkups=[...block.matchAll(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi)].filter(([svg])=>
+   attribute(svg.split('>')[0],'class').split(/\s+/).includes('ltx_picture'));
+  const vectorUrls=vectorMarkups.map(([svg])=>openLicense?inlineArxivFigure(svg):'');
+  const vectorSize=vectorUrls.reduce((sum,url)=>sum+url.length,0);
+  if(!urls.length&&!vectorUrls.length||urls.length+vectorUrls.length>8||vectorSize>inlineBudget||[...urls,...vectorUrls].some(url=>!url)){
+   if(anchor)linkedFigures.push(link);
+   continue;
+  }
+  inlineBudget-=vectorSize;
+  urls.push(...vectorUrls);
   const [url,...additionalUrls]=new Set(urls);
-  figures.push({url,additionalUrls,label,caption:caption.slice(0,2000),version:'preprint',sourceUrl:figureUrl});
+  figures.push({url,additionalUrls,label,caption:caption.slice(0,2000),version:'preprint',sourceUrl:figureUrl,...(openLicense?{license:'by/4.0'}:{})});
  }
  if(figures.length){
   const result=selectPaperFigures(figures);

@@ -1,14 +1,16 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
-import type {PaperFigure as Figure,PaperFigureLink,PaperFigureResult} from '../../lib/paper-figure';
+import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,type PaperFigure as Figure,type PaperFigureLink,type PaperFigureResult} from '../../lib/paper-figure';
 
 const https=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\//i.test(value);
-const asset=(url:unknown)=>https(url)||(typeof url==='string'&&/^\/brief-demo\/[\w.-]+\.(?:png|svg)$/.test(url));
+const inlineFigure=(url:string)=>url.startsWith(INLINE_FIGURE_PREFIX)&&url.length<=MAX_INLINE_FIGURE_URL;
+const asset=(url:unknown)=>https(url)||(typeof url==='string'&&(inlineFigure(url)||/^\/brief-demo\/[\w.-]+\.(?:png|svg)$/.test(url)));
+const figureKey=(figure:Figure)=>figure.sourceUrl+':'+(figure.label||'');
 
 function readFigureResult(value:unknown):PaperFigureResult {
  if(!value||typeof value!=='object')return {status:'unavailable',figure:null};
- const {figure,moreFigures,status,sourceUrl,sourceNote,linkedFigures}=value as Partial<PaperFigureResult>;
+ const {figure,moreFigures,status,sourceUrl,sourceNote,linkedFigures,retryAfterMs}=value as Partial<PaperFigureResult>;
  const valid=(item:Figure|null|undefined):item is Figure=>Boolean(item&&asset(item.url)&&typeof item.caption==='string'&&https(item.sourceUrl)&&
   [item.label,item.credit,item.captionEn].every(text=>text===undefined||typeof text==='string')&&
   (item.additionalUrls===undefined||Array.isArray(item.additionalUrls)&&item.additionalUrls.every(asset)));
@@ -16,6 +18,7 @@ function readFigureResult(value:unknown):PaperFigureResult {
  return {status:raw.length?'available':status==='no_figure'||status==='source_only'?status:'unavailable',
   figure:raw[0]||null,moreFigures:raw.slice(1),sourceUrl:https(sourceUrl)?sourceUrl:undefined,
   sourceNote:sourceNote==='subscription'||sourceNote==='reuse'||sourceNote==='public_pdf'?sourceNote:undefined,
+  retryAfterMs:typeof retryAfterMs==='number'&&retryAfterMs>=1000&&retryAfterMs<=30_000?retryAfterMs:undefined,
   linkedFigures:Array.isArray(linkedFigures)?linkedFigures.filter(item=>item&&typeof item.label==='string'&&https(item.sourceUrl)
    &&[item.caption,item.captionEn].every(text=>text===undefined||typeof text==='string')):[]};
 }
@@ -42,7 +45,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,links,onUnavailable}:{f
  const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
   {images.map((url,index)=>failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
    {zh?'分图未加载':'Panel unavailable'} · {index+1}
-  </span>:<img key={index+':'+retry} src={retry?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
+  </span>:<img key={index+':'+retry} src={retry&&!inlineFigure(url)?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
    alt={images.length===1?caption:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
    loading={!inDialog&&lazy?'lazy':undefined}
    onError={inDialog?undefined:()=>setFailed(current=>current.includes(index)?current:[...current,index])}/>)}
@@ -121,7 +124,7 @@ function PaperFigureGallery({figures,locale}:{figures:Figure[];locale:'zh'|'en'}
     setActive(index);
     if(Math.abs(viewport.scrollLeft-index*width)<1)direction.current=index;
    }}>
-   {figures.map((figure,index)=><div className="pi-figure-slide" key={figure.url} inert={index!==active}>
+   {figures.map((figure,index)=><div className="pi-figure-slide" key={figureKey(figure)} inert={index!==active}>
     <OriginalFigure figure={figure} locale={locale} detail lazy={index!==0}/>
    </div>)}
    </div>
@@ -133,7 +136,7 @@ function PaperFigureGallery({figures,locale}:{figures:Figure[];locale:'zh'|'en'}
    </button>
   </div>
   <div className="pi-figure-gallery-index" role="group" aria-label={zh?'选择图号':'Choose a figure'}>
-   {figures.map((figure,index)=><button type="button" key={figure.url} onClick={()=>jump(index)} aria-current={index===active?'true':undefined}>
+   {figures.map((figure,index)=><button type="button" key={figureKey(figure)} onClick={()=>jump(index)} aria-current={index===active?'true':undefined}>
     {zh?'图 ':'Fig. '}{figure.label||index+1}
    </button>)}
   </div>
@@ -164,15 +167,17 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   if(demo||known||!lookupReady)return;
   const abort=new AbortController();
   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
+  let recovery:ReturnType<typeof setTimeout>|undefined;
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'2',...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
    .then(async response=>response.ok?response.json():null)
    .then(data=>{
     if(abort.signal.aborted)return;
     const next=readFigureResult(data);
     if(next.figure||!complete)setLoaded(next);
+    if(!retry&&next.status==='unavailable'&&next.retryAfterMs)recovery=setTimeout(()=>setRetry(value=>value+1),next.retryAfterMs);
    })
    .catch(()=>{if(!abort.signal.aborted&&!complete)setLoaded({status:'unavailable',figure:null})});
-  return()=>abort.abort();
+  return()=>{abort.abort();clearTimeout(recovery)};
  },[spaceId,paperId,demo,known,retry,detail,lookupReady,complete]);
 
  const zh=locale==='zh';
@@ -180,15 +185,16 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   const figures=[result.figure,...result.moreFigures||[]];
   if(!detail){
    const covers=figures.slice(0,3);
-   const next=covers.find(item=>!failedCovers.includes(item.url));
+   const next=covers.find(item=>!failedCovers.includes(figureKey(item)));
    const cover=next||covers[covers.length-1];
-   return <OriginalFigure key={cover.url} figure={cover} locale={locale} detail={false} links={result.linkedFigures}
-    onUnavailable={next?()=>setFailedCovers(current=>current.includes(cover.url)?current:[...current,cover.url]):undefined}/>;
+   const key=figureKey(cover);
+   return <OriginalFigure key={key} figure={cover} locale={locale} detail={false} links={result.linkedFigures}
+    onUnavailable={next?()=>setFailedCovers(current=>current.includes(key)?current:[...current,key]):undefined}/>;
   }
-  if(figures.length===1)return <OriginalFigure key={result.figure.url} figure={result.figure} locale={locale} detail links={result.linkedFigures}/>;
+  if(figures.length===1)return <OriginalFigure key={figureKey(result.figure)} figure={result.figure} locale={locale} detail links={result.linkedFigures}/>;
   return <div className="pi-paper-figures">
    {result.linkedFigures?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
-   <PaperFigureGallery key={figures.map(figure=>figure.url).join('\n')} figures={figures} locale={locale}/>
+   <PaperFigureGallery key={figures.map(figureKey).join('\n')} figures={figures} locale={locale}/>
   </div>;
  }
  const source=result?.sourceUrl||initial?.sourceUrl||originalUrl;
