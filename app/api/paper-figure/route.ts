@@ -3,7 +3,7 @@ import {arxivFigureResult,boundedFigureHtml,figureArxivId,selectPaperFigures,typ
 import {fetchExternalSource} from '../../../lib/external-source-throttle';
 import {editorialPaperFigure,figureDoi} from '../../../lib/editorial-paper-figure';
 import {publisherPaperFigure} from '../../../lib/paper-publisher-figure';
-const figures=new Map<string,{until:number;result:PaperFigureResult;gallery:boolean}>();
+const figures=new Map<string,{until:number;result:PaperFigureResult;gallery:boolean;retried:boolean}>();
 const inFlight=new Map<string,{result:Promise<PaperFigureResult>;gallery:boolean}>();
 const unavailable:PaperFigureResult={status:'unavailable',figure:null};
 type FigureDatabase=ReturnType<typeof getDatabase>;
@@ -17,12 +17,13 @@ async function findFigures(db:FigureDatabase,doi:string|null,id:string,title:str
   : unavailable;
  const [published,preprint]=await Promise.all([openPublisher,id?findPreprint(db,id,title,signal).catch(()=>unavailable):unavailable]);
  if(published.figure||preprint.status==='unavailable')return published;
+ if(!preprint.figure&&published.status==='source_only')return published;
  return preprint;
 }
 
 async function findPreprint(db:FigureDatabase,id:string,title:string,signal:AbortSignal) {
  const fetchHtml=(url:string)=>fetchExternalSource(url,{redirect:'manual',headers:{Accept:'text/html'},signal},
-  {database:db,sourceKey:'arxiv',maxRetries:0,maxInlineWaitMs:0});
+  {database:db,sourceKey:'arxiv',maxRetries:0,maxInlineWaitMs:2500});
  let resolvedId=id,response=await fetchHtml('https://arxiv.org/html/'+id);
  if(response.status>=300&&response.status<400){
   const location=new URL(response.headers.get('location')||'', 'https://arxiv.org/html/'+id);
@@ -33,17 +34,20 @@ async function findPreprint(db:FigureDatabase,id:string,title:string,signal:Abor
  return arxivFigureResult(await boundedFigureHtml(response),resolvedId,title);
 }
 
-function lookupFigures(db:FigureDatabase,doi:string|null,id:string,title:string,gallery:boolean) {
+function lookupFigures(db:FigureDatabase,doi:string|null,id:string,title:string,gallery:boolean,retry:boolean) {
  const key=JSON.stringify([doi,id,title]);
- const cached=figures.get(key);
- // A gallery opening gets an automatic second chance after a failed cover lookup.
- if(cached&&cached.until>Date.now()&&(!gallery||cached.gallery||cached.result.status!=='unavailable'))return cached.result;
+ const entry=figures.get(key);
+ const cached=entry&&entry.until>Date.now()?entry:undefined;
  const pending=inFlight.get(key);
  if(pending){pending.gallery||=gallery;return pending.result}
+ const canRetry=retry&&!cached?.retried;
+ // Give the gallery and a deliberate retry one chance each during a short failure cooldown.
+ if(cached&&(cached.result.status!=='unavailable'||(!canRetry&&(!gallery||cached.gallery))))return cached.result;
  const lookup={gallery,result:findFigures(db,doi,id,title)};
  lookup.result=lookup.result.then(result=>{
   if(figures.size>=128)figures.delete(figures.keys().next().value!);
-  figures.set(key,{result,gallery:lookup.gallery,until:Date.now()+(result.status==='unavailable'?20_000:3_600_000)});
+  figures.set(key,{result,gallery:lookup.gallery||Boolean(cached?.gallery),retried:retry||Boolean(cached?.retried),
+   until:Date.now()+(result.status==='unavailable'?20_000:3_600_000)});
   return result;
  }).finally(()=>inFlight.delete(key));
  inFlight.set(key,lookup);
@@ -62,11 +66,12 @@ export async function GET(request:Request) {
  if(editorial?.status==='source_only'||(editorial?.figure&&(!gallery||editorial.moreFigures?.length)))
   return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});
  const doi=figureDoi(paper.doi,paper.url),id=figureArxivId(paper.url,doi);
- let result=id||doi?await lookupFigures(db,doi,id,paper.title,gallery):unavailable;
+ let result=id||doi?await lookupFigures(db,doi,id,paper.title,gallery,params.get('retry')==='1'):unavailable;
  if(editorial?.figure){
   if(!result.figure)return Response.json(editorial,{headers:{'Cache-Control':'private, no-cache'}});
-  const links=result.linkedFigures??editorial.linkedFigures;
-  result={...selectPaperFigures([editorial.figure,result.figure,...(result.moreFigures||[])]),linkedFigures:links};
+  const links=[...editorial.linkedFigures||[],...result.linkedFigures||[]];
+  result={...selectPaperFigures([editorial.figure,result.figure,...(result.moreFigures||[])],true),
+   linkedFigures:links.filter((link,index)=>links.findIndex(item=>item.label===link.label)===index)};
  }
  return Response.json({...result,...(editorial?.sourceUrl?{sourceUrl:editorial.sourceUrl}:{})},
   {headers:{'Cache-Control':result.status==='unavailable'?'private, no-cache':'private, max-age=300'}});

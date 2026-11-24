@@ -1,0 +1,83 @@
+import {test,expect} from '@playwright/test';
+import sample from '../fixtures/library-comparison.json' with {type:'json'};
+
+const paper=sample.sources[0];
+const images='https://figures.example.test/';
+const svg='<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rect width="480" height="240" fill="teal"/></svg>';
+const figure=(label,caption)=>({label,caption,url:images+label+'.svg',sourceUrl:paper.url+'#figure-'+label});
+const galleryResult={status:'available',figure:figure('2','Experimental setup'),moreFigures:[figure('1','Main result'),figure('S1','Instrument workflow')]};
+
+test('an uncurated paper recovers its cover and keeps gallery position when switching reading tabs',async({page,isMobile})=>{
+  let rejectCover=true;
+  const lookups=[];
+  await page.route(url=>url.hostname==='figures.example.test',route=>
+    rejectCover&&new URL(route.request().url()).pathname==='/2.svg'
+      ?route.fulfill({status:503})
+      :route.fulfill({contentType:'image/svg+xml',body:svg}));
+  await page.route(url=>url.pathname==='/api/paper-figure',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    if(query.get('paperId')!==paper.id)return route.continue();
+    lookups.push(query.has('gallery')?'detail':'cover');
+    return route.fulfill({json:galleryResult});
+  });
+  await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
+    if(route.request().method()!=='GET')return route.continue();
+    const response=await route.fetch(), data=await response.json();
+    const record=data.monitor?.historyPapers?.find(item=>item.id===paper.id);
+    if(!record)return route.fulfill({response});
+    data.monitor.papers=[{...record,recommendedAt:new Date().toISOString()}];
+    data.monitor.dailyBrief=null;
+    return route.fulfill({response,json:data});
+  });
+  await page.goto('/__acceptance/start');
+  await page.goto('/#today?space=acceptance-library');
+  const card=page.getByRole('region',{name:'本期主推',exact:true}).getByRole('article').filter({hasText:paper.title});
+  const cover=card.getByRole('img',{name:'Main result'});
+  await expect(cover).toBeVisible();
+  await expect.poll(()=>cover.evaluate(image=>image.naturalWidth)).toBe(480);
+  rejectCover=false;
+  await card.getByRole('button',{name:'阅读与笔记 →'}).click();
+  const gallery=page.getByRole('region',{name:'论文原图'});
+  const rail=gallery.locator('.pi-figure-rail');
+  const next=gallery.getByRole('button',{name:'下一张图'});
+  const prev=gallery.getByRole('button',{name:'上一张图'});
+  const position=gallery.locator('.pi-figure-gallery-position');
+  await expect(position).toHaveText('1 / 3');
+  await expect(prev).toBeDisabled();
+  await expect(gallery.getByRole('img',{name:'Experimental setup'})).toBeVisible();
+  if(isMobile){
+    await next.tap();
+  }else{
+    await expect(next).toHaveCSS('opacity','0');
+    await rail.hover();
+    await expect(next).toHaveCSS('opacity','1');
+    await next.click();
+  }
+  await expect(gallery.getByRole('button',{name:'图 1',exact:true})).toHaveAttribute('aria-current','true');
+  await expect.poll(()=>rail.evaluate(node=>Math.abs(node.scrollLeft-node.clientWidth))).toBeLessThan(1);
+  await page.getByRole('button',{name:'笔记',exact:true}).click();
+  await expect(gallery).toBeHidden();
+  await page.getByRole('button',{name:'阅读',exact:true}).click();
+  await expect(position).toHaveText('2 / 3');
+  await next.click();
+  await expect(position).toHaveText('3 / 3');
+  await expect(next).toBeDisabled();
+  expect(lookups).toEqual(['cover','detail']);
+});
+
+test('detail lookup exposes a deliberate retry and reopens its original figure',async({page})=>{
+  const attempts=[];
+  await page.route(url=>url.hostname==='figures.example.test',route=>route.fulfill({contentType:'image/svg+xml',body:svg}));
+  await page.route(url=>url.pathname==='/api/paper-figure',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    if(query.get('paperId')!==paper.id)return route.continue();
+    attempts.push(query.has('retry'));
+    return route.fulfill({json:query.has('retry')?galleryResult:{status:'unavailable',figure:null}});
+  });
+  await page.goto('/__acceptance/start');
+  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+  await expect(page.getByText('暂未取得可在此展示的原文图。')).toBeVisible();
+  await page.getByRole('button',{name:'重新查找',exact:true}).click();
+  await expect(page.getByRole('region',{name:'论文原图'}).getByRole('img',{name:'Experimental setup'})).toBeVisible();
+  expect(attempts).toEqual([false,true]);
+});

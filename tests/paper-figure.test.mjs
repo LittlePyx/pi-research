@@ -9,7 +9,7 @@ import {quantumCommunicationPapers,quantumMemoryPapers,quantumTimingPapers} from
 const built=await build({entryPoints:['lib/paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
 const context={module:{exports:{}},exports:{},URL,TextDecoder,Uint8Array};
 vm.runInNewContext(built.outputFiles[0].text,context);
-const {figureArxivId,arxivFigureResult,boundedFigureHtml}=context.module.exports;
+const {figureArxivId,arxivFigureResult,boundedFigureHtml,selectPaperFigures,MAX_PAPER_FIGURES}=context.module.exports;
 const html='<meta name="citation_title" content="A real paper"><figure id="S1.F1"><img src="x1.png"><figcaption><span>Figure 1:</span> Source coding model.</figcaption></figure>';
 test('figure identity accepts known arxiv paths and rejects lookalike hosts and injected identifiers',()=>{
  assert.equal(figureArxivId('https://arxiv.org/abs/2401.12345v2',null),'2401.12345v2');
@@ -49,6 +49,34 @@ test('arXiv SVG objects are rendered as images only for the same CC BY paper',()
   svg.replace('x1.svg','https://elsewhere.test/x1.svg'),svg.replace('x1.svg','2401.99999/x1.svg')]){
    assert.equal(find(invalid).status,'unavailable');
  }
+});
+test('uncurated preprints prioritize methods from the caption heading and retain paper figure numbers',()=>{
+ const entry=(label,caption)=>'<figure id="figure-'+label+'"><img src="'+label.replace(/\W/g,'-')+'.png"><figcaption>'+label+': '+caption+'</figcaption></figure>';
+ const figures='<h1>Generic imaging paper</h1>'+
+  entry('Figure 1','Measurement results from the experimental setup.')+
+  entry('Figure 2','Schematic of the imaging apparatus. The plots in Figure 1 use this device.')+
+  entry('Supplementary Fig. S1','Instrument workflow.')+
+  entry('Extended Data Fig. 1','Temperature distributions.');
+ const result=arxivFigureResult(figures,'2502.01234','Generic imaging paper');
+ assert.equal(result.figure.label,'2');
+ assert.equal(result.moreFigures.map(item=>item.label).join(','),'1,S1,ED1');
+ const fallback=arxivFigureResult(figures.replace('Schematic of the imaging apparatus.','Map data © OpenStreetMap.'),'2502.01234','Generic imaging paper');
+ assert.equal(fallback.figure.label,'S1');
+ assert.match(fallback.linkedFigures[0].sourceUrl,/#figure-Figure%202$/);
+ const reproducible=arxivFigureResult('<h1>Generic imaging paper</h1>'+entry('Figure 1','Workflow for reproducible measurements.'),'2502.01234','Generic imaging paper');
+ assert.equal(reproducible.figure.label,'1');
+});
+test('large galleries keep later methods figures within the cap and honor an edited lead',()=>{
+ const plots=Array.from({length:14},(_,index)=>({label:String(index+1),url:'https://example.test/'+index+'.png',caption:'Measurement results.'}));
+ const apparatus={label:'15',url:'https://example.test/15.png',caption:'Experimental setup.'};
+ const gallery=selectPaperFigures([...plots,apparatus]);
+ assert.equal(gallery.figure,apparatus);
+ assert.equal(gallery.moreFigures.length,MAX_PAPER_FIGURES-1);
+ assert.equal(gallery.moreFigures[0],plots[0]);
+ const edited=selectPaperFigures([...plots,apparatus],true);
+ assert.equal(edited.figure,plots[0]);
+ assert.ok(edited.moreFigures.includes(apparatus));
+ assert.equal(selectPaperFigures([apparatus,apparatus,plots[0]]).moreFigures.length,1);
 });
 test('a missing asset is distinct from a verified full text without figures',()=>{
  const find=html=>arxivFigureResult(html,'2401.12345v2','A real paper').status;
@@ -91,13 +119,22 @@ test('publisher figure discovery requires the canonical DOI, an open license and
  const xml=base+'<body>'+entry(1,'Map data © OpenStreetMap')+entry(2,'Experimental setup')+'</body></article>';
  const expected=openPublisherFigure(xml,doi);
  assert.equal(expected.figure.label,'2');
+ assert.match(expected.linkedFigures[0].sourceUrl,/\/figures\/1$/);
  assert.match(expected.figure.url,/41467_2024_54691_Fig2_HTML\.png$/);
  const gallery=openPublisherFigure(base+'<body>'+entry(1,'Architecture overview')+entry(2,'Experimental setup')+entry(3,'Measurement results')+'</body></article>',doi);
  assert.equal(gallery.figure.label,'1');
  assert.equal(gallery.moreFigures.map(item=>item.label).join(','),'2,3');
- for(const invalid of [xml.replace('by/4.0','by-nc-nd/4.0'),xml.replace(doi,'10.1038/s41467-024-54690-3'),
-  xml.replace('41467_2024_54691_Fig2','41586_2024_7252_Fig2')])assert.equal(openPublisherFigure(invalid,doi).status,'unavailable');
+ const reordered=openPublisherFigure(base+'<body>'+entry(1,'Measurement results using the workflow')+
+  entry(2,'Flow chart for the experiment').replace('<caption><p>','<caption><title>').replace('</p></caption>','</title><p>Results on the second day.</p></caption>')+
+  entry(3,'Long-term results')+'</body></article>',doi);
+ assert.equal(reordered.figure.label,'2');
+ assert.equal(reordered.moreFigures.map(item=>item.label).join(','),'1,3');
+ assert.equal(openPublisherFigure(base+'<body>'+entry(1,'Photo reproduced with permission')+'</body></article>',doi).status,'source_only');
+ for(const invalid of [xml.replace('by/4.0','by-nc-nd/4.0'),xml.replace(doi,'10.1038/s41467-024-54690-3')])
+  assert.equal(openPublisherFigure(invalid,doi).status,'unavailable');
+ assert.equal(openPublisherFigure(base+'<body>'+entry(2,'Experimental setup').replace('41467_2024_54691_Fig2','41586_2024_7252_Fig2')+'</body></article>',doi).status,'unavailable');
  assert.equal(openPublisherFigure(base+'<body><p>Text only</p></body></article>',doi).status,'no_figure');
+ assert.equal(openPublisherFigure(base+'<body><graphic xlink:href="unnumbered.png"/></body></article>',doi).status,'unavailable');
  const archiveDoi='10.7554/elife.12345';
  const archive=base.replace(doi,archiveDoi).replace(' contrib-type="author"','')+
   '<body><fig id="fig1"><label>Figure 1</label><caption>Dataset overview</caption><graphic xlink:href="overview.jpg">'+
@@ -138,17 +175,22 @@ test('owned paper lookup gates external fetching, caches known images, and block
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('recover-gallery','s',?,?,?)").run(
   'A real paper','https://doi.org/10.48550/arXiv.2401.54322',null,
  );
+ for(const [key,id] of [['manual-retry','54323'],['persistent-outage','54324']])
+  sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s','A real paper',?,NULL)").run(key,'https://arxiv.org/abs/2401.'+id);
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
- let calls=0,galleryCalls=0;
+ let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
- const ctx={module:{exports:{}},exports:{},testDb,URL,Response,AbortSignal,TextDecoder,Uint8Array,testFetch:async url=>{
+ const ctx={module:{exports:{}},exports:{},testDb,URL,Response,AbortSignal,TextDecoder,Uint8Array,testFetch:async (url,_init,options)=>{
   calls++;
+  assert.ok(options.maxInlineWaitMs>=400,'figure requests can wait for normal provider spacing');
   if(url.includes('54321'))return new Response(null,{status:302,headers:{location:'https://evil.test/private'}});
   if(url.includes('54322')&&++galleryCalls===1)return new Response(null,{status:503});
+  if(url.includes('54323')&&++manualCalls===1)return new Response(null,{status:503});
+  if(url.includes('54324')){outageCalls++;return new Response(null,{status:503})}
   return new Response(html,{headers:{'content-type':'text/html'}});
  }};
  vm.runInNewContext(result.outputFiles[0].text,ctx);
- const request=(user,space='s',paper='p',gallery=false)=>new Request('https://site/api/paper-figure?spaceId='+space+'&paperId='+paper+(gallery?'&gallery=1':''),{headers:user?{'x-user':user}:{}});
+ const request=(user,space='s',paper='p',gallery=false,retry=false)=>new Request('https://site/api/paper-figure?spaceId='+space+'&paperId='+paper+(gallery?'&gallery=1':'')+(retry?'&retry=1':''),{headers:user?{'x-user':user}:{}});
  const get=ctx.module.exports.GET;
  assert.equal((await get(request(null))).status,401);assert.equal((await get(request('other'))).status,404);assert.equal((await get(request('owner','other'))).status,404);assert.equal(calls,0);
  assert.equal((await get(request('other','s','curated'))).status,404);
@@ -196,5 +238,13 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.deepEqual(second,first);
  assert.equal(galleryCalls,2);
  assert.equal(calls,4,'arXiv DOI lookup skips the publisher and concurrent gallery lookups share work');
+ const detail=(paper,retry=false)=>get(request('owner','s',paper,true,retry)).then(response=>response.json());
+ assert.equal((await detail('manual-retry')).status,'unavailable');
+ const recovered=await Promise.all([detail('manual-retry',true),detail('manual-retry',true)]);
+ assert.ok(recovered.every(item=>item.figure?.label==='1'));
+ assert.equal(manualCalls,2);
+ assert.equal((await detail('persistent-outage')).status,'unavailable');
+ for(let attempt=0;attempt<4;attempt++)assert.equal((await detail('persistent-outage',true)).status,'unavailable');
+ assert.equal(outageCalls,2,'repeated clicks share a failed retry until its cooldown expires');
  sqlite.close();
 });

@@ -11,17 +11,36 @@ export type PaperFigureResult={
 };
 export const MAX_PAPER_FIGURES=12;
 
-export function selectPaperFigures(figures:PaperFigure[]):PaperFigureResult {
- const unique=figures.filter((figure,index)=>figures.findIndex(item=>item.label===figure.label)===index);
- if(unique.length>MAX_PAPER_FIGURES){
-  // Keep the paper's opening figure and prioritize how the study works before choosing result figures.
-  const methods=/schemat|illustrat|concept|flow\s*chart|work\s*flow|protocol|architecture|apparatus|(?:experimental |optical )?set[ -]?up/i;
-  const [lead,...remaining]=unique;
-  const chosen=new Set([lead,...remaining.filter(item=>methods.test(item.caption)),...remaining].slice(0,MAX_PAPER_FIGURES));
-  unique.splice(0,unique.length,...unique.filter(item=>chosen.has(item)));
- }
- const [figure,...moreFigures]=unique;
- return figure?{status:'available',figure,moreFigures}:{status:'unavailable',figure:null};
+const numberedFigure=/^(?:(Supplementary|Extended Data)\s+)?Fig(?:ure)?\.?\s*((?:ED|S)?[1-9]\d*)\b/i;
+export function paperFigureLabel(text:string) {
+ const match=text.match(numberedFigure);
+ if(!match)return '';
+ const number=match[2].toUpperCase();
+ return /^\d/.test(number)&&match[1]?(match[1].toLowerCase()==='supplementary'?'S':'ED')+number:number;
+}
+
+export function hasThirdPartyFigureCredit(caption:string) {
+ return /©|\bcopyright\b|\bthird[- ]party\b|\b(?:reproduced|adapted)\s+(?:from|with permission)\b|\bmap data\b|\b(?:openstreetmap|mapbox|google earth|google maps)\b/i.test(caption);
+}
+
+function figurePriority(figure:PaperFigure) {
+ const opening=figure.caption.replace(numberedFigure,'').replace(/^\s*[:.—–-]?\s*/,'').split(/[.:;!?](?:\s|$)/,1)[0];
+ const methods=/\b(?:schematic|illustration|concept(?:ual)? diagram|flow\s*chart|work\s*flow|protocol|architecture|apparatus|set[ -]?up|(?:chip|device|system) layout|network topology)\b/i;
+ const result=/\b(?:results?|measurements?|performance|data|distributions?|histograms?|curves?)\b/i;
+ const firstMethod=opening.search(methods),firstResult=opening.search(result);
+ const describesMethod=firstMethod>=0&&(firstResult<0||firstMethod<firstResult);
+ const supplement=/^(?:ED|S)\d/i.test(figure.label||'');
+ return describesMethod?(supplement?1:0):(supplement?3:2);
+}
+
+export function selectPaperFigures(figures:PaperFigure[],preserveLead=false):PaperFigureResult {
+ const unique=figures.filter((figure,index)=>figures.findIndex(item=>figure.label?item.label===figure.label:item.url===figure.url)===index);
+ if(!unique.length)return {status:'unavailable',figure:null};
+ const priority=unique.map(figure=>({figure,priority:figurePriority(figure)})).sort((a,b)=>a.priority-b.priority);
+ const figure=preserveLead?unique[0]:priority[0].figure;
+ const chosen=new Set(priority.filter(item=>item.figure!==figure).slice(0,MAX_PAPER_FIGURES-1).map(item=>item.figure));
+ const moreFigures=unique.filter(item=>chosen.has(item));
+ return {status:'available',figure,moreFigures};
 }
 export function figureArxivId(url:string,doi:string|null) {
  let path='';
@@ -57,11 +76,11 @@ export function arxivFigureResult(html:string,id:string,title:string):PaperFigur
  const linkedFigures:PaperFigureLink[]=[];
  for(const block of figureBlocks(document)){
   const caption=plain([...block.matchAll(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/gi)].at(-1)?.[1]||'');
-  const label=caption.match(/^Figure\s+([1-9]\d*)\b/i)?.[1];
+  const label=paperFigureLabel(caption);
   if(!label)continue;
   const anchor=attribute(block.split('>')[0],'id');
   const figureUrl=anchor?sourceUrl+'#'+encodeURIComponent(anchor):sourceUrl;
-  if(/©|copyright|third.party|reproduc|adapted from|map data|openstreetmap|mapbox|google earth/i.test(caption)){
+  if(hasThirdPartyFigureCredit(caption)){
    if(anchor)linkedFigures.push({label,sourceUrl:figureUrl});
    continue;
   }
@@ -90,7 +109,7 @@ export function arxivFigureResult(html:string,id:string,title:string):PaperFigur
   const result=selectPaperFigures(figures);
   return linkedFigures.length?{...result,linkedFigures:linkedFigures.slice(0,MAX_PAPER_FIGURES)}:result;
  }
- if(linkedFigures.length)return {status:'source_only',figure:null,sourceNote:'reuse',sourceUrl:linkedFigures[0].sourceUrl};
+ if(linkedFigures.length)return {status:'source_only',figure:null,sourceNote:'reuse',sourceUrl:linkedFigures[0].sourceUrl,linkedFigures:linkedFigures.slice(0,MAX_PAPER_FIGURES)};
  if(article&&/\bltx_section\b/.test(article)&&!/\bltx_figure\b|<(?:figure|img|svg|picture|object|canvas)\b/i.test(article))return {status:'no_figure',figure:null};
  return unavailable;
 }

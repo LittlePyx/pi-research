@@ -28,7 +28,7 @@ function FigureSourceLink({item,zh}:{item:PaperFigureLink;zh:boolean}) {
  </a>;
 }
 
-function OriginalFigure({figure,locale,detail,lazy=false,links}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean;links?:PaperFigureLink[]}) {
+function OriginalFigure({figure,locale,detail,lazy=false,links,onUnavailable}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean;links?:PaperFigureLink[];onUnavailable?:()=>void}) {
  const zh=locale==='zh';
  const [failed,setFailed]=useState<number[]>([]),[retry,setRetry]=useState(0),[enlarged,setEnlarged]=useState(false);
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
@@ -37,6 +37,8 @@ function OriginalFigure({figure,locale,detail,lazy=false,links}:{figure:Figure;l
  const license=figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
  const sourceAlreadyLinked=links?.some(item=>item.sourceUrl===figure.sourceUrl);
  const images=[figure.url,...(figure.additionalUrls||[])];
+ const unavailable=failed.length===images.length;
+ useEffect(()=>{if(unavailable)onUnavailable?.()},[unavailable,onUnavailable]);
  const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
   {images.map((url,index)=>failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
    {zh?'分图未加载':'Panel unavailable'} · {index+1}
@@ -45,7 +47,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,links}:{figure:Figure;l
    loading={!inDialog&&lazy?'lazy':undefined}
    onError={inDialog?undefined:()=>setFailed(current=>current.includes(index)?current:[...current,index])}/>)}
  </div>;
- if(failed.length===images.length)return <div className="pi-paper-figure-state" role="status" data-status="unavailable">
+ if(unavailable)return <div className="pi-paper-figure-state" role="status" data-status="unavailable">
   <strong>{title}</strong><p>{zh?'图像暂时未加载。':'The image could not be loaded.'}</p>
   <button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([])}}>{zh?'重新加载':'Reload figure'}</button>
   <a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图':'View original figure'}</a>
@@ -113,9 +115,11 @@ function PaperFigureGallery({figures,locale}:{figures:Figure[];locale:'zh'|'en'}
    }}
    onScroll={event=>{
     const viewport=event.currentTarget;
-    const index=Math.round(viewport.scrollLeft/viewport.clientWidth);
+    const width=viewport.clientWidth;
+    if(!width)return;
+    const index=Math.max(0,Math.min(figures.length-1,Math.round(viewport.scrollLeft/width)));
     setActive(index);
-    if(Math.abs(viewport.scrollLeft-index*viewport.clientWidth)<1)direction.current=index;
+    if(Math.abs(viewport.scrollLeft-index*width)<1)direction.current=index;
    }}>
    {figures.map((figure,index)=><div className="pi-figure-slide" key={figure.url} inert={index!==active}>
     <OriginalFigure figure={figure} locale={locale} detail lazy={index!==0}/>
@@ -141,6 +145,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
 }) {
  const [loaded,setLoaded]=useState<PaperFigureResult|null>(null),[retry,setRetry]=useState(0);
  const [visible,setVisible]=useState(!defer||detail);
+ const [failedCovers,setFailedCovers]=useState<string[]>([]);
  const placeholder=useRef<HTMLSpanElement>(null);
  const result=loaded??initial;
  const known=initial?.status==='source_only'||Boolean(initial?.figure&&(!detail||initial.moreFigures?.length));
@@ -159,7 +164,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   if(demo||known||!lookupReady)return;
   const abort=new AbortController();
   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,...(detail?{gallery:'1'}:{})}),{signal,cache:retry?'reload':'default'})
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
    .then(async response=>response.ok?response.json():null)
    .then(data=>{
     if(abort.signal.aborted)return;
@@ -172,10 +177,18 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
 
  const zh=locale==='zh';
  if(result?.figure){
-  if(!detail||!result.moreFigures?.length)return <OriginalFigure figure={result.figure} locale={locale} detail={detail} links={result.linkedFigures}/>;
+  const figures=[result.figure,...result.moreFigures||[]];
+  if(!detail){
+   const covers=figures.slice(0,3);
+   const next=covers.find(item=>!failedCovers.includes(item.url));
+   const cover=next||covers[covers.length-1];
+   return <OriginalFigure key={cover.url} figure={cover} locale={locale} detail={false} links={result.linkedFigures}
+    onUnavailable={next?()=>setFailedCovers(current=>current.includes(cover.url)?current:[...current,cover.url]):undefined}/>;
+  }
+  if(figures.length===1)return <OriginalFigure key={result.figure.url} figure={result.figure} locale={locale} detail links={result.linkedFigures}/>;
   return <div className="pi-paper-figures">
    {result.linkedFigures?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
-   <PaperFigureGallery figures={[result.figure,...result.moreFigures]} locale={locale}/>
+   <PaperFigureGallery key={figures.map(figure=>figure.url).join('\n')} figures={figures} locale={locale}/>
   </div>;
  }
  const source=result?.sourceUrl||initial?.sourceUrl||originalUrl;
@@ -201,7 +214,9 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  return <div className="pi-paper-figure-state" role="status" data-status={noFigure?'no_figure':sourceOnly?'source_only':loading?'loading':'unavailable'}>
   {detail&&<><strong>{zh?'论文配图':'Paper figures'}</strong>
    <p>{loading?(zh?'正在查找论文原图…':'Looking up the original figures…'):noFigure?(zh?'已核对的全文版本无配图。':'The checked full-text version has no figures.'):sourceOnly?sourceMessage:(zh?'暂未取得可在此展示的原文图。':'No displayable original figures could be retrieved.')}</p></>}
-  {!noFigure&&source&&<a href={source} target="_blank" rel="noreferrer">{result?.sourceNote==='subscription'?(zh?'打开期刊页（需订阅）':'Open journal (subscription)'):(zh?'到原文查看图表':'Check figures in the paper')}</a>}
+  {detail&&sourceOnly&&Boolean(result?.linkedFigures?.length)
+   ?result?.linkedFigures?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)
+   :!noFigure&&source&&<a href={source} target="_blank" rel="noreferrer">{result?.sourceNote==='subscription'?(zh?'打开期刊页（需订阅）':'Open journal (subscription)'):(zh?'到原文查看图表':'Check figures in the paper')}</a>}
   {detail&&!loading&&!noFigure&&!sourceOnly&&!demo&&<button type="button" onClick={()=>{setLoaded(null);setRetry(value=>value+1)}}>{zh?'重新查找':'Retry lookup'}</button>}
  </div>;
 }
