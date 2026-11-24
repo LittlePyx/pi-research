@@ -11,6 +11,12 @@ const context={module:{exports:{}},exports:{},URL,TextDecoder,Uint8Array};
 vm.runInNewContext(built.outputFiles[0].text,context);
 const {figureArxivId,arxivFigureResult,arxivPdfSource,boundedFigureHtml,selectPaperFigures,MAX_PAPER_FIGURES}=context.module.exports;
 const html='<meta name="citation_title" content="A real paper"><figure id="S1.F1"><img src="x1.png"><figcaption><span>Figure 1:</span> Source coding model.</figcaption></figure>';
+const erasureDoi='10.1126/science.adn2618';
+const erasureTitle='Erasure cooling, control, and hyperentanglement of motion in optical tweezers.';
+const erasurePreprint='<title>Erasure-cooling, control, and hyper-entanglement of motion in optical tweezers</title>'+
+ '<div id="watermark-tr">arXiv:2311.15580v3 [quant-ph]</div>'+
+ '<figure id="S0.F1"><img src="2311.15580v3/fig1_v8.png"><figcaption>Figure 1: Scheme for erasure cooling and coherent manipulation.</figcaption></figure>'+
+ '<figure id="S0.F4"><object type="image/svg+xml" data="2311.15580v3/fig4_v14.svg"></object><figcaption>Figure 4: Hyper-entanglement of motion and spin.</figcaption></figure>';
 const pdfOnlyAbstract='<meta name="citation_title" content="A real paper"><meta name="citation_author" content="First Author">'+
  '<meta name="citation_arxiv_id" content="2401.54328"><meta property="og:url" content="https://arxiv.org/abs/2401.54328v2">'+
  '<div class="abs-license"><a href="http://creativecommons.org/licenses/by/4.0/">License</a></div>';
@@ -36,6 +42,21 @@ test('PDF-only arXiv fallback pins the licensed version and requires matching wo
  assert.equal(arxivPdfSource(pdfOnlyAbstract,'2401.54328','Different work'),undefined);
  assert.equal(arxivPdfSource(pdfOnlyAbstract.replace('/by/','/by-nc-nd/'),'2401.54328','A real paper'),undefined);
  assert.equal(arxivPdfSource(pdfOnlyAbstract.replace('class="abs-license"','class="footer"'),'2401.54328','A real paper'),undefined);
+});
+test('figure lookup accepts hyphenation changes and keeps the cited arXiv version',()=>{
+ const figures=arxivFigureResult(erasurePreprint,'2311.15580',erasureTitle);
+ assert.equal(figures.figure.label,'1');
+ assert.equal(figures.figure.sourceUrl,'https://arxiv.org/html/2311.15580v3#S0.F1');
+ assert.equal(figures.moreFigures[0].url,'https://arxiv.org/html/2311.15580v3/fig4_v14.svg');
+ assert.equal(figures.pdf,undefined);
+ assert.equal(arxivFigureResult(erasurePreprint,'2311.15580',erasureTitle.replace('optical','magnetic')).status,'unavailable');
+ assert.equal(arxivFigureResult(erasurePreprint,'2311.15580v2',erasureTitle).status,'unavailable');
+ assert.equal(arxivFigureResult(erasurePreprint,'2311.15581',erasureTitle).status,'unavailable');
+ const mismatchedImage=arxivFigureResult(erasurePreprint.replace('v3/fig1','v2/fig1'),'2311.15580',erasureTitle);
+ assert.equal(mismatchedImage.figure.label,'4');
+ assert.equal(mismatchedImage.linkedFigures[0].label,'1');
+ const abstract=pdfOnlyAbstract.replace('A real paper','A spin-motion protocol');
+ assert.ok(arxivPdfSource(abstract,'2401.54328','A spinmotion protocol'));
 });
 test('lead figure requires matching paper title and a complete set of numbered panels',()=>{
  const find=(markup,title='A real paper')=>arxivFigureResult(markup,'2401.12345v2',title);
@@ -268,6 +289,7 @@ test('owned paper lookup gates external fetching, caches known images, and block
   sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s','A real paper',?,NULL)").run(key,'https://arxiv.org/abs/2401.'+id);
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('journal','s','A real paper','https://doi.org/10.1103/floquet-test','10.1103/floquet-test')").run();
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('journal-unlinked','s','A real paper','https://doi.org/10.1103/unlinked-test','10.1103/unlinked-test')").run();
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('erasure-cooling','s',?,?,?)").run(erasureTitle,'https://doi.org/'+erasureDoi,erasureDoi);
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('aps','s','A real paper',?,?)").run(apsUrl,apsDoi);
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('pdf-only','s','A real paper',?,NULL)").run('https://arxiv.org/abs/2401.54328');
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('pdf-during-outage','s','A real paper',?,NULL)").run('https://arxiv.org/abs/2401.54329');
@@ -296,6 +318,11 @@ test('owned paper lookup gates external fetching, caches known images, and block
   }
   if(url.endsWith('54327'))return opticaLookups===1?new Response(null,{status:404}):
    new Response(html.replace('A real paper',opticaTitle),{headers:{'content-type':'text/html'}});
+  if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).endsWith(erasureDoi))
+   return Response.json({message:{DOI:erasureDoi,relation:{}}});
+  if(url.startsWith('https://api.openalex.org/')&&decodeURIComponent(url).includes(erasureDoi))
+   return Response.json({doi:'https://doi.org/'+erasureDoi,locations:[{landing_page_url:'http://arxiv.org/abs/2311.15580'}]});
+  if(url==='https://arxiv.org/html/2311.15580')return new Response(erasurePreprint,{headers:{'Content-Type':'text/html'}});
   if(url.startsWith('https://api.crossref.org/'))return Response.json(url.includes('unlinked-test')
    ?{message:{DOI:'10.1103/unlinked-test',relation:{}}}
    :{message:{DOI:'10.1103/floquet-test',relation:{'has-preprint':[{'id-type':'doi',id:'10.48550/arXiv.2401.54325'}]}}});
@@ -383,6 +410,10 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(outageCalls,2,'repeated clicks share a failed retry until its cooldown expires');
  assert.match((await detail('journal')).figure.url,/2401\.54325\/x1\.png$/);
  assert.match((await detail('journal-unlinked')).figure.url,/2401\.54326\/x1\.png$/);
+ const erasure=await detail('erasure-cooling');
+ assert.equal(erasure.figure.url,'https://arxiv.org/html/2311.15580v3/fig1_v8.png');
+ assert.equal(erasure.figure.version,'preprint');
+ assert.equal(erasure.moreFigures[0].sourceUrl,'https://arxiv.org/html/2311.15580v3#S0.F4');
  const beforeAps=calls;
  const aps=(await detail('aps'));
  assert.equal(aps.figure.version,'published');
