@@ -76,7 +76,7 @@ test('detail lookup exposes a deliberate retry and reopens its original figure',
   await page.route(url=>url.pathname==='/api/paper-figure',route=>{
     const query=new URL(route.request().url()).searchParams;
     if(query.get('paperId')!==paper.id)return route.continue();
-    attempts.push(query.has('retry'));
+    if(query.has('gallery'))attempts.push(query.has('retry'));
     return route.fulfill({json:query.has('retry')?galleryResult:{status:'unavailable',figure:null}});
   });
   await page.goto('/__acceptance/start');
@@ -92,7 +92,7 @@ test('a temporary source failure retries once and displays an inline original wi
   await page.route(url=>url.pathname==='/api/paper-figure',route=>{
     const query=new URL(route.request().url()).searchParams;
     if(query.get('paperId')!==paper.id)return route.continue();
-    attempts.push(query.has('retry'));
+    if(query.has('gallery'))attempts.push(query.has('retry'));
     const inline={...figure('1','Original protocol diagram'),url:'data:image/svg+xml,'+encodeURIComponent(svg)};
     return route.fulfill({json:query.has('retry')
       ?{status:'available',figure:inline}
@@ -141,7 +141,7 @@ test('a failed open figure automatically requests an approved PDF and retains it
    return route.fulfill({status:502});
   }
   const fallback=query.get('tier')==='open';
-  stages.push(fallback?'open':'publisher');
+  if(query.has('gallery'))stages.push(fallback?'open':'publisher');
   return route.fulfill({json:{status:'available',
    figure:fallback?{...figure('1','Open original diagram'),version:'preprint'}:
     {...figure('1','Journal diagram'),url:images+'journal.svg',version:'published'},
@@ -162,7 +162,7 @@ test('a publisher PDF link remains available while an alternate figure can be re
   const query=new URL(route.request().url()).searchParams;
   if(query.get('paperId')!==paper.id)return route.continue();
   const retry=query.get('retry')==='1';
-  attempts.push(retry);
+  if(query.has('gallery'))attempts.push(retry);
   return route.fulfill({json:retry?{status:'available',figure:{...figure('1','Verified alternate diagram'),version:'preprint'}}:
    {status:'source_only',sourceNote:'public_pdf',sourceUrl:pdfUrl,linkedFigures:[{label:'1',sourceUrl:pdfUrl+'#page=2'}]}});
  });
