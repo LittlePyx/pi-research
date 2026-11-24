@@ -1,4 +1,4 @@
-import type {PaperFigure,PaperFigurePdf} from './paper-figure';
+import {hasThirdPartyFigureCredit,type PaperFigure,type PaperFigurePdf} from './paper-figure';
 import {workspaceFetch} from './workspace-request';
 
 type TextItem={str:string;transform:number[];width:number;height:number};
@@ -22,6 +22,29 @@ function matchesCaption(title:string,caption:string){
 }
 
 type Strip={left:number;right:number;top:number;bottom:number;scale:number};
+type PdfLine={text:string;left:number;top:number;bottom:number;span:number};
+
+function firstFigureCaption(opening:string,line:PdfLine,lines:PdfLine[],right:number){
+  const size=line.bottom-line.top;
+  if(size<=0)return '';
+  const continuation=lines.filter(item=>item.bottom>line.bottom+2&&item.bottom<line.bottom+16*size&&
+    item.left>=line.left-3&&item.left<=line.left+size*2&&
+    Math.abs(item.bottom-item.top-size)<size*.27).sort((left,right)=>left.bottom-right.bottom);
+  const parts=[opening.trim()];
+  let previous=line.bottom;
+  for(const item of continuation){
+    if(item.bottom-previous>size*1.65||/^fig(?:ure)?\.?\s+\d+\s*[:.]/i.test(item.text))break;
+    if(item.bottom-previous>2){
+      const row=lines.filter(fragment=>Math.abs(fragment.bottom-item.bottom)<2&&fragment.left>=item.left&&fragment.left<right)
+        .sort((left,right)=>left.left-right.left);
+      parts.push(row.map(fragment=>fragment.text).join(' '));
+      previous=item.bottom;
+    }
+  }
+  const caption=parts.join(' ').trim();
+  return wordTokens(caption).length>=4&&!hasThirdPartyFigureCredit(caption)?caption.slice(0,800):'';
+}
+
 function artworkBounds(context:CanvasRenderingContext2D,strip:Strip){
   const {left,right,top,bottom,scale}=strip;
   const width=right-left,height=bottom-top;
@@ -75,16 +98,18 @@ export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:
       });
       for(const [index,line] of lines.entries()){
         const mark=line.text.match(/^fig(?:ure)?\.?\s+(\d+)\s*[.:](.*)$/i);
-        const caption=mark&&candidates.get(mark[1]);
-        if(!caption||!mark)continue;
+        if(!mark)continue;
         const neighbouring=lines.slice(index+1,index+4).filter(item=>Math.abs(item.bottom-line.bottom)<2&&item.left>=line.left);
         const text=[mark[2],...neighbouring.map(item=>item.text)].join(' ');
-        if(!matchesCaption(text,caption))continue;
         const mid=viewport.width/2;
         const span=Math.max(line.left+line.span,...neighbouring.map(item=>item.left+item.span));
         const singleColumn=span<=mid+12||line.left>=mid-12;
         const left=Math.floor(Math.max(12,line.left-18));
         const right=Math.floor(Math.min(viewport.width-16,singleColumn&&left<mid-30?mid-4:Math.max(span+20,viewport.width-left)));
+        const verified=candidates.get(mark[1]);
+        const caption=verified&&matchesCaption(text,verified)?verified:
+          !candidates.size&&mark[1]==='1'?firstFigureCaption(text,line,lines,right):'';
+        if(!caption)continue;
         const above=lines.filter(item=>item.bottom<line.top-18&&item.left>=left-3&&item.left<right-24&&
           (item.text.length>=45||item.top<viewport.height*.08&&item.text.length>=12||
            item.left<line.left+5&&/^fig(?:ure)?\.?\s+\d+/i.test(item.text)));

@@ -4,9 +4,13 @@ import { figureArxivId, type PaperFigure, type PaperFigureResult } from "./paper
 const chipHomFullText = "https://www.researching.cn/ArticlePdf/m00072/2026/14/12/5262.pdf";
 const metropolitanFibrePreprint = "https://arxiv.org/html/2611.24411v1";
 const metropolitanFibreId = "2611.24411";
+const hierarchicalMemoryDoi = "10.22331/q-2025-05-05-1728";
+const hierarchicalMemoryPdf = "https://preskill.caltech.edu/pubs/preskill-2025-hierarchical.pdf";
 
 export function figureDoi(doi?:string|null,sourceUrl?:string){
-  return (doi?.trim()||sourceUrl?.match(/^https:\/\/doi\.org\/(10\.\d+\/[^?#]+)/i)?.[1])?.toLowerCase()||null;
+  const quantumArticle=sourceUrl?.match(/^https:\/\/quantum-journal\.org\/papers\/(q-\d{4}-\d{2}-\d{2}-\d+)(?:[/?#]|$)/i)?.[1];
+  return (doi?.trim()||sourceUrl?.match(/^https:\/\/doi\.org\/(10\.\d+\/[^?#]+)/i)?.[1]||
+    (quantumArticle?'10.22331/'+quantumArticle:null))?.toLowerCase()||null;
 }
 
 function preprintIdentity(doi:string|null,sourceUrl?:string){
@@ -59,6 +63,19 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const normalizedDoi=figureDoi(doi,sourceUrl);
   const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s41586-[\w-]+)(?:[/?#]|$)/i)?.[1]?.toLowerCase();
   const arxivId=preprintIdentity(normalizedDoi,sourceUrl);
+  if(normalizedDoi===hierarchicalMemoryDoi||arxivId==='2303.04798'){
+    // Author-hosted copy of the Quantum version of record, CC BY 4.0.
+    const [figure,...moreFigures]=[
+      ['1',5,'双层架构示意。左图是单层量子比特布局，右图是由表面码构成的多个并行单元。','Bilayer architecture: a single qubit layer and parallel tiles built from surface codes.'],
+      ['2',7,'在不同门错误率下，比较分层存储与基准表面码存储的逻辑失败率。','Logical failure rate of the hierarchical and baseline surface-code memories versus gate error rate.'],
+      ['6',14,'串接码的三个层次，从物理量子比特到上层编码量子比特。','Three levels of the concatenated code, from physical qubits to higher-level encoded qubits.'],
+    ].map(([label,page,caption,captionEn]):PaperFigure=>({
+      url:'/brief-demo/hierarchical-memory-figure-'+label+'.png',label:String(label),caption:String(caption),captionEn:String(captionEn),
+      sourceUrl:hierarchicalMemoryPdf+'#page='+page,credit:'Christopher A. Pattison, Anirudh Krishna & John Preskill',
+      version:'published',license:'by/4.0',method:'pdf_crop',
+    }));
+    return {status:'available',figure,moreFigures};
+  }
   if(arxivId===metropolitanFibreId){
     // The separately credited Google map is in panel 1a. Publish only the authors' b and c panels.
     const panels=[

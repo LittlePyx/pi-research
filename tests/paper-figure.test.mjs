@@ -9,8 +9,11 @@ import {quantumCommunicationPapers,quantumMemoryPapers,quantumTimingPapers} from
 const built=await build({entryPoints:['lib/paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
 const context={module:{exports:{}},exports:{},URL,TextDecoder,Uint8Array};
 vm.runInNewContext(built.outputFiles[0].text,context);
-const {figureArxivId,arxivFigureResult,boundedFigureHtml,selectPaperFigures,MAX_PAPER_FIGURES}=context.module.exports;
+const {figureArxivId,arxivFigureResult,arxivPdfSource,boundedFigureHtml,selectPaperFigures,MAX_PAPER_FIGURES}=context.module.exports;
 const html='<meta name="citation_title" content="A real paper"><figure id="S1.F1"><img src="x1.png"><figcaption><span>Figure 1:</span> Source coding model.</figcaption></figure>';
+const pdfOnlyAbstract='<meta name="citation_title" content="A real paper"><meta name="citation_author" content="First Author">'+
+ '<meta name="citation_arxiv_id" content="2401.54328"><meta property="og:url" content="https://arxiv.org/abs/2401.54328v2">'+
+ '<div class="abs-license"><a href="http://creativecommons.org/licenses/by/4.0/">License</a></div>';
 const apsDoi='10.1103/source-test';
 const apsUrl='https://journals.aps.org/prresearch/abstract/'+apsDoi;
 const apsVariant=(id,variant)=>({uuid:id,content_type:'image/png',size:45000,meta:{number:'1',variant},parent_meta:{doi:apsDoi}});
@@ -24,6 +27,15 @@ test('figure identity accepts known arxiv paths and rejects lookalike hosts and 
  assert.equal(figureArxivId('https://arxiv.org/abs/2401.12345v2',null),'2401.12345v2');
  assert.equal(figureArxivId('', '10.48550/arXiv.2401.12345'),'2401.12345');
  for(const url of ['https://evil.test/arxiv.org/abs/2401.12345','https://arxiv.org.evil.test/abs/2401.12345','https://arxiv.org/abs/../../admin'])assert.equal(figureArxivId(url,null),'');
+});
+test('PDF-only arXiv fallback pins the licensed version and requires matching work metadata',()=>{
+ const pdf=arxivPdfSource(pdfOnlyAbstract,'2401.54328','A real paper');
+ assert.equal(pdf.url,'https://arxiv.org/pdf/2401.54328v2');
+ assert.equal(pdf.figures.length,0);
+ assert.equal(arxivPdfSource(pdfOnlyAbstract,'2401.54328v1','A real paper'),undefined);
+ assert.equal(arxivPdfSource(pdfOnlyAbstract,'2401.54328','Different work'),undefined);
+ assert.equal(arxivPdfSource(pdfOnlyAbstract.replace('/by/','/by-nc-nd/'),'2401.54328','A real paper'),undefined);
+ assert.equal(arxivPdfSource(pdfOnlyAbstract.replace('class="abs-license"','class="footer"'),'2401.54328','A real paper'),undefined);
 });
 test('lead figure requires matching paper title and a complete set of numbered panels',()=>{
  const find=(markup,title='A real paper')=>arxivFigureResult(markup,'2401.12345v2',title);
@@ -257,7 +269,15 @@ test('owned paper lookup gates external fetching, caches known images, and block
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('journal','s','A real paper','https://doi.org/10.1103/floquet-test','10.1103/floquet-test')").run();
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('journal-unlinked','s','A real paper','https://doi.org/10.1103/unlinked-test','10.1103/unlinked-test')").run();
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('aps','s','A real paper',?,?)").run(apsUrl,apsDoi);
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('pdf-only','s','A real paper',?,NULL)").run('https://arxiv.org/abs/2401.54328');
+ const hierarchyTitle='Hierarchical memories: Simulating quantum LDPC codes with local gates';
+ for(const [id,url,doi] of [
+  ['hierarchy-published','https://quantum-journal.org/papers/q-2025-05-05-1728/',null],
+  ['hierarchy-preprint','https://arxiv.org/abs/2303.04798v1','10.48550/arxiv.2303.04798'],
+  ['hierarchy-canonical','https://example.test/index',null],
+ ])sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s',?,?,?)").run(id,hierarchyTitle,url,doi);
  sqlite.exec("ALTER TABLE monitored_papers ADD COLUMN canonical_id TEXT NOT NULL DEFAULT ''");
+ sqlite.exec("UPDATE monitored_papers SET canonical_id='arxiv:2303.04798' WHERE id='hierarchy-canonical'");
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
  let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0,opticaLookups=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export class ExternalSourceCooldownError extends Error {}; export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
@@ -280,6 +300,9 @@ test('owned paper lookup gates external fetching, caches known images, and block
    :{message:{DOI:'10.1103/floquet-test',relation:{'has-preprint':[{'id-type':'doi',id:'10.48550/arXiv.2401.54325'}]}}});
   if(url.startsWith('https://api.openalex.org/'))return Response.json({doi:'https://doi.org/10.1103/unlinked-test',
    locations:[{landing_page_url:'http://arxiv.org/abs/2401.54326',pdf_url:'https://arxiv.org/pdf/2401.54326v2'}]});
+  if(url==='https://arxiv.org/html/2401.54328')return new Response(null,{status:404});
+  if(url==='https://arxiv.org/abs/2401.54328')return new Response(pdfOnlyAbstract,{headers:{'Content-Type':'text/html'}});
+  if(url==='https://arxiv.org/pdf/2401.54328v2')return new Response('%PDF-1.7 fixture',{headers:{'Content-Type':'application/pdf'}});
   if(url.includes('54321'))return new Response(null,{status:302,headers:{location:'https://evil.test/private'}});
   if(url.includes('54322')&&++galleryCalls===1)return new Response(null,{status:503});
   if(url.includes('54323')&&++manualCalls===1)return new Response(null,{status:503});
@@ -309,6 +332,19 @@ test('owned paper lookup gates external fetching, caches known images, and block
   }
  }
  assert.equal(calls,0,'a sourced local figure must not call arXiv');
+ for(const id of ['hierarchy-published','hierarchy-preprint','hierarchy-canonical']){
+  const hierarchy=await (await get(request('owner','s',id,true))).json();
+  const artwork=[hierarchy.figure,...hierarchy.moreFigures];
+  assert.deepEqual(artwork.map(item=>item.label),['1','2','6']);
+  assert.deepEqual(artwork.map(item=>new URL(item.sourceUrl).hash),['#page=5','#page=7','#page=14']);
+  for(const item of artwork){
+   assert.equal(item.method,'pdf_crop');
+   assert.equal(item.version,'published');
+   assert.equal(item.license,'by/4.0');
+   const png=readFileSync(new URL('../public'+item.url,import.meta.url));
+   assert.equal(png.toString('hex',0,8),'89504e470d0a1a0a');
+  }
+ }
  const fibre=await (await get(request('owner','s','cv-fibre'))).json();
  const fibreFigures=[fibre.figure,...fibre.moreFigures];
  assert.deepEqual(fibreFigures.map(item=>item.label),['1b','1c','2','3']);
@@ -376,5 +412,11 @@ test('owned paper lookup gates external fetching, caches known images, and block
  ]);
  assert.deepEqual(ion.moreFigures.map(item=>item.label),['2','3','4']);
  assert.equal(ion.pdf,undefined);
+ const pdfOnly=await detail('pdf-only');
+ assert.equal(pdfOnly.sourceNote,'public_pdf');
+ assert.equal(pdfOnly.pdf.url,'https://arxiv.org/pdf/2401.54328v2');
+ const downloaded=await get(new Request('https://site/api/paper-figure?spaceId=s&paperId=pdf-only&pdf=1',{headers:{'x-user':'owner'}}));
+ assert.equal(downloaded.status,200);
+ assert.match(await downloaded.text(),/^%PDF-/);
  sqlite.close();
 });

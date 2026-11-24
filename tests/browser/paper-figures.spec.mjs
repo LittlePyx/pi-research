@@ -7,6 +7,28 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rec
 const figure=(label,caption)=>({label,caption,url:images+label+'.svg',sourceUrl:paper.url+'#figure-'+label});
 const galleryResult={status:'available',figure:figure('2','Experimental setup'),moreFigures:[figure('1','Main result'),figure('S1','Instrument workflow')]};
 
+test('a library record saved from an arXiv preprint displays verified journal PDF crops',async({page})=>{
+ const title='Hierarchical memories: Simulating quantum LDPC codes with local gates';
+ const doi='10.48550/arxiv.2303.04798';
+ await page.route(url=>url.pathname==='/api/monitor'&&url.searchParams.get('paperId')===paper.id,async route=>{
+  const response=await route.fetch(),body=await response.json();
+  const replace=item=>item.id===paper.id?{...item,title,doi,url:'https://arxiv.org/abs/2303.04798'}:item;
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,
+   papers:body.monitor.papers?.map(replace),historyPapers:body.monitor.historyPapers?.map(replace)}}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ await expect(page.getByRole('heading',{name:title,exact:true})).toBeVisible();
+ const gallery=page.getByRole('region',{name:'论文原图'});
+ const architecture=gallery.getByRole('img',{name:/双层架构示意/});
+ await expect.poll(()=>architecture.evaluate(img=>img.naturalWidth)).toBeGreaterThan(1000);
+ await expect(gallery.locator('.pi-figure-gallery-position')).toHaveText('1 / 3');
+ await expect(gallery.getByRole('link',{name:'查看 PDF 原页'})).toHaveAttribute('href',/hierarchical\.pdf#page=5$/);
+ await gallery.getByRole('button',{name:'图 6',exact:true}).click();
+ await expect(gallery.getByRole('button',{name:'图 6',exact:true})).toHaveAttribute('aria-current','true');
+ await expect(gallery.getByRole('img',{name:/串接码的三个层次/})).toBeInViewport();
+});
+
 test('an uncurated paper recovers its cover and keeps gallery position when switching reading tabs',async({page,isMobile})=>{
   let rejectCover=true;
   const lookups=[];

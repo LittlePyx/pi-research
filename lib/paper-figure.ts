@@ -58,6 +58,22 @@ function plain(value:string) {
  return value.replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&nbsp;/g,' ').replace(/&#(\d+);/g,(_,n)=>Number(n)<=0x10ffff?String.fromCodePoint(Number(n)):'').replace(/\s+/g,' ').trim();
 }
 function attribute(tag:string,name:string) {return tag.match(new RegExp('\\b'+name+'\\s*=\\s*["\']([^"\']*)["\']','i'))?.[1]||''}
+
+export function arxivPdfSource(html:string,id:string,title:string):PaperFigurePdf|undefined {
+ const metadata=html.match(/<meta\b[^>]*>/gi)||[];
+ const content=(key:string,name:string)=>attribute(metadata.find(tag=>attribute(tag,key)===name)||'','content');
+ const canonical=content('property','og:url');
+ const version=figureArxivId(canonical,null);
+ const base=id.replace(/v\d+$/,'');
+ const license=html.match(/<div\b[^>]*class=["'][^"']*\babs-license\b[^"']*["'][^>]*>\s*(<a\b[^>]*>)/i)?.[1]||'';
+ const credit=plain(content('name','citation_author'));
+ const workTitle=normalizeWorkTitle(title);
+ if(!workTitle||normalizeWorkTitle(plain(content('name','citation_title')))!==workTitle||!credit||
+   content('name','citation_arxiv_id')!==base||!canonical.startsWith('https://arxiv.org/abs/')||
+   !/v\d+$/.test(version)||version.replace(/v\d+$/,'')!==base||(/v\d+$/.test(id)&&version!==id)||
+   !/^https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?$/i.test(attribute(license,'href')))return undefined;
+ return {url:'https://arxiv.org/pdf/'+version,version:'preprint',credit:credit+' et al.',figures:[]};
+}
 function* figureBlocks(html:string) {
  let depth=0,start=0;
  for(const tag of html.matchAll(/<\/?figure\b[^>]*>/gi)){

@@ -1,5 +1,5 @@
 import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
-import {arxivFigureResult,boundedFigureHtml,figureArxivId,selectPaperFigures,type PaperFigureResult} from '../../../lib/paper-figure';
+import {arxivFigureResult,arxivPdfSource,boundedFigureHtml,figureArxivId,selectPaperFigures,type PaperFigureResult} from '../../../lib/paper-figure';
 import {ExternalSourceCooldownError,fetchExternalSource} from '../../../lib/external-source-throttle';
 import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from '../../../lib/editorial-paper-figure';
 import {publisherPaperFigure} from '../../../lib/paper-publisher-figure';
@@ -80,7 +80,13 @@ async function findPreprint(db:FigureDatabase,id:string,title:string,signal:Abor
   resolvedId=nextId;response=await fetchHtml('https://arxiv.org/html/'+resolvedId);
  }
  if(response.status===408||response.status>=500)return {...unavailable,retryAfterMs:3000};
- return arxivFigureResult(await boundedFigureHtml(response),resolvedId,title,confirmed);
+ const result=arxivFigureResult(await boundedFigureHtml(response),resolvedId,title,confirmed);
+ if(result.pdf||result.status==='no_figure'||result.figure)return result;
+ const abstract=await fetchExternalSource('https://arxiv.org/abs/'+resolvedId,
+  {redirect:'manual',headers:{Accept:'text/html'},signal:AbortSignal.any([signal,AbortSignal.timeout(2500)])},
+  {database:db,sourceKey:'arxiv-figure-abstract',maxRetries:0,maxInlineWaitMs:500}).catch(()=>null);
+ const pdf=abstract&&arxivPdfSource(await boundedFigureHtml(abstract),resolvedId,title);
+ return pdf?{...result,status:'source_only',pdf,sourceUrl:pdf.url,sourceNote:'public_pdf'}:result;
 }
 
 function lookupFigures(db:FigureDatabase,doi:string|null,id:string,title:string,paperUrl:string,gallery:boolean,retry:boolean,open:boolean) {
@@ -141,13 +147,16 @@ export async function GET(request:Request) {
  const db=getDatabase();await ensureSchema(db);
  const paper=await db.prepare('SELECT p.url,p.doi,p.title,p.canonical_id FROM monitored_papers p JOIN research_spaces s ON s.id=p.space_id WHERE p.id=? AND p.space_id=? AND s.owner_user_id=?').bind(paperId,spaceId,user.userId).first<{url:string;doi:string|null;title:string;canonical_id:string}>();
  if(!paper)return Response.json({error:'Paper not found'},{status:404});
- const editorial=editorialPaperFigure(paper.doi,paper.url);
+ const canonical=paper.canonical_id.toLowerCase();
+ const doi=figureDoi(paper.doi,paper.url)||(canonical.startsWith('doi:')?canonical.slice(4):null);
+ const id=figureArxivId(paper.url,doi)||
+  (canonical.startsWith('arxiv:')?figureArxivId('','10.48550/arxiv.'+canonical.slice(6)):'');
+ const editorial=editorialPaperFigure(doi,paper.url)||
+  (id?editorialPaperFigure('10.48550/arxiv.'+id):null);
  const gallery=params.has('gallery'),open=params.get('tier')==='open',pdfRequest=params.get('pdf')==='1';
- const editorialCrop=editorial?.figure?.method==='pdf_crop';
+ const editorialCrop=editorial?.figure?.method==='pdf_crop'&&!editorial.moreFigures?.length;
  if(!pdfRequest&&!open&&editorial?.figure&&!editorialCrop&&(!gallery||editorial.moreFigures?.length))
   return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});
- const doi=figureDoi(paper.doi,paper.url),id=figureArxivId(paper.url,doi)||
-  (paper.canonical_id.startsWith('arxiv:')?figureArxivId('','10.48550/arxiv.'+paper.canonical_id.slice(6)):'');
  let result=id||doi?await lookupFigures(db,doi,id,paper.title,paper.url,gallery,params.get('retry')==='1',open):unavailable;
  if(pdfRequest){
   if(!result.pdf)return Response.json({error:'No verified reusable PDF'},{status:404});
