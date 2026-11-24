@@ -42,6 +42,8 @@
 .pi-home-heading { flex-wrap:wrap; }
 .v2-app.pi-workspace .pi-today-navigation { display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px; }
 .v2-app.pi-workspace .pi-today-navigation a { display:inline-flex; align-items:center; min-height:40px; padding:0 8px; color:#41617a; font-size:.875rem; }
+.v2-app.pi-workspace .pi-today-navigation .pi-more-reading-jump { gap:6px; padding:0 11px; border-radius:6px; background:#edf3fc; color:#244f8e; font-weight:650; text-decoration:none; }
+.v2-app.pi-workspace .pi-today-navigation .pi-more-reading-jump:hover { background:#e2ecfb; }
 .pi-today-navigation a:hover { text-decoration:underline; text-underline-offset:4px; }
 .pi-today-navigation a:focus-visible { outline:2px solid #365e7b; outline-offset:3px; }
 .pi-today-secondary { margin-block:20px; scroll-margin-top:80px; }

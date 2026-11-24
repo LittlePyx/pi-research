@@ -1,6 +1,47 @@
 import {test,expect} from '@playwright/test';
 import sample from '../fixtures/library-comparison.json' with {type:'json'};
 
+test('Today exposes every remaining selection and jumps to the reading list without expanding a disclosure',async({page})=>{
+ const [first,last]=sample.sources;
+ const papers=[first,...Array.from({length:5},(_,index)=>({id:'issue-extra-'+index,title:'入选论文 '+(index+2),url:first.url})),last];
+ const issue={snapshotId:'reading-list-issue',capturedAt:'2026-10-21T08:00:00Z',job:{trigger:'manual'},scope:{problemId:null},
+  summary:{briefDate:'2026-10-21'},records:papers.map(paper=>({paperId:paper.id,title:paper.title,selected:true,
+   signalZh:'比较不同设定下的误差界。',venue:'Fixture Journal',publishedAt:'2026-10-01',url:paper.url,queries:[]})),currentStates:[],
+  coverage:{bounded:false,capturedCount:7,candidateCount:7,reviewCount:7}};
+ const history={...issue,snapshotId:'earlier-reading-list'};
+ const archive={currentId:issue.snapshotId,changes:null,editions:[issue,history].map(item=>({id:item.snapshotId,publishedAt:item.capturedAt,trigger:'manual'}))};
+ await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>
+  route.fulfill({json:{archive,brief:new URL(route.request().url()).searchParams.get('editionId')?history:issue}}));
+ const priorTitle='之前保存的未读推荐';
+ await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
+  if(route.request().method()!=='GET')return route.continue();
+  const response=await route.fetch(),body=await response.json();
+  const prior={...body.monitor.historyPapers[0],id:'earlier-unread',title:priorTitle,qualityStage:'recommended',readingStatus:'unread',
+   feedback:null,userState:'unseen',whyReadZh:'先核对实验的基准设置。'};
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,historyPapers:[prior,...body.monitor.historyPapers]}}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#today?space=acceptance-library');
+ const feature=page.getByRole('region',{name:'本期主推',exact:true});
+ const remainder=page.getByRole('region',{name:'本期其他入选',exact:true});
+ const unread=page.getByRole('region',{name:'其他未读推荐',exact:true});
+ await expect(feature.getByRole('article')).toHaveCount(3);
+ await expect(remainder.getByRole('listitem')).toHaveCount(4);
+ await expect(remainder.getByText('Fixture Journal · 2026').first()).toBeVisible();
+ await expect(unread.getByRole('button',{name:priorTitle,exact:true})).toBeVisible();
+ await expect(unread.getByRole('button',{name:last.title,exact:true})).toHaveCount(0);
+ await page.getByRole('link',{name:/更多推荐 · \d+ 篇/}).click();
+ await expect(remainder).toBeFocused();
+ await expect(remainder.getByRole('heading',{name:'本期其他入选',exact:true})).toBeInViewport();
+ await remainder.getByRole('button',{name:last.title,exact:true}).click();
+ await expect(page).toHaveURL(/#paper\//);
+ await page.goBack();
+ await expect(remainder.getByRole('button',{name:last.title,exact:true})).toBeVisible();
+ await page.getByRole('combobox',{name:'快报期次',exact:true}).selectOption(history.snapshotId);
+ await expect(remainder.getByRole('listitem')).toHaveCount(4);
+ await expect(unread).toHaveCount(0);
+});
+
 test('two browsers reconcile the latest issue on focus and keep a pinned issue unchanged',async({browser,baseURL})=>{
  const first=await browser.newPage({baseURL}),second=await browser.newPage({baseURL});
  try{

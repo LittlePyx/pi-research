@@ -74,8 +74,19 @@
 .pi-bulletin :is(.pi-bulletin-figure,.pi-paper-figure-state,.pi-poster-figure figcaption) a { color: var(--bulletin-accent); text-underline-offset: 2px; }
 .pi-bulletin .pi-poster-figure figcaption small { display:block; margin-top:4px; }
 .pi-bulletin .pi-poster-figure figcaption,.pi-bulletin .pi-paper-figure-state { font-size:12px; color:var(--bulletin-muted); }
-.pi-bulletin-more li > :is(.pi-poster-figure,.pi-paper-figure-state) { max-width:24rem; margin:8px 0 0; }
-.pi-bulletin-more .pi-poster-figure img { max-height:195px; }
+.pi-bulletin-more { margin-block:28px 20px; scroll-margin-top:88px; color:#202124; }
+.pi-bulletin-more > header { display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding:0 0 12px; }
+.pi-bulletin-more > header h3 { margin:0; font-size:21px; font-weight:670; }
+.pi-bulletin-more > header span { color:#62666d; font-size:13px; white-space:nowrap; }
+.pi-bulletin-more ul { list-style:none; margin:0; padding:0; border-block:1px solid #dbe2eb; }
+.pi-bulletin-more li { padding:14px 0; min-width:0; }
+.pi-bulletin-more li + li { border-top:1px solid #e7ebf0; }
+.pi-bulletin-more li h4 { margin:0; font-size:1rem; font-weight:620; line-height:1.5; }
+.pi-bulletin-more li h4 button { display:inline-block; min-height:36px; padding:0; border:0; background:transparent; color:#244f8e; font:inherit; text-align:start; overflow-wrap:anywhere; cursor:pointer; }
+.pi-bulletin-more li h4 button:hover { text-decoration:underline; text-underline-offset:3px; }
+.pi-bulletin-more li :is(.pi-bulletin-more-meta,.pi-bulletin-more-reason) { margin:4px 0 0; font-size:13px; line-height:1.6; color:#52616f; overflow-wrap:anywhere; }
+.pi-bulletin-more-reason { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+@media (pointer:coarse) { .pi-bulletin-more li h4 button { min-height:44px; } }
 .pi-bulletin .pi-bulletin-paper:first-child .pi-poster-figure > button img { max-height:280px; }
 .pi-bulletin-feature:is([data-edition="single"],[data-layout="field"]) .pi-bulletin-paper:first-child:has(> figure) { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.15fr); gap: 8px 24px; align-items: start; }
 .pi-bulletin-feature:is([data-edition="single"],[data-layout="field"]) .pi-bulletin-paper:first-child:has(> figure) > :is(.pi-bulletin-story,.pi-bulletin-copy) { grid-column: 1; }

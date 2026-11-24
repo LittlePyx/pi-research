@@ -2579,7 +2579,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const latestDeepReviewedCount = briefFunnel.deepReviewed ?? "—";
   const latestDeepDeferredCount = monitor?.dailyBrief?.metrics.deepDeferred ?? 0;
   const dailyBriefPaperIds = new Set(monitor?.dailyBrief?.paperIds || []);
-  const additionalTodayPapers: MonitorPaper[] = supplementaryReading(preferredTodayReadings, [...dailyBriefPaperIds, ...featuredReadingIds]);
+  const editionPaperIds = taskBriefState.brief?.records.flatMap(record=>record.selected&&record.paperId?[record.paperId]:[])||[];
+  const additionalTodayPapers: MonitorPaper[] = supplementaryReading(preferredTodayReadings, [...dailyBriefPaperIds, ...editionPaperIds, ...featuredReadingIds]);
+  const editionReadingCount=demo&&featuredReadings.spaceId===activeSpace.id?featuredReadings.ids.length:editionPaperIds.length;
+  const moreReadingCount=Math.max(0,editionReadingCount-3)+(todayEdition?0:additionalTodayPapers.length);
   const nextReadingId = nextReadingPaperId(currentQuestionReadingIds, [...dailyBriefPapers, ...additionalTodayPapers], excludedReadingIds, [selectedMonitorPaper?.id, feedbackReceipt?.spaceId === activeSpace.id ? feedbackReceipt.paper.id : undefined]);
   const pendingActionNotifications = useMemo(() => (monitor?.notifications || []).filter((notification) => ACTION_NOTIFICATION_KINDS.has(notification.kind) && !notification.readAt), [monitor?.notifications]);
   const activityGroups = useMemo(() => {
@@ -3083,9 +3086,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       // The inspector owns its original trigger and scroll position on close.
       if(inspectorReturnHash.current!==hash&&!(location.view==='workbook'&&(!location.workbookPanel||location.workbookPanel==='evidence')&&location.workbookDimension)&&!(location.view==='memory'&&location.memoryFocus)&&!location.routeFocus)window.scrollTo({ top: navigationScroll.current.get(hash) || 0, behavior: "auto" });
     }));
-    if(location.view==="today"&&(location.panel==="records"||location.panel==="reading"))requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      const id=location.panel==="records"?"today-reminders":"today-more-reading";
-      document.getElementById(id)?.scrollIntoView({block:"start"});
+    if(location.view==="today"&&(location.panel==="records"||location.panel==="reading")&&!navigationScroll.current.has(hash))requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      const targets=location.panel==="records"?["today-reminders"]:["today-issue-reading","today-unread-reading","today-more-reading"];
+      targets.map(id=>document.getElementById(id)).find(Boolean)?.scrollIntoView({block:"start"});
     }));
     if (location.view === "today" || location.from === "today") restoreTodaySurface(location.panel);
     if (location.view === "today") setTodayEdition(location.todayEdition||"");
@@ -5360,6 +5363,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               <div><h1>{locale==="zh"?({home:"今日",discovery:"发现进度",settings:"今日设置"}[todaySurface]):({home:"Today",discovery:"Discovery",settings:"Today settings"}[todaySurface])}</h1><p>{formatTodayDate(locale)}</p></div>
               <nav className="pi-today-navigation" aria-label={locale==="zh"?"今日工具":"Today tools"}>
                 {todaySurface!=="home"&&<a href={workspaceHash({view:"today",space:activeSpace.id})}>{locale==="zh"?"返回今日":"Back to Today"}</a>}
+                {todaySurface==="home"&&moreReadingCount>0&&<a className="pi-more-reading-jump" href={workspaceHash({view:"today",space:activeSpace.id,panel:"reading",todayEdition:todayEdition||undefined})}
+                  onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&(focusWorkspaceSection("#today-issue-reading")||focusWorkspaceSection("#today-unread-reading")))event.preventDefault();}}>
+                  {locale==="zh"?`更多推荐 · ${moreReadingCount} 篇`:`More reading · ${moreReadingCount}`} <span aria-hidden="true">↓</span>
+                </a>}
                 {todaySurface!=="discovery"&&(todaySurface!=="home"||todayDiscoveryState==="idle")&&
                   <a href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery"})}>{locale==="zh"?"发现进度":"Discovery progress"}</a>}
                 {todaySurface!=="settings"&&<a href={workspaceHash({view:"today",space:activeSpace.id,panel:"settings"})}>{locale==="zh"?"设置":"Settings"}</a>}
@@ -5381,15 +5388,29 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
             {todaySurface!=="settings" && !workspaceLoadFailed && (activeSpaceSupportsLearning||todaySurface==="home") && <DeferredWorkspacePanel locale={locale}><ResearchEntry published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={taskBriefState.loading} discoveryNoticeVisible={todaySurface==="home"&&!demo&&todayDiscoveryState!=="idle"} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={taskBriefState.brief} taskBriefError={taskBriefState.error} overview={monitorLoadFailed?null:taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={monitorLoadFailed?[]:historyPapers} briefDate={monitor?.dailyBrief?.date} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.status}:${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
             {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&!resumePaper&&<TodayContinuation key={`${user.userId}:${activeSpace.id}`} userId={user.userId} spaceId={activeSpace.id} locale={locale} onResume={hash=>{navigationScroll.current.set(window.location.hash,window.scrollY);window.location.hash=hash;setMobileNav(false);}}/>}
-            {todaySurface==="home"&&!todayEdition&&(monitor?.dailyBrief||additionalTodayPapers.length>0||readReferencePapers.length>0)&&
+            {todaySurface==="home"&&!todayEdition&&Boolean(additionalTodayPapers.length) && <section id="today-unread-reading" className="v2-today-more pi-unread-recommendations" aria-labelledby="today-unread-reading-title">
+              <header className="pi-unread-heading"><h2 id="today-unread-reading-title">{locale === "zh" ? "其他未读推荐" : "Other unread recommendations"}</h2><span>{additionalTodayPapers.length} {locale === "zh" ? "篇" : "papers"}</span></header>
+              {monitor?.dailyBrief?.isCurrent && !dailyBriefPaperIds.size && <p className="pi-reading-date-note">{locale === "zh" ? `${monitor.dailyBrief.date} 简报没有新增推荐，以下保留此前的未读推荐。` : `No new selections in the ${monitor.dailyBrief.date} brief. Your unread recommendations remain below.`}</p>}
+              <div className="pi-reading-list">{additionalTodayPapers.map((paper) => {
+                const reason = locale === "zh" ? paper.whyReadZh : paper.whyReadEn;
+                return <article key={paper.id} data-paper-impression={paper.id}>
+                  <div className="pi-reading-meta"><span>{recommendationTierLabel(paper.recommendationTier || "browse", locale)}</span><span>{paper.readMinutes || 15} min</span>{paper.recommendedAt && <span>{locale === "zh" ? "推荐于 " : "Recommended "}{formatPaperDate(paper.recommendedAt, locale)}</span>}</div>
+                  <h3><button type="button" onClick={() => openMonitorPaper(paper)}><MathText inline>{paper.title}</MathText></button></h3>
+                  <p className="pi-reading-bibliography">{[paper.authors,paper.venue,paper.publishedAt&&formatPaperDate(paper.publishedAt,locale)].filter(Boolean).join(" · ")}</p>
+                  {reason && <p className="pi-reading-reason"><MathText inline>{reason}</MathText></p>}
+                  <footer><details><summary>{locale === "zh" ? "来源与评审" : "Sources & review"}</summary><div><PaperFreshnessBadge paper={paper} locale={locale} /><PaperDiscoverySourceBadge paper={paper} locale={locale} /><RecommendationVerificationBadge paper={paper} locale={locale} /><RouteDiscoveryBadge paper={paper} locale={locale} /></div><RecommendationMemoryLink locale={locale} example={demo ? paper.demoReadingContext : null} onPaper={id => void openRoutePaper(id, "today")} onMemory={() => void openRecommendationMemory()} /></details><button type="button" onClick={() => openMonitorPaper(paper)}>{locale === "zh" ? "阅读与笔记" : "Read & take notes"} →</button></footer>
+                </article>;
+              })}</div>
+            </section>}
+
+            {todaySurface==="home"&&!todayEdition&&(monitor?.dailyBrief||readReferencePapers.length>0)&&
               <details id="today-more-reading" className="pi-today-secondary" open={todayMoreOpen}
                 onToggle={event=>{
                   const open=event.currentTarget.open;
                   if(open===todayMoreOpen)return;
                   setTodayMoreOpen(open);
-                  if(!todayShowReminders)updateWorkspaceHash({panel:open?"reading":undefined},"replace");
                 }}>
-              <summary>{locale==="zh"?"更多阅读与完整简报":"More reading and the full brief"}</summary>
+              <summary>{locale==="zh"?"完整简报与已读参考":"Full brief and read references"}</summary>
             {monitor?.dailyBrief && <section className={`v2-ai-daily-brief ${monitor.dailyBrief.status}`}>
               <div className="v2-daily-brief-lead">
                 <header><div><p className="v2-kicker">{monitor.dailyBrief.date}</p><h2>{demo ? (locale === "zh" ? "示例研究简报" : "Sample research brief") : monitor.dailyBrief.isCurrent ? (locale === "zh" ? "今日研究简报" : "Today’s research brief") : (locale === "zh" ? "最近研究简报" : "Latest research brief")}</h2></div><span>{nextBriefEntries.length} {demo ? (locale === "zh" ? "篇样例" : "sample papers") : (locale === "zh" ? "篇入选" : "selected")}</span></header>
@@ -5415,21 +5436,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 {!dailyBriefEntryCount && !featuredBriefCount && !dailyBriefEntries.some(entry => isReadReference(entry.paper)) && <div className="v2-daily-zero-state"><strong>{dailyBriefPaperIds.size ? (locale === "zh" ? "论文详情暂未加载" : "Paper details unavailable") : (locale === "zh" ? "本简报暂无入选" : "No selections in this brief")}</strong><p>{dailyBriefPaperIds.size ? (locale === "zh" ? "已保留入选记录，请稍后刷新查看。" : "Selections are preserved. Refresh to load their details.") : locale === "zh" ? `${latestQuickScreenedCount} 篇完成初筛，${latestDeepReviewedCount} 篇完成深评${latestDeepDeferredCount ? `，${latestDeepDeferredCount} 篇延后` : ""}；暂无论文通过全部质量门槛。` : `${latestQuickScreenedCount} screened, ${latestDeepReviewedCount} deeply reviewed${latestDeepDeferredCount ? `, ${latestDeepDeferredCount} deferred` : ""}; none cleared every quality gate.`}</p></div>}
                 {Boolean(briefRunStatus(monitor.dailyBrief, locale).length) && <details className="pi-processing-details"><summary>{locale === "zh" ? "简报处理记录" : "Brief processing record"}</summary><aside><strong>{locale === "zh" ? `${monitor.dailyBrief.date} 简报保存时状态（末批）` : `${monitor.dailyBrief.date} status when saved (last run)`}</strong><ul>{briefRunStatus(monitor.dailyBrief, locale).map((item) => <li key={item}>{item}</li>)}</ul></aside></details>}
               </div>
-            </section>}
-
-            {Boolean(additionalTodayPapers.length) && <section className="v2-today-more pi-unread-recommendations">
-              <header className="pi-unread-heading"><div><h2>{featuredReadingIds.length ? (locale === "zh" ? "其他值得读的文献" : "More worthwhile reading") : (locale === "zh" ? "推荐阅读" : "Recommended reading")}</h2><p>{demo ? (locale === "zh" ? "延伸阅读样例，未执行推荐评审" : "Further reading samples, not reviewed recommendations") : (locale === "zh" ? "已通过评审，留给你继续阅读" : "Reviewed papers to continue reading")}</p></div><span>{additionalTodayPapers.length} {locale === "zh" ? "篇未读" : "unread"}</span></header>
-              {monitor?.dailyBrief?.isCurrent && !dailyBriefPaperIds.size && <p className="pi-reading-date-note">{locale === "zh" ? `${monitor.dailyBrief.date} 简报没有新增推荐，以下保留此前的未读推荐。` : `No new selections in the ${monitor.dailyBrief.date} brief. Your unread recommendations remain below.`}</p>}
-              <div className="pi-reading-list">{additionalTodayPapers.map((paper) => {
-                const reason = locale === "zh" ? paper.whyReadZh : paper.whyReadEn;
-                return <article key={paper.id} data-paper-impression={paper.id}>
-                  <div className="pi-reading-meta"><span>{recommendationTierLabel(paper.recommendationTier || "browse", locale)}</span><span>{paper.readMinutes || 15} min</span>{paper.recommendedAt && <span>{locale === "zh" ? "推荐于 " : "Recommended "}{formatPaperDate(paper.recommendedAt, locale)}</span>}</div>
-                  <h3><button type="button" onClick={() => openMonitorPaper(paper)}><MathText inline>{paper.title}</MathText></button></h3>
-                  <p className="pi-reading-bibliography">{paper.authors}{paper.publishedAt && <> · {formatPaperDate(paper.publishedAt, locale)}</>}</p>
-                  {reason && <p className="pi-reading-reason"><MathText>{reason}</MathText></p>}<RecommendationMemoryLink locale={locale} example={demo ? paper.demoReadingContext : null} onPaper={id => void openRoutePaper(id, "today")} onMemory={() => void openRecommendationMemory()} />
-                  <footer><details><summary>{locale === "zh" ? "来源与评审" : "Sources & review"}</summary><div><PaperFreshnessBadge paper={paper} locale={locale} /><PaperDiscoverySourceBadge paper={paper} locale={locale} /><RecommendationVerificationBadge paper={paper} locale={locale} /><RouteDiscoveryBadge paper={paper} locale={locale} /></div></details><button type="button" onClick={() => openMonitorPaper(paper)}>{locale === "zh" ? "阅读与笔记" : "Read & take notes"} →</button></footer>
-                </article>;
-              })}</div>
             </section>}
 
             {readReferencePapers.length > 0 && <section className="pi-read-references" aria-label={locale === "zh" ? "已读参考" : "Read references"}>
