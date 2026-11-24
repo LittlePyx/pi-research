@@ -81,11 +81,12 @@
  .v2-app.pi-workspace .pi-paper-workspace .v2-paper-more-actions>div{left:auto;right:0}
  .v2-app.pi-workspace .pi-paper-workspace .v2-paper-primary-actions{margin-left:auto;padding-bottom:8px}
 }
-.v2-app.pi-workspace .pi-paper-workspace .v2-paper-detail-grid:has(.pi-paper-lead) {
+.v2-app.pi-workspace .pi-paper-workspace .v2-paper-detail-grid:has(.pi-paper-panel:not([hidden]) .pi-paper-lead) {
   border: 0;
   background: transparent;
 }
 .v2-app.pi-workspace .pi-paper-workspace .pi-paper-panel:has(.pi-paper-lead) { padding: 0; max-width: none; }
+.pi-paper-figure-observer { display:block; height:1px; width:100%; }
 .v2-app.pi-workspace .pi-paper-workspace .v2-paper-detail-grid:has(.pi-paper-evidence) { border:0; background:transparent; }
 .v2-app.pi-workspace .pi-paper-workspace .pi-paper-evidence { display:grid; gap:14px; max-width:800px; padding:0; }
 .pi-paper-evidence-section,.pi-paper-evidence-details {

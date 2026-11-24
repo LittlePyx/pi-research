@@ -3,6 +3,19 @@ import { figureArxivId, type PaperFigure, type PaperFigureResult } from "./paper
 
 const chipHomFullText = "https://www.researching.cn/ArticlePdf/m00072/2026/14/12/5262.pdf";
 const metropolitanFibrePreprint = "https://arxiv.org/html/2611.24411v1";
+const metropolitanFibreId = "2611.24411";
+
+export function figureDoi(doi?:string|null,sourceUrl?:string){
+  return (doi?.trim()||sourceUrl?.match(/^https:\/\/doi\.org\/(10\.\d+\/[^?#]+)/i)?.[1])?.toLowerCase()||null;
+}
+
+function preprintIdentity(doi:string|null,sourceUrl?:string){
+  return !doi||doi.startsWith("10.48550/arxiv.") ? figureArxivId(doi?"":sourceUrl||"",doi).replace(/v\d+$/,""):"";
+}
+
+export function isMetropolitanFibrePaper(doi?:string|null,sourceUrl?:string){
+  return preprintIdentity(figureDoi(doi,sourceUrl),sourceUrl)===metropolitanFibreId;
+}
 
 // Unmodified publisher PNGs. Each figure is covered by the article's CC BY 4.0 license.
 const verifiedNatureSources = [
@@ -25,11 +38,10 @@ const verifiedNatureSources = [
 ];
 
 export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): PaperFigureResult | null {
-  const normalizedDoi=(doi?.trim()||sourceUrl?.match(/^https:\/\/doi\.org\/(10\.\d+\/[^?#]+)/i)?.[1])?.toLowerCase()||null;
+  const normalizedDoi=figureDoi(doi,sourceUrl);
   const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s41586-[\w-]+)(?:[/?#]|$)/i)?.[1]?.toLowerCase();
-  const arxivId=!normalizedDoi||normalizedDoi.startsWith("10.48550/arxiv.")
-    ?figureArxivId(normalizedDoi?"":sourceUrl||"",normalizedDoi).replace(/v\d+$/,""):"";
-  if(arxivId==="2611.24411"){
+  const arxivId=preprintIdentity(normalizedDoi,sourceUrl);
+  if(arxivId===metropolitanFibreId){
     // The separately credited Google map is in panel 1a. Publish only the authors' b and c panels.
     const panels=[
       ["1b","1","png","纠缠光源与两端独立接收机（从原文图 1 裁出）。","Entanglement source and independent receivers (cropped from original Figure 1)."],

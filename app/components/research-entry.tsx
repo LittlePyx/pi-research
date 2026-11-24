@@ -150,7 +150,16 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const viewProgress=Boolean(scanStatus||blocked||inactive||demo);
  const showNextAction=emptyHome&&result&&!readError&&!editing&&!(viewProgress&&discoveryNoticeVisible);
  const discoveries=currentBrief?taskBriefLeads(currentBrief,excludedReadingIds):digestDiscoveries(searchPapers,[...excludedReadingIds,...homeReadings.map(p=>p.id),...(resume?[resume.id]:[])],4);
- const metadataFor=(id:string)=>currentBrief?.records.find(r=>r.paperId===id)||bibliography.find(p=>p.id===id);
+ const metadataFor=(id:string)=>{
+  const record=currentBrief?.records.find(r=>r.paperId===id);
+  const paper=bibliography.find(p=>p.id===id);
+  return record?{...paper,...record,url:record.url||paper?.url,doi:record.doi||paper?.doi}:paper;
+ };
+ const readingFigure=(id:string,defer=false)=>{
+  const meta=metadataFor(id);
+  return <PaperFigure key={spaceId+":"+id} spaceId={spaceId} paperId={id} demo={demo} locale={locale}
+   defer={defer} initial={editorialPaperFigure(meta?.doi,meta?.url)} originalUrl={meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined}/>;
+ };
  const spotlightIds=new Set(digestPapers.map(p=>p.id));
  const topic=goal&&digestPapers.length>1?goal.question:undefined;
  const sampleDeck=demo&&spotlightIds.has('lee-vempala-localization')&&spotlightIds.has('chen-kls')
@@ -160,7 +169,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
   currentOverview.overview:sampleDeck;
  const continuation=resume&&<article className={`pi-question-resume ${mode==="home"?"pi-reading-poster":""}`} aria-label={zh?'继续阅读':'Continue reading'}>
 <div className="pi-poster-copy">{mode!=="home"&&<p className="pi-entry-eyebrow">{zh?'继续你的阅读':'CONTINUE READING'}</p>}<h4><MathText inline>{resume.title}</MathText></h4>{resume.readingNote&&<p className="pi-resume-note">{resume.readingNote}</p>}</div>
-  {mode==="home"&&<PaperFigure key={spaceId+resume.id} spaceId={spaceId} paperId={resume.id} demo={demo} locale={locale}/>}
+  {mode==="home"&&readingFigure(resume.id,true)}
   <button className="primary" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续阅读与笔记':'Continue reading & notes'} →</button>
  </article>;
  if(mode==="discovery")return goal&&!demo?<ProblemDiscovery key={spaceId+goal.id} spaceId={spaceId} problemId={goal.id} locale={locale} onRead={readPaper} expanded/>:null;
@@ -210,9 +219,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
         const meta=metadataFor(p.id), sample=demo?sampleHeadlines[p.id]:undefined;
         const editorial=quantumEditorial(meta?.doi), sourceFigure=editorialPaperFigure(meta?.doi,meta?.url);
         const evidence=editorial&&'evidence' in editorial&&typeof editorial.evidence==='string'?editorial.evidence:undefined;
-        const figure=sourceFigure||index===0||fieldEdition
-          ?<PaperFigure key={spaceId+p.id} spaceId={spaceId} paperId={p.id} demo={demo} locale={locale}
-            initial={sourceFigure} originalUrl={meta?.url&&/^https:\/\//i.test(meta.url)?meta.url:undefined}/>:undefined;
+        const figure=readingFigure(p.id,index>0);
         return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:sample?.[zh?2:3]||(zh?editorial?.role:undefined)||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
           authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:editorial?.date||meta?.publishedAt?.slice(0,4),
           source:sourceFigure?.sourceNote==='public_pdf'?sourceFigure.sourceUrl:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,
@@ -223,7 +230,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
     {readError||!result?<p role="status">{readError?(zh?'问题关联暂未核对，推荐稍后显示。':'Question links could not be verified. Recommendations will appear when available.'):(zh?'正在整理已有阅读…':'Loading saved readings…')}</p>:
       !digestPapers.length&&<p className="pi-digest-empty">{goal?(zh?'当前问题暂无可读的已核验推荐。下面仍可查看本领域检索材料。':'No verified reading is available for this question. Field discovery materials remain below.'):(zh?'本领域暂无可读的正式推荐。先看看已发现的材料，评审通过后会进入阅读区。':'No published reading is available for this field. Discovered materials remain below while reviews continue.')}</p>}
     {!readError&&moreReadings.length>0&&<details className="pi-bulletin-more"><summary>{zh?'更多推荐阅读':'More recommended papers'} · {moreReadings.length}</summary>
-      <ul>{moreReadings.map(p=><li key={p.id}><button type="button" onClick={()=>readPaper(p.id)}><MathText inline>{p.title}</MathText> →</button></li>)}</ul>
+      <ul>{moreReadings.map(p=><li key={p.id}><button type="button" onClick={()=>readPaper(p.id)}><MathText inline>{p.title}</MathText> →</button>{readingFigure(p.id,true)}</li>)}</ul>
     </details>}
     {!editing&&!removing&&(!fieldEdition||removed)&&questionControls}
    {resume&&<button className="pi-field-resume" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续上次阅读：':'Continue reading: '}<MathText inline>{resume.title}</MathText>{resume.readingNote&&<small>{resume.readingNote}</small>}<span className="pi-resume-action">{zh?'继续阅读与笔记':'Continue reading & notes'} →</span></button>}

@@ -130,22 +130,39 @@ function PaperFigureGallery({figures,locale}:{figures:Figure[];locale:'zh'|'en'}
  </section>;
 }
 
-export function PaperFigure({spaceId,paperId,demo,locale,detail=false,originalUrl,initial}:{
- spaceId:string;paperId:string;demo:boolean;locale:'zh'|'en';detail?:boolean;originalUrl?:string;initial?:PaperFigureResult|null;
+export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=false,originalUrl,initial}:{
+ spaceId:string;paperId:string;demo:boolean;locale:'zh'|'en';detail?:boolean;defer?:boolean;originalUrl?:string;initial?:PaperFigureResult|null;
 }) {
  const [loaded,setLoaded]=useState<PaperFigureResult|null>(null),[retry,setRetry]=useState(0);
+ const [visible,setVisible]=useState(!defer||detail);
+ const placeholder=useRef<HTMLSpanElement>(null);
  const result=loaded??initial;
  const known=initial?.status==='source_only'||Boolean(initial?.figure&&(!detail||initial.moreFigures?.length));
+ const lookupReady=detail||!defer||visible;
+ const complete=Boolean(initial?.figure);
  useEffect(()=>{
-  if(demo||known)return;
+  if(lookupReady||demo||known||!placeholder.current)return;
+  if(typeof IntersectionObserver==='undefined'){setVisible(true);return}
+  const observer=new IntersectionObserver(entries=>{
+   if(entries.some(entry=>entry.isIntersecting)){setVisible(true);observer.disconnect()}
+  },{rootMargin:'280px'});
+  observer.observe(placeholder.current);
+  return()=>observer.disconnect();
+ },[lookupReady,demo,known]);
+ useEffect(()=>{
+  if(demo||known||!lookupReady)return;
   const abort=new AbortController();
   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,...(detail&&initial?.figure?{gallery:'1'}:{})}),{signal,cache:retry?'reload':'default'})
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,...(detail?{gallery:'1'}:{})}),{signal,cache:retry?'reload':'default'})
    .then(async response=>response.ok?response.json():null)
-   .then(data=>{if(!abort.signal.aborted)setLoaded(data?readFigureResult(data):initial??{status:'unavailable',figure:null})})
-   .catch(()=>{if(!abort.signal.aborted)setLoaded(initial??{status:'unavailable',figure:null})});
+   .then(data=>{
+    if(abort.signal.aborted)return;
+    const next=readFigureResult(data);
+    if(next.figure||!complete)setLoaded(next);
+   })
+   .catch(()=>{if(!abort.signal.aborted&&!complete)setLoaded({status:'unavailable',figure:null})});
   return()=>abort.abort();
- },[spaceId,paperId,demo,known,retry,detail,initial?.figure?.url]);
+ },[spaceId,paperId,demo,known,retry,detail,lookupReady,complete]);
 
  const zh=locale==='zh';
  if(result?.figure){
@@ -163,7 +180,8 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,originalUr
  const sourceMessage=result?.sourceNote==='subscription'
   ?(zh?'期刊全文需要机构订阅。':'Full text requires an institutional subscription.')
   :(zh?'已找到原文图，当前版本仅提供原图链接。':'Figures are available at the source.');
- if(!detail&&(noFigure||!source))return null;
+ if(!lookupReady&&!demo&&!known)return <span ref={placeholder} className="pi-paper-figure-observer" aria-hidden="true"/>;
+ if(!detail&&(loading||noFigure||!source))return null;
  if(publicPdf&&source){
   const guides=detail?result.linkedFigures:result.linkedFigures?.slice(0,1);
   return <div className="pi-paper-figure-state pi-public-figure-source" data-status="source_only">

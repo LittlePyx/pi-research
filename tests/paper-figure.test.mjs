@@ -135,12 +135,20 @@ test('owned paper lookup gates external fetching, caches known images, and block
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('cv-fibre','s',?,?,?)").run(
   'Long-distance continuous variable entanglement distribution over deployed fibre','https://arxiv.org/abs/2611.24411','10.48550/arXiv.2611.24411',
  );
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('recover-gallery','s',?,?,?)").run(
+  'A real paper','https://doi.org/10.48550/arXiv.2401.54322',null,
+ );
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
- let calls=0;
+ let calls=0,galleryCalls=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
- const ctx={module:{exports:{}},exports:{},testDb,URL,Response,AbortSignal,TextDecoder,Uint8Array,testFetch:async url=>{calls++;return url.includes('54321')?new Response(null,{status:302,headers:{location:'https://evil.test/private'}}):new Response(html,{headers:{'content-type':'text/html'}})}};
+ const ctx={module:{exports:{}},exports:{},testDb,URL,Response,AbortSignal,TextDecoder,Uint8Array,testFetch:async url=>{
+  calls++;
+  if(url.includes('54321'))return new Response(null,{status:302,headers:{location:'https://evil.test/private'}});
+  if(url.includes('54322')&&++galleryCalls===1)return new Response(null,{status:503});
+  return new Response(html,{headers:{'content-type':'text/html'}});
+ }};
  vm.runInNewContext(result.outputFiles[0].text,ctx);
- const request=(user,space='s',paper='p')=>new Request('https://site/api/paper-figure?spaceId='+space+'&paperId='+paper,{headers:user?{'x-user':user}:{}});
+ const request=(user,space='s',paper='p',gallery=false)=>new Request('https://site/api/paper-figure?spaceId='+space+'&paperId='+paper+(gallery?'&gallery=1':''),{headers:user?{'x-user':user}:{}});
  const get=ctx.module.exports.GET;
  assert.equal((await get(request(null))).status,401);assert.equal((await get(request('other'))).status,404);assert.equal((await get(request('owner','other'))).status,404);assert.equal(calls,0);
  assert.equal((await get(request('other','s','curated'))).status,404);
@@ -179,5 +187,14 @@ test('owned paper lookup gates external fetching, caches known images, and block
  }
  assert.equal(calls,0);
  assert.ok((await (await get(request('owner'))).json()).figure);await get(request('owner'));assert.equal(calls,1);
- assert.equal((await (await get(request('owner','s','p2'))).json()).status,'unavailable');assert.equal(calls,2);sqlite.close();
+ assert.equal((await (await get(request('owner','s','p2'))).json()).status,'unavailable');assert.equal(calls,2);
+ const read=async gallery=>(await get(request('owner','s','recover-gallery',gallery))).json();
+ assert.equal((await read(false)).status,'unavailable');
+ assert.equal((await read(false)).status,'unavailable');
+ const [first,second]=await Promise.all([read(true),read(true)]);
+ assert.equal(first.figure.url,'https://arxiv.org/html/2401.54322/x1.png');
+ assert.deepEqual(second,first);
+ assert.equal(galleryCalls,2);
+ assert.equal(calls,4,'arXiv DOI lookup skips the publisher and concurrent gallery lookups share work');
+ sqlite.close();
 });
