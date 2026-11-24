@@ -116,7 +116,7 @@ test('a journal figure that fails to load falls back to the checked open version
   const query=new URL(route.request().url()).searchParams;
   if(query.get('paperId')!==paper.id)return route.continue();
   const fallback=query.get('tier')==='open';
-  tiers.push(fallback?'open':'publisher');
+  if(query.has('gallery'))tiers.push(fallback?'open':'publisher');
   return route.fulfill({json:{status:'available',figure:fallback?{...figure('1','Open original diagram'),version:'preprint'}:
    {...figure('1','Publisher diagram'),url:images+'journal.svg',version:'published'}}});
  });

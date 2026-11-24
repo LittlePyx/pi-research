@@ -67,7 +67,7 @@ test('Live linked readings replace the waiting receipt without claiming new sear
 test('home gives the first three linked papers a shared lead and retains additional reading',()=>{
  const html=render({goal,papers:[paper('First'),paper('Second'),paper('Third'),paper('Fourth'),paper('Fifth')]},null,[],false,'home',[paper('Unrelated')]);
  assert.match(html,/data-edition="topic"/);assert.match(html,/data-count="3"/);
- assert.match(html,/More recommended papers[\s\S]*Fifth/);assert.doesNotMatch(html,/pi-reading-poster|Up next|Unrelated|Discovery record/);
+ assert.match(html,/More recommendations[\s\S]*More in this edition[\s\S]*Fifth/);assert.doesNotMatch(html,/pi-reading-poster|Up next|Unrelated|Discovery record/);
  assert.equal(html.split('First').length-1,1);
  const resumed=render({goal,papers:[paper('First'),paper('Second')]},{id:'First',title:'First',readingNote:'User note'},[],false,'home');
  assert.equal(resumed.split('First').length-1,1);assert.match(resumed,/User note/);assert.match(resumed,/Continue reading:/);

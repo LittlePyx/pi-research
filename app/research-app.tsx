@@ -5145,11 +5145,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       const reason = locale === "zh" ? paper.whyReadZh : paper.whyReadEn;
       return <article key={paper.id} className="pi-recommendation-row" data-paper-impression={paper.id}>
         <div>
-        <div className="pi-reading-meta"><span>{recommendationTierLabel(paper.recommendationTier || "browse", locale)}</span><span>{paper.readMinutes || 15} min</span>{paper.recommendedAt && <span>{locale === "zh" ? "推荐于 " : "Recommended "}{formatPaperDate(paper.recommendedAt, locale)}</span>}</div>
-        <h3><button type="button" onClick={() => openMonitorPaper(paper)}><MathText inline>{paper.title}</MathText></button></h3>
-        <p className="pi-reading-bibliography">{[paper.authors,paper.venue,paper.publishedAt&&formatPaperDate(paper.publishedAt,locale)].filter(Boolean).join(" · ")}</p>
-        {reason && <p className="pi-reading-reason"><MathText inline>{reason}</MathText></p>}
-        <footer><details><summary>{locale === "zh" ? "来源与评审" : "Sources & review"}</summary><div><PaperFreshnessBadge paper={paper} locale={locale} /><PaperDiscoverySourceBadge paper={paper} locale={locale} /><RecommendationVerificationBadge paper={paper} locale={locale} /><RouteDiscoveryBadge paper={paper} locale={locale} /></div><RecommendationMemoryLink locale={locale} example={demo ? paper.demoReadingContext : null} onPaper={id => void openRoutePaper(id, "today")} onMemory={() => void openRecommendationMemory()} /></details><button type="button" onClick={() => openMonitorPaper(paper)}>{locale === "zh" ? "阅读与笔记" : "Read & take notes"} →</button></footer>
+          <div className="pi-reading-meta"><span>{recommendationTierLabel(paper.recommendationTier || "browse", locale)}</span><span>{paper.readMinutes || 15} min</span>{paper.recommendedAt && <span>{locale === "zh" ? "推荐于 " : "Recommended "}{formatPaperDate(paper.recommendedAt, locale)}</span>}</div>
+          <h3><button type="button" onClick={() => openMonitorPaper(paper)}><MathText inline>{paper.title}</MathText></button></h3>
+          <p className="pi-reading-bibliography">{[paper.authors,paper.venue,paper.publishedAt&&formatPaperDate(paper.publishedAt,locale)].filter(Boolean).join(" · ")}</p>
+          {reason && <p className="pi-reading-reason"><MathText inline>{reason}</MathText></p>}
+          <footer><details><summary>{locale === "zh" ? "来源与评审" : "Sources & review"}</summary><div><PaperFreshnessBadge paper={paper} locale={locale} /><PaperDiscoverySourceBadge paper={paper} locale={locale} /><RecommendationVerificationBadge paper={paper} locale={locale} /><RouteDiscoveryBadge paper={paper} locale={locale} /></div><RecommendationMemoryLink locale={locale} example={demo ? paper.demoReadingContext : null} onPaper={id => void openRoutePaper(id, "today")} onMemory={() => void openRecommendationMemory()} /></details><button type="button" onClick={() => openMonitorPaper(paper)}>{locale === "zh" ? "阅读与笔记" : "Read & take notes"} →</button></footer>
         </div>
         {todayPaperFigure(paper,true)}
       </article>;
@@ -5422,14 +5422,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             {hasPublishedTodayBrief && monitor?.dailyBrief && <div className="pi-today-brief-record">
               <p>{locale==="zh"?`扫描简报 · ${monitor.dailyBrief.date}`:`Scan brief · ${monitor.dailyBrief.date}`}</p>
               {todayBriefProcessing.length>0 && <ul>{todayBriefProcessing.map(item=><li key={item}>{item}</li>)}</ul>}
-              {dailyBriefPapers.length>0 && <button type="button" onClick={()=>shareSnapshot("daily",dailyBriefPapers)} disabled={Boolean(sharingSnapshot)}>{sharingSnapshot==="daily"?t.creatingShare:t.shareDaily}</button>}
             </div>}
             {!hasPublishedTodayBrief && monitor?.dailyBrief && <section className={`v2-ai-daily-brief ${monitor.dailyBrief.status}`}>
               <div className="v2-daily-brief-lead">
                 <header><div><p className="v2-kicker">{monitor.dailyBrief.date}</p><h2>{demo ? (locale === "zh" ? "示例研究简报" : "Sample research brief") : monitor.dailyBrief.isCurrent ? (locale === "zh" ? "今日研究简报" : "Today’s research brief") : (locale === "zh" ? "最近研究简报" : "Latest research brief")}</h2></div><span>{nextBriefEntries.length} {demo ? (locale === "zh" ? "篇样例" : "sample papers") : (locale === "zh" ? "篇入选" : "selected")}</span></header>
                 {monitor.dailyBrief.model !== "evidence-summary" && <p className="pi-brief-editorial-headline">{datedBriefText(locale === "zh" ? monitor.dailyBrief.headlineZh : monitor.dailyBrief.headlineEn, monitor.dailyBrief)}</p>}
                 <details className="pi-brief-context"><summary>{locale === "zh" ? "简报说明与研判依据" : "Brief context & assessment"}</summary><p className="v2-daily-brief-overview">{datedBriefText(locale === "zh" ? monitor.dailyBrief.overviewZh : monitor.dailyBrief.overviewEn, monitor.dailyBrief)}</p>{!monitor.dailyBrief.isCurrent && <p>{locale === "zh" ? "历史简报，不计入今日数量。" : "An earlier brief; excluded from today’s count."}</p>}</details>
-                {Boolean(dailyBriefPapers.length) && <footer><button className="secondary" type="button" onClick={() => shareSnapshot("daily", dailyBriefPapers)} disabled={Boolean(sharingSnapshot)}>{sharingSnapshot === "daily" ? t.creatingShare : t.shareDaily}</button></footer>}
               </div>
               <div className={`v2-daily-paper-queue ${!dailyBriefEntryCount && featuredBriefCount ? "pi-brief-fully-featured" : ""}`}>
                 {featuredBriefCount > 0 && <p className="pi-brief-featured-note">{locale === "zh" ? `${featuredBriefCount} 篇已列在上方阅读区` : `${featuredBriefCount} papers already shown above`}</p>}
@@ -5450,6 +5448,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 {Boolean(todayBriefProcessing.length) && <details className="pi-processing-details"><summary>{locale === "zh" ? "简报处理记录" : "Brief processing record"}</summary><aside><strong>{locale === "zh" ? `${monitor.dailyBrief.date} 简报保存时状态（末批）` : `${monitor.dailyBrief.date} status when saved (last run)`}</strong><ul>{todayBriefProcessing.map((item) => <li key={item}>{item}</li>)}</ul></aside></details>}
               </div>
             </section>}
+
+            {dailyBriefPapers.length>0 && <p className="pi-today-brief-share"><button className="secondary" type="button" onClick={() => shareSnapshot("daily", dailyBriefPapers)} disabled={Boolean(sharingSnapshot)}>{sharingSnapshot === "daily" ? t.creatingShare : t.shareDaily}</button></p>}
 
             {readReferencePapers.length > 0 && <section className="pi-read-references" aria-label={locale === "zh" ? "已读参考" : "Read references"}>
               <header><h2>{locale === "zh" ? "已读参考" : "Read references"}</h2><p>{locale === "zh" ? "回看已有知识，继续核对与比较。" : "Revisit familiar work for checks and comparisons."}</p></header>

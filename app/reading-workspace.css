@@ -37,6 +37,7 @@
 .pi-today-brief-record { padding:12px 0; color:#52616f; font-size:14px; }
 .pi-today-brief-record ul { margin-block:8px 12px; }
 .pi-today-brief-record li + li { margin-top:4px; }
+.pi-today-brief-share { margin:12px 0; }
 .v2-app.pi-workspace .pi-editorial-today .pi-reading-list { display:block; border-top:1px solid #dbe2eb; }
 .v2-app.pi-workspace .pi-editorial-today .pi-reading-list > article { min-width:0; padding:14px 0; border-bottom:1px solid #e7ebf0; }
 .v2-app.pi-workspace .pi-editorial-today .pi-reading-list h3 { margin:4px 0; }
