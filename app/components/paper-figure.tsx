@@ -65,6 +65,7 @@ function PaperFigureGallery({figures,locale}:{figures:Figure[];locale:'zh'|'en'}
  const [active,setActive]=useState(0);
  const rail=useRef<HTMLDivElement>(null);
  const direction=useRef(0);
+ const touch=useRef<{x:number;y:number}|null>(null);
  const jump=(index:number)=>{
   if(!rail.current||index<0||index>=figures.length)return;
   const slide=rail.current.children[index] as HTMLElement|undefined;
@@ -80,6 +81,20 @@ function PaperFigureGallery({figures,locale}:{figures:Figure[];locale:'zh'|'en'}
    <button type="button" aria-label={zh?'下一张图':'Next figure'} disabled={active===figures.length-1} onClick={()=>jump(direction.current+1)}>→</button>
   </div></header>
   <div className="pi-figure-rail" ref={rail} role="group" aria-label={zh?'滑动或用方向键切换图片':'Swipe or use arrow keys to change figures'} tabIndex={0}
+   onTouchStart={event=>{
+    const point=event.touches.length===1?event.touches[0]:null;
+    touch.current=point?{x:point.clientX,y:point.clientY}:null;
+   }}
+   onTouchEnd={event=>{
+    const start=touch.current;
+    touch.current=null;
+    const point=event.changedTouches[0];
+    if(!start||!point)return;
+    const horizontal=point.clientX-start.x;
+    const vertical=point.clientY-start.y;
+    if(Math.abs(horizontal)>=44&&Math.abs(horizontal)>1.5*Math.abs(vertical))jump(direction.current+(horizontal<0?1:-1));
+   }}
+   onTouchCancel={()=>{touch.current=null}}
    onKeyDown={event=>{
     if(event.target!==event.currentTarget||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
     event.preventDefault();

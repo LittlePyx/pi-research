@@ -134,6 +134,7 @@
   overflow-x:auto;
   scroll-snap-type:x mandatory;
   overscroll-behavior-x:contain;
+  touch-action:pan-y pinch-zoom;
   scrollbar-width:none;
 }
 .pi-figure-rail::-webkit-scrollbar { display:none; }
