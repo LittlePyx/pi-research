@@ -130,8 +130,11 @@ test('publisher figure discovery requires the canonical DOI, an open license and
  assert.equal(reordered.figure.label,'2');
  assert.equal(reordered.moreFigures.map(item=>item.label).join(','),'1,3');
  assert.equal(openPublisherFigure(base+'<body>'+entry(1,'Photo reproduced with permission')+'</body></article>',doi).status,'source_only');
- for(const invalid of [xml.replace('by/4.0','by-nc-nd/4.0'),xml.replace(doi,'10.1038/s41467-024-54690-3')])
-  assert.equal(openPublisherFigure(invalid,doi).status,'unavailable');
+ const restricted=openPublisherFigure(xml.replace('by/4.0','by-nc-nd/4.0'),doi);
+ assert.equal(restricted.status,'source_only');
+ assert.equal(restricted.figure,null);
+ assert.equal(restricted.linkedFigures.map(item=>item.label).join(','),'1,2');
+ assert.equal(openPublisherFigure(xml.replace(doi,'10.1038/s41467-024-54690-3'),doi).status,'unavailable');
  assert.equal(openPublisherFigure(base+'<body>'+entry(2,'Experimental setup').replace('41467_2024_54691_Fig2','41586_2024_7252_Fig2')+'</body></article>',doi).status,'unavailable');
  assert.equal(openPublisherFigure(base+'<body><p>Text only</p></body></article>',doi).status,'no_figure');
  assert.equal(openPublisherFigure(base+'<body><graphic xlink:href="unnumbered.png"/></body></article>',doi).status,'unavailable');

@@ -10,13 +10,13 @@ export function openPublisherFigure(xml:string,doi:string,pmcid?:string):PaperFi
   const article=doi.match(articleCode);
   const primary=xml.match(/<article-id\b[^>]*pub-id-type=["']doi["'][^>]*>([^<]+)<\/article-id>/i)?.[1];
   const rights=xml.match(/<license\b[^>]*>[\s\S]*?<\/license>/i)?.[0]||"";
-  if(primary?.trim().toLowerCase()!==doi.toLowerCase()||!/^https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?$/i.test(
-    rights.match(/https?:\/\/creativecommons\.org\/licenses\/[^\s"'<>]+/i)?.[0]||""))return unavailable;
+  if(primary?.trim().toLowerCase()!==doi.toLowerCase())return unavailable;
   const contributors=xml.match(/<contrib-group(?=[\s>])[^>]*>[\s\S]*?<\/contrib-group>/i)?.[0]||xml;
   const author=[...contributors.matchAll(/<contrib(?=[\s>])([^>]*)>([\s\S]*?)<\/contrib>/gi)]
     .find(([,attributes])=>!(/contrib-type=["'](?!author["'])/i.test(attributes)));
   const surname=text(author?.[2].match(/<surname[^>]*>([^<]+)<\/surname>/i)?.[1]||"");
-  if(!surname)return unavailable;
+  const canEmbed=Boolean(surname)&&/^https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?$/i.test(
+    rights.match(/https?:\/\/creativecommons\.org\/licenses\/[^\s"'<>]+/i)?.[0]||"");
   const figures=xml.matchAll(/<fig(?=[\s>])[^>]*>[\s\S]*?<\/fig>/gi);
   const available:PaperFigure[]=[];
   const linkedFigures:PaperFigureLink[]=[];
@@ -27,15 +27,16 @@ export function openPublisherFigure(xml:string,doi:string,pmcid?:string):PaperFi
     const description=text(caption.replace(/<title\b[^>]*>[\s\S]*?<\/title>/i,""));
     const captionText=[heading,description].filter(Boolean).join(heading&&/[.!?]$/.test(heading)?" ":". ");
     const file=entry.match(/<graphic\b[^>]*\bxlink:href=["']([\w.-]+)["']/i)?.[1];
-    if(!label||!captionText||!file)continue;
+    if(!label||!captionText)continue;
     const anchor=entry.split(">")[0].match(/\bid=["']([\w.-]+)["']/i)?.[1];
     const publisherLink=article&&/^\d+$/.test(label)?"https://www.nature.com/articles/"+article[1]+"/figures/"+label:undefined;
     const archiveLink=pmcid&&anchor?"https://pmc.ncbi.nlm.nih.gov/articles/"+pmcid+"/#"+anchor:undefined;
-    if(hasThirdPartyFigureCredit(captionText)||/<(?:permissions|license)\b/i.test(entry)){
+    if(!canEmbed||hasThirdPartyFigureCredit(captionText)||/<(?:permissions|license)\b/i.test(entry)){
       const sourceUrl=publisherLink||archiveLink;
       if(sourceUrl)linkedFigures.push({label,sourceUrl});
       continue;
     }
+    if(!file)continue;
     const stem=article?article[2]+"_20"+article[3]+"_"+Number(article[4])+"_Fig"+label+"_HTML":undefined;
     const publisherAsset=stem&&[stem+".jpg",stem+".png",stem].includes(file);
     const archive=entry.match(/<\?cloudpmc-path (blobs\/[a-f0-9]+\/(\d+)\/[a-f0-9]+\/([\w.-]+\.(?:png|jpe?g|webp)))\?>/i);

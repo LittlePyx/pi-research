@@ -20,14 +20,12 @@ test('an uncurated paper recovers its cover and keeps gallery position when swit
     lookups.push(query.has('gallery')?'detail':'cover');
     return route.fulfill({json:galleryResult});
   });
-  await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
+  await page.route(url=>url.pathname==='/api/research-entry',route=>{
     if(route.request().method()!=='GET')return route.continue();
-    const response=await route.fetch(), data=await response.json();
-    const record=data.monitor?.historyPapers?.find(item=>item.id===paper.id);
-    if(!record)return route.fulfill({response});
-    data.monitor.papers=[{...record,recommendedAt:new Date().toISOString()}];
-    data.monitor.dailyBrief=null;
-    return route.fulfill({response,json:data});
+    return route.fulfill({json:{
+      goal:{id:'acceptance-question',trackId:'acceptance-quantum',question:sample.content.questionZh,status:'active',monitoringStatus:'active'},
+      papers:[{id:paper.id,title:paper.title,whyZh:'核对装置和结果。',whyEn:'Check the setup and results.'}],
+    }});
   });
   await page.goto('/__acceptance/start');
   await page.goto('/#today?space=acceptance-library');
