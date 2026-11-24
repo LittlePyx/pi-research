@@ -95,9 +95,10 @@ export async function readTodayArchive(db:D1Database,spaceId:string,editionId:st
  const snapshots=snapshotStorage?(await db.prepare(`SELECT b.id, json_extract(b.payload_json,'$.summary.briefDate') AS date,
   COALESCE(j.completed_at,b.created_at) AS publishedAt, j.trigger_source AS trigger
   FROM monitor_scan_jobs j JOIN monitor_task_briefs b ON b.space_id=j.space_id AND b.scan_job_id=j.id
-  WHERE j.space_id=? AND j.status='ready'
+  WHERE j.space_id=? AND j.status='ready' AND json_extract(b.payload_json,'$.summary.status')='ready'
    AND (j.trigger_source='manual' OR (j.resume_of_job_id IS NULL AND COALESCE(json_extract(j.work_queue_json,'$.scanMode'),'')!='quality_queue'))
-   AND b.rowid=(SELECT MIN(first.rowid) FROM monitor_task_briefs first WHERE first.space_id=j.space_id AND first.scan_job_id=j.id)
+   AND b.rowid=(SELECT MIN(first.rowid) FROM monitor_task_briefs first WHERE first.space_id=j.space_id AND first.scan_job_id=j.id
+    AND json_extract(first.payload_json,'$.summary.status')='ready')
   ORDER BY datetime(publishedAt) DESC,b.rowid DESC LIMIT 30`).bind(spaceId).all<TodayEdition>()).results:[];
  const legacy=(await db.prepare(`SELECT 'legacy-'||d.id AS id,d.brief_date AS date,d.updated_at AS publishedAt,'legacy' AS trigger
   FROM monitor_daily_briefs d WHERE d.space_id=? AND d.status='ready'
@@ -112,7 +113,7 @@ export async function readTodayArchive(db:D1Database,spaceId:string,editionId:st
  const selectedIndex=editions.findIndex(edition=>edition.id===selected);
  const issue=selected&&selectedIndex>=0?await read(selected):null;
  const prev=issue&&editions[selectedIndex+1]?await read(editions[selectedIndex+1].id):null;
- const keys=(brief:TaskBriefView)=>new Set(brief.records.filter(r=>r.selected).map(r=>r.canonicalId));
+ const keys=(brief:TaskBriefView)=>new Set(brief.records.filter(r=>r.selected).map(r=>r.paperId||r.canonicalId));
  const before=prev?keys(prev):null,after=issue?keys(issue):null;
  return {editions,currentId:editions[0]?.id||null,issue,changes:before&&after?{
   added:[...after].filter(id=>!before.has(id)).length,removed:[...before].filter(id=>!after.has(id)).length,

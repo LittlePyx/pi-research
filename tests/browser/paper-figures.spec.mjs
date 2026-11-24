@@ -29,7 +29,8 @@ test('an uncurated paper recovers its cover and keeps gallery position when swit
   });
   await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>route.fulfill({json:{
     brief:{snapshotId:'figure-fixture',capturedAt:'2026-10-20T00:00:00Z',job:{trigger:'manual'},scope:{problemId:null},
-      summary:{briefDate:'2026-10-20'},records:[{paperId:paper.id,selected:true,title:paper.title,url:paper.url,authors:paper.authors}],currentStates:[]},
+      summary:{briefDate:'2026-10-20',overviewZh:'',overviewEn:''},records:[{paperId:paper.id,selected:true,title:paper.title,url:paper.url,authors:paper.authors,queries:[],abstractText:''}],currentStates:[],
+      coverage:{bounded:false,capturedCount:1,candidateCount:1,reviewCount:1}},
     archive:{editions:[],currentId:'figure-fixture',changes:null},
   }}));
   await page.goto('/__acceptance/start');

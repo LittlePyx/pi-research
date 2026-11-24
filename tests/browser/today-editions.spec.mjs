@@ -4,8 +4,9 @@ import sample from '../fixtures/library-comparison.json' with {type:'json'};
 test('Today reads one published issue across routes and only changes after a manual scan',async({page})=>{
  const [first,second]=sample.sources;
  const issue=(source,id,day)=>({snapshotId:id,capturedAt:`2026-10-${day}T08:00:00Z`,job:{trigger:'manual'},scope:{problemId:null},
-  summary:{briefDate:`2026-10-${day}`,overviewZh:'从保存的摘要证据选择论文。'},records:[{paperId:source.id,title:source.title,selected:true,
-   signalZh:'冻结的入选理由',url:source.url,authors:source.authors}],currentStates:[]});
+  summary:{briefDate:`2026-10-${day}`,overviewZh:'从保存的摘要证据选择论文。',overviewEn:''},records:[{paperId:source.id,title:source.title,selected:true,
+   signalZh:'冻结的入选理由',url:source.url,authors:source.authors,queries:[],abstractText:''}],currentStates:[],
+  coverage:{bounded:false,capturedCount:1,candidateCount:1,reviewCount:1}});
  const original=issue(first,'edition-first','20'),next=issue(second,'edition-next','21');
  let current=original,scans=[];
  await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>{
