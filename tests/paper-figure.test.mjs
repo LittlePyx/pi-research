@@ -210,6 +210,7 @@ test('owned paper lookup gates external fetching, caches known images, and block
  for(const [key,id] of [['manual-retry','54323'],['persistent-outage','54324']])
   sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s','A real paper',?,NULL)").run(key,'https://arxiv.org/abs/2401.'+id);
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('journal','s','A real paper','https://doi.org/10.1103/floquet-test','10.1103/floquet-test')").run();
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('journal-unlinked','s','A real paper','https://doi.org/10.1103/unlinked-test','10.1103/unlinked-test')").run();
  sqlite.exec("ALTER TABLE monitored_papers ADD COLUMN canonical_id TEXT NOT NULL DEFAULT ''");
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
  let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0;
@@ -219,9 +220,11 @@ test('owned paper lookup gates external fetching, caches known images, and block
   assert.ok(options.maxInlineWaitMs>=400,'figure requests can wait for normal provider spacing');
   assert.equal(init.redirect,'manual','the deployed Worker supports manual redirect validation');
   if(url.startsWith('https://www.ebi.ac.uk/'))return new Response(null,{status:503});
-  if(url.startsWith('https://api.crossref.org/'))return Response.json({message:{DOI:'10.1103/floquet-test',relation:{'has-preprint':[
-   {'id-type':'doi',id:'10.48550/arXiv.2401.54325'},
-  ]}}});
+  if(url.startsWith('https://api.crossref.org/'))return Response.json(url.includes('unlinked-test')
+   ?{message:{DOI:'10.1103/unlinked-test',relation:{}}}
+   :{message:{DOI:'10.1103/floquet-test',relation:{'has-preprint':[{'id-type':'doi',id:'10.48550/arXiv.2401.54325'}]}}});
+  if(url.startsWith('https://api.openalex.org/'))return Response.json({doi:'https://doi.org/10.1103/unlinked-test',
+   locations:[{landing_page_url:'http://arxiv.org/abs/2401.54326',pdf_url:'https://arxiv.org/pdf/2401.54326v2'}]});
   if(url.includes('54321'))return new Response(null,{status:302,headers:{location:'https://evil.test/private'}});
   if(url.includes('54322')&&++galleryCalls===1)return new Response(null,{status:503});
   if(url.includes('54323')&&++manualCalls===1)return new Response(null,{status:503});
@@ -288,5 +291,6 @@ test('owned paper lookup gates external fetching, caches known images, and block
  for(let attempt=0;attempt<4;attempt++)assert.equal((await detail('persistent-outage',true)).status,'unavailable');
  assert.equal(outageCalls,2,'repeated clicks share a failed retry until its cooldown expires');
  assert.match((await detail('journal')).figure.url,/2401\.54325\/x1\.png$/);
+ assert.match((await detail('journal-unlinked')).figure.url,/2401\.54326\/x1\.png$/);
  sqlite.close();
 });

@@ -38,6 +38,11 @@ test('explicit candidate review resumes a restored backlog without discovery or 
   assert.equal((await call('/api/monitor',{...start,spaceId:'restored',trigger:'visit'})).status,400);
   assert.equal((await call('/api/monitor',{...start,spaceId:'restored',trigger:'scheduled'})).status,400);
   const visit=await(await call('/api/monitor',{spaceId:'restored',action:'start',trigger:'visit'})).json();assert.equal(visit.monitor.automation.paused,true);assert.equal(calls.length,0);
+  const idleVisit=await (await call('/api/monitor',{spaceId:'empty',action:'start',trigger:'visit'})).json();
+  assert.equal(idleVisit.monitor.scanJob.id,'old-empty','a legacy visit request only reads the previous run');
+  const unattended=await (await call('/api/monitor',{spaceId:'empty',action:'start',trigger:'scheduled'})).json();
+  assert.equal(unattended.monitor.manualScanRequired,true);
+  assert.equal(unattended.monitor.scanJob.id,'old-empty','scheduled work cannot start a new source scan');
   const empty=await call('/api/monitor',{...start,spaceId:'empty'});assert.equal(empty.status,200);assert.equal(calls.length,0,'empty review cannot fall back to discovery or model calls');
   for(const id of ['restored','ready','interrupted']){
    const r=await call('/api/monitor',{...start,spaceId:id});assert.equal(r.status,202,await r.clone().text());const m=(await r.json()).monitor;assert.equal(m.leaseOwner,true);

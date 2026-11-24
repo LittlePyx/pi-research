@@ -1,5 +1,5 @@
 import {comparisonEligibility} from '../../../lib/comparison-eligibility';
-import {prepareTaskBriefCapture} from '../../../lib/task-brief';
+import {prepareLegacyEditionPreservation,prepareTaskBriefCapture} from '../../../lib/task-brief';
 import {librarySearchWhere,librarySearchOrder,libraryUserStateSql} from '../../../lib/library-search.mjs';
 import {paperUserStateView} from '../../../lib/paper-user-state.mjs';
 import { readingNoteHash } from "../../../lib/reading-note-consistency.mjs";
@@ -3815,11 +3815,11 @@ async function saveDailyBrief(
   capture?:D1PreparedStatement|null,
 ) {
   const existingRow = await database.prepare(
-    `SELECT headline_zh, headline_en, overview_zh, overview_en, signals_zh, signals_en,
+    `SELECT id,scan_job_id,headline_zh, headline_en, overview_zh, overview_en, signals_zh, signals_en,
      reading_plan_zh, reading_plan_en, watchlist_zh, watchlist_en, paper_ids, metrics_json
      FROM monitor_daily_briefs WHERE space_id = ? AND brief_date = ? LIMIT 1`,
   ).bind(input.spaceId, input.briefDate).first<{
-    headline_zh: string; headline_en: string; overview_zh: string; overview_en: string;
+    id:string;scan_job_id:string|null;headline_zh: string; headline_en: string; overview_zh: string; overview_en: string;
     signals_zh: string; signals_en: string; reading_plan_zh: string; reading_plan_en: string;
     watchlist_zh: string; watchlist_en: string; paper_ids: string; metrics_json: string;
   }>();
@@ -3859,7 +3859,9 @@ async function saveDailyBrief(
     JSON.stringify(mergedInput.watchlistZh), JSON.stringify(mergedInput.watchlistEn),
     JSON.stringify(mergedInput.paperIds), JSON.stringify(mergedInput.metrics), input.model, input.error || null,
   );
-  await database.batch(capture?[statement,capture]:[statement]);
+  const prior=capture&&existingRow&&existingRow.scan_job_id!==input.jobId
+    ?await prepareLegacyEditionPreservation(database,input.spaceId,existingRow.id,existingRow.scan_job_id):null;
+  await database.batch([...(prior?[prior]:[]),statement,...(capture?[capture]:[])]);
 }
 
 function selectDiverseItems<T>(
@@ -6806,6 +6808,7 @@ export async function POST(request: Request) {
 
   try {
     if (action === "start") {
+      if(trigger==="visit"&&!payload.jobId)return Response.json(await readState(database,space,{cached:true}));
       const restoredPause=await database.prepare("SELECT automation_pause_reason FROM monitor_runs WHERE space_id=?").bind(space.id).first<{automation_pause_reason:string}>();
       if(trigger!=='manual'&&restoredPause?.automation_pause_reason==='space_deleted')return Response.json(await readState(database,space,{cached:true,automationPaused:true}));
       await database.prepare(
@@ -6837,6 +6840,7 @@ export async function POST(request: Request) {
       ).bind(space.id, previous?.active_job_id || "").first<{ id: string; status: string; checkpoint: string; work_queue_json: string; retry_count: number; current_source: string }>();
       const now = new Date();
       const lockExpiry = previous?.lock_expires_at ? Date.parse(previous.lock_expires_at) : 0;
+      if(trigger==="visit"&&activeJob?.id!==payload.jobId)return Response.json(await readState(database,space,{cached:true}));
       if (activeJob && previous) {
         const durableCheckpoint = durableMonitorCheckpoint(activeJob.status, activeJob.checkpoint);
         if (durableCheckpoint !== activeJob.checkpoint) {
@@ -6971,6 +6975,9 @@ export async function POST(request: Request) {
           : verificationCarryover ? "verifying_recommendations" : "planning";
       const resumable = Boolean(!explicitQualityQueue && !carryoverQueueHandoff && !pipelineOutdated && resumeCheckpoint !== "planning"
         && (previousJob?.status === "error" || qualityCarryover));
+      // Automatic work can finish saved checkpoints or review a saved queue. Fresh retrieval requires a manual start.
+      if(trigger!=="manual"&&!resumable&&!qualityQueueContinuation)
+        return Response.json(await readState(database,space,{cached:true,manualScanRequired:true}));
       const retryLineageJobId = previousJob?.status === "error" && !pipelineOutdated
         ? previousJob.id : resumable ? previousJob?.id || "" : "";
       const nextAttempt = retryLineageJobId ? Math.max(2, (previousJob?.attempt || 1) + 1) : 1;

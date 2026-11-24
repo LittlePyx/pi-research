@@ -736,6 +736,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
         monitor?: {
           status?: string;
           automationDeferred?: boolean;
+          manualScanRequired?:boolean;
           alreadyRunning?: boolean;
           alreadyAdvancing?: boolean;
           leaseOwner?: boolean;
@@ -746,6 +747,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
         };
       };
       if (!state.monitor) throw new Error(`Scheduled monitor start returned ${response.status}`);
+      if (state.monitor.manualScanRequired) return {paused:false,deferred:false,advanced:0,completed:false};
       await recordProgress("start", state.monitor.scanJob);
       if (state.monitor.automation?.paused || state.monitor.automationDeferred) {
         return { paused: Boolean(state.monitor.automation?.paused), deferred: Boolean(state.monitor.automationDeferred), advanced: 0, completed: false };

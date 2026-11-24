@@ -16,16 +16,24 @@ function lookupFailure(error:unknown):PaperFigureResult {
 
 async function relatedPreprint(db:FigureDatabase,doi:string,signal:AbortSignal) {
  const response=await fetchExternalSource('https://api.crossref.org/works/'+encodeURIComponent(doi),
-  {redirect:'manual',signal,headers:{Accept:'application/json'}},{database:db,sourceKey:'crossref',maxRetries:0,maxInlineWaitMs:1500});
- if(!response.ok)return '';
- const data=JSON.parse(await boundedFigureHtml(response,'application/json')||'{}') as {
+  {redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(2300)]),headers:{Accept:'application/json'}},{database:db,sourceKey:'crossref',maxRetries:0,maxInlineWaitMs:500})
+  .catch(()=>null);
+ const data=JSON.parse(response?await boundedFigureHtml(response,'application/json')||'{}':'{}') as {
   message?:{DOI?:string;relation?:{'has-preprint'?:{id?:string;'id-type'?:string}[]}};
  };
- if(data.message?.DOI?.toLowerCase()!==doi)return '';
- const relations=data.message.relation?.['has-preprint'];
- if(!Array.isArray(relations))return '';
- const ids=[...new Set(relations.filter(item=>item?.['id-type']==='doi'&&typeof item.id==='string').map(item=>figureArxivId('',item.id!)).filter(Boolean))];
- return ids.length===1?ids[0]:'';
+ const relations=data.message?.DOI?.toLowerCase()===doi?data.message.relation?.['has-preprint']:undefined;
+ const ids=Array.isArray(relations)?[...new Set(relations.filter(item=>item?.['id-type']==='doi'&&typeof item.id==='string').map(item=>figureArxivId('',item.id!)).filter(Boolean))]:[];
+ if(ids.length===1)return ids[0];
+ const openAlex=await fetchExternalSource('https://api.openalex.org/works/https://doi.org/'+encodeURIComponent(doi)+'?select=doi,locations',
+  {redirect:'manual',signal,headers:{Accept:'application/json'}},{database:db,sourceKey:'openalex',maxRetries:0,maxInlineWaitMs:700});
+ const work=JSON.parse(await boundedFigureHtml(openAlex,'application/json')||'{}') as {
+  doi?:string;locations?:{landing_page_url?:string;pdf_url?:string}[];
+ };
+ if(work.doi?.toLowerCase()!=='https://doi.org/'+doi||!Array.isArray(work.locations))return '';
+ const preprints=[...new Set(work.locations.flatMap(item=>[item?.landing_page_url,item?.pdf_url])
+  .filter((url):url is string=>typeof url==='string')
+  .map(url=>figureArxivId(url.replace(/^http:\/\/arxiv\.org\//,'https://arxiv.org/'),null).replace(/v\d+$/,'')).filter(Boolean))];
+ return preprints.length===1?preprints[0]:'';
 }
 
 async function findFigures(db:FigureDatabase,doi:string|null,id:string,title:string) {

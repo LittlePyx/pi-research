@@ -27,6 +27,11 @@ test('an uncurated paper recovers its cover and keeps gallery position when swit
       papers:[{id:paper.id,title:paper.title,whyZh:'核对装置和结果。',whyEn:'Check the setup and results.'}],
     }});
   });
+  await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>route.fulfill({json:{
+    brief:{snapshotId:'figure-fixture',capturedAt:'2026-10-20T00:00:00Z',job:{trigger:'manual'},scope:{problemId:null},
+      summary:{briefDate:'2026-10-20'},records:[{paperId:paper.id,selected:true,title:paper.title,url:paper.url,authors:paper.authors}],currentStates:[]},
+    archive:{editions:[],currentId:'figure-fixture',changes:null},
+  }}));
   await page.goto('/__acceptance/start');
   await page.goto('/#today?space=acceptance-library');
   const card=page.getByRole('region',{name:'本期主推',exact:true}).getByRole('article').filter({hasText:paper.title});

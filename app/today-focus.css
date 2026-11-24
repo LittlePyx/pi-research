@@ -263,3 +263,14 @@
 .pi-task-brief-evidence article { padding:20px 0; border-top:1px solid #e3e8ee; }
 .v2-app.pi-workspace .pi-task-brief-evidence h4 { font-size:18px; line-height:1.5; margin:0 0 12px; }
 .pi-task-brief-evidence blockquote { margin:12px 0; padding-left:18px; border-left:2px solid #b8c8d6; color:#445f75; font-size:15px; line-height:1.85; }
+.pi-today-archive {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:.65rem 1rem;
+  margin:0 0 1.15rem;
+  color:var(--pi-text-secondary,#4c5d70);
+  font-size:.9rem;
+}
+.pi-today-archive label {display:inline-flex;align-items:center;gap:.5rem}
+.pi-today-archive select {max-width:100%;padding:.45rem .65rem;border:1px solid #cbd5df;border-radius:.4rem;background:white;color:#24374e}
