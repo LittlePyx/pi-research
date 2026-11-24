@@ -143,7 +143,8 @@ export async function GET(request:Request) {
  if(!paper)return Response.json({error:'Paper not found'},{status:404});
  const editorial=editorialPaperFigure(paper.doi,paper.url);
  const gallery=params.has('gallery'),open=params.get('tier')==='open',pdfRequest=params.get('pdf')==='1';
- if(!pdfRequest&&!open&&editorial?.figure&&(!gallery||editorial.moreFigures?.length))
+ const editorialCrop=editorial?.figure?.method==='pdf_crop';
+ if(!pdfRequest&&!open&&editorial?.figure&&!editorialCrop&&(!gallery||editorial.moreFigures?.length))
   return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});
  const doi=figureDoi(paper.doi,paper.url),id=figureArxivId(paper.url,doi)||
   (paper.canonical_id.startsWith('arxiv:')?figureArxivId('','10.48550/arxiv.'+paper.canonical_id.slice(6)):'');
@@ -152,8 +153,8 @@ export async function GET(request:Request) {
   if(!result.pdf)return Response.json({error:'No verified reusable PDF'},{status:404});
   try{return await serveFigurePdf(db,result.pdf.url)}catch{return Response.json({error:'PDF source unavailable'},{status:502})}
  }
- if(!result.figure&&!result.pdf&&editorial?.status==='source_only')result={...editorial,retryAfterMs:result.retryAfterMs};
- if(editorial?.figure){
+ if(!result.figure&&!result.pdf&&editorial&&(editorialCrop||editorial.status==='source_only'))result={...editorial,retryAfterMs:result.retryAfterMs};
+ if(editorial?.figure&&!editorialCrop){
   if(!result.figure)return Response.json(editorial,{headers:{'Cache-Control':'private, no-cache'}});
   const links=[...editorial.linkedFigures||[],...result.linkedFigures||[]];
   result={...selectPaperFigures([editorial.figure,result.figure,...(result.moreFigures||[])],true),

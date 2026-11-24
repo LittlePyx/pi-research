@@ -176,7 +176,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  const [openChecked,setOpenChecked]=useState(false),[cropFallback,setCropFallback]=useState(false);
  const placeholder=useRef<HTMLSpanElement>(null);
  const result=loaded?.status==='unavailable'&&initial?.status==='source_only'?initial:loaded??initial;
- const known=Boolean(initial?.figure&&(!detail||initial.moreFigures?.length));
+ const known=Boolean(initial?.figure&&initial.figure.method!=='pdf_crop'&&(!detail||initial.moreFigures?.length));
  const lookupReady=detail||!defer||visible;
  const complete=Boolean(initial?.figure);
  useEffect(()=>{
@@ -193,7 +193,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   const abort=new AbortController();
   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
   let recovery:ReturnType<typeof setTimeout>|undefined;
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'4',...(openFallback?{tier:'open'}:{}),...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'5',...(openFallback?{tier:'open'}:{}),...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
    .then(async response=>response.ok?response.json():null)
    .then(data=>{
     if(abort.signal.aborted)return;

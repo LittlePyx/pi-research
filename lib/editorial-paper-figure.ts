@@ -88,9 +88,14 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
     return {status:"available",figure,moreFigures};
   }
   if (normalizedDoi==="10.1364/prj.601824") return {
-    status:"source_only",figure:null,sourceNote:"public_pdf",sourceUrl:chipHomFullText,
+    status:"available",sourceNote:"public_pdf",sourceUrl:chipHomFullText,
+    figure:{
+      url:"/brief-demo/prj-601824-figure-1.png",label:"1",sourceUrl:chipHomFullText+"#page=2",
+      caption:"片上轨道角动量分束器、波导显微图、双光子干涉实验装置，以及测得的 Hong–Ou–Mandel 干涉曲线。",
+      captionEn:"On-chip orbital-angular-momentum beam splitter, waveguide micrograph, two-photon experimental setup, and measured Hong–Ou–Mandel interference.",
+      credit:"Hui-Ming Wang et al. · Photonics Research · © 2026 Chinese Laser Press",version:"published",method:"pdf_crop",
+    },
     linkedFigures:[
-      ["1",2,"芯片与实验装置","Photonic chip and experimental setup"],
       ["2",4,"双光子干涉测量","Two-photon interference measurements"],
       ["3",5,"高维干涉结果","High-dimensional interference results"],
       ["4",6,"纠缠态制备与验证","Entangled-state preparation and verification"],
