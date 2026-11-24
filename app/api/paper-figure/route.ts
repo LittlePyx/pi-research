@@ -16,7 +16,7 @@ function lookupFailure(error:unknown):PaperFigureResult {
 
 async function relatedPreprint(db:FigureDatabase,doi:string,signal:AbortSignal) {
  const response=await fetchExternalSource('https://api.crossref.org/works/'+encodeURIComponent(doi),
-  {redirect:'error',signal,headers:{Accept:'application/json'}},{database:db,sourceKey:'crossref',maxRetries:0,maxInlineWaitMs:1500});
+  {redirect:'manual',signal,headers:{Accept:'application/json'}},{database:db,sourceKey:'crossref',maxRetries:0,maxInlineWaitMs:1500});
  if(!response.ok)return '';
  const data=JSON.parse(await boundedFigureHtml(response,'application/json')||'{}') as {
   message?:{DOI?:string;relation?:{'has-preprint'?:{id?:string;'id-type'?:string}[]}};
@@ -32,7 +32,7 @@ async function findFigures(db:FigureDatabase,doi:string|null,id:string,title:str
  const signal=AbortSignal.timeout(8500);
  const journalDoi=doi&&!doi.startsWith('10.48550/arxiv.')?doi:null;
  const openPublisher=journalDoi
-  ? publisherPaperFigure(journalDoi,url=>fetchExternalSource(url,{redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(3500)])},
+  ? publisherPaperFigure(journalDoi,url=>fetchExternalSource(url,{redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(3500)])},
     {database:db,sourceKey:url.includes('fullTextXML')?'europe-pmc-figure-fulltext':'europe-pmc-figure-search',maxRetries:0,maxInlineWaitMs:500}))
     .catch(lookupFailure)
   : unavailable;
