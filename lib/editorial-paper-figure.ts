@@ -2,6 +2,7 @@ import { quantumEditorial } from "./quantum-experiment-preview.mjs";
 import { figureArxivId, type PaperFigure, type PaperFigureResult } from "./paper-figure.ts";
 
 const chipHomFullText = "https://www.researching.cn/ArticlePdf/m00072/2026/14/12/5262.pdf";
+const metropolitanFibrePreprint = "https://arxiv.org/html/2611.24411v1";
 
 // Unmodified publisher PNGs. Each figure is covered by the article's CC BY 4.0 license.
 const verifiedNatureSources = [
@@ -28,6 +29,23 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s41586-[\w-]+)(?:[/?#]|$)/i)?.[1]?.toLowerCase();
   const arxivId=!normalizedDoi||normalizedDoi.startsWith("10.48550/arxiv.")
     ?figureArxivId(normalizedDoi?"":sourceUrl||"",normalizedDoi).replace(/v\d+$/,""):"";
+  if(arxivId==="2611.24411"){
+    // The separately credited Google map is in panel 1a. Publish only the authors' b and c panels.
+    const panels=[
+      ["1b","1","png","纠缠光源与两端独立接收机（从原文图 1 裁出）。","Entanglement source and independent receivers (cropped from original Figure 1)."],
+      ["1c","1","png","时钟、频率、相位和偏振恢复，以及跨节点同步和正交分量对齐（从原文图 1 裁出）。","Clock, frequency, phase and polarization recovery, followed by synchronization and quadrature alignment (cropped from original Figure 1)."],
+      ["2","2","png","实验室演示中的数字恢复与协方差矩阵。","Digital recovery and covariance matrices in the laboratory demonstration."],
+      ["3","3","svg","部署光纤实验中的 Simon–Duan 值和对数负性。","Simon–Duan values and logarithmic negativity for the deployed-fibre experiment."],
+    ];
+    const [figure,...moreFigures]=panels.map(([label,anchor,ext,caption,captionEn]):PaperFigure=>({
+      url:"/brief-demo/cv-metropolitan-fibre-"+label+"."+ext,
+      sourceUrl:metropolitanFibrePreprint+"#S0.F"+anchor,
+      label,caption,captionEn,credit:"Nguyen et al.",license:"by/4.0",version:"preprint",
+    }));
+    return {status:"available",figure,moreFigures,linkedFigures:[{
+      label:"1",sourceUrl:metropolitanFibrePreprint+"#S0.F1",caption:"完整图（含部署地图）",captionEn:"Complete figure with deployment map",
+    }]};
+  }
   const known=verifiedNatureSources.find(source=>normalizedDoi==="10.1038/"+source.article
     || (!normalizedDoi&&natureArticle===source.article)
     || arxivId===source.arxivId);

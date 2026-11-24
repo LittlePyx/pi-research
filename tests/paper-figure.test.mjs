@@ -32,9 +32,23 @@ test('lead figure requires matching paper title and a complete set of numbered p
  assert.equal(nested.figure.additionalUrls.join(','),'https://arxiv.org/html/2401.12345v2/x2.png');
  const later=html.replace('x1.png','x2.png').replace('Figure 1:','Figure 2:');
  assert.equal(find(html+later).moreFigures.map(item=>item.label).join(','),'2');
- assert.equal(find(html.replace('Source coding model.','Map data © OpenStreetMap')+later).figure.label,'2');
+ const restricted=html.replace('Source coding model.','Map data © OpenStreetMap');
+ const withRestricted=find(restricted+later);
+ assert.equal(withRestricted.figure.label,'2');
+ assert.equal(withRestricted.linkedFigures[0].sourceUrl,'https://arxiv.org/html/2401.12345v2#S1.F1');
+ assert.equal(find(restricted).status,'source_only');
  assert.equal(find(html.replace('x1.png','https://elsewhere.test/x.png')+later).figure.label,'2');
  for(const src of ['https://evil.test/x.png','https://arxiv.org/html/2401.99999/x1.png','https://arxiv.org/html/2401.123450/x1.png','data:image/svg+xml,evil'])assert.equal(find(html.replace('x1.png',src)).status,'unavailable');
+});
+test('arXiv SVG objects are rendered as images only for the same CC BY paper',()=>{
+ const license='<a id="license-tr" href="https://info.arxiv.org/help/license/index.html">License: CC BY 4.0</a>';
+ const svg=license+html.replace('<img src="x1.png">','<object type="image/svg+xml" data="x1.svg"></object>');
+ const find=markup=>arxivFigureResult(markup,'2401.12345v2','A real paper');
+ assert.equal(find(svg).figure.url,'https://arxiv.org/html/2401.12345v2/x1.svg');
+ for(const invalid of [svg.replace(license,''),svg.replace('image/svg+xml','text/html'),svg.replace('x1.svg','x1.html'),
+  svg.replace('x1.svg','https://elsewhere.test/x1.svg'),svg.replace('x1.svg','2401.99999/x1.svg')]){
+   assert.equal(find(invalid).status,'unavailable');
+ }
 });
 test('a missing asset is distinct from a verified full text without figures',()=>{
  const find=html=>arxivFigureResult(html,'2401.12345v2','A real paper').status;
@@ -118,6 +132,9 @@ test('owned paper lookup gates external fetching, caches known images, and block
   ["nature-atoms","A quantum processor based on coherent transport of entangled atom arrays","https://arxiv.org/abs/2112.03923v3","10.48550/arXiv.2112.03923","coherent-atom-array-transport","PMC9021024"],
  ];
  for(const [id,title,url,doi] of storedNaturePapers)sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s',?,?,?)").run(id,title,url,doi);
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('cv-fibre','s',?,?,?)").run(
+  'Long-distance continuous variable entanglement distribution over deployed fibre','https://arxiv.org/abs/2611.24411','10.48550/arXiv.2611.24411',
+ );
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
  let calls=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
@@ -149,6 +166,18 @@ test('owned paper lookup gates external fetching, caches known images, and block
   }
  }
  assert.equal(calls,0,'a sourced local figure must not call arXiv');
+ const fibre=await (await get(request('owner','s','cv-fibre'))).json();
+ const fibreFigures=[fibre.figure,...fibre.moreFigures];
+ assert.deepEqual(fibreFigures.map(item=>item.label),['1b','1c','2','3']);
+ assert.ok(fibreFigures.every(item=>item.license==='by/4.0'&&item.version==='preprint'));
+ assert.equal(fibre.linkedFigures[0].sourceUrl,'https://arxiv.org/html/2611.24411v1#S0.F1');
+ for(const item of fibreFigures){
+  const contents=readFileSync(new URL('../public'+item.url,import.meta.url));
+  assert.ok(contents.length>1000);
+  if(item.label==='3')assert.match(contents.toString('utf8').slice(0,400),/<svg\b/);
+  else assert.equal(contents.toString('hex',0,8),'89504e470d0a1a0a');
+ }
+ assert.equal(calls,0);
  assert.ok((await (await get(request('owner'))).json()).figure);await get(request('owner'));assert.equal(calls,1);
  assert.equal((await (await get(request('owner','s','p2'))).json()).status,'unavailable');assert.equal(calls,2);sqlite.close();
 });

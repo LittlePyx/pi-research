@@ -4,7 +4,7 @@ import {workspaceFetch} from '../../lib/workspace-request';
 import type {PaperFigure as Figure,PaperFigureLink,PaperFigureResult} from '../../lib/paper-figure';
 
 const https=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\//i.test(value);
-const asset=(url:unknown)=>https(url)||(typeof url==='string'&&/^\/brief-demo\/[\w.-]+\.png$/.test(url));
+const asset=(url:unknown)=>https(url)||(typeof url==='string'&&/^\/brief-demo\/[\w.-]+\.(?:png|svg)$/.test(url));
 
 function readFigureResult(value:unknown):PaperFigureResult {
  if(!value||typeof value!=='object')return {status:'unavailable',figure:null};
@@ -28,13 +28,14 @@ function FigureSourceLink({item,zh}:{item:PaperFigureLink;zh:boolean}) {
  </a>;
 }
 
-function OriginalFigure({figure,locale,detail,lazy=false}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean}) {
+function OriginalFigure({figure,locale,detail,lazy=false,links}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean;links?:PaperFigureLink[]}) {
  const zh=locale==='zh';
  const [failed,setFailed]=useState<number[]>([]),[retry,setRetry]=useState(0),[enlarged,setEnlarged]=useState(false);
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
  const title=figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
  const caption=(!zh&&figure.captionEn)||figure.caption;
  const license=figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
+ const sourceAlreadyLinked=links?.some(item=>item.sourceUrl===figure.sourceUrl);
  const images=[figure.url,...(figure.additionalUrls||[])];
  const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
   {images.map((url,index)=>failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
@@ -54,13 +55,15 @@ function OriginalFigure({figure,locale,detail,lazy=false}:{figure:Figure;locale:
    {imagePanels(false)}
    <span>{title} · {zh?'点击放大':'Enlarge'}</span>
   </button>
-  {(detail||figure.credit)&&<figcaption>{caption}<small>
+  {(detail||figure.credit||Boolean(links?.length))&&<figcaption>{caption}<small>
    {figure.credit&&<>{figure.credit} · </>}
    {figure.version==='preprint'&&(zh?'预印本图版 · ':'Preprint figure · ')}
-   {license&&<><a href={'https://creativecommons.org/licenses/'+figure.license+'/'}>{license}</a> · </>}
-   <a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图注':'View original figure caption'}</a>
+   {license&&<><a href={'https://creativecommons.org/licenses/'+figure.license+'/'}>{license}</a>{!sourceAlreadyLinked&&' · '}</>}
+   {!sourceAlreadyLinked&&<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图注':'View original figure caption'}</a>}
    {failed.length>0&&<button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([])}}>{zh?'重载分图':'Reload panels'}</button>}
-  </small></figcaption>}
+  </small>
+   {links?.map(item=><small key={item.sourceUrl}><FigureSourceLink item={item} zh={zh}/></small>)}
+  </figcaption>}
   <dialog ref={dialog} className="pi-figure-dialog" aria-label={title} onClose={()=>setEnlarged(false)} onClick={event=>{if(event.target===event.currentTarget)event.currentTarget.close()}}>
    <button ref={closeButton} className="pi-figure-close" type="button" onClick={()=>dialog.current?.close()} aria-label={zh?'关闭图片':'Close figure'}>×</button>
    {enlarged&&imagePanels(true)}
@@ -146,11 +149,10 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,originalUr
 
  const zh=locale==='zh';
  if(result?.figure){
-  const figure=<OriginalFigure figure={result.figure} locale={locale} detail={detail}/>;
-  if(!detail||!result.moreFigures?.length)return figure;
+  if(!detail||!result.moreFigures?.length)return <OriginalFigure figure={result.figure} locale={locale} detail={detail} links={result.linkedFigures}/>;
   return <div className="pi-paper-figures">
-   <PaperFigureGallery figures={[result.figure,...result.moreFigures]} locale={locale}/>
    {result.linkedFigures?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
+   <PaperFigureGallery figures={[result.figure,...result.moreFigures]} locale={locale}/>
   </div>;
  }
  const source=result?.sourceUrl||initial?.sourceUrl||originalUrl;
