@@ -128,3 +128,28 @@ test('a journal figure that fails to load falls back to the checked open version
  await expect(page.getByText('预印本图版',{exact:false})).toBeVisible();
  expect(tiers).toEqual(['publisher','open']);
 });
+
+test('a failed open figure automatically requests an approved PDF and retains its source link',async({page})=>{
+ const stages=[];
+ const pdfUrl='https://arxiv.org/pdf/2610.00440';
+ await page.route(url=>url.hostname==='figures.example.test',route=>route.fulfill({status:403}));
+ await page.route(url=>url.pathname==='/api/paper-figure',route=>{
+  const query=new URL(route.request().url()).searchParams;
+  if(query.get('paperId')!==paper.id)return route.continue();
+  if(query.has('pdf')){
+   stages.push('pdf');
+   return route.fulfill({status:502});
+  }
+  const fallback=query.get('tier')==='open';
+  stages.push(fallback?'open':'publisher');
+  return route.fulfill({json:{status:'available',
+   figure:fallback?{...figure('1','Open original diagram'),version:'preprint'}:
+    {...figure('1','Journal diagram'),url:images+'journal.svg',version:'published'},
+   ...(fallback?{pdf:{url:pdfUrl,version:'preprint',credit:'Author et al.',figures:[{label:'1',caption:'Open original diagram'}]}}:{}),
+  }});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ await expect.poll(()=>stages).toEqual(['publisher','open','pdf']);
+ await expect(page.getByRole('link',{name:'到原文 PDF 查看图表'})).toHaveAttribute('href',pdfUrl);
+});

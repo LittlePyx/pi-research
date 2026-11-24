@@ -200,6 +200,9 @@ test('APS resolves the article, prefers full-size official artwork, and checks r
  const {parseApsPaperFigures,apsPaperFigures}=ctx.module.exports;
  const result=parseApsPaperFigures(apsFixture(),apsUrl,apsDoi);
  assert.match(result.figure.url,new RegExp(apsLarge+'$'));
+ const legacy=apsFixture().replace('"variant":"thumbnail"','"actual_dimensions":"100x100"')
+  .replace('"variant":"large"','"actual_dimensions":"393x800"');
+ assert.match(parseApsPaperFigures(legacy,apsUrl,apsDoi).figure.url,new RegExp(apsLarge+'$'));
  assert.equal(result.figure.sourceUrl,apsUrl+'#f1');
  assert.equal(result.figure.version,'published');
  assert.equal(result.pdf.figures[0].label,'1');

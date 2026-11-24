@@ -21,8 +21,14 @@ function apsArticleUrl(value:string,doi:string){
   return '';
 }
 
-type Variant={uuid?:string;content_type?:string;size?:number;meta?:{number?:string;variant?:string};parent_meta?:{doi?:string}};
+type Variant={uuid?:string;content_type?:string;size?:number;meta?:{number?:string;variant?:string;actual_dimensions?:string};parent_meta?:{doi?:string}};
 type FigureRecord={label?:string;xmlid?:string;caption?:{html?:string};credit?:unknown;variants?:Variant[]};
+
+function variantResolution(variant:Variant){
+  const dimensions=variant.meta?.actual_dimensions;
+  if(typeof dimensions==='string'&&/^\d{1,4}x\d{1,4}$/.test(dimensions))return Math.max(...dimensions.split('x').map(Number));
+  return variant.meta?.variant==='large'?1600:variant.meta?.variant==='medium'?800:variant.meta?.variant==='thumbnail'?100:0;
+}
 
 export function parseApsPaperFigures(html:string,articleUrl:string,doi:string):PaperFigureResult{
   const article=apsArticleUrl(articleUrl,doi.toLowerCase());
@@ -51,8 +57,7 @@ export function parseApsPaperFigures(html:string,articleUrl:string,doi:string):P
     const variants=Array.isArray(record.variants)?record.variants.filter(item=>item&&typeof item.uuid==='string'&&uuid.test(item.uuid)&&
       /^(image\/(?:png|jpeg|webp))$/.test(item.content_type||'')&&(item.size||0)>0&&(item.size||0)<5_000_000&&
       item.parent_meta?.doi?.toLowerCase()===doi.toLowerCase()&&item.meta?.number===label):[];
-    const preferred=['large','medium','thumbnail'].flatMap(name=>variants.filter(item=>item.meta?.variant===name));
-    const file=(preferred.length?preferred:variants)[0];
+    const file=variants.sort((a,b)=>variantResolution(b)-variantResolution(a)||(b.size||0)-(a.size||0))[0];
     if(file)originals.push({...figure,url:article.replace('/abstract/','/article/')+'/deliverable/'+file.uuid});
     else links.push({label,sourceUrl});
   }

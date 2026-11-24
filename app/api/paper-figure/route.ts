@@ -55,7 +55,7 @@ async function findFigures(db:FigureDatabase,doi:string|null,id:string,title:str
  })().catch(lookupFailure);
  const [published,preprint]=await Promise.all([openPublisher,openPreprint]);
  if(published.figure&&(!open||published.figure.url.startsWith('https://cdn.ncbi.nlm.nih.gov/')))return published;
- if(preprint.figure)return {...preprint,pdf:preprint.pdf||directAps.pdf||published.pdf};
+ if(preprint.figure)return {...preprint,pdf:directAps.pdf||published.pdf||preprint.pdf};
  const pdf=directAps.pdf||published.pdf||preprint.pdf;
  if(pdf)return {status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:pdf.url,linkedFigures:directAps.linkedFigures,pdf};
  if(directAps.status==='source_only')return directAps;

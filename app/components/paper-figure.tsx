@@ -6,7 +6,7 @@ import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,type PaperFigure as Figure,ty
 const https=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\//i.test(value);
 const inlineFigure=(url:string)=>url.startsWith(INLINE_FIGURE_PREFIX)&&url.length<=MAX_INLINE_FIGURE_URL;
 const asset=(url:unknown)=>https(url)||(typeof url==='string'&&(inlineFigure(url)||/^\/brief-demo\/[\w.-]+\.(?:png|svg)$/.test(url)));
-const figureKey=(figure:Figure)=>figure.sourceUrl+':'+(figure.label||'');
+const figureKey=(figure:Figure)=>[figure.sourceUrl,figure.label,figure.version,inlineFigure(figure.url)?'inline':figure.url].join(':');
 
 function readFigureResult(value:unknown):PaperFigureResult {
  if(!value||typeof value!=='object')return {status:'unavailable',figure:null};
@@ -173,6 +173,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  const [visible,setVisible]=useState(!defer||detail);
  const [failedCovers,setFailedCovers]=useState<string[]>([]);
  const [openFallback,setOpenFallback]=useState(false);
+ const [openChecked,setOpenChecked]=useState(false),[cropFallback,setCropFallback]=useState(false);
  const placeholder=useRef<HTMLSpanElement>(null);
  const result=loaded??initial;
  const known=initial?.status==='source_only'||Boolean(initial?.figure&&(!detail||initial.moreFigures?.length));
@@ -198,14 +199,22 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
     if(abort.signal.aborted)return;
     const next=readFigureResult(data);
     if(next.figure||next.pdf||!complete&&!openFallback)setLoaded(next);
+    if(openFallback)setOpenChecked(true);
     if(!retry&&next.status==='unavailable'&&next.retryAfterMs)recovery=setTimeout(()=>setRetry(value=>value+1),next.retryAfterMs);
    })
-   .catch(()=>{if(!abort.signal.aborted&&!complete)setLoaded({status:'unavailable',figure:null})});
+   .catch(()=>{
+    if(abort.signal.aborted)return;
+    if(openFallback)setOpenChecked(true);
+    else if(!complete)setLoaded({status:'unavailable',figure:null});
+   });
   return()=>{abort.abort();clearTimeout(recovery)};
  },[spaceId,paperId,demo,known,retry,detail,lookupReady,complete,openFallback]);
 
  const zh=locale==='zh';
  const tryOpen=!known&&!demo&&!openFallback&&result?.figure?.version==='published'?()=>setOpenFallback(true):undefined;
+ const recoverImage=tryOpen||(openFallback&&!openChecked?undefined:result?.pdf?()=>setCropFallback(true):undefined);
+ if(result?.pdf&&(!result.figure||cropFallback))return <PdfRecoveredFigure pdf={result.pdf} locale={locale} detail={detail}
+  endpoint={'/api/paper-figure?'+new URLSearchParams({spaceId,paperId,pdf:'1',...(openFallback?{tier:'open'}:{})})}/>;
  if(result?.figure){
   const figures=[result.figure,...result.moreFigures||[]];
   if(!detail){
@@ -214,16 +223,14 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
    const cover=next||covers[covers.length-1];
    const key=figureKey(cover);
    return <OriginalFigure key={key} figure={cover} locale={locale} detail={false} links={result.linkedFigures}
-    onUnavailable={tryOpen||(next?()=>setFailedCovers(current=>current.includes(key)?current:[...current,key]):undefined)}/>;
+    onUnavailable={recoverImage||((!openFallback||openChecked)&&next?()=>setFailedCovers(current=>current.includes(key)?current:[...current,key]):undefined)}/>;
   }
-  if(figures.length===1)return <OriginalFigure key={figureKey(result.figure)} figure={result.figure} locale={locale} detail links={result.linkedFigures} onUnavailable={tryOpen}/>;
+  if(figures.length===1)return <OriginalFigure key={figureKey(result.figure)} figure={result.figure} locale={locale} detail links={result.linkedFigures} onUnavailable={recoverImage}/>;
   return <div className="pi-paper-figures">
    {result.linkedFigures?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
-   <PaperFigureGallery key={figures.map(figureKey).join('\n')} figures={figures} locale={locale} onPrimaryUnavailable={tryOpen}/>
+   <PaperFigureGallery key={figures.map(figureKey).join('\n')} figures={figures} locale={locale} onPrimaryUnavailable={recoverImage}/>
   </div>;
  }
- if(result?.pdf)return <PdfRecoveredFigure pdf={result.pdf} locale={locale} detail={detail}
-  endpoint={'/api/paper-figure?'+new URLSearchParams({spaceId,paperId,pdf:'1',...(openFallback?{tier:'open'}:{})})}/>;
  const source=result?.sourceUrl||initial?.sourceUrl||originalUrl;
  const sourceOnly=result?.status==='source_only';
  const loading=!demo&&!loaded&&!sourceOnly;
