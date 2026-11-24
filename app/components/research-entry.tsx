@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import { workspaceFetch as fetch } from '../../lib/workspace-request';
 import {DigestOverview,type DigestOverviewData} from './digest-overview';
 import {MathText} from './math-text';
@@ -35,7 +35,7 @@ function checkedResult(value:unknown, requireGoal=false):Result {
  if(data.papers.some(p=>!p||typeof p.id!=='string'||typeof p.title!=='string'))throw Error('Invalid reading response');
  return data;
 }
-export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],briefDate,onLibrary,overview,taskBrief,taskBriefError,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false}: {
+export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],briefDate,onLibrary,overview,taskBrief,taskBriefError,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations}: {
  spaceId:string;spaceName?:string;fieldDescription?:string;locale:'zh'|'en';demo:boolean;refreshKey:string;scanStatus:string;blocked:string;
  onDiscover:()=>void;onRead:(id:string,task?:{trackId:string;question:string})=>void;onRoute:(id:string)=>void;onSaved:()=>void;onReadingList:(ids:string[])=>void;
  resume:{id:string;title:string;readingNote:string}|null;onProgress:()=>void;
@@ -44,7 +44,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  searchPapers?:{id:string;title:string;venue?:string;authors?:string;publishedAt?:string|null;discoveredAt?:string;qualityStage?:string|null;screeningReason?:string;researchProblemId?:string;discoverySources?:{key:string;labelZh:string;labelEn:string}[];userState?:string;feedback?:string|null;readingStatus?:string}[];
  taskBrief?:TaskBriefView|null;taskBriefError?:boolean;overview?:DigestOverviewData|null;briefDate?:string;onLibrary?:()=>void;discoveryNoticeVisible?:boolean;
  mode?:"home"|"reading"|"discovery";fallbackPapers?:Reading[];onFeaturedReadings?:(ids:string[])=>void;
- published?:boolean;archived?:boolean;briefLoading?:boolean;
+ published?:boolean;archived?:boolean;briefLoading?:boolean;unreadRecommendations?:ReactNode;
 }) {
  const zh=locale==='zh';
  const [result,setResult]=useState<Result|null>(null),[editing,setEditing]=useState(false),[question,setQuestion]=useState(''),[seed,setSeed]=useState('');
@@ -156,11 +156,12 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
   const paper=bibliography.find(p=>p.id===id);
   return record?{...paper,...record,url:record.url||paper?.url,doi:record.doi||paper?.doi}:paper;
  };
- const readingFigure=(id:string,defer=false)=>{
+ const readingFigure=(id:string,defer=false,thumbnail=false)=>{
   const meta=metadataFor(id);
   return <PaperFigure key={spaceId+":"+id} spaceId={spaceId} paperId={id} demo={demo} locale={locale}
-   defer={defer} initial={editorialPaperFigure(meta?.doi,meta?.url)} originalUrl={meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined}/>;
+   defer={defer} thumbnail={thumbnail} initial={editorialPaperFigure(meta?.doi,meta?.url)} originalUrl={meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined}/>;
  };
+ const showEditionRecommendations=(published||!readError)&&moreReadings.length>0;
  const spotlightIds=new Set(digestPapers.map(p=>p.id));
  const topic=!published&&goal&&digestPapers.length>1?goal.question:undefined;
  const sampleDeck=demo&&spotlightIds.has('lee-vempala-localization')&&spotlightIds.has('chen-kls')
@@ -232,18 +233,25 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       !taskBriefError&&!digestPapers.length&&<p className="pi-digest-empty">{currentBrief?(zh?'这轮扫描没有论文达到推荐门槛。可切换到上一期。':'No papers met the recommendation criteria. Earlier editions are still available.'):archived?(zh?'这期快报暂未找到。':'This edition was not found.'):(zh?'还没有已发布的快报。点击「扫描新文献」生成第一期。':'Choose Scan for papers to publish your first edition.')}</p>)
       :readError||!result?<p role="status">{readError?(zh?'问题关联暂未核对，推荐稍后显示。':'Question links could not be verified. Recommendations will appear when available.'):(zh?'正在整理已有阅读…':'Loading saved readings…')}</p>:
       !digestPapers.length&&<p className="pi-digest-empty">{goal?(zh?'当前问题暂无可读的已核验推荐。下面仍可查看本领域检索材料。':'No verified reading is available for this question. Field discovery materials remain below.'):(zh?'本领域暂无可读的正式推荐。先看看已发现的材料，评审通过后会进入阅读区。':'No published reading is available for this field. Discovered materials remain below while reviews continue.')}</p>}
-    {(published||!readError)&&moreReadings.length>0&&<section id="today-issue-reading" className="pi-bulletin-more" aria-labelledby="today-issue-reading-title">
-      <header><h3 id="today-issue-reading-title">{published?(zh?'本期其他入选':'More in this edition'):(zh?'更多推荐阅读':'More recommended papers')}</h3><span>{zh?`${moreReadings.length} 篇`:`${moreReadings.length} papers`}</span></header>
+    {(showEditionRecommendations||unreadRecommendations)&&<section id="today-recommendations" className="pi-today-recommendations" aria-labelledby="today-recommendations-title">
+      <h2 id="today-recommendations-title">{zh?'更多推荐':'More recommendations'}</h2>
+      {showEditionRecommendations&&<section id="today-issue-reading" className="pi-bulletin-more" aria-labelledby="today-issue-reading-title">
+      <header><h3 id="today-issue-reading-title">{zh?'本期其他入选':'More in this edition'}</h3><span>{zh?`${moreReadings.length} 篇`:`${moreReadings.length} papers`}</span></header>
       <ul>{moreReadings.map(p=>{
         const meta=metadataFor(p.id);
         const byline=[meta?.venue,meta?.publishedAt?.slice(0,4)].filter(Boolean).join(' · ');
         const reason=zh?(p.whyZh||p.contributionZh):(p.whyEn||p.contributionEn);
-        return <li key={p.id}>
-          <h4><button type="button" onClick={()=>readPaper(p.id)}><MathText inline>{p.title}</MathText> <span aria-hidden="true">→</span></button></h4>
-          {byline&&<p className="pi-bulletin-more-meta">{byline}</p>}
-          {reason&&<p className="pi-bulletin-more-reason"><MathText inline>{reason}</MathText></p>}
+        return <li key={p.id} className="pi-recommendation-row">
+          <div>
+            <h4><button type="button" onClick={()=>readPaper(p.id)}><MathText inline>{p.title}</MathText> <span aria-hidden="true">→</span></button></h4>
+            {byline&&<p className="pi-bulletin-more-meta">{byline}</p>}
+            {reason&&<p className="pi-bulletin-more-reason"><MathText inline>{reason}</MathText></p>}
+          </div>
+          {readingFigure(p.id,true,true)}
         </li>;
       })}</ul>
+      </section>}
+      {unreadRecommendations}
     </section>}
     {!archived&&!editing&&!removing&&(!fieldEdition||removed)&&questionControls}
    {!archived&&resume&&<button className="pi-field-resume" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续上次阅读：':'Continue reading: '}<MathText inline>{resume.title}</MathText>{resume.readingNote&&<small>{resume.readingNote}</small>}<span className="pi-resume-action">{zh?'继续阅读与笔记':'Continue reading & notes'} →</span></button>}

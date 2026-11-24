@@ -74,9 +74,9 @@
 .pi-bulletin :is(.pi-bulletin-figure,.pi-paper-figure-state,.pi-poster-figure figcaption) a { color: var(--bulletin-accent); text-underline-offset: 2px; }
 .pi-bulletin .pi-poster-figure figcaption small { display:block; margin-top:4px; }
 .pi-bulletin .pi-poster-figure figcaption,.pi-bulletin .pi-paper-figure-state { font-size:12px; color:var(--bulletin-muted); }
-.pi-bulletin-more { margin-block:28px 20px; scroll-margin-top:88px; color:#202124; }
+.pi-bulletin-more { color:#202124; }
 .pi-bulletin-more > header { display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding:0 0 12px; }
-.pi-bulletin-more > header h3 { margin:0; font-size:21px; font-weight:670; }
+.pi-bulletin-more > header h3 { margin:0; font-size:16px; font-weight:650; }
 .pi-bulletin-more > header span { color:#62666d; font-size:13px; white-space:nowrap; }
 .pi-bulletin-more ul { list-style:none; margin:0; padding:0; border-block:1px solid #dbe2eb; }
 .pi-bulletin-more li { padding:14px 0; min-width:0; }

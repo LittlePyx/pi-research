@@ -5416,9 +5416,6 @@ button:disabled { cursor: not-allowed; }
 .v2-abstract-wait-list { list-style: none; padding: 0; margin: 16px 0; }
 .pi-unread-recommendations { margin: 24px 0; padding: 24px; background: #fff; border: 1px solid #d8e2ea; border-radius: 10px; }
 .pi-unread-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
-.pi-unread-recommendations > .pi-unread-heading h2 { margin: 0; color: #203b50; font: 650 22px/1.4 var(--font-sans, sans-serif); }
-.pi-unread-heading p { margin: 6px 0 0; color: #607180; font-size: 14px; }
-.pi-unread-recommendations > .pi-unread-heading > span { flex-shrink: 0; color: #607180; font-size: 14px; }
 .pi-reading-date-note { margin: 16px 0 0; color: #607180; font-size: 14px; line-height: 1.6; }
 .pi-reading-list > article { padding: 24px 0; border-bottom: 1px solid #e0e7ed; }
 .pi-reading-list > article:last-child { padding-bottom: 0; border-bottom: 0; }

@@ -52,8 +52,8 @@ test("route overview cards show one summary and one state-aware action", async (
   assert.doesNotMatch(routeOverview, /<section className="v2-route-explorer-entry">/);
 });
 
-test("Today exposes recommended reading while scan detail and the full brief stay expandable", async () => {
-  const app = await readFile(appUrl, "utf8");
+test("Today groups recommended reading and keeps scan records expandable", async () => {
+  const [app, entry] = await Promise.all([readFile(appUrl, "utf8"), readFile(new URL("../app/components/research-entry.tsx", import.meta.url), "utf8")]);
   const today = app.slice(app.indexOf('{view === "today"'), app.indexOf('{(view === "threads"'));
   const scanDetails = today.slice(today.indexOf('<details className="v2-scan-details">'), today.indexOf('</details>', today.indexOf('<details className="v2-scan-details">')));
 
@@ -62,7 +62,9 @@ test("Today exposes recommended reading while scan detail and the full brief sta
   assert.match(today, /v2-monitor-run-funnel/);
   assert.match(scanDetails, /v2-monitor-run-funnel[\s\S]*v2-horizon-strip[\s\S]*v2-source-profile/);
   assert.match(today, /<details className="v2-route-changes v2-route-changes-compact">/);
-  assert.match(today, /<section id="today-unread-reading" className="v2-today-more pi-unread-recommendations"[^>]*>[\s\S]*?<details id="today-more-reading"/);
+  assert.match(today, /<ResearchEntry unreadRecommendations=\{unreadRecommendations\}[\s\S]*?<details id="today-more-reading"/);
+  assert.match(entry, /<section id="today-recommendations"[\s\S]*?<section id="today-issue-reading"[\s\S]*?\{unreadRecommendations\}/);
+  assert.match(today, /!hasPublishedTodayBrief && monitor\?\.dailyBrief && <section className=\{`v2-ai-daily-brief/);
 });
 
 test("library and paper detail keep reading primary while management and audit stay on demand", async () => {

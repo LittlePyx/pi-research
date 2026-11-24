@@ -20,10 +20,23 @@
 .v2-app.pi-workspace .pi-editorial-today .v2-daily-brief-list summary { padding:24px 0; gap:16px; }
 .v2-app.pi-workspace .pi-editorial-today .v2-daily-brief-list h3 { font:600 20px/1.5 var(--font-geist-sans,Arial),sans-serif; color:#202124; margin:8px 0; }
 .v2-app.pi-workspace .pi-editorial-today .v2-daily-paper-analysis { padding:0 0 24px 40px; }
-.v2-app.pi-workspace .pi-editorial-today .pi-unread-recommendations { padding:0; border:0; background:transparent; margin:28px 0; scroll-margin-top:88px; }
+.pi-today-recommendations { margin-block:28px; scroll-margin-top:88px; }
+.pi-today-recommendations > h2 { margin:0 0 18px; color:#202124; font-size:23px; }
+.v2-app.pi-workspace .pi-editorial-today .pi-unread-recommendations { padding:0; border:0; background:transparent; margin:0; }
+.v2-app.pi-workspace .pi-editorial-today .pi-bulletin-more + .pi-unread-recommendations { margin-top:24px; }
 .v2-app.pi-workspace .pi-editorial-today .pi-unread-heading { align-items:baseline; margin-bottom:12px; }
-.v2-app.pi-workspace .pi-editorial-today .pi-unread-heading h2 { font-size:21px; color:#202124; }
-.v2-app.pi-workspace .pi-editorial-today .pi-reading-date-note { font-size:13px; margin:0 0 12px; }
+.v2-app.pi-workspace .pi-editorial-today .pi-unread-heading h3 { margin:0; font-size:16px; font-weight:650; color:#202124; }
+.pi-unread-heading > span { flex-shrink:0; color:#62666d; font-size:13px; white-space:nowrap; }
+.pi-recommendation-row:has(> .pi-figure-thumbnail) { display:grid; grid-template-columns:minmax(0,1fr) clamp(78px,14vw,124px); gap:clamp(10px,2vw,20px); align-items:start; }
+.pi-recommendation-row > div { min-width:0; overflow-wrap:anywhere; }
+.pi-today-recommendations .pi-recommendation-row > .pi-figure-thumbnail { margin:0; }
+.pi-today-recommendations .pi-recommendation-row .pi-figure-thumbnail > button { width:100%; aspect-ratio:3/2; padding:4px; border:1px solid #dce3eb; border-radius:6px; }
+.pi-today-recommendations .pi-figure-thumbnail > button .pi-figure-images { height:100%; gap:2px; grid-auto-rows:minmax(0,1fr); }
+.pi-today-recommendations .pi-figure-thumbnail > button img { height:100%; min-height:0; object-fit:contain; }
+.pi-today-recommendations .pi-figure-thumbnail > button .pi-figure-missing-panel { display:none; }
+.pi-today-brief-record { padding:12px 0; color:#52616f; font-size:14px; }
+.pi-today-brief-record ul { margin-block:8px 12px; }
+.pi-today-brief-record li + li { margin-top:4px; }
 .v2-app.pi-workspace .pi-editorial-today .pi-reading-list { display:block; border-top:1px solid #dbe2eb; }
 .v2-app.pi-workspace .pi-editorial-today .pi-reading-list > article { min-width:0; padding:14px 0; border-bottom:1px solid #e7ebf0; }
 .v2-app.pi-workspace .pi-editorial-today .pi-reading-list h3 { margin:4px 0; }
