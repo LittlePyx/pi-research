@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import vm from 'node:vm';
 import {DatabaseSync} from 'node:sqlite';
-import {quantumPapers} from '../lib/quantum-experiment-preview.mjs';
+import {readFileSync} from 'node:fs';
+import {quantumEditorial,quantumPapers} from '../lib/quantum-experiment-preview.mjs';
+import {quantumCommunicationPapers,quantumMemoryPapers,quantumTimingPapers} from '../lib/quantum-experiment-additions.mjs';
 const built=await build({entryPoints:['lib/paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
 const context={module:{exports:{}},exports:{},URL,TextDecoder,Uint8Array};
 vm.runInNewContext(built.outputFiles[0].text,context);
@@ -39,6 +41,22 @@ test('a missing asset is distinct from a verified full text without figures',()=
  assert.equal(find(article.replace('Text only.','<img src="unidentified.png">')),'unavailable');
  assert.equal(find(article.replace('Text only.','<figure><figcaption>Figure 1</figcaption></figure>')),'unavailable');
  assert.equal(find('<h1>A real paper</h1>'),'unavailable');
+});
+test('the quantum experiment additions have original assets with matching dimensions or source-linked reading diagrams',()=>{
+ for(const paper of [...quantumCommunicationPapers,...quantumMemoryPapers,...quantumTimingPapers]){
+  const {image,figureGuide}=quantumEditorial(paper.doi.toUpperCase());
+  assert.notEqual(Boolean(image),Boolean(figureGuide),paper.doi);
+  if(image){
+   const png=readFileSync(new URL('../public/brief-demo/'+image.file,import.meta.url));
+   assert.equal(png.toString('hex',0,8),'89504e470d0a1a0a');
+   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[image.width,image.height]);
+   assert.match(image.source,/^https:\/\/www\.nature\.com\/articles\/[^/]+\/figures\/\d+$/);
+  }else{
+   assert.equal(figureGuide.labels.length,3);
+   assert.equal(figureGuide.labelsEn.length,3);
+   assert.match(figureGuide.source,/^https:\/\/(?:www\.nature\.com|arxiv\.org)\//);
+  }
+ }
 });
 test('oversized and non-HTML responses cannot become a figure document',async()=>{
  assert.equal(await boundedFigureHtml(new Response('x'.repeat(2_000_001),{headers:{'content-type':'text/html'}})),'');

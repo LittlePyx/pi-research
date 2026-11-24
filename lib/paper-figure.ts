@@ -1,7 +1,7 @@
 import {normalizeWorkTitle} from './discovery/arxiv';
 export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'preprint'};
 export type PaperFigureResult={status:'available'|'no_figure'|'unavailable';figure:PaperFigure|null};
-export type PaperFigureGuide={labels:string[];labelsEn:string[];caption:string;captionEn:string;source:string};
+export type PaperFigureGuide={labels:string[];labelsEn:string[];caption:string;captionEn:string;source:string;label?:string};
 export function figureArxivId(url:string,doi:string|null) {
  let path='';
  try {const u=new URL(url);if(u.protocol==='https:'&&u.hostname==='arxiv.org')path=u.pathname.replace(/^\/(?:abs|pdf|html)\//,'').replace(/\.pdf$/,'')}catch{ /* A DOI can still identify an arXiv paper when its URL is absent or invalid. */ }

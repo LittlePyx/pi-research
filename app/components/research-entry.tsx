@@ -5,7 +5,7 @@ import { workspaceFetch as fetch } from '../../lib/workspace-request';
 import {DigestOverview,type DigestOverviewData} from './digest-overview';
 import {MathText} from './math-text';
 import './research-entry.css';
-import {PaperFigure} from './paper-figure';
+import {PaperFigure,PaperFigureGuideView} from './paper-figure';
 import type {TaskBriefView} from '../../lib/task-brief';
 import {TaskBriefEvidence} from './task-brief-evidence';
 import {taskBriefReading,taskBriefLeads} from '../../lib/task-brief-presentation.mjs';
@@ -213,8 +213,9 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
         const figure=image?<figure className="pi-bulletin-figure">
           <a href={image.source} target="_blank" rel="noreferrer"><Image unoptimized src={'/brief-demo/'+image.file}
             alt={zh?image.alt:image.altEn} width={image.width} height={image.height}/></a>
-          <figcaption>{image.credit} · <a href={image.source}>{'version' in image?(zh?'预印本图':'Preprint figure'):(zh?'原文图':'Original Figure')} {image.label}</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></figcaption>
-        </figure>:index===0?<PaperFigure key={spaceId+p.id} spaceId={spaceId} paperId={p.id} demo={demo} locale={locale}/>:undefined;
+          <figcaption>{zh?image.alt:image.altEn}<small>{image.credit} · <a href={image.source}>{'version' in image?(zh?'预印本图':'Preprint figure'):(zh?'原文图':'Original Figure')} {image.label}</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></small></figcaption>
+        </figure>:editorial?.figureGuide?<PaperFigureGuideView guide={editorial.figureGuide} locale={locale}/>
+          :index===0||fieldEdition?<PaperFigure key={spaceId+p.id} spaceId={spaceId} paperId={p.id} demo={demo} locale={locale}/>:undefined;
         return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:sample?.[zh?2:3]||(zh?editorial?.role:undefined)||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
           authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:editorial?.date||meta?.publishedAt?.slice(0,4),
           source:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,

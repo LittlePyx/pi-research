@@ -17,8 +17,20 @@ function figureResponse(value:unknown):FigureResponse {
  return {
   status:validFigure?'available':status==='no_figure'&&figure===null?'no_figure':'unavailable',
   figure:validFigure,
-  guide:guide&&labels(guide.labels)&&labels(guide.labelsEn)&&typeof guide.caption==='string'&&typeof guide.captionEn==='string'&&webUrl(guide.source)?guide:undefined,
+  guide:guide&&labels(guide.labels)&&labels(guide.labelsEn)&&typeof guide.caption==='string'&&typeof guide.captionEn==='string'&&webUrl(guide.source)
+   &&(guide.label===undefined||typeof guide.label==='string')?guide:undefined,
  };
+}
+
+export function PaperFigureGuideView({guide,locale}:{guide:PaperFigureGuide;locale:'zh'|'en'}) {
+ const zh=locale==='zh';
+ return <figure className="pi-paper-figure-guide">
+  <div className="pi-paper-figure-label">{zh?'阅读示意 · 本页绘制':'Reading diagram · drawn for this page'}</div>
+  <ol>{(zh?guide.labels:guide.labelsEn).map(label=><li key={label}>{label}</li>)}</ol>
+  <figcaption>{zh?guide.caption:guide.captionEn} <a href={guide.source} target="_blank" rel="noreferrer">
+   {zh?'查看论文图':'View the paper figure'} {guide.label||'1'}
+  </a></figcaption>
+ </figure>;
 }
 
 export function PaperFigure({spaceId,paperId,demo,locale,detail=false,originalUrl}:{
@@ -48,14 +60,9 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,originalUr
  const zh=locale==='zh';
  const mainFigure=zh?'主图':'Lead figure';
  if(!figure?.url||failed){
+  if(result?.guide)return <PaperFigureGuideView guide={result.guide} locale={locale}/>;
   if(!detail)return null;
-  const guide=result?.guide;
   const source=figure?.sourceUrl||originalUrl;
-  if(guide)return <figure className="pi-paper-figure-guide">
-   <div className="pi-paper-figure-label">{zh?'阅读示意 · 本页绘制':'Reading diagram · drawn for this page'}</div>
-   <ol>{(zh?guide.labels:guide.labelsEn).map(label=><li key={label}>{label}</li>)}</ol>
-   <figcaption>{zh?guide.caption:guide.captionEn} <a href={guide.source} target="_blank" rel="noreferrer">{zh?'查看论文图 1':'View Figure 1 in the paper'} ↗</a></figcaption>
-  </figure>;
   const loading=!demo&&!result;
   const noFigure=result?.status==='no_figure';
   return <div className="pi-paper-figure-state" role="status" data-status={noFigure?'no_figure':loading?'loading':'unavailable'}>
