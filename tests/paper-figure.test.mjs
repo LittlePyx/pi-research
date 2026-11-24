@@ -231,9 +231,15 @@ test('oversized and non-HTML responses cannot become a figure document',async()=
 test('owned paper lookup gates external fetching, caches known images, and blocks foreign redirects',async()=>{
  const sqlite=new DatabaseSync(':memory:');sqlite.exec(`CREATE TABLE research_spaces(id TEXT PRIMARY KEY,owner_user_id TEXT);CREATE TABLE monitored_papers(id TEXT PRIMARY KEY,space_id TEXT,title TEXT,url TEXT,doi TEXT);INSERT INTO research_spaces VALUES('s','owner');INSERT INTO monitored_papers VALUES('p','s','A real paper','https://arxiv.org/abs/2401.12345v2',NULL);INSERT INTO monitored_papers VALUES('p2','s','A real paper','https://arxiv.org/abs/2401.54321',NULL);`);
  const editorial=quantumPapers[0];
+ const opticaTitle='High-dimensional Hong–Ou–Mandel interference of twisted photons in a photonic chip';
+ const opticaDoi='10.1364/prj.601824';
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('curated','s',?,?,?)").run(editorial.title,'https://doi.org/'+editorial.doi,editorial.doi);
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('public-pdf','s',?,?,?)").run(
-  'High-dimensional Hong–Ou–Mandel interference of twisted photons in a photonic chip','https://doi.org/10.1364/prj.601824','10.1364/PRJ.601824',
+  opticaTitle,'https://doi.org/'+opticaDoi,opticaDoi,
+ );
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('ion-memory','s',?,?,?)").run(
+  'Robust Quantum Memory in a Trapped-Ion Quantum Network Node',
+  'https://doi.org/10.1103/PhysRevLett.130.090803','10.1103/PhysRevLett.130.090803',
  );
  const storedNaturePapers=[
   ["nature-memory","High-threshold and low-overhead fault-tolerant quantum memory","https://doi.org/10.1038/s41586-024-07107-7","10.1038/s41586-024-07107-7","fault-tolerant-quantum-memory","PMC10972743"],
@@ -253,7 +259,7 @@ test('owned paper lookup gates external fetching, caches known images, and block
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('aps','s','A real paper',?,?)").run(apsUrl,apsDoi);
  sqlite.exec("ALTER TABLE monitored_papers ADD COLUMN canonical_id TEXT NOT NULL DEFAULT ''");
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
- let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0;
+ let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0,opticaLookups=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export class ExternalSourceCooldownError extends Error {}; export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
  const ctx={module:{exports:{}},exports:{},testDb,URL,Response,AbortSignal,TextDecoder,Uint8Array,testFetch:async (url,init,options)=>{
   calls++;
@@ -262,6 +268,13 @@ test('owned paper lookup gates external fetching, caches known images, and block
   if(url===apsUrl)return new Response(apsFixture(),{headers:{'Content-Type':'text/html'}});
   if(url==='https://harvest.aps.org/v2/journals/articles/'+apsDoi)return new Response('%PDF-1.7 fixture',{headers:{'Content-Type':'application/pdf'}});
   if(url.startsWith('https://www.ebi.ac.uk/'))return new Response(null,{status:503});
+  if(url.startsWith('https://link.aps.org/')&&url.endsWith('130.090803'))return new Response(null,{status:503});
+  if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).endsWith(opticaDoi)){
+   opticaLookups++;
+   return Response.json({message:{DOI:opticaDoi,relation:{'has-preprint':[{'id-type':'doi',id:'10.48550/arXiv.2401.54327'}]}}});
+  }
+  if(url.endsWith('54327'))return opticaLookups===1?new Response(null,{status:404}):
+   new Response(html.replace('A real paper',opticaTitle),{headers:{'content-type':'text/html'}});
   if(url.startsWith('https://api.crossref.org/'))return Response.json(url.includes('unlinked-test')
    ?{message:{DOI:'10.1103/unlinked-test',relation:{}}}
    :{message:{DOI:'10.1103/floquet-test',relation:{'has-preprint':[{'id-type':'doi',id:'10.48550/arXiv.2401.54325'}]}}});
@@ -282,10 +295,6 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(curated.url,'/brief-demo/'+editorial.image.file);
  assert.equal(curated.sourceUrl,editorial.image.source);
  assert.equal(curated.label,'1');
- const openPdf=(await (await get(request('owner','s','public-pdf'))).json());
- assert.equal(openPdf.sourceNote,'public_pdf');
- assert.equal(openPdf.sourceUrl,'https://www.researching.cn/ArticlePdf/m00072/2026/14/12/5262.pdf');
- assert.deepEqual(openPdf.linkedFigures.map(item=>[item.label,item.sourceUrl]),['2','4','5','6'].map((page,index)=>[String(index+1),openPdf.sourceUrl+'#page='+page]));
  for(const [id,,,,asset,pmc] of storedNaturePapers){
   const presentation=await (await get(request('owner','s',id))).json();
   assert.equal(presentation.status,'available');
@@ -344,5 +353,20 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(pdf.status,200);
  assert.equal(pdf.headers.get('content-type'),'application/pdf');
  assert.match(await pdf.text(),/^%PDF-/);
+ const openPdf=await detail('public-pdf');
+ assert.equal(opticaLookups,1,'a known PDF link does not skip lookup for a displayable version');
+ assert.equal(openPdf.sourceNote,'public_pdf');
+ assert.equal(openPdf.sourceUrl,'https://www.researching.cn/ArticlePdf/m00072/2026/14/12/5262.pdf');
+ assert.deepEqual(openPdf.linkedFigures.map(item=>[item.label,item.sourceUrl]),['2','4','5','6'].map((page,index)=>[String(index+1),openPdf.sourceUrl+'#page='+page]));
+ assert.match((await detail('public-pdf',true)).figure.url,/2401\.54327\/x1\.png$/);
+ assert.equal(opticaLookups,2,'manual retry can replace a link-only result with a verified figure');
+ const ion=await detail('ion-memory');
+ assert.equal(ion.figure.version,'preprint');
+ assert.equal(ion.figure.sourceUrl,'https://arxiv.org/html/2210.11447v2#S0.F1');
+ assert.deepEqual([ion.figure.url,...ion.figure.additionalUrls].map(url=>new URL(url).pathname),[
+  '/html/2210.11447v2/ca-photon-paper-figure0.svg','/html/2210.11447v2/ca-photon-paper-figure1.svg',
+ ]);
+ assert.deepEqual(ion.moreFigures.map(item=>item.label),['2','3','4']);
+ assert.equal(ion.pdf,undefined);
  sqlite.close();
 });

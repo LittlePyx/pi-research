@@ -175,8 +175,8 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  const [openFallback,setOpenFallback]=useState(false);
  const [openChecked,setOpenChecked]=useState(false),[cropFallback,setCropFallback]=useState(false);
  const placeholder=useRef<HTMLSpanElement>(null);
- const result=loaded??initial;
- const known=initial?.status==='source_only'||Boolean(initial?.figure&&(!detail||initial.moreFigures?.length));
+ const result=loaded?.status==='unavailable'&&initial?.status==='source_only'?initial:loaded??initial;
+ const known=Boolean(initial?.figure&&(!detail||initial.moreFigures?.length));
  const lookupReady=detail||!defer||visible;
  const complete=Boolean(initial?.figure);
  useEffect(()=>{
@@ -193,14 +193,14 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   const abort=new AbortController();
   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
   let recovery:ReturnType<typeof setTimeout>|undefined;
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'3',...(openFallback?{tier:'open'}:{}),...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'4',...(openFallback?{tier:'open'}:{}),...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
    .then(async response=>response.ok?response.json():null)
    .then(data=>{
     if(abort.signal.aborted)return;
     const next=readFigureResult(data);
     if(next.figure||next.pdf||!complete&&!openFallback)setLoaded(next);
     if(openFallback)setOpenChecked(true);
-    if(!retry&&next.status==='unavailable'&&next.retryAfterMs)recovery=setTimeout(()=>setRetry(value=>value+1),next.retryAfterMs);
+    if(!retry&&!next.figure&&!next.pdf&&next.retryAfterMs)recovery=setTimeout(()=>setRetry(value=>value+1),next.retryAfterMs);
    })
    .catch(()=>{
     if(abort.signal.aborted)return;
@@ -236,6 +236,8 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  const loading=!demo&&!loaded&&!sourceOnly;
  const noFigure=result?.status==='no_figure';
  const publicPdf=result?.sourceNote==='public_pdf';
+ const checkingAlternatives=detail&&sourceOnly&&!demo&&!loaded;
+ const retryLookup=detail&&loaded&&!noFigure&&!demo&&<button type="button" onClick={()=>{setLoaded(null);setRetry(value=>value+1)}}>{zh?'重新查找':'Retry lookup'}</button>;
  const sourceMessage=result?.sourceNote==='subscription'
   ?(zh?'期刊全文需要机构订阅。':'Full text requires an institutional subscription.')
   :(zh?'已找到原文图，当前版本仅提供原图链接。':'Figures are available at the source.');
@@ -243,21 +245,23 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  if(!detail&&(loading||noFigure||!source))return null;
  if(publicPdf&&source){
   const guides=detail?result.linkedFigures:result.linkedFigures?.slice(0,1);
-  return <div className="pi-paper-figure-state pi-public-figure-source" data-status="source_only">
+  return <div className="pi-paper-figure-state pi-public-figure-source" data-status="source_only" aria-busy={checkingAlternatives}>
    <strong>{zh?'出版方 PDF 图表':'Figures in the publisher PDF'}</strong>
+   {checkingAlternatives&&<p role="status">{zh?'正在查找其他可展示的图源…':'Looking for another source of the original figures…'}</p>}
    <div className="pi-public-figure-links">
     {guides?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
     {detail&&<a href={source} target="_blank" rel="noreferrer">{zh?'打开公开全文 PDF':'Open the public PDF'} ↗</a>}
+    {retryLookup}
    </div>
   </div>;
  }
  return <div className="pi-paper-figure-state" role="status" data-status={noFigure?'no_figure':sourceOnly?'source_only':loading?'loading':'unavailable'}>
   {detail&&<><strong>{zh?'论文配图':'Paper figures'}</strong>
-   <p>{loading?(zh?'正在查找论文原图…':'Looking up the original figures…'):noFigure?(zh?'已核对的全文版本无配图。':'The checked full-text version has no figures.'):sourceOnly?sourceMessage:(zh?'暂未取得可在此展示的原文图。':'No displayable original figures could be retrieved.')}</p></>}
+   <p>{loading?(zh?'正在查找论文原图…':'Looking up the original figures…'):checkingAlternatives?(zh?'正在查找其他可展示的图源…':'Looking for another source of the original figures…'):noFigure?(zh?'已核对的全文版本无配图。':'The checked full-text version has no figures.'):sourceOnly?sourceMessage:(zh?'暂未取得可在此展示的原文图。':'No displayable original figures could be retrieved.')}</p></>}
   {detail&&sourceOnly&&Boolean(result?.linkedFigures?.length)
    ?result?.linkedFigures?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)
    :!noFigure&&source&&<a href={source} target="_blank" rel="noreferrer">{result?.sourceNote==='subscription'?(zh?'打开期刊页（需订阅）':'Open journal (subscription)'):(zh?'到原文查看图表':'Check figures in the paper')}</a>}
-  {detail&&!loading&&!noFigure&&!sourceOnly&&!demo&&<button type="button" onClick={()=>{setLoaded(null);setRetry(value=>value+1)}}>{zh?'重新查找':'Retry lookup'}</button>}
+  {retryLookup}
  </div>;
 }
 

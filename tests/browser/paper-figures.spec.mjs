@@ -153,3 +153,24 @@ test('a failed open figure automatically requests an approved PDF and retains it
  await expect.poll(()=>stages).toEqual(['publisher','open','pdf']);
  await expect(page.getByRole('link',{name:'到原文 PDF 查看图表'})).toHaveAttribute('href',pdfUrl);
 });
+
+test('a publisher PDF link remains available while an alternate figure can be retried',async({page})=>{
+ const pdfUrl='https://publisher.example.test/article.pdf';
+ const attempts=[];
+ await page.route(url=>url.hostname==='figures.example.test',route=>route.fulfill({contentType:'image/svg+xml',body:svg}));
+ await page.route(url=>url.pathname==='/api/paper-figure',route=>{
+  const query=new URL(route.request().url()).searchParams;
+  if(query.get('paperId')!==paper.id)return route.continue();
+  const retry=query.get('retry')==='1';
+  attempts.push(retry);
+  return route.fulfill({json:retry?{status:'available',figure:{...figure('1','Verified alternate diagram'),version:'preprint'}}:
+   {status:'source_only',sourceNote:'public_pdf',sourceUrl:pdfUrl,linkedFigures:[{label:'1',sourceUrl:pdfUrl+'#page=2'}]}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ await expect(page.getByRole('link',{name:'打开公开全文 PDF'})).toHaveAttribute('href',pdfUrl);
+ await page.getByRole('button',{name:'重新查找',exact:true}).click();
+ const image=page.getByRole('img',{name:'Verified alternate diagram'});
+ await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBe(480);
+ expect(attempts).toEqual([false,true]);
+});

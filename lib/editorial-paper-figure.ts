@@ -17,6 +17,24 @@ export function isMetropolitanFibrePaper(doi?:string|null,sourceUrl?:string){
   return preprintIdentity(figureDoi(doi,sourceUrl),sourceUrl)===metropolitanFibreId;
 }
 
+export function verifiedPreprintFigures(doi:string|null):PaperFigureResult|null {
+  if(doi!=="10.1103/physrevlett.130.090803")return null;
+  // The Oxford lab lists this DOI and the matching arXiv paper together.
+  // Link the author's original hosted SVGs. This version has no CC license for PDF crops.
+  const publishedPreprint="https://arxiv.org/html/2210.11447v2";
+  const [figure,...moreFigures]=[
+    {files:[0,1],caption:"混合种类离子阱装置和激光几何，以及锶、钙离子承担网络和存储任务的能级结构。",captionEn:"Mixed-species ion trap, laser geometry, and the strontium and calcium levels used for networking and memory."},
+    {files:[2],caption:"锶离子到钙离子的 iSWAP 电路和过程层析结果。",captionEn:"Strontium-to-calcium iSWAP circuit and process tomography."},
+    {files:[3,4],caption:"存储实验序列和离子—光子纠缠随存储时间的变化。",captionEn:"Memory experiment sequences and ion–photon entanglement versus storage time."},
+    {files:[5],caption:"网络离子与第二个光子纠缠后，读出存储离子与第一个光子的关联。",captionEn:"Readout of the memory ion’s correlations with the first photon after entangling the network ion with the second photon."},
+  ].map(({files,caption,captionEn},index):PaperFigure=>{
+    const label=String(index+1);
+    const [url,...additionalUrls]=files.map(file=>publishedPreprint+"/ca-photon-paper-figure"+file+".svg");
+    return {url,additionalUrls,caption,captionEn,label,sourceUrl:publishedPreprint+"#S0.F"+label,version:"preprint",credit:"Drmota et al."};
+  });
+  return {status:"available",figure,moreFigures};
+}
+
 // Unmodified publisher PNGs. Each figure is covered by the article's CC BY 4.0 license.
 const verifiedNatureSources = [
   {
