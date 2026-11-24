@@ -1,96 +1,96 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
-import type {PaperFigure as Figure,PaperFigureGuide} from '../../lib/paper-figure';
+import type {PaperFigure as Figure,PaperFigureResult} from '../../lib/paper-figure';
 
-type FigureResponse={status?:'available'|'no_figure'|'unavailable';figure?:Figure|null;guide?:PaperFigureGuide};
+const https=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\//i.test(value);
+const asset=(url:unknown)=>https(url)||(typeof url==='string'&&/^\/brief-demo\/[\w.-]+\.png$/.test(url));
 
-function figureResponse(value:unknown):FigureResponse {
- if(!value||typeof value!=='object')return {};
- const {figure,guide,status}=value as FigureResponse;
- const webUrl=(url:unknown)=>typeof url==='string'&&/^https:\/\//i.test(url);
- const assetUrl=(url:unknown)=>webUrl(url)||(typeof url==='string'&&/^\/brief-demo\/[\w.-]+\.png$/.test(url));
- const labels=(list:unknown)=>Array.isArray(list)&&list.length>0&&list.every(label=>typeof label==='string'&&label.trim());
- const validFigure=figure&&assetUrl(figure.url)&&typeof figure.caption==='string'&&webUrl(figure.sourceUrl)&&
-  [figure.label,figure.credit,figure.captionEn].every(text=>text===undefined||typeof text==='string')&&
-  (figure.additionalUrls===undefined||Array.isArray(figure.additionalUrls)&&figure.additionalUrls.every(assetUrl))?figure:null;
- return {
-  status:validFigure?'available':status==='no_figure'&&figure===null?'no_figure':'unavailable',
-  figure:validFigure,
-  guide:guide&&labels(guide.labels)&&labels(guide.labelsEn)&&typeof guide.caption==='string'&&typeof guide.captionEn==='string'&&webUrl(guide.source)
-   &&(guide.label===undefined||typeof guide.label==='string')?guide:undefined,
- };
+function readFigureResult(value:unknown):PaperFigureResult {
+ if(!value||typeof value!=='object')return {status:'unavailable',figure:null};
+ const {figure,moreFigures,status,sourceUrl}=value as Partial<PaperFigureResult>;
+ const valid=(item:Figure|null|undefined):item is Figure=>Boolean(item&&asset(item.url)&&typeof item.caption==='string'&&https(item.sourceUrl)&&
+  [item.label,item.credit,item.captionEn].every(text=>text===undefined||typeof text==='string')&&
+  (item.additionalUrls===undefined||Array.isArray(item.additionalUrls)&&item.additionalUrls.every(asset)));
+ const raw=[figure,...(Array.isArray(moreFigures)?moreFigures.slice(0,1):[])].filter(valid);
+ return {status:raw.length?'available':status==='no_figure'?'no_figure':'unavailable',
+  figure:raw[0]||null,moreFigures:raw.slice(1),sourceUrl:https(sourceUrl)?sourceUrl:undefined};
 }
 
-export function PaperFigureGuideView({guide,locale}:{guide:PaperFigureGuide;locale:'zh'|'en'}) {
+function OriginalFigure({figure,locale,detail}:{figure:Figure;locale:'zh'|'en';detail:boolean}) {
  const zh=locale==='zh';
- return <figure className="pi-paper-figure-guide">
-  <div className="pi-paper-figure-label">{zh?'阅读示意 · 本页绘制':'Reading diagram · drawn for this page'}</div>
-  <ol>{(zh?guide.labels:guide.labelsEn).map(label=><li key={label}>{label}</li>)}</ol>
-  <figcaption>{zh?guide.caption:guide.captionEn} <a href={guide.source} target="_blank" rel="noreferrer">
-   {zh?'查看论文图':'View the paper figure'} {guide.label||'1'}
-  </a></figcaption>
- </figure>;
-}
-
-export function PaperFigure({spaceId,paperId,demo,locale,detail=false,originalUrl}:{
- spaceId:string;paperId:string;demo:boolean;locale:'zh'|'en';detail?:boolean;originalUrl?:string;
-}) {
- const [result,setResult]=useState<FigureResponse|null>(null),[failed,setFailed]=useState(false);
+ const [failed,setFailed]=useState(false),[retry,setRetry]=useState(0);
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
- const figure=result?.figure;
- useEffect(()=>{
-  if(demo)return;
-  const abort=new AbortController();
-  const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(10000)]);
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId}),{signal})
-   .then(async response=>response.ok?response.json():null)
-   .then(data=>{if(!abort.signal.aborted)setResult(figureResponse(data))})
-   .catch(()=>{if(!abort.signal.aborted)setResult({})});
-  return()=>abort.abort();
- },[spaceId,paperId,demo]);
- useEffect(()=>{
-  const element=dialog.current;
-  if(!element)return;
-  const dismiss=(event:MouseEvent)=>{if(event.target===element)element.close()};
-  element.addEventListener('click',dismiss);
-  return()=>element.removeEventListener('click',dismiss);
- },[figure,failed]);
-
- const zh=locale==='zh';
- const mainFigure=zh?'主图':'Lead figure';
- if(!figure?.url||failed){
-  if(result?.guide)return <PaperFigureGuideView guide={result.guide} locale={locale}/>;
-  if(!detail)return null;
-  const source=figure?.sourceUrl||originalUrl;
-  const loading=!demo&&!result;
-  const noFigure=result?.status==='no_figure';
-  return <div className="pi-paper-figure-state" role="status" data-status={noFigure?'no_figure':loading?'loading':'unavailable'}>
-   <strong>{mainFigure}</strong>
-   <p>{loading?(zh?'正在查看论文配图…':'Checking for a figure…'):noFigure?(zh?'已核对的全文版本无图。':'The checked full-text version has no figures.'):(zh?'暂未取得可显示的原图。':'A displayable source figure is unavailable.')}</p>
-   {!loading&&!noFigure&&source&&<a href={source} target="_blank" rel="noreferrer">{zh?'到原文查看图表':'Check figures in the paper'} ↗</a>}
-  </div>;
- }
-
  const title=figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
  const caption=(!zh&&figure.captionEn)||figure.caption;
+ const license=figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
  const images=[figure.url,...(figure.additionalUrls||[])];
  const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
-  {images.map((url,index)=><img key={index} src={url} alt={images.length===1?caption:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
+  {images.map((url,index)=><img key={url+retry} src={retry?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
+   alt={images.length===1?caption:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
    onError={inDialog?undefined:()=>setFailed(true)}/>)}
  </div>;
- const credit=figure.credit&&<>{figure.credit} · {figure.version==='preprint'&&(zh?'预印本图版 · ':'Preprint figure · ')}<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · </>;
+ if(failed)return <div className="pi-paper-figure-state" role="status" data-status="unavailable">
+  <strong>{title}</strong><p>{zh?'图像暂时未加载。':'The image could not be loaded.'}</p>
+  <button type="button" onClick={()=>{setRetry(value=>value+1);setFailed(false)}}>{zh?'重新加载':'Reload figure'}</button>
+  <a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图':'View original figure'}</a>
+ </div>;
  return <figure className="pi-poster-figure">
-  {detail&&<div className="pi-paper-figure-label">{mainFigure}</div>}
   <button type="button" onClick={()=>{dialog.current?.showModal();closeButton.current?.focus()}} aria-label={zh?'放大'+title:figure.label?'Enlarge figure '+figure.label:'Enlarge first figure'}>
    {imagePanels(false)}
-   <span>{title} · {zh?'点击放大':'Enlarge'} ↗</span>
+   <span>{title} · {zh?'点击放大':'Enlarge'}</span>
   </button>
-  {(detail||figure.credit)&&<figcaption>{caption}<small>{credit}<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图注':'View original figure caption'} ↗</a></small></figcaption>}
-  <dialog ref={dialog} className="pi-figure-dialog" aria-label={title}>
+  {(detail||figure.credit)&&<figcaption>{caption}<small>
+   {figure.credit&&<>{figure.credit} · </>}
+   {figure.version==='preprint'&&(zh?'预印本图版 · ':'Preprint figure · ')}
+   {license&&<><a href={'https://creativecommons.org/licenses/'+figure.license+'/'}>{license}</a> · </>}
+   <a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图注':'View original figure caption'}</a>
+  </small></figcaption>}
+  <dialog ref={dialog} className="pi-figure-dialog" aria-label={title} onClick={event=>{if(event.target===event.currentTarget)event.currentTarget.close()}}>
    <button ref={closeButton} className="pi-figure-close" type="button" onClick={()=>dialog.current?.close()} aria-label={zh?'关闭图片':'Close figure'}>×</button>
    {imagePanels(true)}
-   <p>{caption}</p><a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{zh?'查看原论文图注':'View original figure caption'} ↗</a>
+   <p>{caption}</p><a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{zh?'查看原论文图注':'View original figure caption'}</a>
   </dialog>
  </figure>;
 }
+
+export function PaperFigure({spaceId,paperId,demo,locale,detail=false,originalUrl,initial}:{
+ spaceId:string;paperId:string;demo:boolean;locale:'zh'|'en';detail?:boolean;originalUrl?:string;initial?:PaperFigureResult|null;
+}) {
+ const [loaded,setLoaded]=useState<PaperFigureResult|null>(null),[retry,setRetry]=useState(0);
+ const result=loaded??initial;
+ const known=Boolean(initial?.figure);
+ useEffect(()=>{
+  if(demo||known)return;
+  const abort=new AbortController();
+  const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId}),{signal,cache:retry?'reload':'default'})
+   .then(async response=>response.ok?response.json():null)
+   .then(data=>{if(!abort.signal.aborted)setLoaded(readFigureResult(data))})
+   .catch(()=>{if(!abort.signal.aborted)setLoaded({status:'unavailable',figure:null})});
+  return()=>abort.abort();
+ },[spaceId,paperId,demo,known,retry]);
+
+ const zh=locale==='zh';
+ if(result?.figure){
+  const figure=<OriginalFigure figure={result.figure} locale={locale} detail={detail}/>;
+  if(!detail||!result.moreFigures?.length)return figure;
+  return <div className="pi-paper-figures">
+   {figure}
+   <details><summary>{zh?'查看另一张原文图':'View the other original figure'}</summary>
+    {result.moreFigures.map(item=><OriginalFigure key={item.sourceUrl} figure={item} locale={locale} detail/>)}
+   </details>
+  </div>;
+ }
+ const source=result?.sourceUrl||initial?.sourceUrl||originalUrl;
+ const loading=!demo&&!loaded;
+ const noFigure=result?.status==='no_figure';
+ if(!detail&&(noFigure||!source))return null;
+ return <div className="pi-paper-figure-state" role="status" data-status={noFigure?'no_figure':loading?'loading':'unavailable'}>
+  {detail&&<><strong>{zh?'论文配图':'Paper figures'}</strong>
+   <p>{loading?(zh?'正在查找论文原图…':'Looking up the original figures…'):noFigure?(zh?'已核对的全文版本无配图。':'The checked full-text version has no figures.'):(zh?'暂无法在本页加载原图。':'The original figure could not be loaded here.')}</p></>}
+  {!noFigure&&source&&<a href={source} target="_blank" rel="noreferrer">{zh?'到原文查看图表':'Check figures in the paper'}</a>}
+  {detail&&!loading&&!noFigure&&!demo&&<button type="button" onClick={()=>{setLoaded(null);setRetry(value=>value+1)}}>{zh?'再查一次':'Retry lookup'}</button>}
+ </div>;
+}
+

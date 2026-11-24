@@ -6,6 +6,8 @@ import {WorkspaceAccess} from './components/workspace-access';
 import {SpaceManagementList,type ManagedSpace} from './components/space-management-list';
 import './space-management.css';
 import {PaperPanelNavigation} from './components/paper-panel-navigation';
+import {paperOverview} from '../lib/paper-overview';
+import {editorialPaperFigure} from '../lib/editorial-paper-figure';
 import type {PaperPanel} from '../lib/workspace-navigation';
 import {initializeWorkspaceSession} from '../lib/workspace-initialization';
 import type {WorkspaceSession} from '../lib/workspace-identity';
@@ -5143,7 +5145,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
   const paperReadingFocus = locale === "zh" ? selectedMonitorPaper?.readingFocusZh : selectedMonitorPaper?.readingFocusEn;
   const paperContribution = locale === "zh" ? selectedMonitorPaper?.contributionZh : selectedMonitorPaper?.contributionEn;
-  const paperSummary = locale === "zh" ? selectedMonitorPaper?.summaryZh : selectedMonitorPaper?.summaryEn;
+  const overviewParagraph=paperOverview(selectedMonitorPaper,locale);
   const paperSourceUrl = /^https?:\/\//i.test(selectedMonitorPaper?.url || "") ? selectedMonitorPaper?.url
     : selectedMonitorPaper?.doi ? "https://doi.org/" + selectedMonitorPaper.doi : undefined;
   const paperGuide = [
@@ -5998,8 +6000,13 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions"><a className="v2-original-link" href={selectedMonitorPaper.url || (selectedMonitorPaper.doi ? "https://doi.org/" + selectedMonitorPaper.doi : "#")} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{t.openOriginal} ↗</a><button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions"><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div>{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => returnPaperToInbox(selectedMonitorPaper)}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "relevant")}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => saveFeedback(selectedMonitorPaper, "later")}>◷ {t.readLater}</button><button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "not_relevant")}>× {t.notRelevant}</button><button type="button" onClick={() => shareSnapshot("paper", [selectedMonitorPaper])} disabled={Boolean(sharingSnapshot)}>↗ {sharingSnapshot === selectedMonitorPaper.id ? t.creatingShare : t.sharePaper}</button></div></details></div></div>
             <div className="v2-paper-detail-grid">
               <div className="pi-paper-panel" hidden={paperPanel!=="reading"}>
-                {paperPanel === "reading" && <div className="pi-paper-lead">
-                <DeferredWorkspacePanel locale={locale}><PaperFigure key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} demo={demo} detail originalUrl={paperSourceUrl}/></DeferredWorkspacePanel>
+                {paperPanel === "reading" && <>
+                <section className="pi-paper-overview" aria-labelledby="pi-paper-overview-title">
+                  <h2 id="pi-paper-overview-title">{locale==="zh"?"论文速览":"Paper at a glance"}</h2>
+                  <p><MathText inline>{overviewParagraph||(locale==="zh"?"暂未保存可核实的介绍。下方可以查看已有的原文摘要或节选。":"A verified overview is unavailable. See the abstract or excerpt below for available source material.")}</MathText></p>
+                </section>
+                <div className="pi-paper-lead">
+                <DeferredWorkspacePanel locale={locale}><PaperFigure key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} demo={demo} detail originalUrl={paperSourceUrl} initial={editorialPaperFigure(selectedMonitorPaper.doi)}/></DeferredWorkspacePanel>
                 {isRecommendationQualityStage(selectedMonitorPaper.qualityStage) && <section className="pi-reading-brief" aria-label={locale === "zh" ? "阅读提示" : "Reading brief"}>
                   <h2>{locale === "zh" ? "为什么值得读" : "Why read this paper"}</h2>
                   <p className="pi-reading-value"><MathText>{(locale === "zh" ? selectedMonitorPaper.whyReadZh : selectedMonitorPaper.whyReadEn) || (locale === "zh" ? "尚未保存推荐理由，请结合摘要判断是否相关。" : "No reading rationale saved; check the abstract for relevance.")}</MathText></p>
@@ -6009,10 +6016,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                     <RecommendationMemoryLink locale={locale} example={demo ? selectedMonitorPaper.demoReadingContext : null} onPaper={id => void openRoutePaper(id, "memory")} onMemory={() => void openRecommendationMemory()} />
                   </details>
                 </section>}
-                </div>}
+                </div></>}
                 <p className="pi-reading-source-note">{locale === "zh" ? "全文、定理和页码请在论文原文中核对。" : "Check the original paper for full text, theorems and page references."}</p>
                 <DeferredWorkspacePanel locale={locale}><PaperReadingContent showReview={false} key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} stage={selectedMonitorPaper.qualityStage} reason={selectedMonitorPaper.screeningReason} onReviewStage={updateOpenedPaperReviewStage} onReviewUpdated={demo ? undefined : refreshOpenedPaperReview} /></DeferredWorkspacePanel>
-                {paperSummary&&(!isRecommendationQualityStage(selectedMonitorPaper.qualityStage)||paperSummary.trim()!==paperContribution?.trim()) && <section className="v2-content-section"><h2>{locale==="zh"?"解读概述":"Saved overview"}</h2><p className="pi-paper-summary"><MathText>{paperSummary}</MathText></p></section>}
                 {isRecommendationQualityStage(selectedMonitorPaper.qualityStage) && (paperGuide.length>0||paperQuestions.length>0) && <section className="v2-paper-analysis"><header><h2>{locale === "zh" ? "论文解读" : "Reading guide"}</h2></header>
                   {paperGuide.length>0&&<div>{paperGuide.map(([label,text]) => <article key={label}><h3>{label}</h3><p><MathText>{text}</MathText></p></article>)}</div>}
                   {paperQuestions.length>0 && <footer><h3>{locale === "zh" ? "继续思考" : "Questions to pursue"}</h3><ol>{paperQuestions.map(question => <li key={question}><MathText inline>{question}</MathText></li>)}</ol></footer>}

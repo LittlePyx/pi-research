@@ -67,13 +67,14 @@
 .pi-bulletin-actions :is(a,button):hover { text-decoration: underline; text-underline-offset: 3px; }
 .pi-bulletin .pi-bulletin-actions .pi-bulletin-read { padding-inline: 13px; border: 0; background: var(--bulletin-accent); color: #fff; font-size: 13px; }
 .pi-bulletin :is(button,a,summary):focus-visible { outline: 2px solid #245dc1; outline-offset: 3px; }
-.pi-bulletin-paper > :is(.pi-poster-figure,.pi-bulletin-figure,.pi-paper-figure-guide) { min-width: 0; margin: 9px 0 13px; }
+.pi-bulletin-paper > :is(.pi-poster-figure,.pi-bulletin-figure,.pi-paper-figure-state) { min-width: 0; margin: 9px 0 13px; }
 .pi-bulletin-figure img { display: block; width: 100%; height: auto; border-radius: 6px; background: #fff; }
 .pi-bulletin-figure figcaption { margin-top: 9px; color: var(--bulletin-muted); font-size: 12px; line-height: 1.5; }
 .pi-bulletin-figure figcaption small { display:block; font-size:inherit; margin-top:4px; }
-.pi-bulletin :is(.pi-bulletin-figure,.pi-paper-figure-guide) a { color: var(--bulletin-accent); text-underline-offset: 2px; }
-.pi-bulletin .pi-paper-figure-guide { padding:14px; border:1px solid var(--bulletin-border); border-radius:8px; background:#f6f8fc; }
-.pi-bulletin .pi-paper-figure-guide ol > li { min-height:48px; font-size:12px; }
+.pi-bulletin :is(.pi-bulletin-figure,.pi-paper-figure-state,.pi-poster-figure figcaption) a { color: var(--bulletin-accent); text-underline-offset: 2px; }
+.pi-bulletin .pi-poster-figure figcaption small { display:block; margin-top:4px; }
+.pi-bulletin .pi-poster-figure figcaption,.pi-bulletin .pi-paper-figure-state { font-size:12px; color:var(--bulletin-muted); }
+.pi-bulletin .pi-bulletin-paper:first-child .pi-poster-figure > button img { max-height:280px; }
 .pi-bulletin-feature:is([data-edition="single"],[data-layout="field"]) .pi-bulletin-paper:first-child:has(> figure) { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.15fr); gap: 8px 24px; align-items: start; }
 .pi-bulletin-feature:is([data-edition="single"],[data-layout="field"]) .pi-bulletin-paper:first-child:has(> figure) > :is(.pi-bulletin-story,.pi-bulletin-copy) { grid-column: 1; }
 .pi-bulletin-feature:is([data-edition="single"],[data-layout="field"]) .pi-bulletin-paper:first-child > figure { grid-column: 2; grid-row: 1 / span 2; align-self: center; margin: 0; }

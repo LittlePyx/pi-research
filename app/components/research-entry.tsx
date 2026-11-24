@@ -1,11 +1,11 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import Image from 'next/image';
 import { workspaceFetch as fetch } from '../../lib/workspace-request';
 import {DigestOverview,type DigestOverviewData} from './digest-overview';
 import {MathText} from './math-text';
 import './research-entry.css';
-import {PaperFigure,PaperFigureGuideView} from './paper-figure';
+import {PaperFigure} from './paper-figure';
+import {editorialPaperFigure} from '../../lib/editorial-paper-figure';
 import type {TaskBriefView} from '../../lib/task-brief';
 import {TaskBriefEvidence} from './task-brief-evidence';
 import {taskBriefReading,taskBriefLeads} from '../../lib/task-brief-presentation.mjs';
@@ -208,19 +208,16 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       </button>}:undefined}
       papers={readError||!result?[]:digestPapers.map((p,index)=>{
         const meta=metadataFor(p.id), sample=demo?sampleHeadlines[p.id]:undefined;
-        const editorial=quantumEditorial(meta?.doi), image=editorial?.image;
+        const editorial=quantumEditorial(meta?.doi), sourceFigure=editorialPaperFigure(meta?.doi);
         const evidence=editorial&&'evidence' in editorial&&typeof editorial.evidence==='string'?editorial.evidence:undefined;
-        const figure=image?<figure className="pi-bulletin-figure">
-          <a href={image.source} target="_blank" rel="noreferrer"><Image unoptimized src={'/brief-demo/'+image.file}
-            alt={zh?image.alt:image.altEn} width={image.width} height={image.height}/></a>
-          <figcaption>{zh?image.alt:image.altEn}<small>{image.credit} · <a href={image.source}>{'version' in image?(zh?'预印本图':'Preprint figure'):(zh?'原文图':'Original Figure')} {image.label}</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></small></figcaption>
-        </figure>:editorial?.figureGuide?<PaperFigureGuideView guide={editorial.figureGuide} locale={locale}/>
-          :index===0||fieldEdition?<PaperFigure key={spaceId+p.id} spaceId={spaceId} paperId={p.id} demo={demo} locale={locale}/>:undefined;
+        const figure=sourceFigure||index===0||fieldEdition
+          ?<PaperFigure key={spaceId+p.id} spaceId={spaceId} paperId={p.id} demo={demo} locale={locale}
+            initial={sourceFigure} originalUrl={meta?.url&&/^https:\/\//i.test(meta.url)?meta.url:undefined}/>:undefined;
         return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:sample?.[zh?2:3]||(zh?editorial?.role:undefined)||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
           authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:editorial?.date||meta?.publishedAt?.slice(0,4),
           source:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,
           finding:zh?p.contributionZh:p.contributionEn,reason:zh?p.whyZh:p.whyEn,focus:zh?p.focusZh:p.focusEn,limit:zh?p.checkZh:p.checkEn,
-          figure,evidenceUrl:image?.source||evidence};
+          figure,evidenceUrl:sourceFigure?.figure?.sourceUrl||evidence};
       })}
       topic={topic} deck={deck} onRead={readPaper} onEvidence={usingTaskReadings?showEvidence:undefined}/>
     {readError||!result?<p role="status">{readError?(zh?'问题关联暂未核对，推荐稍后显示。':'Question links could not be verified. Recommendations will appear when available.'):(zh?'正在整理已有阅读…':'Loading saved readings…')}</p>:

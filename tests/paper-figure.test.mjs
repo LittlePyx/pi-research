@@ -42,21 +42,59 @@ test('a missing asset is distinct from a verified full text without figures',()=
  assert.equal(find(article.replace('Text only.','<figure><figcaption>Figure 1</figcaption></figure>')),'unavailable');
  assert.equal(find('<h1>A real paper</h1>'),'unavailable');
 });
-test('the quantum experiment additions have original assets with matching dimensions or source-linked reading diagrams',()=>{
+test('the quantum experiment additions preserve original assets or a direct source link',()=>{
  for(const paper of [...quantumCommunicationPapers,...quantumMemoryPapers,...quantumTimingPapers]){
-  const {image,figureGuide}=quantumEditorial(paper.doi.toUpperCase());
-  assert.notEqual(Boolean(image),Boolean(figureGuide),paper.doi);
+  const {image,figureSource,publisherFigures}=quantumEditorial(paper.doi.toUpperCase());
+  assert.equal([image,figureSource,publisherFigures].filter(Boolean).length,1,paper.doi);
   if(image){
    const png=readFileSync(new URL('../public/brief-demo/'+image.file,import.meta.url));
    assert.equal(png.toString('hex',0,8),'89504e470d0a1a0a');
    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[image.width,image.height]);
    assert.match(image.source,/^https:\/\/www\.nature\.com\/articles\/[^/]+\/figures\/\d+$/);
+  }else if(publisherFigures){
+   assert.deepEqual(publisherFigures.map(item=>item.label),['4','2']);
+   for(const figure of publisherFigures){
+    assert.equal(figure.license,'by-nc-nd/4.0');
+    assert.match(figure.url,/^https:\/\/media\.springernature\.com\//);
+    assert.match(figure.sourceUrl,new RegExp('/figures/'+figure.label+'$'));
+   }
   }else{
-   assert.equal(figureGuide.labels.length,3);
-   assert.equal(figureGuide.labelsEn.length,3);
-   assert.match(figureGuide.source,/^https:\/\/(?:www\.nature\.com|arxiv\.org)\//);
+   assert.match(figureSource,/^https:\/\/(?:www\.nature\.com|arxiv\.org)\//);
   }
  }
+});
+test('publisher figure discovery requires the canonical DOI, an open license and an author-owned asset',async()=>{
+ const buildResult=await build({entryPoints:['lib/paper-publisher-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
+ const context={module:{exports:{}},URLSearchParams,URL,Response,TextDecoder,Uint8Array};
+ vm.runInNewContext(buildResult.outputFiles[0].text,context);
+ const {openPublisherFigure,publisherPaperFigure}=context.module.exports;
+ const doi='10.1038/s41467-024-54691-3';
+ const entry=(label,info)=>'<fig><label>Fig. '+label+'</label><caption><p>'+info+'</p></caption><graphic xlink:href="41467_2024_54691_Fig'+label+'_HTML.jpg"/></fig>';
+ const base='<article><article-id pub-id-type="doi">'+doi+'</article-id><contrib contrib-type="author"><surname>Zhang</surname></contrib>'+
+  '<license><license-p>https://creativecommons.org/licenses/by/4.0/</license-p></license>';
+ const xml=base+'<body>'+entry(1,'Map data © OpenStreetMap')+entry(2,'Experimental setup')+'</body></article>';
+ const expected=openPublisherFigure(xml,doi);
+ assert.equal(expected.figure.label,'2');
+ assert.match(expected.figure.url,/41467_2024_54691_Fig2_HTML\.png$/);
+ for(const invalid of [xml.replace('by/4.0','by-nc-nd/4.0'),xml.replace(doi,'10.1038/s41467-024-54690-3'),
+  xml.replace('41467_2024_54691_Fig2','41586_2024_7252_Fig2')])assert.equal(openPublisherFigure(invalid,doi).status,'unavailable');
+ assert.equal(openPublisherFigure(base+'<body><p>Text only</p></body></article>',doi).status,'no_figure');
+ const archiveDoi='10.7554/elife.12345';
+ const archive=base.replace(doi,archiveDoi).replace(' contrib-type="author"','')+
+  '<body><fig id="fig1"><label>Figure 1</label><caption>Dataset overview</caption><graphic xlink:href="overview.jpg">'+
+  '<?cloudpmc-path blobs/abcd/1234567/a1b2/overview.jpg?></graphic></fig></body></article>';
+ const archived=openPublisherFigure(archive,archiveDoi,'PMC1234567');
+ assert.equal(archived.figure.url,'https://cdn.ncbi.nlm.nih.gov/pmc/blobs/abcd/1234567/a1b2/overview.jpg');
+ assert.equal(archived.figure.sourceUrl,'https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/#fig1');
+ assert.equal(openPublisherFigure(archive,archiveDoi,'PMC9999999').status,'unavailable');
+ const hits=[];
+ const result=await publisherPaperFigure(doi,async url=>{
+  hits.push(url);
+  if(hits.length===1)return Response.json({resultList:{result:[{doi:'10.1/other',pmcid:'PMC1'},{doi,pmcid:'PMC1234567'}]}});
+  return new Response(xml,{headers:{'Content-Type':'application/xml'}});
+ });
+ assert.equal(result.figure.label,'2');
+ assert.match(hits[1],/\/PMC1234567\/fullTextXML$/);
 });
 test('oversized and non-HTML responses cannot become a figure document',async()=>{
  assert.equal(await boundedFigureHtml(new Response('x'.repeat(2_000_001),{headers:{'content-type':'text/html'}})),'');

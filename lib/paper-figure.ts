@@ -1,7 +1,6 @@
 import {normalizeWorkTitle} from './discovery/arxiv';
-export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'preprint'};
-export type PaperFigureResult={status:'available'|'no_figure'|'unavailable';figure:PaperFigure|null};
-export type PaperFigureGuide={labels:string[];labelsEn:string[];caption:string;captionEn:string;source:string;label?:string};
+export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'preprint';license?:'by/4.0'|'by-nc-nd/4.0'};
+export type PaperFigureResult={status:'available'|'no_figure'|'unavailable';figure:PaperFigure|null;moreFigures?:PaperFigure[];sourceUrl?:string};
 export function figureArxivId(url:string,doi:string|null) {
  let path='';
  try {const u=new URL(url);if(u.protocol==='https:'&&u.hostname==='arxiv.org')path=u.pathname.replace(/^\/(?:abs|pdf|html)\//,'').replace(/\.pdf$/,'')}catch{ /* A DOI can still identify an arXiv paper when its URL is absent or invalid. */ }
@@ -57,8 +56,8 @@ export function arxivFigureResult(html:string,id:string,title:string):PaperFigur
  if(article&&/\bltx_section\b/.test(article)&&!/\bltx_figure\b|<(?:figure|img|svg|picture|object|canvas)\b/i.test(article))return {status:'no_figure',figure:null};
  return unavailable;
 }
-export async function boundedFigureHtml(response:Response) {
- if(!response.ok||!response.headers.get('content-type')?.includes('text/html')||!response.body)return '';
+export async function boundedFigureHtml(response:Response,contentType='text/html') {
+ if(!response.ok||!response.headers.get('content-type')?.includes(contentType)||!response.body)return '';
  const reader=response.body.getReader();let length=0;const parts:Uint8Array[]=[];
  try {while(true){const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>2_000_000){await reader.cancel();return ''}parts.push(value)}}finally{reader.releaseLock()}
  const buffer=new Uint8Array(length);let offset=0;for(const part of parts){buffer.set(part,offset);offset+=part.length}return new TextDecoder().decode(buffer);
