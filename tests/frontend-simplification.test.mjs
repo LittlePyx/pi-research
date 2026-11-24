@@ -10,13 +10,11 @@ const mapModelUrl = new URL("../lib/research-map.ts", import.meta.url);
 test("primary pages use progressive disclosure instead of repeating internal process detail", async () => {
   const [app, css] = await Promise.all([readFile(appUrl, "utf8"), readFile(cssUrl, "utf8")]);
   const routeCards = app.slice(app.indexOf('<section className="v2-route-groups">'), app.indexOf('<RouteReferenceViews key='));
-  const decisionPanel = app.slice(app.indexOf("function ResearchLeadDecisionPanel"), app.indexOf("function routeManagementNeedsAttention"));
 
   assert.doesNotMatch(app, /<section className="v2-library-overview"/);
   assert.match(app, /SHOW_INTERNAL_QUALITY_UI && monitor\?\.queryPlan/);
   assert.match(app, /<QualityReviewStatus monitor=\{monitor\}/);
   assert.doesNotMatch(routeCards, /RoutePipelineFunnel|RouteLearningNote|v2-route-review-policy|<label><span>\{locale === "zh" \? "定位"/);
-  assert.doesNotMatch(decisionPanel, /v2-research-decision-funnel|证据发生了什么变化/);
   assert.doesNotMatch(app, /<details className="v2-learning-guidance">/);
   assert.match(app, /<LearningStageWorkspace /);
   assert.match(app, /learningEvidenceLabel/);
@@ -27,14 +25,13 @@ test("primary pages use progressive disclosure instead of repeating internal pro
 
 test("route workspace keeps one decision surface and moves supporting context behind calm navigation", async () => {
   const [app, css] = await Promise.all([readFile(appUrl, "utf8"), readFile(cssUrl, "utf8")]);
-  const decisionPanel = app.slice(app.indexOf("function ResearchLeadDecisionPanel"), app.indexOf("function routeManagementNeedsAttention"));
   const workspace = app.slice(app.indexOf('{(view === "thread-detail"'), app.indexOf('{(view === "learn"'));
 
-  assert.match(decisionPanel, /v2-research-decision-focus/);
-  assert.match(decisionPanel, /v2-research-uncertainty/);
-  assert.match(decisionPanel, /v2-research-decision-next/);
-  assert.doesNotMatch(decisionPanel, /v2-research-decision-grid/);
-  assert.match(workspace, /<details className="v2-route-summary">/);
+  assert.doesNotMatch(workspace, /ResearchLeadDecisionPanel|v2-route-agenda-panel/);
+  assert.equal(workspace.match(/<RouteStart /g)?.length,1);
+  assert.match(workspace, /\(\["evidence","problem"\] as const\)\.map/);
+  assert.match(workspace, /<header className="v2-route-workspace-head">[\s\S]*?pi-route-scope/);
+  assert.doesNotMatch(workspace, /v2-route-summary/);
   assert.match(workspace, /<nav className="v2-route-workspace-tabs pi-route-navigation"/);
   assert.doesNotMatch(workspace, /String\(tabIndex \+ 1\)/);
   assert.match(app, /useState\(Boolean\(proposed \|\| track\.monitoringStatus === "paused"\)\)/);
@@ -49,7 +46,7 @@ test("route overview cards show one summary and one state-aware action", async (
   assert.match(routeCards, /routeMaterialState/);
   assert.match(routeCards, /papers\.length/);
   assert.match(routeCards, /aria-label=\{`\$\{zh \? "进入研究："/);
-  assert.match(routeCards, /onOpen\(track\)/);
+  assert.equal(routeCards.match(/onOpen\(track\)/g)?.length,1);
   assert.doesNotMatch(routeCards, /onLearn\(track\)/);
   assert.doesNotMatch(routeCards, /intelligence\.assessment|heatLevel|<dl>/);
   assert.doesNotMatch(routeOverview, /<section className="v2-route-explorer-entry">/);
@@ -134,10 +131,10 @@ test("primary product copy states research content, status, and actions without 
   assert.match(app, /home:"今日"/);
   assert.match(app, /home:"Today"/);
   assert.match(app, /"论文扫描" : "Paper scan"/);
-  assert.match(app, /"部分路线待补充" : "Some routes need evidence"/);
-  assert.match(app, /"补充检索" : "Find more papers"/);
+  assert.doesNotMatch(app, /"部分路线待补充" : "Some routes need evidence"/);
+  assert.match(app, /"查找更多论文" : "Find more papers"/);
   assert.doesNotMatch(app, /待收录与待核对材料/);
-  assert.match(app, /"研究计划" : "Research plan"/);
+  assert.match(app, /"后续研究":"Follow-up work"/);
   assert.match(app, /"研究记忆" : "Research memory"/);
   assert.doesNotMatch(app, /今天先处理什么|为什么今天没有推荐|三个时间窗，持续向前挖掘/);
   assert.doesNotMatch(app, /看清当前研究到哪里|部分路线处于诚实降级状态|缺什么，就继续找什么/);

@@ -8,6 +8,7 @@ import test from "node:test";
 import { Miniflare } from "miniflare";
 import { workbookSample, workbookSources, anchoredSample } from "./fixtures/research-workbook.mjs";
 import { workbookReviewFields, WORKBOOK_REVIEW_BATCH_SIZE } from "../lib/research-workbook.ts";
+import { quantumPapers } from "../lib/quantum-experiment-preview.mjs";
 
 test("built workbook API checkpoints review, isolates owners and versions artifacts without research-state writes", { timeout: 60000 }, async t => {
   const serverDir = fileURLToPath(new URL("../dist/server/", import.meta.url));
@@ -101,6 +102,54 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       await request("/api/paper-reading", { spaceId: "math", paperId: "abstract-fixture" });
       const preserved = await sql([{ sql: "SELECT analysis_source,analysis_model FROM paper_insights WHERE paper_id='abstract-fixture'" }]);
       assert.deepEqual(preserved[0].results[0], { analysis_source:"deepseek_rejected", analysis_model:"real-review" });
+    });
+    await t.test("a curated source excerpt bypasses stale abstract recovery without disguising complete abstracts", async () => {
+      const editorial=quantumPapers[0];
+      const paperId="curated-paper";
+      const excerpt=editorial.excerpt+" […]";
+      const query="/api/paper-reading?spaceId=math&paperId="+paperId;
+      await sql([
+        insert("monitored_papers",{id:paperId,space_id:"math",canonical_id:"doi:"+editorial.doi,doi:editorial.doi,title:editorial.title,horizon:"years"}),
+        insert("paper_insights",{paper_id:paperId,space_id:"math",abstract_text:excerpt,analysis_source:"manual_editorial"}),
+        insert("paper_abstract_recovery",{paper_id:paperId,space_id:"math",status:"source_error",retry_at:Date.now()+3600000}),
+      ]);
+      await request("/api/paper-reading?spaceId=other-owner&paperId="+paperId,null,404);
+      const reading=await request(query);
+      assert.equal(reading.recovery,null);
+      const {text,...reference}=editorial.readingExcerpt;
+      assert.deepEqual(reading.paper.readingSummary,{kind:"source-excerpt",zh:text,en:text,...reference});
+      assert.equal(reading.paper.abstractText,excerpt);
+      assert.match(reading.paper.readingSummary.zh,/0\.156\(2\) to 0\.616\(7\)/);
+      assert.deepEqual(await request("/api/paper-reading",{spaceId:"math",paperId}),reading);
+      const full="A more complete archived abstract used to verify the normal reading path. ".repeat(4);
+      await sql([{sql:"UPDATE paper_insights SET abstract_text=? WHERE paper_id=?",values:[full,paperId]}]);
+      const updated=await request(query);
+      assert.equal(updated.paper.abstractText,full);
+      assert.equal(updated.paper.readingSummary,undefined);
+    });
+    await t.test("non-curated library papers get a sourced excerpt from their own saved evidence", async () => {
+      const paperId="ordinary-paper";
+      const abstract="We use repeated field measurements to characterize the coating. The measurements show that solar reflectance increased from 62% to 78%.";
+      const fulltext="We observe a consistent increase in solar reflectance across all three test sites.";
+      const query="/api/paper-reading?spaceId=math&paperId="+paperId;
+      await sql([
+        insert("monitored_papers",{id:paperId,space_id:"math",canonical_id:"doi:10.9999/coating-fixture",title:"Coating reflectance fixture",url:"https://doi.org/10.9999/coating-fixture",source:"crossref",horizon:"years"}),
+        insert("paper_insights",{paper_id:paperId,space_id:"math",abstract_text:abstract}),
+        insert("paper_evidence_documents",{id:"coating-document",space_id:"math",paper_id:paperId,status:"ready",evidence_level:"fulltext",text_hash:"fixture-text"}),
+        insert("paper_evidence_claims",{id:"coating-claim",document_id:"coating-document",space_id:"math",paper_id:paperId,kind:"result",
+          evidence_quote:fulltext,claim_zh:"三个测点的太阳反射率均有提高。",section_label:"Results",locator:"Fig. 3",source_url:"https://example.test/coating#fig3",grounded:0}),
+      ]);
+      const fromAbstract=await request(query);
+      assert.equal(fromAbstract.paper.readingSummary.zh,"The measurements show that solar reflectance increased from 62% to 78%.");
+      assert.equal(fromAbstract.paper.readingSummary.locatorZh,"摘要 · 结果");
+      assert.match(fromAbstract.paper.readingSummary.contextZh,/从 62% 到 78%/);
+      assert.equal(fromAbstract.paper.abstractText,abstract);
+      await sql([{sql:"UPDATE paper_evidence_claims SET grounded=1 WHERE id='coating-claim'"}]);
+      const fromFulltext=await request(query);
+      assert.equal(fromFulltext.paper.readingSummary.zh,fulltext);
+      assert.equal(fromFulltext.paper.readingSummary.locatorZh,"Results · Fig. 3");
+      assert.equal(fromFulltext.paper.readingSummary.contextZh,"三个测点的太阳反射率均有提高。");
+      await request("/api/paper-reading?spaceId=other-owner&paperId="+paperId,null,404);
     });
     await t.test("alternate DOI abstracts stay separate and do not overwrite or requeue the original record", async () => {
       await sql([

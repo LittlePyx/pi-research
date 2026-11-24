@@ -72,6 +72,7 @@ await db.batch([
   insert('research_spaces',{id:space,owner_user_id:'anonymous:'+owner,name:'浏览器自动验收 · 隔离论文库',member_name:'Regression'}),
   insert('research_tracks',{id:track,space_id:space,title_zh:'量子编码条件比较',title_en:'Quantum coding conditions',summary_zh:'区分反馈擦除信道与通用编码的条件。',summary_en:'Separate feedback erasure channels and universal coding.',build_status:'ready'}),
   insert('research_problems',{id:'acceptance-question',space_id:space,track_id:track,question:sample.content.questionZh,objective:'Check explicit abstract conditions',scope:'Abstract evidence only',success_criteria:'Preserve qualifications',status:'active',model:'user-entry-v1'}),
+  insert('research_problem_actions',{id:'acceptance-action',problem_id:'acceptance-question',space_id:space,track_id:track,kind:'verify',title_zh:'核对反馈约束',title_en:'Verify feedback constraints',status:'accepted'}),
   insert('research_tracks',{id:'acceptance-other',space_id:space,title_zh:'另一条研究路线',title_en:'Another research route',summary_zh:'另一条独立研究问题。',summary_en:'An independent research question.',build_status:'ready'}),
   insert('research_problems',{id:'acceptance-other-question',space_id:space,track_id:'acceptance-other',question:'通用编码需要哪些信道未知条件？',objective:'Check universal coding',scope:'Only this route',success_criteria:'Keep scope',status:'active',model:'user-entry-v1'}),
   insert('research_track_edges',{id:'acceptance-edge',space_id:space,source_track_id:track,target_track_id:'acceptance-other',kind:'supports',relationship_zh:'条件核对',relationship_en:'Check conditions'}),

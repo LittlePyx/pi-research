@@ -1,5 +1,43 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
-import { readAbstractRecovery, recoverPaperAbstract } from "../../../lib/abstract-recovery";
+import { readAbstractRecovery, recoverPaperAbstract, type Recovery } from "../../../lib/abstract-recovery";
+import { selectReadingExcerpt, type ExcerptPaper, type FulltextExcerptClaim } from "../../../lib/paper-reading-excerpt";
+import { quantumEditorial } from "../../../lib/quantum-experiment-preview.mjs";
+
+function readOwnedPaper(db: ReturnType<typeof getDatabase>, spaceId: string, paperId: string, userId: string) {
+  return db.prepare(`SELECT p.doi, p.url, p.source, COALESCE(i.abstract_text, '') AS abstractText, i.analysis_source AS analysisSource,
+      COALESCE(i.verification_status, '') AS verificationStatus, COALESCE(i.verification_json, '{}') AS verificationJson,
+      COALESCE(i.method_zh, '') AS methodZh, COALESCE(i.method_en, '') AS methodEn,
+      COALESCE(i.contribution_zh, '') AS contributionZh, COALESCE(i.contribution_en, '') AS contributionEn
+    FROM monitored_papers p JOIN research_spaces s ON s.id = p.space_id
+    LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
+    WHERE p.id = ? AND p.space_id = ? AND s.owner_user_id = ? LIMIT 1`)
+    .bind(paperId, spaceId, userId).first<ExcerptPaper & { analysisSource: string | null }>();
+}
+
+type ReadingPaper = NonNullable<Awaited<ReturnType<typeof readOwnedPaper>>>;
+
+function savedEditorialExcerpt({ doi, abstractText, analysisSource }: ReadingPaper) {
+  if (analysisSource !== "manual_editorial") return null;
+  const editorial = quantumEditorial(doi);
+  if (!editorial || abstractText.trim() !== editorial.excerpt + " […]") return null;
+  const { text, ...reference } = editorial.readingExcerpt;
+  const readingSummary = { ...reference, zh: text, en: text, kind: "source-excerpt" };
+  return Response.json({ paper: { abstractText, analysisSource, readingSummary }, recovery: null }, { headers: { "Cache-Control": "private, no-store" } });
+}
+
+async function readingResponse(db: ReturnType<typeof getDatabase>, spaceId: string, paperId: string, paper: ReadingPaper, recovery: Recovery | null) {
+  const claims = await db.prepare(`SELECT c.kind, c.evidence_quote AS quote, c.claim_zh AS claimZh, c.claim_en AS claimEn,
+      c.section_label AS section, c.locator, COALESCE(NULLIF(c.source_url,''), d.source_url) AS url
+    FROM paper_evidence_documents d JOIN paper_evidence_claims c
+      ON c.document_id=d.id AND c.space_id=d.space_id AND c.paper_id=d.paper_id
+    WHERE d.space_id=? AND d.paper_id=? AND d.evidence_level='fulltext' AND d.status IN ('ready','partial')
+      AND d.text_hash<>'' AND c.grounded=1 AND c.evidence_quote<>''
+    ORDER BY c.position LIMIT 24`).bind(spaceId,paperId).all<FulltextExcerptClaim>();
+  const recoveredUrl = recovery?.status === "found" ? recovery.source_url : "";
+  const readingSummary = selectReadingExcerpt(paper, recoveredUrl, claims.results);
+  return Response.json({ paper: { abstractText: paper.abstractText, analysisSource: paper.analysisSource, readingSummary }, recovery },
+    { headers: { "Cache-Control": "private, no-store" } });
+}
 
 export async function GET(request: Request) {
   const user = getApiUser(request);
@@ -9,14 +47,12 @@ export async function GET(request: Request) {
   const paperId = url.searchParams.get("paperId") || "";
   if (!spaceId || !paperId) return Response.json({ error: "spaceId and paperId required" }, { status: 400 });
   const db = getDatabase(); await ensureSchema(db);
-  const paper = await db.prepare(`SELECT COALESCE(i.abstract_text, '') AS abstractText, i.analysis_source AS analysisSource
-    FROM monitored_papers p JOIN research_spaces s ON s.id = p.space_id
-    LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
-    WHERE p.id = ? AND p.space_id = ? AND s.owner_user_id = ? LIMIT 1`)
-    .bind(paperId, spaceId, user.userId).first<{ abstractText: string; analysisSource: string }>();
+  const paper = await readOwnedPaper(db, spaceId, paperId, user.userId);
   if (!paper) return Response.json({ error: "Paper not found" }, { status: 404 });
+  const excerpt = savedEditorialExcerpt(paper);
+  if (excerpt) return excerpt;
   const recovery = await readAbstractRecovery(db, spaceId, paperId);
-  return Response.json({ paper, recovery }, { headers: { "Cache-Control": "private, no-store" } });
+  return readingResponse(db, spaceId, paperId, paper, recovery);
 }
 
 export async function POST(request: Request) {
@@ -30,9 +66,12 @@ export async function POST(request: Request) {
   const { spaceId, paperId } = input;
   if (typeof spaceId !== "string" || typeof paperId !== "string") return Response.json({ error: "Missing identity" }, { status: 400 });
   const db = getDatabase(); await ensureSchema(db);
-  const owned = await db.prepare("SELECT p.id FROM monitored_papers p JOIN research_spaces s ON s.id=p.space_id WHERE p.id=? AND p.space_id=? AND s.owner_user_id=?").bind(paperId, spaceId, user.userId).first();
+  const owned = await readOwnedPaper(db, spaceId, paperId, user.userId);
   if (!owned) return Response.json({ error: "Paper not found" }, { status: 404 });
+  const excerpt = savedEditorialExcerpt(owned);
+  if (excerpt) return excerpt;
   const recovery = await recoverPaperAbstract(db, spaceId, paperId);
-  const paper = await db.prepare("SELECT abstract_text AS abstractText, analysis_source AS analysisSource FROM paper_insights WHERE paper_id=? AND space_id=?").bind(paperId, spaceId).first();
-  return Response.json({ paper, recovery }, { headers: { "Cache-Control": "private, no-store" } });
+  const paper = await readOwnedPaper(db, spaceId, paperId, user.userId);
+  if (!paper) return Response.json({ error: "Paper not found" }, { status: 404 });
+  return readingResponse(db, spaceId, paperId, paper, recovery);
 }

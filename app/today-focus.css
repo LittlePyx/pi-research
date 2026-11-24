@@ -58,7 +58,9 @@
 .v2-app.pi-workspace .pi-focus-today.pi-today-home .pi-reading-poster>.primary:hover { background:#fff; color:#173c5a; }
 .pi-reading-poster .pi-poster-figure { grid-column:2; grid-row:1 / span 2; margin:0; align-self:center; min-width:0; }
 .pi-poster-figure>button { display:block; width:100%; padding:20px; background:#fff; color:#536979; border:0; border-radius:3px; cursor:zoom-in; }
-.pi-poster-figure>button>img { width:100%; height:auto; max-height:310px; object-fit:contain; display:block; }
+.pi-figure-images { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
+.pi-figure-images[data-multiple=true] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.pi-poster-figure>button img { width:100%; height:auto; max-height:310px; object-fit:contain; display:block; }
 .pi-poster-figure>button>span { display:block; margin-top:16px; text-align:left; font-size:12px; }
 .pi-figure-dialog { padding:32px; width:min(900px,90vw); max-height:88vh; overflow:auto; border:1px solid #d3dce5; border-radius:8px; background:white; color:#263c50; }
 .pi-figure-dialog::backdrop { background:#132c35a6; }
@@ -143,7 +145,7 @@
 
 /* Field mode keeps the editorial cover primary, without repeating it in a second brief. */
 .v2-app.pi-workspace .pi-home-entry>.pi-field-scope { margin:12px 0 24px; max-width:70ch; font-size:15px; color:#62768a; }
-.v2-app.pi-workspace .pi-home-entry>.pi-field-resume { display:block; width:100%; margin:0 0 24px; padding:18px 20px; border:1px solid #d2dfe8; border-radius:6px; background:#f5f8fa; color:#304c61; font-size:16px; line-height:1.7; text-align:left; overflow-wrap:anywhere; cursor:pointer; }
+.v2-app.pi-workspace .pi-home-entry .pi-field-resume { display:block; width:100%; margin:12px 0 20px; padding:14px 16px; border:1px solid #d2dfe8; border-radius:6px; background:#f5f8fa; color:#304c61; font-size:14px; line-height:1.6; text-align:left; white-space:normal; overflow-wrap:anywhere; cursor:pointer; }
 .pi-field-resume .pi-resume-action { display:block; margin-top:10px; color:#315d80; font-size:14px; font-weight:600; }
 .pi-home-next-action { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:18px 20px; margin:0 0 24px; border:1px solid #d2dfe8; border-radius:6px; background:#f5f8fa; }
 .pi-home-next-action>div { min-width:0; }
@@ -199,7 +201,7 @@
 .v2-app.pi-workspace .pi-research-digest :is(footer button,.pi-digest-section-heading>button):hover { background:#edf3f8; border-color:#9bafc1; }
 .pi-research-digest .pi-poster-figure { margin:0 0 20px; }
 .pi-research-digest .pi-poster-figure>button { padding:12px; border:1px solid #e2e7ed; }
-.pi-research-digest .pi-poster-figure>button>img { max-height:160px; }
+.pi-research-digest .pi-poster-figure>button img { max-height:160px; }
 .pi-digest-discoveries { margin-top:28px; }
 .v2-app.pi-workspace .pi-research-digest .pi-digest-caption { font-size:13px !important; line-height:1.7; color:#748493; margin:0 0 12px; }
 .pi-digest-discoveries ul { list-style:none; margin:0; padding:0; }

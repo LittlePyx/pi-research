@@ -9,10 +9,13 @@ type Space={id:string;name:string;memberName:string;description:string;accent:st
 export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpaces=[],onRestored,demo=false}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;onCreated:(space:Space)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean}){
  const zh=locale==='zh',[name,setName]=useState(''),[description,setDescription]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[intent,setIntent]=useState<'create'|'recover'|'deleted'>(demo?'deleted':'create');
  const locked=session?.mode==='locked';
- const create=async(e:FormEvent)=>{e.preventDefault();if(busy||!name.trim()||!description.trim())return;setBusy(true);setError('');
-  try{const r=await workspaceFetch('/api/spaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,description,preferredLocale:locale}),signal:AbortSignal.timeout(20000)});const data=await r.json() as {space?:Space};if(!r.ok||!data.space?.id)throw Error();onCreated(data.space)}catch{
+ const create=async(e:FormEvent|null,quantum=false)=>{e?.preventDefault();if(busy||!quantum&&(!name.trim()||!description.trim()))return;setBusy(true);setError('');
+  try{const r=await workspaceFetch('/api/spaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...(quantum?{template:'quantum-experiments'}:{name,description}),preferredLocale:locale}),signal:AbortSignal.timeout(20000)});const data=await r.json() as {space?:Space};if(!r.ok||!data.space?.id)throw Error();
+   if(quantum){const url=new URL(window.location.href);url.searchParams.delete('space-template');window.history.replaceState(window.history.state,'',url);}
+   onCreated(data.space)
+  }catch{
    // A response can fail after the insert committed. Reconcile before offering another insert.
-   const r=await workspaceFetch('/api/spaces',{signal:AbortSignal.timeout(10000)}).catch(()=>null);const data=r?.ok?await r.json().catch(()=>null) as {spaces?:Space[]}|null:null;
+   const r=quantum?null:await workspaceFetch('/api/spaces',{signal:AbortSignal.timeout(10000)}).catch(()=>null);const data=r?.ok?await r.json().catch(()=>null) as {spaces?:Space[]}|null:null;
    const match=data?.spaces?.find(s=>s.name===name.trim().slice(0,80)&&s.description===description.trim().slice(0,300));if(match){onCreated(match);return}
    setError(zh?'创建暂未确认，填写内容已保留。请重试；同名空间不会重复创建。':'Creation could not be confirmed. Your input is preserved. Retry; a duplicate name will not create another space.');setBusy(false)
   }
@@ -30,6 +33,10 @@ export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpace
      {error&&<p role="alert">{error}</p>}
      <button type="submit" disabled={busy||!name.trim()||!description.trim()}>{busy?(zh?'正在创建…':'Creating…'):(zh?'创建并进入空间':'Create & enter space')}</button>
     </form>}
+    {!locked&&!demo&&intent==='create'&&<div className="pi-quantum-template">
+      <p>{zh?'从量子实验论文和阅读线索开始。':'Start with curated quantum experiments and reading notes.'}</p>
+      <button type="button" disabled={busy} onClick={()=>void create(null,true)}>{zh?'添加「量子物理实验」空间':'Add Quantum Physics Experiments'}</button>
+    </div>}
     <div hidden={!locked&&intent!=='recover'}><WorkspaceAccess session={session} locale={locale} demo={demo}/></div>
     {!locked&&intent==='deleted'&&<SpaceManagementList spaces={deletedSpaces} locale={locale} removed onChanged={space=>onRestored?.(space)}/>}
    </div>

@@ -226,9 +226,9 @@ test("continuously explores new discovery branches and grows a connected researc
   assert.match(client, /v2-route-workspace-tabs/);
   assert.match(client, /路线总览/);
   assert.match(client, /当前研判/);
-  assert.match(client, /"材料" : "Materials"/);
-  assert.match(client, /材料补充/);
-  assert.match(client, /"研究计划" : "Research plan"/);
+  assert.match(client, /"材料"\s*:\s*"Materials"/);
+  assert.match(client, /查找更多论文/);
+  assert.match(client, /"结论"\s*:\s*"Findings"/);
   assert.match(client, /文献探索/);
   assert.match(client, /setResearchDirectionRole/);
   assert.match(client, /研究深度/);
@@ -447,7 +447,7 @@ test("builds persistent personalized learning paths from real research papers", 
 
   assert.match(client, /你已切换为从全空间论文中规划/);
   assert.match(client, /按全空间重新规划/);
-  assert.match(client, /researchRouteTab === "agenda"[\s\S]*?onClick=\{\(\) => openRouteLearningPath\(selectedThread\)\}>\{locale === "zh" \? "补充基础阅读"/);
+  assert.match(client, /researchRouteTab==="problem"&&<section className="v2-route-workspace-panel pi-route-follow-up"[\s\S]*?id="route-reading-link" onClick=\{\(\) => openRouteLearningPath\(selectedThread\)\}>\{locale === "zh" \? "补充基础阅读"/);
   assert.match(client, /learningResourceSignals/);
   assert.match(await readFile(new URL("../lib/research-workspace-presentation.ts", import.meta.url), "utf8"), /质量已通过/);
   assert.match(client, /<LearningStageWorkspace /);

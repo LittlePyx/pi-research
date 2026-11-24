@@ -6,11 +6,15 @@ export type GraphMode='similarity'|'citations';
 type SavedGraphMode=GraphMode|'materials'|'path';
 export type RouteMaterialLocation={ materialQuery?:string; materialPage?:number; materialPaper?:string; materialGroup?:'backbone'|'supplement'|'library'|'pending'; materialSearch?:true };
 export const routeMaterialLocation = ({materialQuery,materialPage,materialPaper,materialGroup,materialSearch}:RouteMaterialLocation):RouteMaterialLocation=>({materialQuery,materialPage,materialPaper,materialGroup,materialSearch});
+export type ResearchRouteTab = 'evidence' | 'problem';
+export type ResearchRouteFocus = 'tasks' | 'reading';
+export const researchRouteTab = (tab?: string): ResearchRouteTab =>
+  tab === 'problem' || tab === 'agenda' || tab === 'assessment' ? 'problem' : 'evidence';
 export type GraphScope='all'|'one-hop'|'multi-seed';
 export type WorkbookPanel='evidence'|'relations'|'task';
 export type MemorySection='comparisons'|'reading'|'insights'|'preferences';
 export type MemoryLocation={memorySection?:MemorySection;memoryTrack?:string;memoryQuery?:string;memoryPage?:number;memoryFocus?:string};
-export type WorkspaceLocation = MemoryLocation & RouteMaterialLocation & { graphCompareTrack?:string; libraryCollection?:string; libraryNeighbor?:string; libraryDisplay?:'list'; practiceId?:string; workbookId?:string; returnTo?:string; readingFocus?:string; focus?: 'recovery'; graphFrom?: 'library'|'thread-detail'; paperPanel?:PaperPanel; panel?:TodayPanel; view: WorkspaceView; id?: string; tab?: string; space?: string; from?: WorkspaceView; track?: string; graph?: string; step?: string; path?: string; libraryQuery?:string; libraryScope?:LibraryScope; libraryPage?:number; libraryFocus?:string; libraryFilter?:'inbox'|'accepted'|'all'|'dismissed'; libraryStage?:'all'|'evaluated'; libraryInbox?:'all'|'unseen'|'seen'|'snoozed'; librarySort?:'priority'|'newest'|'quality'; libraryTag?:'all'|'saved'|'notes'; graphSurface?:'library'|'routes'; graphMode?:SavedGraphMode; graphScope?:GraphScope; graphTrack?:string; graphFocus?:string; workbookPanel?:WorkbookPanel; workbookFocus?:string;workbookDimension?:string };
+export type WorkspaceLocation = MemoryLocation & RouteMaterialLocation & { routeFocus?:ResearchRouteFocus; routeQuery?:string; graphCompareTrack?:string; libraryCollection?:string; libraryNeighbor?:string; libraryDisplay?:'list'; practiceId?:string; workbookId?:string; returnTo?:string; readingFocus?:string; focus?: 'recovery'; graphFrom?: 'library'|'thread-detail'; paperPanel?:PaperPanel; panel?:TodayPanel; view: WorkspaceView; id?: string; tab?: string; space?: string; from?: WorkspaceView; track?: string; graph?: string; step?: string; path?: string; libraryQuery?:string; libraryScope?:LibraryScope; libraryPage?:number; libraryFocus?:string; libraryFilter?:'inbox'|'accepted'|'all'|'dismissed'; libraryStage?:'all'|'evaluated'; libraryInbox?:'all'|'unseen'|'seen'|'snoozed'; librarySort?:'priority'|'newest'|'quality'; libraryTag?:'all'|'saved'|'notes'; graphSurface?:'library'|'routes'; graphMode?:SavedGraphMode; graphScope?:GraphScope; graphTrack?:string; graphFocus?:string; workbookPanel?:WorkbookPanel; workbookFocus?:string;workbookDimension?:string };
 const views = new Set<WorkspaceView>(["today", "threads", "thread-detail", "learn", "library", "memory", "paper-detail", "workbook"]);
 const tabs = new Set(["start", "evidence", "problem", "agenda"]);
 const identifier = (value: string | null | undefined) => value && /^[a-zA-Z0-9_-]{1,120}$/.test(value) ? value : undefined;
@@ -63,6 +67,15 @@ function parseWorkspaceLocation(hash: string, depth: number): WorkspaceLocation 
     ...(workbookRoute&&identifier(params.get('workbookDimension'))?{workbookDimension:identifier(params.get('workbookDimension'))}:{}),
     ...(workbookRoute&&text(params.get('workbookFocus'),260)?{workbookFocus:text(params.get('workbookFocus'),260)}:{}) };
   if(practiceRoute&&/^(learning|task-[0-9]{1,2})$/.test(params.get('practice')||''))location.practiceId=params.get('practice')!;
+  if(view==='thread-detail'){
+    location.tab=researchRouteTab(tab);
+    const focus=params.get('routeFocus');
+    if(location.tab==='problem') {
+      if(focus==='reading')location.routeFocus=focus;
+      else if(tab==='agenda'||focus==='tasks')location.routeFocus='tasks';
+    }
+  }
+  if(view==='threads'&&!graphRoute&&text(params.get('routeQuery'),160))location.routeQuery=text(params.get('routeQuery'),160);
   if(graphRoute&&location.graphSurface==='routes'||view==='thread-detail'){
     const query=text(params.get('materialQuery'),160);
     const page=positiveInteger(params.get('materialPage'));
@@ -72,10 +85,7 @@ function parseWorkspaceLocation(hash: string, depth: number): WorkspaceLocation 
     if(paper)location.materialPaper=paper;
     const group=params.get('materialGroup');
     if(group==='backbone'||group==='supplement'||group==='library'||group==='pending')location.materialGroup=group;
-    if(view==='thread-detail'&&(tab==='gaps'||tab==='evidence'&&params.get('materialSearch')==='1')){
-      location.tab='evidence';
-      location.materialSearch=true;
-    }
+    if(view==='thread-detail'&&(tab==='gaps'||params.get('materialSearch')==='1'))location.materialSearch=true;
   }
   if(view==='memory'){
     const section=params.get('section') as MemorySection;
@@ -105,13 +115,14 @@ function validatedReturnHash(location: WorkspaceLocation, depth = 0): string | u
   if (!views.has(view as WorkspaceView) || view === 'paper-detail' || segment === 'paper' || view !== (graphOrigin || location.from)) return;
   const origin = parseWorkspaceLocation(hash, depth + 1);
   if (origin.view !== view || origin.space !== location.space || (fromMaterials && (origin.id !== location.libraryCollection || origin.tab !== 'evidence'))) return;
-  if (fromRouteTasks && (origin.id !== location.track || origin.tab !== 'agenda')) return;
+  if (fromRouteTasks && (origin.id !== location.track || origin.tab !== 'problem')) return;
   if (new URLSearchParams(hash.split('?')[1] || '').has('returnTo') && !origin.returnTo) return;
   return hash;
 }
 export function workspaceHash(location: WorkspaceLocation): string {
   const segment = location.view === "paper-detail" ? "paper" : location.view === "thread-detail" ? "thread" : location.view;
-  const path = segment + (location.id ? "/" + location.id : "") + (location.view === "thread-detail" ? "/" + (location.tab || "start") : "");
+  const routeTab = researchRouteTab(location.tab);
+  const path = segment + (location.id ? "/" + location.id : "") + (location.view === "thread-detail" ? "/" + routeTab : "");
   const params = new URLSearchParams();
   for (const key of ["space", "from", "track", "graph", "step", "path", "panel"] as const) if (location[key]) params.set(key, location[key]);
   if (location.tab && location.view !== "thread-detail") params.set("tab", location.tab);
@@ -138,8 +149,13 @@ export function workspaceHash(location: WorkspaceLocation): string {
     if(location.materialPage&&location.materialPage>1)params.set('materialPage',String(location.materialPage));
     if(identifier(location.materialPaper))params.set('materialPaper',location.materialPaper!);
     if(location.materialGroup)params.set('materialGroup',location.materialGroup);
-    if(location.view==='thread-detail'&&location.tab==='evidence'&&location.materialSearch)params.set('materialSearch','1');
+    if(location.view==='thread-detail'&&(location.materialSearch||location.tab==='gaps'))params.set('materialSearch','1');
+    if(location.view==='thread-detail'&&routeTab==='problem'){
+      if(location.routeFocus)params.set('routeFocus',location.routeFocus);
+      else if(location.tab==='agenda')params.set('routeFocus','tasks');
+    }
   }
+  if(location.view==='threads'&&!location.graph&&text(location.routeQuery||null,160))params.set('routeQuery',location.routeQuery!);
   if(location.view==='threads'&&location.graph){
     if(location.graphSurface==='routes')params.set('graphSurface','routes');
     if(location.graphMode)params.set('graphMode',location.graphMode);

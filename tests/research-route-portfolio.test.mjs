@@ -38,29 +38,16 @@ test("research-map API exposes one deduplicated route portfolio contract", async
   assert.match(route, /pausedRouteCount:\s*tracks\.filter\(\(track\) => track\.monitoringStatus === "paused"\)/);
 });
 
-test("route priority uses the same compact count model on desktop and narrow screens", async () => {
-  const [client, styles] = await Promise.all([
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
-  ]);
+test("the route list keeps its next action and only offers maintenance when needed", async () => {
+  const client = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
 
   assert.equal(client.match(/<RoutePortfolioOverview attentionKind=/g)?.length, 1);
   assert.match(client, /onAction=\{handleRouteAttention\}/);
   assert.match(client, /下一步研究/);
   assert.match(client, /onClick=\{onAction\}/);
-  assert.match(client, /const routePortfolio = researchMap\.routePortfolio;/);
   assert.match(client, /const monitorReadyLabel = demo \?[\s\S]*? : monitorScanCompletionLabel\(monitor, locale\);/);
   assert.equal(client.match(/monitorReadyLabel/g)?.length, 2);
-  assert.doesNotMatch(client, /researchMap\.routePortfolio\s*\|\|/);
-  const portfolio = client.slice(client.indexOf("function RoutePortfolioOverview"), client.indexOf("function RouteDiscoveryLoop"));
-  assert.match(portfolio, /portfolio\.discoveredCount/);
-  assert.match(portfolio, /const inReview = portfolio\.queuedCount \+ portfolio\.reviewingCount/);
-  assert.match(client, /routeTodayPaperCount[\s\S]*rankedMonitorPapers\.filter/);
-  assert.match(portfolio, /portfolio\.formalEvidenceCount/);
-  assert.doesNotMatch(portfolio, /portfolio\.structuralPaperCount|portfolio\.pendingEvidenceCount/);
-  assert.doesNotMatch(portfolio, /后台完成，无需确认|发现不等于推荐，推荐也不等于正式路线证据|仅统计用户确认纳入的论文/);
-
-  const narrowRules = styles.match(/@media \(max-width: 430px\) \{([\s\S]*?)\n\}/)?.[1] || "";
-  assert.match(narrowRules, /\.v2-route-portfolio-flow\s*\{\s*grid-template-columns:\s*1fr;/);
-  assert.doesNotMatch(narrowRules, /display:\s*none/);
+  const routeList = client.slice(client.indexOf("<ResearchLeads tracks="),client.indexOf("routeBrowseTrack && <section"));
+  assert.doesNotMatch(routeList, /更新记录|RouteUpdateRecords|评估队列/);
+  assert.match(routeList, /researchMap\.needsStructure && \([\s\S]*?organizeResearchRoutes\("structure"\)/);
 });

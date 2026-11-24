@@ -25,7 +25,7 @@ async function startWithSuggestion(onStart){
 }
 
 test('malformed first-figure data is never rendered as an image or modal',async()=>{
- for(const figure of [{url:12,caption:'Figure',sourceUrl:'https://example.test/paper'},{url:'https://example.test/figure',caption:{text:'wrong'},sourceUrl:'https://example.test/paper'}]){
+ for(const figure of [{url:12,caption:'Figure',sourceUrl:'https://example.test/paper'},{url:'https://example.test/figure',caption:{text:'wrong'},sourceUrl:'https://example.test/paper'},{url:'https://example.test/figure',caption:'Figure',sourceUrl:'https://example.test/paper',additionalUrls:[14]}]){
   const h=harness('app/components/paper-figure.tsx','PaperFigure',{spaceId:'owned',paperId:'paper-one',demo:false,locale:'en'});
   h.requests.shift().resolve({figure});await settle();h.render();assert.equal(h.nodes().length,0);h.unmount();
  }

@@ -1,0 +1,73 @@
+import type {ReactNode} from 'react';
+import {MathText} from './math-text';
+import './research-bulletin.css';
+
+export type BulletinPaper = {
+  id:string; title:string; headline?:string; role?:string;
+  authors?:string; team?:string; venue?:string; publishedAt?:string|null; source?:string;
+  finding?:string; reason?:string; focus?:string; limit?:string;
+  figure?:ReactNode; evidenceUrl?:string;
+};
+
+export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,onRead,onEvidence}:{
+  locale:'zh'|'en'; papers:BulletinPaper[]; topic?:string; deck?:string; date?:string; edition?:string;
+  field?:{scope?:string; action:ReactNode};
+  onRead?:(id:string)=>void; onEvidence?:(id:string)=>void;
+}) {
+  const zh=locale==='zh';
+  const PaperHeading=topic?'h4':'h3';
+  return <div className="pi-bulletin">
+    <header className="pi-bulletin-masthead">
+      <h2>{zh?'Pi 研究快报':'Pi Research Briefing'}</h2>
+      <div>{edition&&<span>{edition}</span>}{date&&<time dateTime={date}>{date}</time>}</div>
+    </header>
+    {field&&<section className="pi-bulletin-field" aria-label={zh?'领域精选':'Field picks'}>
+      <div>
+        <h3>{zh?'领域精选':'Field picks'}</h3>
+        {field.scope&&<p><MathText inline>{field.scope}</MathText></p>}
+      </div>
+      {field.action}
+    </section>}
+    {papers.length>0&&<section className="pi-bulletin-feature" data-edition={topic?'topic':papers.length===1?'single':'independent'} data-layout={field?'field':undefined}
+      aria-label={zh?'本期主推':'Featured papers'}>
+      {topic&&<header className="pi-bulletin-lead">
+        <h3><MathText inline>{topic}</MathText></h3>
+        {deck&&<p><MathText inline>{deck}</MathText></p>}
+      </header>}
+      <div className="pi-bulletin-grid" data-count={papers.length}>
+        {papers.map(paper=><article className="pi-bulletin-paper" key={paper.id}>
+          <div className="pi-bulletin-story">
+            {paper.role&&<p className="pi-bulletin-role">{paper.role}</p>}
+            <PaperHeading>{onRead?<button type="button" onClick={()=>onRead(paper.id)}><MathText inline>{paper.headline||paper.title}</MathText></button>:
+              <MathText inline>{paper.headline||paper.title}</MathText>}</PaperHeading>
+            {paper.headline&&<p className="pi-bulletin-original">{paper.title}</p>}
+            {paper.team&&<p className="pi-bulletin-team">{paper.team}</p>}
+            {(paper.authors||paper.venue||paper.publishedAt)&&<p className="pi-bulletin-byline">
+              {[paper.authors,paper.venue==='arXiv'&&zh?'arXiv 预印本':paper.venue].filter(Boolean).join(' · ')}
+              {paper.publishedAt&&<>{(paper.authors||paper.venue)&&' · '}<time dateTime={paper.publishedAt}>{paper.publishedAt}</time></>}
+            </p>}
+          </div>
+          {paper.figure}
+          <div className="pi-bulletin-copy">
+            {paper.finding&&paper.finding.trim()!==paper.reason?.trim()&&<p className="pi-bulletin-finding"><MathText inline>{paper.finding}</MathText></p>}
+            <p className="pi-bulletin-reason"><strong>{zh?'为什么读':'Why read'}</strong>
+              <MathText inline>{paper.reason||(zh?'先核对摘要与当前研究的联系。':'No saved reading rationale. Start by checking how the abstract relates to your research.')}</MathText>
+            </p>
+            {(paper.focus||paper.limit)&&<details className="pi-bulletin-reading-guide">
+              <summary>{zh?'阅读重点与适用边界':'Reading guide & limits'}</summary>
+              {paper.focus&&<p><strong>{zh?'先看哪里':'Start with'}</strong> <MathText inline>{paper.focus}</MathText></p>}
+              {paper.limit&&<p><strong>{zh?'仍需核对':'Check next'}</strong> <MathText inline>{paper.limit}</MathText></p>}
+            </details>}
+            <footer className="pi-bulletin-actions">
+              {onRead?<button className="pi-bulletin-read" type="button" onClick={()=>onRead(paper.id)}>{zh?'阅读与笔记':'Read & take notes'} →</button>:
+                paper.source&&<a className="pi-bulletin-read" href={paper.source} target="_blank" rel="noreferrer">{zh?'阅读论文':'Read paper'} ↗</a>}
+              {onEvidence?<button type="button" onClick={()=>onEvidence(paper.id)}>{zh?'查看摘要依据':'View abstract evidence'}</button>:
+                paper.evidenceUrl?<a href={paper.evidenceUrl} target="_blank" rel="noreferrer">{zh?'查看依据':'View evidence'} ↗</a>:
+                onRead&&paper.source&&<a href={paper.source} target="_blank" rel="noreferrer">{zh?'查看原文':'Original paper'} ↗</a>}
+            </footer>
+          </div>
+        </article>)}
+      </div>
+    </section>}
+  </div>;
+}

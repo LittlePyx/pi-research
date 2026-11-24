@@ -74,7 +74,7 @@ test('legacy search and Today links reach the consolidated screens',async({page}
   await expect(page.getByText('按日期回看阅读')).toBeVisible();
 });
 
-test('the route task is the only route learning entry and restores its origin after refresh',async({page})=>{
+test('the route workbench has two panels and restores a legacy task link after learning',async({page})=>{
   await page.goto('/__acceptance/start');
   await research(page);
   const leads=page.getByRole('region',{name:'研究线索',exact:true});
@@ -86,18 +86,30 @@ test('the route task is the only route learning entry and restores its origin af
   await page.locator('.v2-route-management > summary').click();
   await expect(page.locator('.v2-route-management')).toHaveAttribute('open','');
   await expect(page.locator('.v2-research-decision-next')).toHaveCount(0);
-  await page.getByRole('navigation',{name:'路线工作区'}).getByRole('button',{name:'任务',exact:true}).click();
-  await expect(page).toHaveURL(/#thread\/acceptance-quantum\/agenda/);
-  const origin=new URL(page.url()).hash;
-  await page.getByRole('button',{name:'补充基础阅读',exact:true}).click();
+  const panels=page.getByRole('navigation',{name:'路线工作台'});
+  await expect(panels.getByRole('button')).toHaveText(['材料','结论']);
+  await current.getByRole('button',{name:'查看当前研究任务',exact:true}).click();
+  await expect(page).toHaveURL(/#thread\/acceptance-quantum\/problem\?.*routeFocus=tasks/);
+  const action=page.locator('#route-current-research-action');
+  await expect(action).toContainText('核对反馈约束');
+  await expect(action).toBeFocused();
+  await expect(current.getByRole('button')).toHaveCount(1);
+  await page.goto('/#thread/acceptance-quantum/agenda?space=acceptance-library');
+  await expect(panels.getByRole('button',{name:'结论',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(action).toBeFocused();
+  const reading=page.getByRole('button',{name:'补充基础阅读',exact:true});
+  await reading.click();
   await expect(page).toHaveURL(/#learn\?.*track=acceptance-quantum/);
+  const origin=new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('returnTo');
+  expect(origin).toMatch(/#thread\/acceptance-quantum\/problem\?.*routeFocus=reading/);
   await page.reload();
   const target=page.locator('#learning-goal-fields select').first();
   await expect(target).toHaveValue('acceptance-quantum');
   await expect(target.locator('option:checked')).toHaveText('量子编码条件比较');
-  await page.getByRole('link',{name:'返回路线任务',exact:true}).click();
+  await page.getByRole('link',{name:'返回路线工作台',exact:true}).click();
   await expect.poll(()=>new URL(page.url()).hash).toBe(origin);
-  await expect(page.getByRole('button',{name:'补充基础阅读',exact:true})).toBeVisible();
+  await expect(reading).toBeFocused();
+  await expect(reading).toBeInViewport();
 });
 
 test('route materials show the exact pending papers and keep old search links usable',async({page})=>{
@@ -122,9 +134,80 @@ test('route materials show the exact pending papers and keep old search links us
   await expect(list.getByRole('searchbox')).toHaveValue('intake fixture');
   await expect(list.getByRole('button',{name:/^待确认\s*1$/})).toHaveAttribute('aria-pressed','true');
   await expect(paper).toBeVisible();
+  await expect(page).toHaveURL(/materialPaper=acceptance-intake-alpha/);
+  const panels=page.getByRole('navigation',{name:'路线工作台'});
+  await panels.getByRole('button',{name:'结论',exact:true}).click();
+  await page.reload();
+  await panels.getByRole('button',{name:'材料',exact:true}).click();
+  await expect(list.getByRole('searchbox')).toHaveValue('intake fixture');
+  await expect(list.getByRole('button',{name:/^待确认\s*1$/})).toHaveAttribute('aria-pressed','true');
+  await expect(paper).toBeInViewport();
+
+  const back=page.getByRole('button',{name:'← 返回路线列表',exact:true});
+  const search=page.getByRole('textbox',{name:'查找研究线索',exact:true});
+  const quantum=page.getByRole('button',{name:'进入研究：量子编码条件比较',exact:true});
+  await back.click();
+  await search.fill('量子编码');
+  await quantum.click();
+  await page.reload();
+  await back.click();
+  await expect(search).toHaveValue('量子编码');
+  await search.fill('');
+  await page.getByRole('button',{name:'进入研究：另一条研究路线',exact:true}).click();
+  await expect(page).toHaveURL(/#thread\/acceptance-other\/evidence/);
+  await expect(list.getByRole('searchbox')).toHaveValue('');
+  await list.getByRole('searchbox').fill('only on second route');
+  await back.click();
+  await quantum.click();
+  await expect(list.getByRole('searchbox')).toHaveValue('intake fixture');
+  await expect(paper).toBeInViewport();
   await page.goto(route+'gaps?space=acceptance-library');
   await expect(supplement).toHaveAttribute('open','');
   await supplement.locator(':scope > summary').click();
   await expect(supplement).not.toHaveAttribute('open','');
   await expect(page).toHaveURL(/#thread\/acceptance-quantum\/evidence/);
+});
+
+test('Today groups papers around one question and preserves the reading links',async({page})=>{
+  await page.goto('/demo#today?space=demo-mathematics');
+  await expect(page.getByRole('heading',{name:'Pi 研究快报'})).toBeVisible();
+  const feature=page.getByRole('region',{name:'本期主推'});
+  await expect(feature).toHaveAttribute('data-edition','topic');
+  await expect(feature.getByRole('article')).toHaveCount(2);
+  await expect(feature.getByText('Annals of Mathematics',{exact:false})).toBeVisible();
+  const read=feature.getByRole('button',{name:'阅读与笔记 →'}).first();
+  await read.click();
+  await expect(page).toHaveURL(/#paper\//);
+  await page.getByRole('button',{name:'← 返回今日',exact:true}).click();
+  await expect(feature).toBeVisible();
+});
+
+test('the engineering sample has a legible real figure and supports peers of equal priority',async({page})=>{
+  await page.goto('/demo/brief');
+  const feature=page.getByRole('region',{name:'本期主推'});
+  await expect(feature).toHaveAttribute('data-edition','single');
+  const figure=feature.getByRole('img');
+  await expect(figure).toBeVisible();
+  await expect.poll(()=>figure.evaluate(image=>image.naturalWidth)).toBeGreaterThan(0);
+  await expect(feature.getByRole('link',{name:'CC BY 4.0'})).toBeVisible();
+  await page.getByRole('link',{name:'并列主推'}).click();
+  await expect(feature).toHaveAttribute('data-edition','independent');
+  await expect(feature.getByRole('article')).toHaveCount(2);
+  await expect(feature.getByRole('link',{name:'查看依据 ↗'})).toHaveCount(2);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(await page.evaluate(()=>document.documentElement.clientWidth));
+});
+
+test('Today has field picks without a question and the optional editor preserves them',async({page})=>{
+  await page.goto('/demo?preview=field#today?space=demo-mathematics');
+  const field=page.getByRole('region',{name:'领域精选',exact:true});
+  const feature=page.getByRole('region',{name:'本期主推',exact:true});
+  await expect(field).toContainText('KLS 猜想、函数不等式与随机局部化');
+  await expect(feature).toHaveAttribute('data-edition','independent');
+  await expect(feature.getByRole('article')).toHaveCount(3);
+  await expect(page.getByRole('textbox',{name:'你想弄清什么问题？'})).toHaveCount(0);
+  await field.getByRole('button',{name:'提出研究问题',exact:true}).click();
+  await expect(page.getByRole('textbox',{name:'你想弄清什么问题？'})).toBeFocused();
+  await page.getByRole('button',{name:'放弃输入',exact:true}).click();
+  await expect(field.getByRole('button',{name:'提出研究问题',exact:true})).toBeFocused();
+  await expect(feature.getByRole('article')).toHaveCount(3);
 });

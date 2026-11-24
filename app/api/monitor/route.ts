@@ -5026,6 +5026,7 @@ const LIBRARY_PAPER_SELECT = `SELECT p.id, p.canonical_id, p.doi, p.title, p.aut
          ORDER BY route_paper.position LIMIT 1), '') AS discovery_route_impact_en,
        CASE
         WHEN i.llm_recommended = 1 AND i.analysis_source = 'deepseek' THEN 'recommended'
+        WHEN i.ever_recommended = 1 AND i.analysis_source = 'manual_editorial' AND i.verification_status = 'verified' THEN 'recommended'
         WHEN EXISTS (
           SELECT 1 FROM recommendation_audit_events history
           WHERE history.space_id = p.space_id AND history.paper_id = p.id

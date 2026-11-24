@@ -1,5 +1,6 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
+import Image from 'next/image';
 import { workspaceFetch as fetch } from '../../lib/workspace-request';
 import {DigestOverview,type DigestOverviewData} from './digest-overview';
 import {MathText} from './math-text';
@@ -10,10 +11,21 @@ import {TaskBriefEvidence} from './task-brief-evidence';
 import {taskBriefReading,taskBriefLeads} from '../../lib/task-brief-presentation.mjs';
 import {digestDiscoveries} from '../../lib/research-digest.mjs';
 import {ProblemDiscovery} from './problem-discovery';
+import {ResearchBulletin} from './research-bulletin';
+import {quantumEditorial} from '../../lib/quantum-experiment-preview.mjs';
 
 type Goal = {id:string;trackId:string;question:string;status:string;monitoringStatus:string};
 type Reading = {id:string;title:string;whyZh:string;whyEn:string;focusZh:string;focusEn:string;checkZh:string;checkEn:string;contributionZh?:string;contributionEn?:string};
 type Result = {goal:Goal|null;papers:Reading[]};
+const sampleHeadlines:Record<string,readonly [string,string,string,string]>={
+ 'kls-localization':['KLS 问题从哪里开始？','Where does the KLS problem begin?','问题与基础','Problem & foundations'],
+ 'eldan-thin-shell':['从薄壳估计走向谱隙','From thin-shell estimates to a spectral gap','证明工具','Proof technique'],
+ 'lee-vempala-localization':['局部化如何控制等周与混合？','How does localization control isoperimetry and mixing?','方法延伸','Further application'],
+ 'chen-kls':['把等周系数推向近常数尺度','Toward a nearly constant isoperimetric coefficient','结论推进','Stronger bound'],
+ 'finite-blocklength':['短码长下，可靠传输要付出多少代价？','What does reliable transmission cost at short blocklengths?','信道编码','Channel coding'],
+ 'lossy-finite':['把错误概率换成超额失真概率','Replace the error limit with an excess-distortion constraint','有损压缩','Lossy compression'],
+ 'conditional-dispersion':['两端有边信息时，二阶项怎么变？','How does shared side information change the second-order term?','边信息条件','Side information'],
+};
 function checkedResult(value:unknown, requireGoal=false):Result {
  const data=value as Result|null;
  if(!data||!Array.isArray(data.papers)||!('goal' in data))throw Error('Invalid question response');
@@ -28,7 +40,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  onDiscover:()=>void;onRead:(id:string,task?:{trackId:string;question:string})=>void;onRoute:(id:string)=>void;onSaved:()=>void;onReadingList:(ids:string[])=>void;
  resume:{id:string;title:string;readingNote:string}|null;onProgress:()=>void;
  excludedReadingIds?:string[];
- bibliography?:{id:string;venue:string;authors:string;publishedAt:string|null;recommendedAt?:string|null}[];
+ bibliography?:{id:string;venue:string;authors:string;publishedAt:string|null;recommendedAt?:string|null;url?:string;doi?:string|null}[];
  searchPapers?:{id:string;title:string;venue?:string;authors?:string;publishedAt?:string|null;discoveredAt?:string;qualityStage?:string|null;screeningReason?:string;researchProblemId?:string;discoverySources?:{key:string;labelZh:string;labelEn:string}[];userState?:string;feedback?:string|null;readingStatus?:string}[];
  taskBrief?:TaskBriefView|null;taskBriefError?:boolean;overview?:DigestOverviewData|null;briefDate?:string;onLibrary?:()=>void;discoveryNoticeVisible?:boolean;
  mode?:"home"|"reading"|"discovery";fallbackPapers?:Reading[];onFeaturedReadings?:(ids:string[])=>void;
@@ -115,6 +127,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const closeConfirmationOnEscape=(event:React.KeyboardEvent)=>handleEscape(event,keepQuestion);
  const discardDraftOnEscape=(event:React.KeyboardEvent)=>handleEscape(event,discardDraft);
  const goal=result?.goal;
+ const fieldEdition=mode==='home'&&Boolean(result)&&!readError&&!goal;
  const inactive=Boolean(goal&&(goal.status!=='active'||goal.monitoringStatus!=='active'));
  const currentBrief=result&&taskBrief&&(!demo||!goal||goal.trackId)&&(taskBrief.scope.problemId||'')===(goal?.id||'')?taskBrief:null;
  const currentOverview=overview?.boundToTask&&!currentBrief?null:overview;
@@ -127,28 +140,34 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const taskReadings=taskBriefReading(currentBrief,goal?.id,excludedReadingIds);
  const usingTaskReadings=Boolean(taskReadings?.some(p=>p.id!==resume?.id));
  const homeReadings=(usingTaskReadings?taskReadings!:(goal?queued:fallbackPapers)).filter((p,i,a)=>p.id!==resume?.id&&!excludedReadingIds.includes(p.id)&&a.findIndex(x=>x.id===p.id)===i);
- const digestPapers=homeReadings.slice(0,6);
- const featuredKey=mode==='home'&&!editing&&!readError&&result?digestPapers.map(p=>p.id).join('|'):'';
+ const digestPapers=homeReadings.slice(0,3);
+ const moreReadings=homeReadings.slice(3,6);
+ const featuredKey=mode==='home'&&!editing&&!readError&&result?homeReadings.slice(0,6).map(p=>p.id).join('|'):'';
  const featuredCallback=useRef(onFeaturedReadings);
  useEffect(()=>{featuredCallback.current=onFeaturedReadings},[onFeaturedReadings]);
  useEffect(()=>{featuredCallback.current?.(featuredKey?featuredKey.split('|'):[])},[spaceId,featuredKey]);
- const emptyHome=mode==='home'&&!resume&&!digestPapers.length;
+  const emptyHome=mode==='home'&&!resume&&!digestPapers.length;
  const viewProgress=Boolean(scanStatus||blocked||inactive||demo);
  const showNextAction=emptyHome&&result&&!readError&&!editing&&!(viewProgress&&discoveryNoticeVisible);
  const discoveries=currentBrief?taskBriefLeads(currentBrief,excludedReadingIds):digestDiscoveries(searchPapers,[...excludedReadingIds,...homeReadings.map(p=>p.id),...(resume?[resume.id]:[])],4);
- const metadataFor=(id:string)=>currentBrief?.records.filter(r=>r.paperId===id).map(r=>({id,venue:r.venue,authors:r.authors,publishedAt:r.publishedAt,recommendedAt:null}))[0]||bibliography.find(p=>p.id===id);
+ const metadataFor=(id:string)=>currentBrief?.records.find(r=>r.paperId===id)||bibliography.find(p=>p.id===id);
+ const spotlightIds=new Set(digestPapers.map(p=>p.id));
+ const topic=goal&&digestPapers.length>1?goal.question:undefined;
+ const sampleDeck=demo&&spotlightIds.has('lee-vempala-localization')&&spotlightIds.has('chen-kls')
+  ?(zh?'先看随机局部化如何给出等周界，再看等周系数的维数依赖怎样改进。':'See how stochastic localization gives isoperimetric bounds, then how the dimension dependence was improved.')
+  :undefined;
+ const deck=topic&&currentOverview?.overviewSources?.length&&currentOverview.overviewSources.every(source=>spotlightIds.has(source.id))?
+  currentOverview.overview:sampleDeck;
  const continuation=resume&&<article className={`pi-question-resume ${mode==="home"?"pi-reading-poster":""}`} aria-label={zh?'继续阅读':'Continue reading'}>
 <div className="pi-poster-copy">{mode!=="home"&&<p className="pi-entry-eyebrow">{zh?'继续你的阅读':'CONTINUE READING'}</p>}<h4><MathText inline>{resume.title}</MathText></h4>{resume.readingNote&&<p className="pi-resume-note">{resume.readingNote}</p>}</div>
   {mode==="home"&&<PaperFigure key={spaceId+resume.id} spaceId={spaceId} paperId={resume.id} demo={demo} locale={locale}/>}
   <button className="primary" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续阅读与笔记':'Continue reading & notes'} →</button>
  </article>;
  if(mode==="discovery")return goal&&!demo?<ProblemDiscovery key={spaceId+goal.id} spaceId={spaceId} problemId={goal.id} locale={locale} onRead={readPaper} expanded/>:null;
- return <section className={`pi-question-entry ${mode==="home"?"pi-home-entry":""}`} aria-label={zh?'问题与第一批阅读':'Question and first reading'}>
-
-  <div className="pi-today-question">
+ const questionControls=<div className="pi-today-question">
     <header><div><h2 ref={questionHeading} tabIndex={-1}>{zh?'研究问题':'Research question'}</h2>
-      {goal&&!editing&&<p className="pi-question-title"><MathText inline>{goal.question}</MathText></p>}</div>
-      {result&&!editing&&!removing&&(!emptyHome||goal||readError||discoveryNoticeVisible)&&<div className="pi-entry-actions">
+      {goal&&!editing&&(!topic||mode!=='home'||removing)&&<p className="pi-question-title"><MathText inline>{goal.question}</MathText></p>}</div>
+      {result&&!editing&&!removing&&!fieldEdition&&(!emptyHome||goal||readError||discoveryNoticeVisible)&&<div className="pi-entry-actions">
         {goal&&mode==='home'&&goal.trackId&&<button type="button" onClick={()=>onRoute(goal.trackId)}>{zh?'查看路线':'Open route'}</button>}
         <button ref={addButton} type="button" disabled={busy} onClick={startDraft}>{!goal?(zh?'提出研究问题':'Add a research question'):demo?(zh?'体验自定义问题':'Try your own question'):(zh?'提出另一个问题':'Another question')}</button>
         {goal&&<button ref={removeButton} className="pi-action-remove" type="button" disabled={busy}
@@ -176,34 +195,42 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
    {error&&<p role="alert">{error}</p>}
    <footer><button className="primary" disabled={busy||question.trim().length<10} type="submit" onKeyDown={discardDraftOnEscape}>{busy?(zh?'正在保存…':'Saving…'):demo?(zh?'保存演示问题':'Save demo question'):blocked?(zh?'确认问题':'Confirm question'):(zh?'确认问题并查找文献':'Confirm & find papers')}</button><button type="button" disabled={busy} onClick={discardDraft} onKeyDown={discardDraftOnEscape}>{zh?'放弃输入':'Discard input'}</button></footer>
   </form>}
-  </div>
+  </div>;
+ return <section className={`pi-question-entry ${mode==="home"?"pi-home-entry":""}`} aria-label={zh?'问题与第一批阅读':'Question and first reading'}>
+  {(mode!=="home"||editing||removing)&&questionControls}
   {mode!=='home'&&(editing||!goal)&&continuation}
   {(mode==='home'||goal)&&!editing&&(mode==="home"?<>
-   {resume&&<button className="pi-field-resume" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续上次阅读：':'Continue reading: '}<MathText inline>{resume.title}</MathText>{resume.readingNote&&<small>{resume.readingNote}</small>}<span className="pi-resume-action">{zh?'继续阅读与笔记':'Continue reading & notes'} →</span></button>}
-   {showNextAction&&<section className="pi-home-next-action" aria-label={zh?'下一步':'Next step'}><div><h3>{viewProgress?(zh?'先查看当前任务与恢复进度':'Check the current task and recovery'):goal?(zh?'围绕当前问题查找可读材料':'Find reading for your research question'):(zh?'明确这次想弄清的问题':'Define what you want to understand')}</h3></div><button type="button" disabled={busy} onClick={()=>{if(viewProgress)onProgress();else if(goal)onDiscover();else startDraft()}}>{viewProgress?(zh?'查看进度与恢复':'View progress & recovery'):goal?(zh?'查找相关文献':'Find related papers'):(zh?'设定本次研究问题':'Define a research question')} →</button></section>}
-   {inactive&&<p className="pi-question-status">{zh?'此问题已暂停或结束':'This problem is paused or resolved'}</p>}
    <section className="pi-research-digest" aria-label={zh?'阅读与发现简报':'Reading and discovery brief'}>
-    <header className="pi-digest-heading"><div>
-      <p>{goal?(zh?'围绕当前问题':'YOUR RESEARCH QUESTION'):(zh?'你的研究领域':'YOUR RESEARCH FIELD')}</p>
-      <h3>{zh?'推荐阅读':'Recommended reading'}</h3>
-    </div>{(currentBrief?.summary.briefDate||briefDate)&&<span>{currentBrief?.summary.briefDate||briefDate}</span>}</header>
-    {!goal&&fieldDescription&&<p className="pi-digest-scope">{fieldDescription}</p>}
-    {readError||!result?<p role="status">{readError?(zh?'问题关联暂未核对，推荐稍后显示。':'Question links could not be verified. Recommendations will appear when available.'):(zh?'正在整理已有阅读…':'Loading saved readings…')}</p>:<>
-    {digestPapers.length>0&&<div className="pi-digest-section-heading"><span>
-      {zh?`${digestPapers.length} 篇`:`${digestPapers.length} papers`}{usingTaskReadings?(zh?' · 本次任务':' · From this task'):''}
-    </span></div>}
-    {digestPapers.length>0?<div className="pi-digest-grid">{digestPapers.map(p=>{const meta=metadataFor(p.id);return <article key={p.id}>
-     <p className="pi-digest-meta">{meta?.venue}{meta?.publishedAt?' · '+meta.publishedAt.slice(0,4):''}</p>
-     <h4><button type="button" onClick={()=>readPaper(p.id)}><MathText inline>{p.title}</MathText></button></h4>
-     {meta?.authors&&<p className="pi-digest-authors">{meta.authors}</p>}
-     <p className="pi-digest-reason"><strong>{zh?'为什么读':'Why read'}</strong><MathText inline>{(zh?p.whyZh:p.whyEn)||(zh?'推荐理由尚未保存，请先打开论文核对相关性。':'No saved reading rationale; open the paper to check relevance.')}</MathText></p>
-     {(zh?p.focusZh:p.focusEn)&&<details className="pi-digest-focus"><summary>{zh?'先看哪里':'Start with'}</summary><p><MathText inline>{zh?p.focusZh:p.focusEn}</MathText></p></details>}
-     {((zh?p.contributionZh:p.contributionEn)||(zh?p.checkZh:p.checkEn))&&<details className="pi-digest-boundaries"><summary>{zh?'主要发现与适用边界':'Finding & limits'}</summary>{(zh?p.contributionZh:p.contributionEn)&&<p><MathText inline>{(zh?p.contributionZh:p.contributionEn)||''}</MathText></p>}{(zh?p.checkZh:p.checkEn)&&<p><strong>{zh?'仍需核对：':'Check next: '}</strong><MathText inline>{zh?p.checkZh:p.checkEn}</MathText></p>}</details>}
-     <PaperFigure key={spaceId+p.id} spaceId={spaceId} paperId={p.id} demo={demo} locale={locale}/>
-     <footer><button className="pi-digest-read" type="button" onClick={()=>readPaper(p.id)}>{zh?'阅读与笔记':'Read & take notes'} →</button>
-      {currentBrief&&<button type="button" onClick={()=>showEvidence(p.id)}>{zh?'查看摘要依据':'View abstract evidence'}</button>}</footer>
-    </article>})}</div>:<p className="pi-digest-empty">{goal?(zh?'当前问题暂无可读的已核验推荐。下面仍可查看本领域检索材料。':'No verified reading is available for this question. Field discovery materials remain below.'):(zh?'本领域暂无可读的正式推荐。先看看已发现的材料，评审通过后会进入阅读区。':'No published reading is available for this field. Discovered materials remain below while reviews continue.')}</p>}
-    </>}
+    <ResearchBulletin locale={locale} date={currentBrief?.summary.briefDate||(currentOverview&&!currentOverview.historical?briefDate:undefined)}
+      edition={demo?(zh?'演示样刊':'Sample issue'):goal?(zh?'当前研究问题':'Current research question'):undefined}
+      field={fieldEdition?{scope:fieldDescription?.trim()||spaceName,action:<button ref={addButton} type="button" onClick={startDraft}>
+        {zh?'提出研究问题':'Add a research question'}
+      </button>}:undefined}
+      papers={readError||!result?[]:digestPapers.map((p,index)=>{
+        const meta=metadataFor(p.id), sample=demo?sampleHeadlines[p.id]:undefined;
+        const editorial=quantumEditorial(meta?.doi), image=editorial?.image;
+        const evidence=editorial&&'evidence' in editorial&&typeof editorial.evidence==='string'?editorial.evidence:undefined;
+        const figure=image?<figure className="pi-bulletin-figure">
+          <a href={image.source} target="_blank" rel="noreferrer"><Image unoptimized src={'/brief-demo/'+image.file}
+            alt={zh?image.alt:image.altEn} width={image.width} height={image.height}/></a>
+          <figcaption>{image.credit} · <a href={image.source}>{'version' in image?(zh?'预印本图':'Preprint figure'):(zh?'原文图':'Original Figure')} {image.label}</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></figcaption>
+        </figure>:index===0?<PaperFigure key={spaceId+p.id} spaceId={spaceId} paperId={p.id} demo={demo} locale={locale}/>:undefined;
+        return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:sample?.[zh?2:3]||(zh?editorial?.role:undefined)||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
+          authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:editorial?.date||meta?.publishedAt?.slice(0,4),
+          source:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,
+          finding:zh?p.contributionZh:p.contributionEn,reason:zh?p.whyZh:p.whyEn,focus:zh?p.focusZh:p.focusEn,limit:zh?p.checkZh:p.checkEn,
+          figure,evidenceUrl:image?.source||evidence};
+      })}
+      topic={topic} deck={deck} onRead={readPaper} onEvidence={usingTaskReadings?showEvidence:undefined}/>
+    {readError||!result?<p role="status">{readError?(zh?'问题关联暂未核对，推荐稍后显示。':'Question links could not be verified. Recommendations will appear when available.'):(zh?'正在整理已有阅读…':'Loading saved readings…')}</p>:
+      !digestPapers.length&&<p className="pi-digest-empty">{goal?(zh?'当前问题暂无可读的已核验推荐。下面仍可查看本领域检索材料。':'No verified reading is available for this question. Field discovery materials remain below.'):(zh?'本领域暂无可读的正式推荐。先看看已发现的材料，评审通过后会进入阅读区。':'No published reading is available for this field. Discovered materials remain below while reviews continue.')}</p>}
+    {!readError&&moreReadings.length>0&&<details className="pi-bulletin-more"><summary>{zh?'更多推荐阅读':'More recommended papers'} · {moreReadings.length}</summary>
+      <ul>{moreReadings.map(p=><li key={p.id}><button type="button" onClick={()=>readPaper(p.id)}><MathText inline>{p.title}</MathText> →</button></li>)}</ul>
+    </details>}
+    {!editing&&!removing&&(!fieldEdition||removed)&&questionControls}
+   {resume&&<button className="pi-field-resume" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续上次阅读：':'Continue reading: '}<MathText inline>{resume.title}</MathText>{resume.readingNote&&<small>{resume.readingNote}</small>}<span className="pi-resume-action">{zh?'继续阅读与笔记':'Continue reading & notes'} →</span></button>}
+   {showNextAction&&<section className="pi-home-next-action" aria-label={zh?'下一步':'Next step'}><div><h3>{viewProgress?(zh?'先查看当前任务与恢复进度':'Check the current task and recovery'):goal?(zh?'围绕当前问题查找可读材料':'Find reading for your research question'):(zh?'从论文库开始浏览':'Explore papers in the library')}</h3></div><button type="button" disabled={busy} onClick={()=>{if(viewProgress)onProgress();else if(goal)onDiscover();else (onLibrary||onProgress)()}}>{viewProgress?(zh?'查看进度与恢复':'View progress & recovery'):goal?(zh?'查找相关文献':'Find related papers'):(zh?'浏览论文库':'Browse paper library')} →</button></section>}
+   {inactive&&<p className="pi-question-status">{zh?'此问题已暂停或结束':'This problem is paused or resolved'}</p>}
     {taskBriefError&&<p role="status" className="pi-digest-caption">{zh?'任务简报暂未更新，已有内容保留。':'Task brief could not refresh; saved content is preserved.'}</p>}
     {currentOverview&&<details className="pi-today-overview"><summary>{zh?'查看检索综述':'View discovery overview'}</summary>
       <DigestOverview data={currentOverview} locale={locale} demo={demo} onRead={readPaper} onEvidence={currentBrief?showEvidence:undefined}/></details>}

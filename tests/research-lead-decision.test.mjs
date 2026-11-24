@@ -113,19 +113,16 @@ test("route reads and proposals establish baselines before version evaluation", 
   assert.match(api, /INSERT INTO research_route_revisions[\s\S]*COALESCE\(MAX\(version\), 0\) \+ 1/);
 });
 
-test("research lead detail exposes one responsive decision panel without repeating the route funnel", async () => {
+test("research findings own evidence review and current research actions", async () => {
   const [ui, css] = await Promise.all([readFile(uiUrl, "utf8"), readFile(cssUrl, "utf8")]);
-  assert.match(ui, /function ResearchLeadDecisionPanel/);
-  assert.match(ui, /当前研究判断/);
-  assert.match(ui, /关键不确定性/);
-  assert.match(ui, /ResearchGapDiscoveryStatus track=\{track\}/);
+  assert.doesNotMatch(ui, /function ResearchLeadDecisionPanel/);
+  assert.match(ui, /function ResearchProblemWorkbench/);
+  assert.match(ui, /最关键的不确定性/);
+  assert.match(ui, /ResearchGapDiscoveryStatus track=\{selectedThread\}/);
   assert.match(ui, /立即提前检索/);
-  assert.match(ui, /onScanGap\(actionableGap\.origin\)/);
-  assert.match(ui, /ResearchLeadDecisionPanel track=\{selectedThread\}/);
-  const panel = ui.slice(ui.indexOf("function ResearchLeadDecisionPanel"), ui.indexOf("function routeManagementNeedsAttention"));
-  assert.doesNotMatch(panel, /v2-research-decision-funnel|证据发生了什么变化/);
-  assert.match(css, /@media \(max-width: 720px\)[\s\S]*\.v2-research-decision-grid \{ grid-template-columns: 1fr; \}/);
-  assert.doesNotMatch(css, /\.v2-research-decision-(?:panel|funnel)[^\n]*display:\s*none/);
+  assert.match(ui, /id="route-research-actions"/);
+  assert.match(ui, /id=\{item\.id===acceptedActions\[0\]\?\.id\?"route-current-research-action"/);
+  assert.match(css, /\.v2-problem-actions > article/);
 });
 
 test("an identified evidence gap becomes a direct, freshness-safe discovery action", () => {
@@ -157,14 +154,12 @@ test("an identified evidence gap becomes a direct, freshness-safe discovery acti
 test("route workspace puts active research before disclosed secondary decisions and management", async () => {
   const [ui, css] = await Promise.all([readFile(uiUrl, "utf8"), readFile(cssUrl, "utf8")]);
   const detail = ui.slice(ui.indexOf('{(view === "thread-detail"'), ui.indexOf('{(view === "learn"'));
-  const decisionIndex = detail.indexOf("<ResearchLeadDecisionPanel");
+  const currentTaskIndex = detail.indexOf("<RouteStart");
   const tabsIndex = detail.indexOf('className="v2-route-workspace-tabs pi-route-navigation"');
   const activeWorkIndex = detail.indexOf('<ResearchProblemWorkbench');
   const managementIndex = detail.indexOf("<RouteManagementDrawer");
 
-  assert.ok(decisionIndex >= 0);
-  assert.ok(activeWorkIndex < decisionIndex);
-  assert.ok(managementIndex >= 0 && managementIndex < decisionIndex);
+  assert.ok(currentTaskIndex >= 0 && currentTaskIndex < tabsIndex);
   assert.doesNotMatch(detail, /<details className="pi-route-secondary">/);
   assert.ok(tabsIndex >= 0 && tabsIndex < activeWorkIndex);
   assert.ok(activeWorkIndex < managementIndex);
