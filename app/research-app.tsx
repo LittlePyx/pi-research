@@ -6046,15 +6046,17 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 </section>
                 <div className="pi-paper-lead">
                 <DeferredWorkspacePanel locale={locale}><PaperFigure key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} demo={demo} detail originalUrl={paperSourceUrl} initial={paperFigureSource}/></DeferredWorkspacePanel>
-                {(paperReadingFocus?.trim() || paperLimits?.trim()) && <section className="pi-reading-brief" aria-labelledby="pi-reading-brief-title">
-                  <h2 id="pi-reading-brief-title">{locale === "zh" ? "阅读要点" : "Reading pointers"}</h2>
-                  <dl>
-                    {paperReadingFocus?.trim() && <div><dt>{locale === "zh" ? "先看" : "Start with"}</dt><dd><MathText inline>{paperReadingFocus}</MathText></dd></div>}
-                    {paperLimits?.trim() && <div><dt>{locale === "zh" ? "适用边界" : "Limits"}</dt><dd><MathText inline>{paperLimits}</MathText></dd></div>}
-                  </dl>
-                </section>}
                 </div>
-                {paperPanel === "reading" && <DeferredWorkspacePanel locale={locale}><PaperReadingContent showReview={false} key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} stage={selectedMonitorPaper.qualityStage} reason={selectedMonitorPaper.screeningReason} onReviewStage={updateOpenedPaperReviewStage} onReviewUpdated={demo ? undefined : refreshOpenedPaperReview} /></DeferredWorkspacePanel>}
+                {paperPanel === "reading" && <div className="pi-paper-reading-guide">
+                  {(paperReadingFocus?.trim() || paperLimits?.trim()) && <section className="pi-reading-brief" aria-labelledby="pi-reading-brief-title">
+                    <h2 id="pi-reading-brief-title">{locale === "zh" ? "阅读要点" : "Reading pointers"}</h2>
+                    <dl>
+                      {paperReadingFocus?.trim() && <div><dt>{locale === "zh" ? "先看" : "Start with"}</dt><dd><MathText inline>{paperReadingFocus}</MathText></dd></div>}
+                      {paperLimits?.trim() && <div><dt>{locale === "zh" ? "适用边界" : "Limits"}</dt><dd><MathText inline>{paperLimits}</MathText></dd></div>}
+                    </dl>
+                  </section>}
+                  <DeferredWorkspacePanel locale={locale}><PaperReadingContent showReview={false} key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} stage={selectedMonitorPaper.qualityStage} reason={selectedMonitorPaper.screeningReason} onReviewStage={updateOpenedPaperReviewStage} onReviewUpdated={demo ? undefined : refreshOpenedPaperReview} /></DeferredWorkspacePanel>
+                </div>}
 
               </div>
 

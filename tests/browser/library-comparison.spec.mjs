@@ -515,11 +515,14 @@ test('compact library and paper position survive reading refresh, draft recovery
   const paperId=await paper.locator('..').getAttribute('data-library-paper');
   const position=await paper.locator('..').evaluate(e=>e.getBoundingClientRect().top);
   await paper.click();
-  const excerpt=page.locator('.pi-source-excerpt');
+  const guide=page.locator('.pi-paper-reading-guide');
+  await expect(guide.getByRole('heading',{name:'阅读要点'})).toBeVisible();
+  await expect(guide.locator('.pi-paper-abstract')).toHaveCSS('padding-top','12px');
+  const excerpt=guide.locator('.pi-source-excerpt');
   await expect(excerpt.locator('blockquote')).toContainText('optimal success probability is equal to');
   await expect(excerpt.getByRole('link',{name:/摘要 · 结果/})).toHaveAttribute('href',sample.sources[0].url);
   await expect(excerpt).toContainText('结果的等式');
-  const savedAbstract=page.locator('.pi-paper-saved-description').filter({hasText:'展开已保存的摘要'});
+  const savedAbstract=guide.locator('.pi-paper-saved-description').filter({hasText:'展开已保存的摘要'});
   await savedAbstract.locator('summary').click();
   await expect(savedAbstract).toContainText('erasure channel');
   await page.getByRole('button',{name:'笔记',exact:true}).click();
