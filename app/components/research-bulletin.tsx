@@ -25,7 +25,7 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
     {field&&<section className="pi-bulletin-field" aria-label={zh?'领域精选':'Field picks'}>
       {compact&&field.scope?<details className="pi-bulletin-scope">
         <summary>{zh?'领域精选':'Field picks'}</summary>
-        <p><MathText inline>{field.scope}</MathText></p>
+        <div className="pi-bulletin-scope-copy"><p><MathText inline>{field.scope}</MathText></p></div>
       </details>:<div>
         <h3>{zh?'领域精选':'Field picks'}</h3>
         {field.scope&&<p><MathText inline>{field.scope}</MathText></p>}
