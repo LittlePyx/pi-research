@@ -62,7 +62,9 @@ test("Today groups recommended reading and keeps scan records expandable", async
   assert.match(today, /v2-monitor-run-funnel/);
   assert.match(scanDetails, /v2-monitor-run-funnel[\s\S]*v2-horizon-strip[\s\S]*v2-source-profile/);
   assert.match(today, /<details className="v2-route-changes v2-route-changes-compact">/);
-  assert.match(today, /<ResearchEntry unreadRecommendations=\{unreadRecommendations\}[\s\S]*?<nav id="today-more-reading"/);
+  assert.match(today, /<ResearchEntry unreadRecommendations=\{unreadRecommendations\}/);
+  assert.doesNotMatch(today, /today-more-reading|pi-today-reading-tools/);
+  assert.match(today, /discoveryBrief&&<TaskBriefEvidence/);
   assert.match(entry, /<section id="today-recommendations"[\s\S]*?<section id="today-issue-reading"[\s\S]*?\{unreadRecommendations\}/);
   assert.match(today, /!hasPublishedTodayBrief&&monitor\?\.dailyBrief&&remainingBrief.length>0/);
   assert.doesNotMatch(entry, /pi-digest-leads|pi-digest-footer/);

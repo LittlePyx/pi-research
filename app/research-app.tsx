@@ -14,6 +14,7 @@ import type {WorkspaceSession} from '../lib/workspace-identity';
 import "./today-focus.css";
 import {useTaskBrief} from "./components/use-task-brief";
 import {TodayEditionPicker} from "./components/today-edition-picker";
+import {TaskBriefEvidence} from "./components/task-brief-evidence";
 import {publishedBriefReading, taskBriefOverview} from "../lib/task-brief-presentation.mjs";
 import {useLibrarySearch} from "./components/use-library-search";
 import {digestOverview} from "../lib/digest-overview.mjs";
@@ -2479,7 +2480,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         || timeValue(first.firstShownAt) - timeValue(second.firstShownAt);
     });
   }, [historyPapers, inboxFilter, libraryFilter, librarySearch, librarySort, libraryStageFilter,libraryTag]);
-  const taskBriefState=useTaskBrief(activeSpace.id,view==='today'&&todaySurface==='home'&&navigationIssue!=='space'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),monitor?.lastRunAt||'',demo?undefined:todayEdition);
+  const taskBriefState=useTaskBrief(activeSpace.id,view==='today'&&(todaySurface==='home'||todaySurface==='discovery'&&!demo)&&navigationIssue!=='space'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),monitor?.lastRunAt||'',demo?undefined:todayEdition);
+  const discoveryBrief=todaySurface==="discovery"&&taskBriefState.brief?.job?.trigger!=="legacy"?taskBriefState.brief:null;
+  const discoveryBriefOverview=locale==="zh"?discoveryBrief?.summary.overviewZh:discoveryBrief?.summary.overviewEn;
   const editionPublishedAt=taskBriefState.archive?.editions.find(edition=>edition.id===taskBriefState.brief?.snapshotId)?.publishedAt||taskBriefState.brief?.capturedAt;
   const libraryPage=useLibrarySearch<MonitorPaper>({spaceId:activeSpace.id,collection:libraryCollection,enabled:!demo&&view==='library'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),q:librarySearch,filter:libraryFilter,stage:libraryStageFilter,inbox:inboxFilter,sort:librarySort,tag:libraryTag,page:libraryPageNumber,onPage:page=>{setLibraryPageNumber(page);updateWorkspaceHash({libraryPage:page},'push');},refresh:JSON.stringify([libraryRevision,monitor?.lastRunAt,monitor?.historyCounts,selectedMonitorPaper?.id,selectedMonitorPaper?.feedback,selectedMonitorPaper?.saved,selectedMonitorPaper?.readingStatus,selectedMonitorPaper?.readingNote])});
   const visibleLibraryPapers = demo?libraryPapers.slice(0,libraryVisibleCount):libraryPage.data?.papers||[];
@@ -3087,8 +3090,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       if(inspectorReturnHash.current!==hash&&!(location.view==='workbook'&&(!location.workbookPanel||location.workbookPanel==='evidence')&&location.workbookDimension)&&!(location.view==='memory'&&location.memoryFocus)&&!(location.view==="today"&&location.panel==="reading"&&!navigationScroll.current.has(hash))&&!location.routeFocus)window.scrollTo({ top: navigationScroll.current.get(hash) || 0, behavior: "auto" });
     }));
     if(location.view==="today"&&location.panel==="reading"&&!navigationScroll.current.has(hash))requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      const targets=["today-recommendations","today-more-reading"];
-      targets.map(id=>document.getElementById(id)).find(Boolean)?.scrollIntoView({block:"start"});
+      document.querySelector("#today-recommendations, .pi-today-legacy-brief")
+        ?.scrollIntoView({block:"start"});
     }));
     if (location.view === "today" || location.from === "today") restoreTodaySurface(location.panel);
     if (location.view === "today") setTodayEdition(location.todayEdition||"");
@@ -5366,20 +5369,20 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   : <p>{formatTodayDate(locale)}</p>}
               </div>
               <nav className="pi-today-navigation" aria-label={locale==="zh"?"今日工具":"Today tools"}>
-                {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&Boolean(taskBriefState.archive?.editions.length)&&
+                {(todaySurface==="home"||todaySurface==="discovery")&&!demo&&!workspaceLoadFailed&&Boolean(taskBriefState.archive?.editions.length)&&
                   <TodayEditionPicker key={activeSpace.id} locale={locale} value={todayEdition}
                     editions={taskBriefState.archive!.editions.filter(item=>item.id!==taskBriefState.archive?.currentId||todayEdition===item.id).map(item=>({
                       id:item.id,date:formatMonitorDate(item.publishedAt,locale),
                       source:item.trigger==="manual"?(locale==="zh"?"手动扫描":"Manual scan"):item.trigger==="visit"?(locale==="zh"?"自动扫描":"Automatic scan"):undefined,
                     }))}
-                    onChange={id=>{if(id!==todayEdition)navigate("today",undefined,{panel:"home",todayEdition:id||undefined});}}/>}
-                {todaySurface!=="home"&&<a href={workspaceHash({view:"today",space:activeSpace.id})}>{locale==="zh"?"返回今日":"Back to Today"}</a>}
+                    onChange={id=>{if(id!==todayEdition)navigate("today",undefined,{panel:todaySurface,todayEdition:id||undefined});}}/>}
+                {todaySurface!=="home"&&<a href={workspaceHash({view:"today",space:activeSpace.id,todayEdition:todaySurface==="discovery"?todayEdition||undefined:undefined})}>{locale==="zh"?"返回今日":"Back to Today"}</a>}
                 {todaySurface==="home"&&moreReadingCount>0&&<a className="pi-more-reading-jump" href={workspaceHash({view:"today",space:activeSpace.id,panel:"reading",todayEdition:todayEdition||undefined})}
                   onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&focusWorkspaceSection("#today-recommendations"))event.preventDefault();}}>
                   {locale==="zh"?`更多推荐 · ${moreReadingCount} 篇`:`More reading · ${moreReadingCount}`} <span aria-hidden="true">↓</span>
                 </a>}
                 {todaySurface!=="discovery"&&todaySurface!=="records"&&!showTodayDiscoveryStatus&&
-                  <a href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery"})}>{locale==="zh"?"发现进度":"Discovery progress"}</a>}
+                  <a href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery",todayEdition:todaySurface==="home"?todayEdition||undefined:undefined})}>{locale==="zh"?"发现进度":"Discovery progress"}</a>}
                 {todaySurface!=="settings"&&todaySurface!=="records"&&<a href={workspaceHash({view:"today",space:activeSpace.id,panel:"settings"})}>{locale==="zh"?"设置":"Settings"}</a>}
                 {todaySurface==="home"&&shareEditionPapers.length>0&&
                   <button className="pi-today-share-button" type="button" onClick={()=>setSnapshotDraft({
@@ -5398,11 +5401,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 </div>}
             </section>
 
-            {!workspaceLoadFailed && (todaySurface==="home"||todaySurface==="discovery"&&activeSpaceSupportsLearning) && <DeferredWorkspacePanel locale={locale}><ResearchEntry unreadRecommendations={unreadRecommendations} published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={taskBriefState.loading} discoveryNoticeVisible={showTodayDiscoveryStatus} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={taskBriefState.brief} taskBriefError={taskBriefState.error} overview={monitorLoadFailed?null:taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={monitorLoadFailed?[]:historyPapers} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.status}:${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
+            {!workspaceLoadFailed && (todaySurface==="home"||todaySurface==="discovery"&&activeSpaceSupportsLearning) && <DeferredWorkspacePanel locale={locale}><ResearchEntry unreadRecommendations={unreadRecommendations} published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={todaySurface==="home"&&taskBriefState.loading} discoveryNoticeVisible={showTodayDiscoveryStatus} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={todaySurface==="home"?taskBriefState.brief:null} taskBriefError={todaySurface==="home"&&taskBriefState.error} overview={monitorLoadFailed?null:todaySurface==="home"&&taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={monitorLoadFailed?[]:historyPapers} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.status}:${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
             {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&!resumePaper&&<TodayContinuation key={`${user.userId}:${activeSpace.id}`} userId={user.userId} spaceId={activeSpace.id} locale={locale} onResume={hash=>{navigationScroll.current.set(window.location.hash,window.scrollY);window.location.hash=hash;setMobileNav(false);}}/>}
 
-            {todaySurface==="home"&&!todayEdition&&!workspaceLoadFailed&&<>
-              {!taskBriefState.loading&&!hasPublishedTodayBrief&&monitor?.dailyBrief&&remainingBrief.length>0&&
+            {todaySurface==="home"&&!todayEdition&&!workspaceLoadFailed&&!taskBriefState.loading&&!hasPublishedTodayBrief&&monitor?.dailyBrief&&remainingBrief.length>0&&
                 <section className="pi-today-legacy-brief" aria-labelledby="today-legacy-brief-title">
                   <header>
                     <h2 id="today-legacy-brief-title">{locale==="zh"?"其他入选论文":"Other selected papers"}</h2>
@@ -5413,10 +5415,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                     {dailySignals?.[briefIndex]&&<p><MathText inline>{dailySignals[briefIndex]}</MathText></p>}
                   </li>)}</ul>
                 </section>}
-              <nav id="today-more-reading" className="pi-today-reading-tools" aria-label={locale==="zh"?"阅读工具":"Reading tools"}>
-                <a href={workspaceHash({view:"memory",space:activeSpace.id,memorySection:"reading"})}>{locale==="zh"?"阅读记录":"Reading history"} <span aria-hidden="true">→</span></a>
-              </nav>
-            </>}
 
             {todaySurface==="discovery"&&<QualityReviewStatus monitor={monitor} locale={locale} phase={scanPhase} failureMessage={monitorFailureMessage(failedScanError, locale)} formatTime={formatMonitorDate} onOpenPaper={id => void openRoutePaper(id, "today")} onContinueReview={() => void runManualMonitor(true)} reviewDisabled={demo || !monitor || scanIsActive || monitoring || analysisBudgetBlocked} />}
             {todaySurface==="settings" && !workspaceLoadFailed && activeSpaceSupportsLearning && <ResearchMaintenance key={`maintenance:${activeSpace.id}`} spaceId={activeSpace.id} locale={locale} />}
@@ -5525,6 +5523,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               </details>
               </div>
             </section>}
+
+            {!workspaceLoadFailed&&discoveryBrief&&<TaskBriefEvidence key={discoveryBrief.snapshotId} spaceId={activeSpace.id}
+              brief={discoveryBrief} locale={locale} demo={demo} onRead={id=>void openRoutePaper(id,"today")}
+              overview={discoveryBriefOverview&&<MathText inline>{discoveryBriefOverview}</MathText>}/>}
 
             {todaySurface==="records"&&<section id="today-reminders" className="pi-today-alerts" aria-label={locale==="zh"?"待处理提醒":"Pending alerts"}>
               {pendingActionNotifications.length>0?<><header>

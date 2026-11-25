@@ -207,7 +207,7 @@ test("today and its daily brief are capped at six and reranked across directions
   assert.match(monitor, /Never mention section, page, figure, or theorem numbers/);
   assert.match(monitor, /must each contain exactly \$\{records\.length\} items in the supplied paper order/);
   assert.match(client, /pi-today-legacy-brief/);
-  assert.match(client, /pi-today-reading-tools/);
+  assert.doesNotMatch(client, /pi-today-reading-tools/);
   assert.match(client, /PaperDiscoverySourceBadge/);
   assert.match(client, /routeDiscoveryPresentation/);
   assert.match(archiveSemantics, /推荐来源/);

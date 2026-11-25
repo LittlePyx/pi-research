@@ -129,7 +129,6 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const fieldEdition=mode==='home'&&Boolean(result)&&!readError&&!goal;
  const inactive=Boolean(goal&&(goal.status!=='active'||goal.monitoringStatus!=='active'));
  const currentBrief=published?taskBrief:result&&taskBrief&&(!demo||!goal||goal.trackId)&&(taskBrief.scope.problemId||'')===(goal?.id||'')?taskBrief:null;
- const editionOverview=published&&(zh?currentBrief?.summary.overviewZh:currentBrief?.summary.overviewEn);
  const evidencePaperId=evidenceRequest.snapshotId===currentBrief?.snapshotId?evidenceRequest.paperId:'';
  const showEvidence=(paperId:string)=>{
   if(currentBrief)setEvidenceRequest(current=>({paperId:evidencePaperId===paperId?'':paperId,snapshotId:currentBrief.snapshotId,nonce:current.nonce+1}));
@@ -264,8 +263,6 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
     {!published&&currentOverview&&<details className="pi-today-overview"><summary>{zh?'查看检索综述':'View discovery overview'}</summary>
       <DigestOverview data={currentOverview} locale={locale} demo={demo} onRead={readPaper} onEvidence={currentBrief?showEvidence:undefined}/></details>}
     {evidencePaperId&&!spotlightIds.has(evidencePaperId)&&evidenceFor(evidencePaperId)}
-    {currentBrief&&currentBrief.job?.trigger!=='legacy'&&<TaskBriefEvidence key={currentBrief.snapshotId} spaceId={spaceId} brief={currentBrief} locale={locale} demo={demo} onRead={readPaper}
-      overview={editionOverview&&<MathText inline>{editionOverview}</MathText>}/>}
    </section>
   </>:goal?<>
    {spaceName&&<p className="pi-question-status">{zh?'研究空间：':'Research space: '}{spaceName}</p>}

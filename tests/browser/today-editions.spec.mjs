@@ -19,8 +19,9 @@ test('Today groups all remaining selections and unread recommendations with orig
   route.fulfill({json:{archive,brief:new URL(route.request().url()).searchParams.get('editionId')?history:issue}}));
  await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('evidence'),route=>{
   const url=new URL(route.request().url());
-  expect(url.searchParams.get('snapshotId')).toBe(issue.snapshotId);
-  return route.fulfill({json:{brief:{...issue,records:issue.records.map(record=>({...record,canonicalId:record.paperId,abstractText:'本期保存的论文摘要依据'}))}}});
+  const edition=[issue,history].find(item=>url.searchParams.get('snapshotId')===item.snapshotId);
+  expect(edition).toBeTruthy();
+  return route.fulfill({json:{brief:{...edition,records:edition.records.map(record=>({...record,canonicalId:record.paperId,abstractText:edition===issue?'本期保存的论文摘要依据':'旧期保存的论文摘要依据'}))}}});
  });
  const priorTitle='之前保存的未读推荐';
  const noImageTitle='没有配图的未读推荐';
@@ -105,9 +106,9 @@ test('Today groups all remaining selections and unread recommendations with orig
   await page.goBack();
   await expect(unread.getByRole('button',{name:title,exact:true})).toBeVisible();
  }
- await expect(page.getByText('本期选文依据',{exact:true})).toHaveCount(1);
+ await expect(page.getByText('本期选文依据',{exact:true})).toHaveCount(0);
  await expect(page.getByText(/简报记录与已读参考|检索线索|查看检索文献库/)).toHaveCount(0);
- await expect(page.locator('#today-more-reading').getByRole('link',{name:'阅读记录'})).toBeVisible();
+ await expect(main.getByRole('link',{name:'阅读记录',exact:true})).toHaveCount(0);
  await expect(page.locator('.pi-today-legacy-brief,#today-reminders')).toHaveCount(0);
  await page.getByRole('button',{name:/^待处理研究提醒/}).click();
  await expect(page).toHaveURL(/panel=records/);
@@ -140,6 +141,14 @@ test('Today groups all remaining selections and unread recommendations with orig
  await page.keyboard.press('Enter');
  await expect(remainder.getByRole('listitem')).toHaveCount(4);
  await expect(unread).toHaveCount(0);
+ await header.getByRole('link',{name:'发现进度',exact:true}).click();
+ await expect(page).toHaveURL(/panel=discovery/);
+ await expect(page).toHaveURL(/edition=earlier-reading-list/);
+ await page.getByText('本期选文依据',{exact:true}).click();
+ await expect(page.getByText('旧期保存的论文摘要依据',{exact:true}).first()).toBeVisible();
+ await page.getByRole('link',{name:'返回今日',exact:true}).click();
+ await expect(page).toHaveURL(/edition=earlier-reading-list/);
+ await expect(main.getByText('本期选文依据',{exact:true})).toHaveCount(0);
 });
 
 test('two browsers reconcile the latest issue on focus and keep a pinned issue unchanged',async({browser,baseURL})=>{

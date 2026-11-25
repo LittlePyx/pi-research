@@ -30,7 +30,7 @@ test("server-renders a neutral Pi Research loading state before resolving worksp
   const client=await readFile(new URL('../app/research-app.tsx',import.meta.url),'utf8');
   assert.match(client,/发现进度/);
   assert.match(client,/更多推荐/);
-  assert.match(client,/pi-today-reading-tools/);
+  assert.doesNotMatch(client,/pi-today-reading-tools/);
   assert.match(client,/阅读记录/);
   assert.doesNotMatch(html, /class="v2-isolation"/);
 });
