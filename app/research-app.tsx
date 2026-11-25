@@ -2594,11 +2594,13 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const todayScanAvailable=!todayEdition&&!demo&&!workspaceLoadFailed;
   const todayScanRunning=todayScanAvailable&&!showTodayScanAction;
   const todayScanResumable=todayScanAvailable&&(canResumeActiveScan||resumeAvailable)&&!todayScanRunning;
+  const showTodayScanNotice=showTodayDiscoveryStatus
+    ?todayDiscoveryState==="error"||canResumeActiveScan:todayScanAvailable&&Boolean(todayScanRestriction);
   const todayScanLabel=todayScanRunning?(locale==="zh"?"扫描进行中":"Scan in progress")
     :todayScanResumable?(locale==="zh"?"从断点继续":"Resume saved scan"):(locale==="zh"?"扫描新文献":"Scan for papers");
   const todayScanHint=todayEdition?(locale==="zh"?"返回最新一期后可扫描":"Return to the latest edition to scan")
     :demo?(locale==="zh"?"演示空间仅供浏览":"Scanning is unavailable in the demo")
-    :todayScanRunning?baseScanPhase:todayScanRestriction||todayScanLabel;
+    :todayScanRunning?[baseScanPhase,scanTrigger].filter(Boolean).join(" · "):todayScanRestriction||todayScanLabel;
   const nextReadingId = nextReadingPaperId(currentQuestionReadingIds, [...dailyBriefPapers, ...additionalTodayPapers], excludedReadingIds, [selectedMonitorPaper?.id, feedbackReceipt?.spaceId === activeSpace.id ? feedbackReceipt.paper.id : undefined]);
   const pendingActionNotifications = useMemo(() => (monitor?.notifications || []).filter((notification) => ACTION_NOTIFICATION_KINDS.has(notification.kind) && !notification.readAt), [monitor?.notifications]);
   const activityGroups = useMemo(() => {
@@ -5419,8 +5421,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   {todaySurface==="discovery"&&<a href={workspaceHash({view:"today",space:activeSpace.id,panel:"settings"})}>{locale==="zh"?"设置":"Settings"}</a>}
                 </>}
               </nav>
-              {todaySurface==="home"&&
-                <div className="pi-today-scan-status" id="today-scan-status">
+              {todaySurface==="home"&&(showTodayDiscoveryStatus||showTodayScanNotice)&&
+                <div className={showTodayScanNotice?"pi-today-scan-status":"v2-sr-only"} id="today-scan-status">
                   {showTodayDiscoveryStatus?<TodayDiscoveryStatus state={todayDiscoveryState} phase={baseScanPhase} trigger={scanTrigger} locale={locale}/>
                     :todayScanAvailable&&todayScanRestriction&&<span title={todayScanRestriction}>{todayScanRestriction}</span>}
                 </div>}
