@@ -9,8 +9,10 @@ const figure=(label,caption)=>({label,caption,url:images+label+'.svg',sourceUrl:
 const galleryResult={status:'available',figure:figure('2','Experimental setup'),moreFigures:[figure('1','Main result'),figure('S1','Instrument workflow')]};
 
 test('Today and the paper reader display the same mathematical figure caption once',async({page})=>{
- const title=String.raw`Mathematical paper $m_{1} = f_{1}+f_{2}+f_{3}$`;
- const caption='<p>Metacheck <math alttext="m_{1}"><semantics><msub><mi>m</mi><mn>1</mn></msub><annotation encoding="application/x-tex">m_{1}</annotation></semantics></math>.</p>';
+ const title=String.raw`Mathematical paper on the limits of correcting repeated measurements with the metacheck $m_{1} = f_{1}+f_{2}+f_{3}$`;
+ const caption='<p>Metacheck <math alttext="m_{1}"><semantics><msub><mi>m</mi><mn>1</mn></msub><annotation encoding="application/x-tex">m_{1}</annotation></semantics></math>. The original diagram shows the relation between the measurement steps. This final sentence is part of the full figure caption.</p>';
+ const reason='适合比较不同测量策略的误差来源。';
+ const readingDetail='把单次测量和重复测量分别纳入比较，核对每次测量引入的误差如何影响解码。然后对照论文里用于验证这一判断的噪声模型，以及模型中对相关误差的处理方法。重点记录该模型的约束如何影响最终的比较结果。';
  await page.route(images+'**',route=>route.fulfill({contentType:'image/svg+xml',body:svg}));
  await page.route(url=>url.pathname==='/api/paper-figure',route=>route.fulfill({json:{status:'available',
   figure:{...figure('1',caption),credit:'Source authors',version:'preprint'}}}));
@@ -23,7 +25,9 @@ test('Today and the paper reader display the same mathematical figure caption on
  });
  await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>route.fulfill({json:{
   brief:{snapshotId:'math-figure-issue',capturedAt:'2026-11-25T03:00:00Z',job:{trigger:'manual'},scope:{problemId:null},
-   summary:{briefDate:'2026-11-25'},records:[{paperId:paper.id,selected:true,title,url:paper.url,signalZh:String.raw`依据为 \(m_{1}\)。`,queries:[]}],
+   summary:{briefDate:'2026-11-25'},records:[{paperId:paper.id,selected:true,title,url:paper.url,queries:[],
+    review:{contributionZh:'论文用重复测量识别综合征中的误差。',whyReadZh:reason+readingDetail,
+     readingFocusZh:'先核对图中的测量步骤。',limitationsZh:'回到原文核对噪声假设。'}}],
    currentStates:[],coverage:{bounded:false,capturedCount:1,candidateCount:1,reviewCount:1}},
   archive:{editions:[],currentId:'math-figure-issue',changes:null},
  }}));
@@ -33,12 +37,24 @@ test('Today and the paper reader display the same mathematical figure caption on
  await expect(card.getByRole('heading').locator('.katex math')).toHaveCount(1);
  await expect(card.locator('figcaption .katex math msub')).toHaveCount(1);
  await expect(card.locator('figcaption')).not.toContainText('m 1');
+ await expect(card.locator('.pi-figure-caption-text')).toHaveCSS('-webkit-line-clamp','2');
+ await expect(card.getByText(reason,{exact:true})).toBeVisible();
+ await expect(card.getByText(readingDetail,{exact:true})).toBeHidden();
+ const story=card.locator('.pi-bulletin-story'), finding=card.locator('.pi-bulletin-finding'), artwork=card.locator('.pi-bulletin-artwork');
+ const [headingBox,findingBox,figureBox]=await Promise.all([story.boundingBox(),finding.boundingBox(),artwork.boundingBox()]);
+ expect(findingBox.y).toBeGreaterThanOrEqual(headingBox.y+headingBox.height);
+ if(headingBox.width>600)expect(figureBox.x).toBeGreaterThan(findingBox.x+findingBox.width);
+ else expect(figureBox.y).toBeGreaterThanOrEqual(findingBox.y+findingBox.height);
+ await card.getByText('阅读提示',{exact:true}).click();
+ await expect(card.getByText(readingDetail,{exact:true})).toBeVisible();
+ await expect(card.locator('.pi-bulletin-reading-guide[open]')).toContainText('回到原文核对噪声假设。');
  await card.getByRole('heading').getByRole('button').click();
  const reader=page.locator('main').filter({hasText:'Mathematical paper'});
  await expect(reader.getByRole('heading',{level:1}).locator('.katex math')).toHaveCount(1);
  await expect(reader.locator('figcaption .katex math msub')).toHaveCount(1);
  await reader.getByRole('button',{name:'放大原文图 1'}).click();
  await expect(reader.getByRole('dialog').locator('p .katex math msub')).toHaveCount(1);
+ await expect(reader.getByRole('dialog')).toContainText('This final sentence is part of the full figure caption.');
 });
 
 const originalFigureCases=[

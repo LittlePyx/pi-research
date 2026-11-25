@@ -16,6 +16,7 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
 }) {
   const zh=locale==='zh';
   const PaperHeading=topic?'h4':'h3';
+  const sentences=new Intl.Segmenter(locale,{granularity:'sentence'});
   return <div className={compact?"pi-bulletin pi-bulletin-compact":"pi-bulletin"}>
     {!compact&&<header className="pi-bulletin-masthead">
       <h2>{zh?'Pi 研究快报':'Pi Research Briefing'}</h2>
@@ -38,7 +39,13 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
         {deck&&<p><MathText inline>{deck}</MathText></p>}
       </header>}
       <div className="pi-bulletin-grid" data-count={papers.length}>
-        {papers.map(paper=><article className="pi-bulletin-paper" key={paper.id}>
+        {papers.map(paper=>{
+          const finding=paper.finding?.trim();
+          const reason=paper.reason?.trim()===finding?'':paper.reason?.trim()||'';
+          const preview=reason.length>(zh?95:200)&&!/[\\$]|<[^>]*math/i.test(reason)
+            ?sentences.segment(reason).containing(0)?.segment.trim()||reason:reason;
+          const extraReason=reason.slice(preview.length).trim();
+          return <article className="pi-bulletin-paper" key={paper.id}>
           <div className="pi-bulletin-story">
             {paper.role&&<p className="pi-bulletin-role">{paper.role}</p>}
             <PaperHeading>{onRead?<button type="button" onClick={()=>onRead(paper.id)}><MathText inline>{paper.headline||paper.title}</MathText></button>:
@@ -50,15 +57,20 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
               {paper.publishedAt&&<>{(paper.authors||paper.venue)&&' · '}<time dateTime={paper.publishedAt}>{paper.publishedAt}</time></>}
             </p>}
           </div>
-          {paper.figure}
+          {finding&&<div className="pi-bulletin-finding">
+            <p className="pi-bulletin-label">{zh?'论文要点':'Key finding'}</p>
+            <p><MathText inline>{finding}</MathText></p>
+          </div>}
+          {paper.figure&&<div className="pi-bulletin-artwork">{paper.figure}</div>}
           <div className="pi-bulletin-copy">
-            {paper.finding&&paper.finding.trim()!==paper.reason?.trim()&&<p className="pi-bulletin-finding"><MathText inline>{paper.finding}</MathText></p>}
-            <p className="pi-bulletin-reason"><strong>{zh?'为什么读':'Why read'}</strong>
-              <MathText inline>{paper.reason||(zh?'先核对摘要与当前研究的联系。':'No saved reading rationale. Start by checking how the abstract relates to your research.')}</MathText>
-            </p>
+            {preview&&<div className="pi-bulletin-reason">
+              <p className="pi-bulletin-label">{zh?'为什么读':'Why read'}</p>
+              <p><MathText inline>{preview}</MathText></p>
+            </div>}
             <div className="pi-bulletin-reading-tools">
-              {(paper.focus||paper.limit)&&<details className="pi-bulletin-reading-guide">
-                <summary>{zh?'阅读重点与适用边界':'Reading guide & limits'}</summary>
+              {(extraReason||paper.focus||paper.limit)&&<details className="pi-bulletin-reading-guide">
+                <summary>{zh?'阅读提示':'Reading notes'}</summary>
+                {extraReason&&<p><MathText inline>{extraReason}</MathText></p>}
                 {paper.focus&&<p><strong>{zh?'先看哪里':'Start with'}</strong> <MathText inline>{paper.focus}</MathText></p>}
                 {paper.limit&&<p><strong>{zh?'仍需核对':'Check next'}</strong> <MathText inline>{paper.limit}</MathText></p>}
               </details>}
@@ -70,7 +82,7 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
               {paper.evidenceUrl&&<a href={paper.evidenceUrl} target="_blank" rel="noreferrer">{zh?'查看依据':'View evidence'} ↗</a>}
             </footer>}
           </div>
-        </article>)}
+        </article>})}
       </div>
     </section>}
   </div>;

@@ -68,7 +68,9 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
    {imagePanels(false)}
    {!thumbnail&&<span>{title} · {zh?'点击放大':'Enlarge'}</span>}
   </button>
-  {!thumbnail&&(detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption><MathText>{caption}</MathText><small>
+  {!thumbnail&&(detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption>
+   {caption&&<span className="pi-figure-caption-text"><MathText>{caption}</MathText></span>}
+   <small>
    {figure.credit&&<>{figure.credit} · </>}
    {version&&<>{version} · </>}
    {figure.method==='pdf_crop'&&(zh?'原文 PDF 裁图 · ':'Cropped from the source PDF · ')}

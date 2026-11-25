@@ -80,7 +80,7 @@ test('digest includes publication metadata and retains a useful empty edition',(
  assert.match(empty,/pi-research-digest/);assert.doesNotMatch(empty,/<form/);assert.match(empty,/No published reading/);
 });
 
-test('every home paper explains relevance, a reading action and limits with a task-bound evidence entry',()=>{
+test('home papers show saved relevance, reading guidance and task-bound evidence when available',()=>{
  const records=[{paperId:'A',selected:true,title:'A',review:{whyReadEn:'Relevant to the actual question',readingFocusEn:'Check the channel assumptions',contributionEn:'A saved result',limitationsEn:'Abstract does not establish a common scale'}}];
  const taskBrief={snapshotId:'frozen',summary:{briefDate:'2026-10-16'},records,scope:{problemId:'g'},currentStates:[{paperId:'A',recommended:true,readingStatus:'unread',feedback:null}]};
  const html=render({goal,papers:[]},null,[],false,'home',[],{taskBrief});
@@ -89,7 +89,9 @@ test('every home paper explains relevance, a reading action and limits with a ta
  assert.doesNotMatch(html,/View abstract evidence|pi-bulletin-actions/);
  assert.match(html,/<details class="pi-bulletin-reading-guide"><summary>/);
  const fallback=render({goal:null,papers:[]},null,[],false,'home',[{...paper('Legacy'),whyEn:'',focusEn:''}]);
- assert.match(fallback,/No saved reading rationale/);assert.doesNotMatch(fallback,/>Abstract evidence</,'no snapshot means no invented citation');
+ assert.doesNotMatch(fallback,/Why read|No saved reading rationale/);
+ assert.match(fallback,/Saved check/);
+ assert.doesNotMatch(fallback,/>Abstract evidence</,'no snapshot means no invented citation');
 });
 
 test('without a question the field brief keeps multiple readings and a compact continuation, not an empty form',()=>{
