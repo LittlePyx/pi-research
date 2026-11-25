@@ -70,8 +70,17 @@ test('an uncurated paper recovers its cover and keeps gallery position when swit
   const next=gallery.getByRole('button',{name:'下一张图'});
   const prev=gallery.getByRole('button',{name:'上一张图'});
   const position=gallery.locator('.pi-figure-gallery-position');
+  const index=gallery.getByRole('group',{name:'选择图号'});
   await expect(position).toHaveText('1 / 3');
   await expect(prev).toBeDisabled();
+  await expect(next).toHaveCSS('width','44px');
+  await expect(next).toHaveCSS('height','44px');
+  await expect(next).toHaveCSS('background-image','none');
+  const selected=index.getByRole('button',{name:'图 2',exact:true});
+  await expect(selected).toHaveAttribute('aria-current','true');
+  await expect(selected).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(selected).toHaveCSS('border-radius','0px');
+  await expect.poll(()=>selected.evaluate(button=>getComputedStyle(button,'::after').height)).toBe('2px');
   await expect(gallery.getByRole('img',{name:'Experimental setup'})).toBeVisible();
   if(isMobile){
     await next.tap();

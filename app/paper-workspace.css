@@ -138,20 +138,33 @@
 }
 .pi-figure-gallery > header h2 { margin:0; color:#23384f; font-size:17px; }
 .pi-figure-gallery-position { min-width:3.5em; color:#526277; text-align:center; font-size:13px; font-variant-numeric:tabular-nums; }
-.pi-figure-gallery-index { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:8px 14px 11px; border-top:1px solid #e5ebf2; }
+.pi-figure-gallery-index { display:flex; align-items:center; flex-wrap:wrap; column-gap:4px; padding:2px 14px 5px; border-top:1px solid #e5ebf2; }
 .pi-figure-gallery-index button {
+  position:relative;
   box-sizing:border-box;
-  min-width:38px;
-  min-height:38px;
-  padding:3px 9px;
-  color:#345c87;
-  border:1px solid transparent;
-  border-radius:8px;
-  background:#f4f7fa;
+  min-width:40px;
+  min-height:36px;
+  padding:0 8px;
+  color:#546477;
+  border:0;
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
   font-size:13px;
   font-weight:600;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+  cursor:pointer;
 }
-.pi-figure-gallery button[aria-current="true"] { border-color:#b8cbe2; background:#ebf2fb; color:#244b79; }
+.pi-figure-gallery-index button:hover,.pi-figure-gallery-index button[aria-current="true"] { color:#244b79; }
+.pi-figure-gallery-index button[aria-current="true"]::after {
+  content:"";
+  position:absolute;
+  inset-inline:8px;
+  bottom:4px;
+  height:2px;
+  background:currentColor;
+}
 .pi-figure-gallery :is(button,.pi-figure-rail):focus-visible { outline:2px solid #325d91; outline-offset:-2px; }
 .pi-figure-carousel { position:relative; min-width:0; }
 .pi-figure-carousel .pi-figure-edge {
@@ -161,39 +174,47 @@
   transform:translateY(-50%);
   display:grid;
   place-items:center;
-  width:clamp(44px,7vw,60px);
-  height:clamp(64px,10vw,100px);
+  width:44px;
+  height:44px;
   padding:0;
   border:0;
-  color:#fff;
+  border-radius:50%;
+  background:transparent;
+  box-shadow:none;
+  color:#2c4058;
   cursor:pointer;
   touch-action:manipulation;
-  transition:opacity 140ms ease,background-color 140ms ease;
+  transition:opacity 140ms ease;
 }
-.pi-figure-edge-prev {
-  left:calc(var(--figure-inset) + 1px);
-  border-radius:8px 0 0 8px;
-  background:linear-gradient(to right,#1e304bb3,#1e304b00);
-}
-.pi-figure-edge-next {
-  right:calc(var(--figure-inset) + 1px);
-  border-radius:0 8px 8px 0;
-  background:linear-gradient(to left,#1e304bb3,#1e304b00);
+.pi-figure-edge-prev { inset-inline-start:calc(var(--figure-inset) + 5px); }
+.pi-figure-edge-next { inset-inline-end:calc(var(--figure-inset) + 5px); }
+.pi-figure-edge::before {
+  content:"";
+  position:absolute;
+  inset:6px;
+  border:1px solid #d7e0eb;
+  border-radius:50%;
+  background:#ffffffed;
+  box-shadow:0 1px 4px #23384f26;
 }
 .pi-figure-edge span {
-  width:10px;
-  height:10px;
+  position:relative;
+  width:7px;
+  height:7px;
   border:solid currentColor;
-  border-width:2px 2px 0 0;
-  transform:rotate(45deg);
+  border-width:1.6px 1.6px 0 0;
+  transform:translateX(-1px) rotate(45deg);
 }
-.pi-figure-edge-prev span { transform:rotate(-135deg); }
-.pi-figure-carousel .pi-figure-edge:enabled:hover { background-color:#263a5766; }
+.pi-figure-edge-prev span { transform:translateX(1px) rotate(-135deg); }
+.pi-figure-edge:enabled:is(:hover,:focus-visible)::before { background:#fff; border-color:#aebed1; }
 @media(hover:hover) and (pointer:fine) {
   .pi-figure-carousel .pi-figure-edge { opacity:0; }
   .pi-figure-carousel:is(:hover,:focus-within) .pi-figure-edge:enabled { opacity:1; }
 }
 .pi-figure-carousel .pi-figure-edge:disabled { opacity:0; pointer-events:none; }
+@media(pointer:coarse) {
+  .pi-figure-gallery-index button { min-height:44px; min-width:44px; }
+}
 @media(prefers-reduced-motion:reduce) {
   .pi-figure-carousel .pi-figure-edge { transition:none; }
 }
@@ -270,5 +291,4 @@
   .pi-paper-evidence-section,.pi-paper-evidence-details { padding:14px; }
   .pi-paper-evidence-details dl { grid-template-columns:1fr; }
   .pi-figure-gallery { --figure-inset:12px; }
-  .pi-figure-gallery-index button { min-height:44px; min-width:44px; }
 }
