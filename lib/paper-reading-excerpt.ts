@@ -25,7 +25,7 @@ const exclude = /^(?:in (?:earlier|previous|prior) (?:work|studies)|(?:earlier|p
 const motivation = /\b(?:could|would|might|may) (?:potentially |help )?(?:enable|allow|improve|reduce|increase|provide|open|outperform|pave)\b|\b(?:has|have) the potential to\b|^(?:this (?:paper|study|work) aims|we (?:aim|seek|hope|plan) to|it remains (?:unclear|unknown))\b|(?:有望|旨在|未来可望|可能带来|有潜力)/i;
 const resultCue = /\b(?:we (?:also |further |first |finally |experimentally )?(?:find|found|show|prove|establish|demonstrate|observe|observed|obtain|achieve|measured|derive|report|entangle)|(?:results?|experiments?|simulations?|measurements?|analysis) (?:show|indicate|reveal|confirm|demonstrate)|(?:is|are) (?:proved|shown)|(?:achieved|outperform(?:s|ed)?))\b|(?:结果表明|结果显示|实验表明|实测|(?:我们|本文)证明|我们发现|提高了|降低了)/i;
 const methodCue = /\b(?:we (?:first |also )?(?:propose|introduce|present|develop|design|use|apply|employ|combine|implement|formulate|construct|train|evaluate|compare|conduct|determine|prepare|measure|estimate)|(?:method|approach|algorithm|framework|model|protocol) (?:uses|combines|applies|relies|integrates)|randomized controlled|cross-validation|finite element|monte carlo)\b|(?:提出了?|采用了?|构建了?|通过.{2,25}(?:实现|估计|测量))/i;
-const measuredRange = /\bfrom\s+(\d+(?:\.\d+)?(?:\s?%)?)\s+to\s+(\d+(?:\.\d+)?(?:\s?%)?)/i;
+const measuredRange = /\b(?:falls|fell|rises|rose|(?:decreas|increas|improv|reduc)(?:es|ed)|drops|dropped)\s+from\s+(\d+(?:\.\d+)?(?:\s?%)?)\s+to\s+(\d+(?:\.\d+)?(?:\s?%)?)/i;
 const explicitResult = /\b(?:is|are) (?:equal to|bounded (?:by|above|below)|strictly (?:larger|smaller|higher|lower)|(?:longer|shorter|higher|lower) than)\b|\b(?:we (?:prove|derive|establish|obtain)|(?:is|are|provide[sd]?) an?) (?:a new |a tight |an? )?(?:upper|lower) bound\b|(?:等于|严格大于|严格小于)/i;
 const measuredResult = /\b(?:falls|fell|rises|rose|(?:decreas|increas|improv|reduc)(?:es|ed)|drops|dropped)\s+(?:by\s+\d|from\s+\d|to\s+\d)/i;
 const metricNames = [
@@ -106,8 +106,10 @@ function readingNote({ text, focus }: Candidate): Bilingual {
   const metric = metricNames.find(([pattern]) => pattern.test(text))?.[1];
   const range = focus === "result" ? text.match(measuredRange) : null;
   if (range) {
+    const subject = text.slice(0, range.index!).split(/[,;:，；：]/).at(-1) || "";
+    const changedMetric = metricNames.find(([pattern]) => pattern.test(subject))?.[1];
     const unit = text.slice(range.index! + range[0].length).match(/^\s+(milliseconds?|microseconds?|nanoseconds?|seconds?|minutes?|hours?|kilometers?|meters?|dB)\b/i)?.[1] || "";
-    const change = `${metric ? metric + "从" : "数值从"} ${range[1]} 到 ${range[2]}${unitsZh[unit.toLowerCase().replace(/s$/, "")] || ""}`;
+    const change = `${changedMetric ? changedMetric + "从" : "数值从"} ${range[1]} 到 ${range[2]}${unitsZh[unit.toLowerCase().replace(/s$/, "")] || ""}`;
     return { zh: `${change}，比较时要沿用原文的测量条件。`, en: `The excerpt gives values from ${range[1]} to ${range[2]}${unit ? " " + unit : ""} under the stated conditions.` };
   }
   if (/\b(?:is|are) equal to\b|等于/i.test(text)) return { zh: `结果的等式给出${metric || "原文所定义量"}在所述假设下的取值，可以对照前文核对式中的参数。`, en: "Read the equality together with the parameter definitions and assumptions in the excerpt." };

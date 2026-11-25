@@ -151,6 +151,25 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.equal(fromFulltext.paper.readingSummary.contextZh,"三个测点的太阳反射率均有提高。");
       await request("/api/paper-reading?spaceId=other-owner&paperId="+paperId,null,404);
     });
+    await t.test("an existing optical-tweezer record replaces its background excerpt and shows review only after recovery", async () => {
+      const paperId="erasure-cooling-excerpt", doi="10.1126/science.adn2618";
+      const background="Coherently controlling the motion of single atoms in optical tweezers would enable new applications in quantum information science.";
+      await sql([
+        insert("monitored_papers",{id:paperId,space_id:"math",canonical_id:"doi:"+doi,doi,title:"Erasure cooling, control, and hyperentanglement of motion in optical tweezers",url:"https://doi.org/"+doi,source:"crossref",horizon:"years"}),
+        insert("paper_insights",{paper_id:paperId,space_id:"math",abstract_text:background,analysis_source:"deepseek",llm_recommended:1,
+          verification_status:"verified",verification_json:JSON.stringify({claimChecks:[{grounded:true,verdict:"supported",field:"contribution",evidenceQuote:background,claimExcerpt:background}]})}),
+      ]);
+      const excerpt=(await request("/api/paper-reading?spaceId=math&paperId="+paperId)).paper.readingSummary;
+      assert.match(excerpt.zh,/outperforms/);
+      assert.equal(excerpt.sourceUrl,"https://arxiv.org/html/2311.15580v3#S0.F2");
+      assert.match(excerpt.contextZh,/较低陷阱频率/);
+      const review="/api/paper-review-refresh?spaceId=math&paperId="+paperId;
+      const before=await request(review);
+      assert.equal(before.eligible,true);
+      assert.equal(before.needsRefresh,false);
+      await sql([insert("paper_abstract_recovery",{paper_id:paperId,space_id:"math",status:"found",source_url:"https://doi.org/"+doi})]);
+      assert.equal((await request(review)).needsRefresh,true);
+    });
     await t.test("alternate DOI abstracts stay separate and do not overwrite or requeue the original record", async () => {
       await sql([
         insert("monitored_papers", {id:"version-fixture",space_id:"math",canonical_id:"doi:10.9999/version-fixture",doi:"10.9999/version-fixture",title:"Isolated related version",authors:"First Author, Second Author",horizon:"years"}),

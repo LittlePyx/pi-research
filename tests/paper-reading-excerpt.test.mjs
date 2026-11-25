@@ -42,6 +42,12 @@ test("an explicit result outranks an announcement of what the paper determines",
   assert.match(excerpt.contextZh,/结果的等式/);
 });
 
+test("numeric input ranges are not described as a change in the reported metric", () => {
+  const excerpt=quote("We find a stable error rate for sample sizes ranging from 50 to 200.");
+  assert.match(excerpt.contextZh,/sample sizes/);
+  assert.doesNotMatch(excerpt.contextZh,/错误率从 50 到 200/);
+});
+
 test("audited Chinese interpretation is reused only when its anchored words match the selected sentence", () => {
   const contributionEn="The fitted latency falls under the tested conditions.";
   const contributionZh="拟合结果显示测试条件下的时延有所下降。";
