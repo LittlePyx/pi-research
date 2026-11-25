@@ -1761,7 +1761,7 @@ async function advanceMonitorPipeline(
         }),
         signal: AbortSignal.timeout(120_000),
       });
-      data = await response.json().catch(() => ({}));
+      data = await response.json().catch(() => ({})) as typeof data;
     } catch {
       if (isCancelled()) return current;
       // A disconnected response does not tell us whether the stage persisted.
@@ -2514,9 +2514,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     && !resumeAvailable);
   const scanProgress = scanDisplayProgress(scanIsActive, monitor?.status === "ready", monitorProgressByStatus[effectiveScanStatus], activeScanJob?.progress);
   const scanProgressLabel = verificationInProgress ? (locale === "zh" ? "核对中" : "Checking") : `${scanProgress}%`;
-  const baseScanPhase = verificationInProgress
-    ? (locale === "zh" ? "正在核对推荐依据" : "Checking recommendation evidence")
-    : scanNeedsResume ? (locale === "zh" ? "已保存进度，等待接续" : "Progress saved, waiting to resume")
+  const baseScanPhase = scanNeedsResume
+    ? (locale === "zh" ? "已保存进度，等待接续" : "Progress saved, waiting to resume")
+    : verificationInProgress ? (locale === "zh" ? "正在核对推荐依据" : "Checking recommendation evidence")
     : activeScanJob?.checkpoint === "enriching_abstracts" ? (locale === "zh" ? "补全摘要证据" : "Gathering abstract evidence")
     : monitoring && resumeAvailable ? (locale === "zh" ? "正在检查模型并恢复已保存断点" : "Checking the model and restoring the saved checkpoint")
       : monitorPhaseLabel(scanIsActive ? effectiveScanStatus : monitor?.status, locale);
@@ -5554,7 +5554,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                     {verificationInProgress && Boolean(activeScanJob?.verificationPendingCount) && <> · {activeScanJob?.verificationPendingCount} {locale === "zh" ? "篇待处理" : "remaining"}</>}
                     {effectiveScanStatus === "deep_reviewing" && Boolean(activeScanJob?.deepDeferredCount) && <> · {activeScanJob?.deepDeferredCount} {locale === "zh" ? "篇已延后，不阻塞本轮" : "deferred without blocking this scan"}</>}
                     {healthyCoverageCount > 0 && <> · {healthyCoverageCount} {locale === "zh" ? "类来源正常" : "source groups healthy"}</>}
-                    {displayScanElapsedSeconds > 0 && <> · {displayScanElapsedSeconds < 60 ? `${displayScanElapsedSeconds}s` : `${Math.floor(displayScanElapsedSeconds / 60)}m ${displayScanElapsedSeconds % 60}s`}</>}
+                    {displayScanElapsedSeconds > 0 && <> · {locale === "zh" ? "本轮用时 " : "Scan elapsed "}{displayScanElapsedSeconds < 60 ? `${displayScanElapsedSeconds}s` : `${Math.floor(displayScanElapsedSeconds / 60)}m ${displayScanElapsedSeconds % 60}s`}</>}
                     {locale === "zh" ? " · 上次推荐仍可继续阅读" : " · Previous recommendations remain readable"}
                   </small>
                   {["screening", "deep_reviewing"].includes(effectiveScanStatus) && <em className="v2-resume-note">✓ {locale === "zh" ? "每完成一批就会立即保存；推荐出现后可先阅读，无需等待整轮结束" : "Each completed batch is saved immediately. You can start reading before the full scan finishes."}</em>}
