@@ -40,7 +40,7 @@ import "./components/research-memory-sources.css";
 import { QualityReviewStatus, type AbstractPaperStatus } from "./components/quality-review-status";
 import { supplementaryReading, fieldBriefReading } from "../lib/supplementary-reading.mjs";
 
-import { FormEvent, type ReactNode, lazy, Suspense, useEffect, useCallback, useMemo, useRef, useState } from "react";
+import { FormEvent, type ReactNode, lazy, Suspense, useEffect, useEffectEvent, useCallback, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { MathText } from "./components/math-text";
 import { InterfaceIcon, type InterfaceIconName } from "./components/interface-icon";
@@ -80,6 +80,7 @@ import type { ResearchNetworkCandidate, ResearchNetworkExpandResponse, ResearchN
 import { archiveQualityStagePresentation, isRecommendationQualityStage, routeDiscoveryPresentation } from "../lib/discovery-archive-semantics.mjs";
 import { shouldReclaimMonitorLease } from "../lib/monitor-follower-control.mjs";
 import { shouldBlockManualMonitorStart } from "../lib/monitor-runtime-control.mjs";
+import { shanghaiDateKey, todayMonitorWakeAt } from "../lib/monitor-automation.mjs";
 import { modelConnectionFailureState, modelConnectionProblemCopy } from "../lib/model-connection-state";
 import { modelSettingsRequest } from "../lib/model-settings-request";
 import { activateModalFocus } from "../lib/modal-focus";
@@ -2289,6 +2290,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [reloadingMonitor, setReloadingMonitor] = useState(false);
   const savedMonitorReadRef=useRef<{spaceId:string;controller:AbortController}|null>(null);
   const monitorSpaceRef = useRef<string | null>(null);
+  const monitorActionRef = useRef(new Set<string>());
+  const lastTodayScanCheck = useRef<{spaceId:string; time:number} | null>(null);
   const [scanElapsedSeconds, setScanElapsedSeconds] = useState(0);
   const [sourceSettingsOpen, setSourceSettingsOpen] = useState(false);
   const [sourceSection, setSourceSection] = useState("suggested");
@@ -2499,6 +2502,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const analysisBudgetBlocked = monitor?.analysisBudget?.available === false;
   const manualCooldownBlocked = shouldBlockManualMonitorStart(monitor);
   const backgroundAutomationDeferred = Boolean(monitor?.automationDeferred && !scanIsActive);
+  const pendingTodayReviews = monitor?.qualityQueue?.pendingCount || 0;
   const failedScanJob = monitor?.status === "error" ? monitor.scanJob || null : null;
   const failedScanError = failedScanJob?.error || monitor?.error || "";
   const resumeAvailable = Boolean(failedScanJob && (failedScanJob.candidateCount || failedScanJob.reviewedCount || failedScanJob.checkpoint === "retry_pending"));
@@ -2509,7 +2513,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const scanProgressLabel = verificationInProgress ? (locale === "zh" ? "核对中" : "Checking") : `${scanProgress}%`;
   const baseScanPhase = verificationInProgress
     ? (locale === "zh" ? "正在核对推荐依据" : "Checking recommendation evidence")
-    : monitorPhaseLabel(scanIsActive ? effectiveScanStatus : monitor?.status, locale);
+    : monitoring && resumeAvailable ? (locale === "zh" ? "正在检查模型并恢复已保存断点" : "Checking the model and restoring the saved checkpoint")
+      : monitorPhaseLabel(scanIsActive ? effectiveScanStatus : monitor?.status, locale);
   const scanPhase = scanIsActive && activeScanJob?.currentSource ? `${baseScanPhase} · ${activeScanJob.currentSource}` : baseScanPhase;
   const reloadSavedMonitor = async () => {
     const spaceId = activeSpace.id;
@@ -3138,7 +3143,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       monitorSpaceRef.current = activeSpace.id;
       setMonitoring(true);
       setMonitorLoadFailed(false);
-      // Reading a workspace never starts a scan. Follow an already-running scan with reads only.
+      // Load saved data first. Only the latest Today view can request a daily start.
       fetch("/api/monitor?spaceId=" + encodeURIComponent(activeSpace.id), { cache: "no-store", signal: AbortSignal.any([abort.signal,AbortSignal.timeout(20_000)]) })
         .then(async (response) => {
           const data = await response.json() as { monitor?: MonitorState; error?: string };
@@ -3820,77 +3825,93 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     }
   };
 
-  const runManualMonitor = async (reviewPending = false) => {
-    if (demo || monitoring || (!reviewPending && manualCooldownBlocked)) return;
+  const runManualMonitor = async (reviewPending = false, dailyVisit = false) => {
+    const spaceId = activeSpace.id;
+    if (demo || monitoring || monitorActionRef.current.has(spaceId) || (!dailyVisit && !reviewPending && manualCooldownBlocked)) return;
     if (activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) {
       setToast(locale === "zh" ? "研究空间尚未连接，请刷新页面后再试" : "The research space is not connected yet. Refresh the page and try again.");
       return;
     }
-    const resumingCheckpoint = Boolean(monitor?.status === "error" && monitor.scanJob
-      && (monitor.scanJob.candidateCount || monitor.scanJob.reviewedCount || monitor.scanJob.checkpoint === "retry_pending"));
-    setMonitor((current) => current ? {
-      ...current,
-      status: "scanning",
-      error: null,
-      scanJob: resumingCheckpoint && current.scanJob ? {
-        ...current.scanJob,
-        status: "scanning",
-        error: null,
-        currentSource: locale === "zh" ? "正在检查模型并恢复已保存断点" : "Checking the model and restoring the saved checkpoint",
-      } : null,
-    } : current);
+    const isCurrentSpace = () => monitorSpaceRef.current === spaceId;
+    const updateMonitor = (next: MonitorState) => { if (isCurrentSpace()) setMonitor(next); };
+    monitorActionRef.current.add(spaceId);
     setMonitoring(true);
-    let pipelineDetached = false;
-    const stopPolling = startMonitorPolling(activeSpace.id, setMonitor);
+    const stopPolling = dailyVisit ? () => undefined : startMonitorPolling(spaceId, updateMonitor, false);
     const handlePipelineFailure = (error: unknown) => {
+      if (!isCurrentSpace()) return;
       const message = monitorFailureMessage(error, locale);
       setToast(message);
       if (isModelCredentialFailure(error)) {
         setModelConnectionState(modelConnectionFailureState(error));
         setModelSettingsError(message);
         setMobileNav(false);
-        setModelSettingsOpen(true);
+        if (!dailyVisit) setModelSettingsOpen(true);
       }
     };
     try {
       const response = await fetch("/api/monitor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spaceId: activeSpace.id, force: true, trigger: "manual", action: "start", ...(reviewPending ? { reviewPending: true } : {}) }),
+        body: JSON.stringify(dailyVisit ? { spaceId, trigger: "visit", action: "start", dailyVisit: true }
+          : { spaceId, force: true, trigger: "manual", action: "start", ...(reviewPending ? { reviewPending: true } : {}) }),
+        signal: AbortSignal.timeout(45_000),
       });
       const data = await response.json().catch(() => ({})) as { monitor?: MonitorState; error?: string };
-      if (data.monitor) setMonitor(data.monitor);
+      if (data.monitor) updateMonitor(data.monitor);
       if (!response.ok || !data.monitor) throw new Error(data.error || data.monitor?.error || data.monitor?.scanJob?.error || "scan unavailable");
-      if (data.monitor.status === "idle") {
+      if (!dailyVisit && data.monitor.status === "idle") {
         setToast(locale === "zh" ? "当前没有可接续的候选评审。" : "No candidate review is waiting to continue.");
         return;
       }
-      if (data.monitor.throttled) setToast(t.manualCooling);
-      else if (data.monitor.leaseOwner !== false && !data.monitor.alreadyRunning
-        && !["ready", "error"].includes(data.monitor.status)) {
-        pipelineDetached = true;
-        void advanceMonitorPipeline(activeSpace.id, data.monitor, setMonitor)
-          .catch(handlePipelineFailure)
-          .finally(() => {
-            stopPolling();
-            setMonitoring(false);
-          });
-      } else if (!["ready", "error"].includes(data.monitor.status)) {
-        pipelineDetached = true;
+      if (data.monitor.throttled && !dailyVisit && isCurrentSpace()) setToast(t.manualCooling);
+      if (!data.monitor.throttled && !data.monitor.automationDeferred && !data.monitor.automation?.paused && isMonitorScanning(data.monitor.status)) {
         stopPolling();
-        void followMonitorPipeline(activeSpace.id, data.monitor, setMonitor)
-          .catch(handlePipelineFailure)
-          .finally(() => setMonitoring(false));
+        const work = data.monitor.leaseOwner && !data.monitor.alreadyRunning ? advanceMonitorPipeline : followMonitorPipeline;
+        await work(spaceId, data.monitor, updateMonitor, () => !isCurrentSpace());
       }
     } catch (error) {
       handlePipelineFailure(error);
     } finally {
-      if (!pipelineDetached) {
-        stopPolling();
-        setMonitoring(false);
-      }
+      stopPolling();
+      monitorActionRef.current.delete(spaceId);
+      if (isCurrentSpace()) setMonitoring(false);
     }
   };
+
+  const checkTodayMonitor = useEffectEvent(() => {
+    if (monitoring || monitorActionRef.current.has(activeSpace.id) || monitorSpaceRef.current !== activeSpace.id) return;
+    const location = readWorkspaceLocation(window.location.hash);
+    if (location.view !== "today" || location.panel === "settings" || location.todayEdition || (location.space && location.space !== activeSpace.id)) return;
+    const now = Date.now();
+    const last = lastTodayScanCheck.current;
+    const due = todayMonitorWakeAt(monitor, now);
+    if (due === null || due > now || (last?.spaceId === activeSpace.id && now - last.time < 15_000)) return;
+    lastTodayScanCheck.current = {spaceId:activeSpace.id, time:now};
+    void runManualMonitor(false, true);
+  });
+
+  useEffect(() => {
+    if (demo || view !== "today" || todaySurface === "settings" || todayEdition || navigationIssue || monitorLoadFailed
+      || !workspaceReady || workspaceLoadFailed || modelConnectionState !== "connected" || monitoring || !monitor) return;
+    let timer: number;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      const next = todayMonitorWakeAt(monitor, now);
+      const midnight = Date.parse(shanghaiDateKey(new Date(now + 86_400_000)) + "T00:00:00+08:00");
+      const last = lastTodayScanCheck.current;
+      const lowerBound = last?.spaceId === activeSpace.id ? last.time + 15_000 : now;
+      timer = window.setTimeout(() => {
+        checkTodayMonitor();
+        // A visibility wake or a no-op response can leave the same saved state.
+        if (document.visibilityState === "visible" && !monitorActionRef.current.has(activeSpace.id)) schedule();
+      }, Math.max(250, lowerBound - now, Math.min(next ?? midnight, midnight) - now));
+    };
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", schedule); };
+  }, [activeSpace.id, demo, view, todaySurface, todayEdition, navigationIssue, workspaceReady, workspaceLoadFailed, monitorLoadFailed, modelConnectionState, monitoring, monitor]);
 
   const openSourceSettings = () => {
     setSourceSection("suggested");
@@ -5393,12 +5414,24 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               </nav>
             </section>
 
-            {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&<section className="pi-today-archive" aria-label={locale==="zh"?"快报期次":"Brief editions"}>
-              <button type="button" className="secondary" onClick={()=>{if(todayEdition)openTodaySurface("home");void runManualMonitor()}} disabled={!monitor||scanIsActive||monitoring||analysisBudgetBlocked||manualCooldownBlocked}>{scanIsActive?(locale==="zh"?"扫描进行中…":"Scan in progress…"):resumeAvailable?(locale==="zh"?"继续上次扫描":"Resume scan"):(locale==="zh"?"扫描新文献":"Scan for papers")}</button>
+            {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&<section className="pi-today-archive" aria-label={locale==="zh"?"扫描与快报期次":"Scanning and brief editions"}>
+              <div className="pi-today-scan">
+                <button type="button" className="pi-today-scan-button" onClick={()=>{if(todayEdition)navigate("today",undefined,{panel:"home",todayEdition:undefined});void runManualMonitor()}} disabled={!monitor||scanIsActive||monitoring||analysisBudgetBlocked||manualCooldownBlocked} aria-describedby="today-scan-policy">
+                  <InterfaceIcon name="refresh" />
+                  {scanIsActive?(activeScanJob?.scanMode==="quality_queue"?(locale==="zh"?"继续评审中…":"Reviewing saved candidates…"):(locale==="zh"?"扫描进行中…":"Scan in progress…")):resumeAvailable?(locale==="zh"?"继续上次扫描":"Resume scan"):(locale==="zh"?"扫描新文献":"Scan for papers")}
+                </button>
+                <span id="today-scan-policy">{manualCooldownBlocked
+                  ? (locale==="zh"?`约 ${monitor?.retryAfterMinutes} 分钟后可再扫描`:`Scan again in about ${monitor?.retryAfterMinutes} min`)
+                  : analysisBudgetBlocked ? (locale==="zh"?"今日扫描额度已用完":"Today's scan allowance is used")
+                  : modelConnectionState!=="connected" && modelConnectionState!=="checking" ? (locale==="zh"?"连接模型后启用每日扫描":"Connect a model to enable daily scans")
+                  : !scanIsActive&&pendingTodayReviews>0&&!monitor?.automation?.paused
+                    ? (locale==="zh"?`${pendingTodayReviews} 篇候选待评审，会自动接续`:`${pendingTodayReviews} candidates awaiting automatic review`)
+                  : (locale==="zh"?"每日首次打开自动扫描 · 可手动加扫":"Auto-scans on your first visit each day · scan again manually")}</span>
+              </div>
               {Boolean(taskBriefState.archive?.editions.length)&&<label>{locale==="zh"?"快报期次":"Edition"}
                 <select value={todayEdition} onChange={event=>navigate("today",undefined,{panel:"home",todayEdition:event.target.value||undefined})}>
                   <option value="">{locale==="zh"?"最新一期":"Latest edition"}</option>
-                  {taskBriefState.archive?.editions.filter(item=>item.id!==taskBriefState.archive?.currentId||todayEdition===item.id).map(item=><option key={item.id} value={item.id}>{formatMonitorDate(item.publishedAt,locale)}{item.trigger==="manual"?(locale==="zh"?" · 手动扫描":" · Manual scan"):""}</option>)}
+                  {taskBriefState.archive?.editions.filter(item=>item.id!==taskBriefState.archive?.currentId||todayEdition===item.id).map(item=><option key={item.id} value={item.id}>{formatMonitorDate(item.publishedAt,locale)}{item.trigger==="manual"?(locale==="zh"?" · 手动扫描":" · Manual scan"):item.trigger==="visit"?(locale==="zh"?" · 自动扫描":" · Automatic scan"):""}</option>)}
                 </select>
               </label>}
               {taskBriefState.brief&&<span>{locale==="zh"?"发布于 ":"Published "}{formatMonitorDate(taskBriefState.brief.capturedAt,locale)}{taskBriefState.archive?.changes&&(locale==="zh"?" · 较上期新增 "+taskBriefState.archive.changes.added+" 篇，移出 "+taskBriefState.archive.changes.removed+" 篇":" · "+taskBriefState.archive.changes.added+" added, "+taskBriefState.archive.changes.removed+" removed")}</span>}

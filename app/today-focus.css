@@ -276,3 +276,13 @@
 }
 .pi-today-archive label {display:inline-flex;align-items:center;gap:.5rem}
 .pi-today-archive select {max-width:100%;padding:.45rem .65rem;border:1px solid #cbd5df;border-radius:.4rem;background:white;color:#24374e}
+.pi-today-scan {display:flex;align-items:center;flex-wrap:wrap;gap:.5rem .75rem;flex:1 1 20rem}
+.v2-app.pi-workspace .pi-today-scan > .pi-today-scan-button {
+  display:inline-flex;align-items:center;gap:.5rem;min-height:42px;padding:.55rem .9rem;
+  margin:0;border:1px solid #295080;border-radius:8px;background:#295080;color:#fff;
+  font-size:.875rem;font-weight:650;white-space:nowrap;
+}
+.v2-app.pi-workspace .pi-today-scan > .pi-today-scan-button:not(:disabled):hover {background:#1d3c65;border-color:#1d3c65}
+.v2-app.pi-workspace .pi-today-scan > .pi-today-scan-button:focus-visible {outline:2px solid #295080;outline-offset:3px}
+.v2-app.pi-workspace .pi-today-scan > .pi-today-scan-button:disabled {background:#e8edf4;border-color:#d6e0eb;color:#4b6079;opacity:1}
+.pi-today-scan-button svg {width:16px;height:16px}

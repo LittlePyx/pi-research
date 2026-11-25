@@ -9,6 +9,8 @@ import {
   monitorAutomationPauseCopy,
   monitorAutomationPauseReason,
   recordMonitorVisitActivity,
+  sourceScanCoversToday,
+  todayMonitorWakeAt,
 } from "../lib/monitor-automation.mjs";
 import { shouldBlockManualMonitorStart } from "../lib/monitor-runtime-control.mjs";
 import { SCHEDULED_MONITOR_SPACE_SQL } from "../lib/monitor-scheduler.mjs";
@@ -22,6 +24,19 @@ const healthy = {
   dailyRequests: 8,
   dailyTokens: 24_000,
 };
+
+test("Today uses Shanghai midnight and resumes persisted review at its due time", () => {
+  const midnight = Date.parse("2026-08-21T16:00:00Z");
+  const lastRunAt = "2026-08-21 15:45:00";
+  const scan = {status:"ready",lastRunAt};
+  assert.equal(sourceScanCoversToday(lastRunAt,new Date(midnight-1)),true);
+  assert.equal(todayMonitorWakeAt(scan,midnight-1),null);
+  assert.equal(todayMonitorWakeAt(scan,midnight),midnight);
+  const retry = new Date(midnight+120_000).toISOString();
+  assert.equal(todayMonitorWakeAt({...scan,status:"error",scanJob:{nextRetryAt:retry}},midnight),midnight+120_000);
+  assert.equal(todayMonitorWakeAt({...scan,qualityQueue:{pendingCount:1},nextRunAt:retry},midnight-1),midnight+120_000);
+  assert.equal(todayMonitorWakeAt({...scan,automation:{pauseReason:"space_deleted"}},midnight),null);
+});
 
 test("active workspaces keep draining backlog while only inactive automation is capped", () => {
   assert.equal(monitorAutomationPauseReason(healthy), null);

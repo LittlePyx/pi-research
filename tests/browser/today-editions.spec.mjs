@@ -30,7 +30,8 @@ test('Today groups all remaining selections and unread recommendations with orig
   const dailyBrief={date:'2026-10-19',updatedAt:'2026-10-19',status:'ready',isCurrent:false,model:'fixture',
    headlineZh:'旧简报标题',overviewZh:'旧简报内容',signalsZh:[],signalsEn:[],readingPlanZh:[],readingPlanEn:[],
    paperIds:[first.id,prior.id],metrics:{}};
-  return route.fulfill({response,json:{...body,monitor:{...body.monitor,dailyBrief,historyPapers:[prior,withoutImage,...body.monitor.historyPapers]}}});
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt:new Date().toISOString(),qualityQueue:null,scanJob:null,
+   dailyBrief,historyPapers:[prior,withoutImage,...body.monitor.historyPapers]}}});
  });
  await page.goto('/__acceptance/start');
  await page.goto('/#today?space=acceptance-library');
@@ -99,6 +100,12 @@ test('two browsers reconcile the latest issue on focus and keep a pinned issue u
   let latest=editions[0];
   const scans=[];
   for(const page of [first,second]){
+   await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
+    if(route.request().method()!=='GET')return route.abort();
+    const response=await route.fetch();
+    const body=await response.json();
+    return route.fulfill({response,json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt:new Date().toISOString(),qualityQueue:null,scanJob:null}}});
+   });
    await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>{
     const id=new URL(route.request().url()).searchParams.get('editionId');
     return route.fulfill({json:{brief:id?editions.find(item=>item.snapshotId===id):latest,archive:{
@@ -121,49 +128,74 @@ test('two browsers reconcile the latest issue on focus and keep a pinned issue u
   await expect(first.getByRole('region',{name:'本期主推',exact:true})).toContainText(sample.sources[0].title);
   await expect(first).toHaveURL(/edition=shared-edition-0/);
   expect(scans).toEqual([]);
- }finally{await Promise.all([first.close(),second.close()]);}
+ }finally{
+  await Promise.all([first.unrouteAll({behavior:'wait'}),second.unrouteAll({behavior:'wait'})]);
+  await Promise.all([first.close(),second.close()]);
+ }
 });
 
-test('Today reads one published issue across routes and only changes after a manual scan',async({page})=>{
+test('Today scans once on entry, continues review and archives separate same-day manual scans',async({page})=>{
  const [first,second]=sample.sources;
  const issue=(source,id,day)=>({snapshotId:id,capturedAt:`2026-10-${day}T08:00:00Z`,job:{trigger:'manual'},scope:{problemId:null},
   summary:{briefDate:`2026-10-${day}`,overviewZh:'从保存的摘要证据选择论文。',overviewEn:''},records:[{paperId:source.id,title:source.title,selected:true,
    signalZh:'冻结的入选理由',url:source.url,authors:source.authors,queries:[],abstractText:''}],currentStates:[],
   coverage:{bounded:false,capturedCount:1,candidateCount:1,reviewCount:1}});
- const original=issue(first,'edition-first','20'),next=issue(second,'edition-next','21');
- let current=original,scans=[];
+ const original=issue(first,'edition-first','20');
+ const todayClock=new Date().toISOString();
+ const automatic={...issue(second,'edition-auto','21'),capturedAt:todayClock,job:{trigger:'visit'}};
+ const next={...issue(first,'edition-next','21'),capturedAt:todayClock};
+ let current=original,scans=[],lastRunAt=null,queuePending=false;
+ const queue=()=>({pendingCount:queuePending?1:0, verificationCount:0,retryCount:0,awaitingAbstractCount:0});
+ await page.route(url=>url.pathname==='/api/spaces',async route=>{
+  if(route.request().method()!=='GET')return route.continue();
+  const saved=await route.fetch();
+  return route.fulfill({response:saved,json:{...await saved.json(),modelConfigured:true,model:'deepseek-flash'}});
+ });
+ await page.route(url=>url.pathname==='/api/model-settings',route=>route.fulfill({json:{configured:true,model:'deepseek-flash'}}));
  await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>{
   const id=new URL(route.request().url()).searchParams.get('editionId');
   return route.fulfill({json:{brief:id===original.snapshotId?original:current,archive:{
    currentId:current.snapshotId,
-   editions:(current===original?[original]:[next,original]).map(item=>({id:item.snapshotId,date:item.summary.briefDate,publishedAt:item.capturedAt,trigger:'manual'})),
+   editions:(current===original?[original]:current===automatic?[automatic,original]:[next,automatic,original]).map(item=>({id:item.snapshotId,date:item.summary.briefDate,publishedAt:item.capturedAt,trigger:item.job.trigger})),
    changes:current===next&&id!==original.snapshotId?{added:1,removed:1}:null,
   }}});
  });
- await page.route(url=>url.pathname==='/api/monitor',async route=>{
-  if(route.request().method()!=='POST')return route.continue();
-  const start=route.request().postDataJSON();
-  scans.push(start);
-  current=next;
+ await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
   const saved=await page.request.get('/api/monitor?spaceId=acceptance-library');
   const body=await saved.json();
-  return route.fulfill({json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt:'2026-10-21T08:00:00Z'}}});
+  if(route.request().method()!=='POST')return route.fulfill({json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt,nextRunAt:todayClock,qualityQueue:queue()}}});
+  const start=route.request().postDataJSON();
+  scans.push(start);
+  if(start.dailyVisit&&!lastRunAt){
+   current=automatic;
+   lastRunAt=todayClock;
+   queuePending=true;
+  }else if(start.dailyVisit){
+   queuePending=false;
+  }else{
+   current=next;
+   lastRunAt=new Date(Date.parse(todayClock)+1000).toISOString();
+  }
+  return route.fulfill({json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt,nextRunAt:todayClock,qualityQueue:queue()}}});
  });
  const today='/#today?space=acceptance-library';
  const featured=page.getByRole('region',{name:'本期主推',exact:true});
  await page.goto('/__acceptance/start');
  await page.goto(today);
- await expect(featured).toContainText(first.title);
+ await expect(featured).toContainText(second.title);
  await page.reload();
- await expect(featured).toContainText(first.title);
+ await expect(featured).toContainText(second.title);
+ await expect.poll(()=>scans.length).toBe(2);
+ expect(scans.map(({trigger,dailyVisit})=>({trigger,dailyVisit}))).toEqual([{trigger:'visit',dailyVisit:true},{trigger:'visit',dailyVisit:true}]);
  await page.goto('/#library?space=acceptance-library');
  await page.goto(today);
- await expect(featured).toContainText(first.title);
- expect(scans).toEqual([]);
- await page.getByRole('button',{name:'扫描新文献',exact:true}).click();
  await expect(featured).toContainText(second.title);
+ expect(scans).toHaveLength(2);
+ await page.getByRole('button',{name:'扫描新文献',exact:true}).click();
+ await expect(featured).toContainText(first.title);
  await expect(page.getByText('较上期新增 1 篇，移出 1 篇',{exact:false})).toBeVisible();
- expect(scans.map(({trigger,action})=>({trigger,action}))).toEqual([{trigger:'manual',action:'start'}]);
+ expect(scans.at(-1)).toMatchObject({trigger:'manual',action:'start'});
+ await expect(page.getByRole('option',{name:/自动扫描/})).toHaveCount(1);
  await page.getByRole('combobox',{name:'快报期次',exact:true}).selectOption(original.snapshotId);
  await expect(page).toHaveURL(/edition=edition-first/);
  await expect(featured).toContainText(first.title);
@@ -174,5 +206,6 @@ test('Today reads one published issue across routes and only changes after a man
  await expect(featured).toContainText(first.title);
  await page.reload();
  await expect(featured).toContainText(first.title);
- expect(scans).toHaveLength(1);
+ expect(scans).toHaveLength(3);
+ await page.unrouteAll({behavior:'wait'});
 });

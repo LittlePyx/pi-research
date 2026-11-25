@@ -96,7 +96,10 @@ export async function readTodayArchive(db:D1Database,spaceId:string,editionId:st
   COALESCE(j.completed_at,b.created_at) AS publishedAt, j.trigger_source AS trigger
   FROM monitor_scan_jobs j JOIN monitor_task_briefs b ON b.space_id=j.space_id AND b.scan_job_id=j.id
   WHERE j.space_id=? AND j.status='ready' AND json_extract(b.payload_json,'$.summary.status')='ready'
-   AND (j.trigger_source='manual' OR (j.resume_of_job_id IS NULL AND COALESCE(json_extract(j.work_queue_json,'$.scanMode'),'')!='quality_queue'))
+   AND COALESCE(json_extract(j.work_queue_json,'$.scanMode'),'')!='quality_queue'
+   AND (j.resume_of_job_id IS NULL OR EXISTS(
+    SELECT 1 FROM monitor_scan_jobs interrupted WHERE interrupted.id=j.resume_of_job_id
+     AND interrupted.space_id=j.space_id AND interrupted.status='error'))
    AND b.rowid=(SELECT MIN(first.rowid) FROM monitor_task_briefs first WHERE first.space_id=j.space_id AND first.scan_job_id=j.id
     AND json_extract(first.payload_json,'$.summary.status')='ready')
   ORDER BY datetime(publishedAt) DESC,b.rowid DESC LIMIT 30`).bind(spaceId).all<TodayEdition>()).results:[];
@@ -111,7 +114,13 @@ export async function readTodayArchive(db:D1Database,spaceId:string,editionId:st
  const savedIds=new Set(snapshots.map(item=>item.id));
  const read=(id:string)=>savedIds.has(id)?readTaskBrief(db,spaceId,'',id):readLegacyEdition(db,spaceId,id.slice(7));
  const selectedIndex=editions.findIndex(edition=>edition.id===selected);
- const issue=selected&&selectedIndex>=0?await read(selected):null;
+ const archivedSnapshot=editionId&&selectedIndex<0&&snapshotStorage&&!editionId.startsWith('legacy-')
+  ? await db.prepare(`SELECT b.id FROM monitor_task_briefs b JOIN monitor_scan_jobs j ON j.id=b.scan_job_id AND j.space_id=b.space_id
+    WHERE b.space_id=? AND b.id=? AND j.status='ready' AND json_extract(b.payload_json,'$.summary.status')='ready'`)
+    .bind(spaceId,editionId).first<{id:string}>():null;
+ const issue=selected&&selectedIndex>=0?await read(selected):editionId.startsWith('legacy-')
+  ? await readLegacyEdition(db,spaceId,editionId.slice(7))
+  : archivedSnapshot?await readTaskBrief(db,spaceId,'',archivedSnapshot.id):null;
  const prev=issue&&editions[selectedIndex+1]?await read(editions[selectedIndex+1].id):null;
  const keys=(brief:TaskBriefView)=>new Set(brief.records.filter(r=>r.selected).map(r=>r.paperId||r.canonicalId));
  const before=prev?keys(prev):null,after=issue?keys(issue):null;

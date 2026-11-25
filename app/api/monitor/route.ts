@@ -78,6 +78,8 @@ import {
   monitorAutomationPauseCopy,
   monitorAutomationPauseReason,
   recordMonitorVisitActivity,
+  shanghaiDateKey,
+  sourceScanCoversToday,
 } from "../../../lib/monitor-automation.mjs";
 import { enqueueMonitorCandidates } from "../../../lib/monitor-candidate-queue";
 import { buildReliabilityProgram } from "../../../lib/monitor-reliability.mjs";
@@ -3775,13 +3777,6 @@ function briefList(value: unknown, limit = 4, maxLength = 360) {
   return value.map((item) => cleanText(String(item)).slice(0, maxLength)).filter(Boolean).slice(0, limit);
 }
 
-function shanghaiDateKey(date: Date) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {
-    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
-  }).formatToParts(date).map((part) => [part.type, part.value]));
-  return `${parts.year}-${parts.month}-${parts.day}`;
-}
-
 function mondayKey(dateKey: string) {
   const date = new Date(`${dateKey}T12:00:00Z`);
   const day = date.getUTCDay() || 7;
@@ -5122,7 +5117,7 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
        started_at, completed_at, error, work_queue_json
        FROM monitor_scan_jobs WHERE space_id = ?
        ORDER BY CASE WHEN id = (SELECT active_job_id FROM monitor_runs WHERE space_id = ?) THEN 0 ELSE 1 END,
-        datetime(started_at) DESC, id DESC LIMIT 1`,
+        datetime(started_at) DESC, rowid DESC LIMIT 1`,
     ).bind(space.id, space.id).first<ScanJobRow>(),
     database.prepare(
       `SELECT source_key, channel, SUM(attempt_count) AS attempt_count,
@@ -6667,7 +6662,7 @@ async function runLegacyMonitor(request: Request) {
 }
 
 export async function POST(request: Request) {
-  let payload: { spaceId?: string; force?: boolean; reviewPending?: boolean; trigger?: ScanTrigger; action?: "start" | "advance" | "enhance" | "legacy"; jobId?: string; idempotencyKey?: string; leaseToken?: string; leaseGeneration?: number };
+  let payload: { spaceId?: string; force?: boolean; reviewPending?: boolean; dailyVisit?: boolean; trigger?: ScanTrigger; action?: "start" | "advance" | "enhance" | "legacy"; jobId?: string; idempotencyKey?: string; leaseToken?: string; leaseGeneration?: number };
   try {
     payload = await request.json();
   } catch {
@@ -6684,6 +6679,7 @@ export async function POST(request: Request) {
   const trigger: ScanTrigger = payload.trigger === "scheduled" || payload.trigger === "manual" || payload.trigger === "visit"
     ? payload.trigger : payload.force ? "manual" : "visit";
   const reviewPending = payload.reviewPending === true;
+  const dailyVisit = trigger === "visit" && payload.dailyVisit === true && !payload.jobId;
   if (reviewPending && (action !== "start" || trigger !== "manual")) return Response.json({ error: "Manual start required for candidate review" }, { status: 400 });
   let advanceLockJobId = "";
   let advanceLockToken = "";
@@ -6808,7 +6804,7 @@ export async function POST(request: Request) {
 
   try {
     if (action === "start") {
-      if(trigger==="visit"&&!payload.jobId)return Response.json(await readState(database,space,{cached:true}));
+      if(trigger==="visit"&&!payload.jobId&&!dailyVisit)return Response.json(await readState(database,space,{cached:true}));
       const restoredPause=await database.prepare("SELECT automation_pause_reason FROM monitor_runs WHERE space_id=?").bind(space.id).first<{automation_pause_reason:string}>();
       if(trigger!=='manual'&&restoredPause?.automation_pause_reason==='space_deleted')return Response.json(await readState(database,space,{cached:true,automationPaused:true}));
       await database.prepare(
@@ -6836,11 +6832,11 @@ export async function POST(request: Request) {
       const activeJob = await database.prepare(
         `SELECT id, status, checkpoint, work_queue_json, retry_count, current_source
          FROM monitor_scan_jobs WHERE space_id = ? AND status NOT IN ('ready', 'error')
-         ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, datetime(started_at) DESC, id DESC LIMIT 1`,
+         ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, datetime(started_at) DESC, rowid DESC LIMIT 1`,
       ).bind(space.id, previous?.active_job_id || "").first<{ id: string; status: string; checkpoint: string; work_queue_json: string; retry_count: number; current_source: string }>();
       const now = new Date();
       const lockExpiry = previous?.lock_expires_at ? Date.parse(previous.lock_expires_at) : 0;
-      if(trigger==="visit"&&activeJob?.id!==payload.jobId)return Response.json(await readState(database,space,{cached:true}));
+      if(trigger==="visit"&&!dailyVisit&&activeJob?.id!==payload.jobId)return Response.json(await readState(database,space,{cached:true}));
       if (activeJob && previous) {
         const durableCheckpoint = durableMonitorCheckpoint(activeJob.status, activeJob.checkpoint);
         if (durableCheckpoint !== activeJob.checkpoint) {
@@ -6904,7 +6900,7 @@ export async function POST(request: Request) {
          started_at, completed_at, error
          FROM monitor_scan_jobs WHERE space_id = ?
          ORDER BY CASE WHEN id = (SELECT active_job_id FROM monitor_runs WHERE space_id = ?) THEN 0 ELSE 1 END,
-          datetime(started_at) DESC, id DESC LIMIT 1`,
+          datetime(started_at) DESC, rowid DESC LIMIT 1`,
       ).bind(space.id, space.id).first<StagedJobRow>();
       if (trigger !== "manual" && previousJob?.status === "error" && isNonRetryableDeepSeekError(previousJob.error)) {
         if (trigger === "scheduled") await pauseMonitorAutomation(database, space.id, "model_unavailable");
@@ -6925,7 +6921,19 @@ export async function POST(request: Request) {
       const incompleteDraftCarryover = Boolean(incompleteDraftCarryoverIds.length);
       const qualityCarryover = verificationCarryover || incompleteDraftCarryover;
       const previousTime = previous?.last_run_at ? Date.parse(previous.last_run_at) : 0;
-      const pendingQualityCandidates = reviewPending || (!pipelineOutdated && previousJob?.status === "ready")
+      const dailyKey = `monitor:${space.id}:visit:day:${shanghaiDateKey(now)}`;
+      const dailyAttempt = dailyVisit && !sourceScanCoversToday(previous?.last_run_at, now)
+        ? await database.prepare("SELECT id FROM monitor_scan_jobs WHERE space_id=? AND request_key=?").bind(space.id, dailyKey).first<{id:string}>()
+        : null;
+      const freshDailyScan = dailyVisit && !sourceScanCoversToday(previous?.last_run_at, now) && !dailyAttempt;
+      const retryAt = Date.parse(previousJob?.next_retry_at || "");
+      if (dailyVisit && previousJob?.status === "error" && retryAt > now.getTime()) {
+        return Response.json(await readState(database, space, { cached: true }));
+      }
+      const queueDue = !previous?.next_run_at || Date.parse(previous.next_run_at) <= now.getTime();
+      const continueDueQueue = !freshDailyScan && (dailyVisit || trigger === "scheduled") && queueDue
+        && (!previousJob || previousJob.status === "ready");
+      const pendingQualityCandidates = reviewPending || continueDueQueue || (!pipelineOutdated && previousJob?.status === "ready")
         ? await pendingCandidateQueue(database, space.id)
         : [];
       // Explicit review reuses interrupted checkpoints first; a deleted-space
@@ -6940,7 +6948,8 @@ export async function POST(request: Request) {
         previousCandidateIds: [...previousWork.candidateIds, ...previousWork.deepIds],
         pendingCandidates: pendingQualityCandidates, now: now.getTime(),
       });
-      const qualityQueueContinuation = explicitQualityQueue || carryoverQueueHandoff || shouldStartMonitorQualityQueueContinuation({
+      const qualityQueueContinuation = explicitQualityQueue || (!freshDailyScan && (carryoverQueueHandoff
+        || (continueDueQueue && !qualityCarryover && pendingQualityCandidates.length > 0) || shouldStartMonitorQualityQueueContinuation({
         trigger,
         previousJobStatus: previousJob?.status || "",
         pipelineOutdated,
@@ -6949,7 +6958,10 @@ export async function POST(request: Request) {
         lastSourceScanAt: previous?.last_run_at || null,
         now: now.getTime(),
         cadenceMs: CADENCE_MS,
-      });
+      })));
+      if (dailyVisit && !freshDailyScan && !queueDue && previousJob?.status !== "error") {
+        return Response.json(await readState(database, space, { cached: true }));
+      }
       const compactResetEligible = trigger !== "manual"
         && previousWork.scanMode === "fresh_only"
         && Boolean(previousJob?.status === "ready" && previousTime)
@@ -6960,7 +6972,7 @@ export async function POST(request: Request) {
         && dailyReviewTopupDue(dailyProgress, now.getTime(), previous?.last_run_at || null, previous?.next_run_at || null);
       const minimumAge = developmentAnalysisUnbounded() && trigger === "manual"
         ? 0 : compactResetEligible ? 0 : payload.force ? MANUAL_COOLDOWN_MS : CADENCE_MS;
-      if (!dailyTopup && !qualityCarryover && !qualityQueueContinuation && !pipelineOutdated && previousJob?.status !== "error" && previousTime >= MONITOR_LLM_REVIEW_RELEASED_AT && now.getTime() - previousTime < minimumAge) {
+      if (!freshDailyScan && !dailyTopup && !qualityCarryover && !qualityQueueContinuation && !pipelineOutdated && previousJob?.status !== "error" && previousTime >= MONITOR_LLM_REVIEW_RELEASED_AT && now.getTime() - previousTime < minimumAge) {
         return Response.json(await readState(database, space, {
           cached: true,
           throttled: Boolean(payload.force),
@@ -6973,10 +6985,12 @@ export async function POST(request: Request) {
         ? inferResumeCheckpoint(previousJob, previousWork)
         : incompleteDraftCarryover ? "deep_reviewing"
           : verificationCarryover ? "verifying_recommendations" : "planning";
-      const resumable = Boolean(!explicitQualityQueue && !carryoverQueueHandoff && !pipelineOutdated && resumeCheckpoint !== "planning"
-        && (previousJob?.status === "error" || qualityCarryover));
-      // Automatic work can finish saved checkpoints or review a saved queue. Fresh retrieval requires a manual start.
-      if(trigger!=="manual"&&!resumable&&!qualityQueueContinuation)
+      const resumePlanning = dailyVisit && previousJob?.status === "error" && Number.isFinite(retryAt) && !freshDailyScan;
+      const resumable = Boolean(!explicitQualityQueue && !qualityQueueContinuation && !pipelineOutdated
+        && (resumeCheckpoint !== "planning" || resumePlanning)
+        && (previousJob?.status === "error" || (qualityCarryover && trigger !== "manual")));
+      // Unattended work drains saved queues. A fresh automatic scan needs a Today visit.
+      if(trigger!=="manual"&&!freshDailyScan&&!resumable&&!qualityQueueContinuation)
         return Response.json(await readState(database,space,{cached:true,manualScanRequired:true}));
       const retryLineageJobId = previousJob?.status === "error" && !pipelineOutdated
         ? previousJob.id : resumable ? previousJob?.id || "" : "";
@@ -6989,6 +7003,7 @@ export async function POST(request: Request) {
       const quotaResponse = await enforceAnalysisBudget(startMinimum, startBudget);
       if (quotaResponse) return quotaResponse;
       if (resumable) {
+        if (previousJob?.status === "ready") previousWork.scanMode = "quality_queue";
         previousWork.resumeCheckpoint = "";
         previousWork.screenFailureCount = 0;
         previousWork.deepFailureCount = 0;
@@ -7038,7 +7053,10 @@ export async function POST(request: Request) {
             ? `从已保存进度继续 · ${new Set([...previousWork.deepCompletedIds, ...previousWork.deepDeferredIds]).size} / ${previousWork.deepIds.length} 篇已处理`
             : "从已保存检查点继续本轮扫描"
         : "Pi 正在制定本轮检索计划";
-      const requestKey = cleanText(payload.idempotencyKey || "").slice(0, 180)
+      // New discovery claims the day inside the job insert's existing unique index.
+      const claimDailyScan = freshDailyScan && !resumable && !qualityQueueContinuation;
+      const requestKey = claimDailyScan ? dailyKey
+        : (!dailyVisit && cleanText(payload.idempotencyKey || "").slice(0, 180))
         || monitorStartRequestKey({
           spaceId: space.id,
           trigger,
@@ -7058,12 +7076,14 @@ export async function POST(request: Request) {
       }
       let leaseResults: D1Result<unknown>[];
       try {
+        const claim = database.prepare(MONITOR_NEW_RUN_CLAIM_SQL + (claimDailyScan
+          ? " AND (last_run_at IS NULL OR date(last_run_at, '+8 hours') IS NULL OR date(last_run_at, '+8 hours') <> ?)" : ""));
         leaseResults = await database.batch([
-          database.prepare(MONITOR_NEW_RUN_CLAIM_SQL).bind(
+          claim.bind(
             initialStatus, lockToken, monitorLeaseExpiry(now.getTime()), jobId, trigger,
             resumable ? previousJob?.recommended_count || 0 : qualityQueueContinuation ? previous?.new_count || 0 : 0,
             resumable ? previousJob?.discovered_count || 0 : qualityQueueContinuation ? previous?.scanned_count || 0 : 0,
-            trigger === "scheduled" ? 1 : 0, space.id,
+            trigger === "scheduled" ? 1 : 0, space.id, ...(claimDailyScan ? [shanghaiDateKey(now)] : []),
           ),
           database.prepare(
           `INSERT INTO monitor_scan_jobs
@@ -7154,7 +7174,7 @@ export async function POST(request: Request) {
          started_at, completed_at, error
          FROM monitor_scan_jobs WHERE space_id = ?
          ORDER BY CASE WHEN id = (SELECT active_job_id FROM monitor_runs WHERE space_id = ?) THEN 0 ELSE 1 END,
-          datetime(started_at) DESC, id DESC LIMIT 1`,
+          datetime(started_at) DESC, rowid DESC LIMIT 1`,
       ).bind(space.id, space.id).first<StagedJobRow>();
     if (!job) return Response.json({ error: "No scan job is available" }, { status: 404 });
     if (action === "advance" && ["ready", "error"].includes(job.status)) {
@@ -7442,7 +7462,8 @@ export async function POST(request: Request) {
         scanMode: work.scanMode,
         compactResetAt,
         cadenceMs: CADENCE_MS,
-        continuationMs: BACKGROUND_VERIFICATION_RETRY_MS,
+        continuationMs: verificationPending || work.deepDeferredIds.length || job.trigger_source === "scheduled"
+          ? BACKGROUND_VERIFICATION_RETRY_MS : 60_000,
       });
       const dailyProgress = await readDailyReviewProgress(database, space.id, completedAt.getTime());
       if (work.scanMode !== "fresh_only" && needsDailyReviewTopup(dailyProgress)) {

@@ -157,9 +157,9 @@ test("monitoring starts immediately and advances through resumable two-pass AI s
   assert.match(client, /action: "enhance"/);
   assert.match(client, /每完成一批就会立即保存/);
   assert.match(client, /从断点继续/);
-  assert.match(client, /pipelineDetached/);
   const manualMonitor = client.slice(client.indexOf("const runManualMonitor"), client.indexOf("const openSourceSettings"));
-  assert.ok(manualMonitor.indexOf("const stopPolling = startMonitorPolling") < manualMonitor.indexOf('const response = await fetch("/api/monitor"'));
+  assert.match(manualMonitor, /const work = data\.monitor\.leaseOwner[\s\S]*advanceMonitorPipeline : followMonitorPipeline/);
+  assert.match(manualMonitor, /finally \{[\s\S]*stopPolling\(\);[\s\S]*monitorActionRef\.current\.delete\(spaceId\)/);
   assert.match(worker, /action: "advance"/);
   assert.match(schema, /workQueueJson/);
   assert.match(migration, /work_queue_json/);
