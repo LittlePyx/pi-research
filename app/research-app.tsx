@@ -16,7 +16,7 @@ import {useTaskBrief} from "./components/use-task-brief";
 import {taskBriefOverview} from "../lib/task-brief-presentation.mjs";
 import {useLibrarySearch} from "./components/use-library-search";
 import {digestOverview} from "../lib/digest-overview.mjs";
-import {TodayDiscoveryStatus} from "./components/today-discovery-status";
+import {discoveryTriggerLabel, TodayDiscoveryStatus} from "./components/today-discovery-status";
 import { RecommendationMemoryLink } from "./components/recommendation-memory-link";
 import { ResearchPreferencesPanel } from "./components/research-preferences-panel";
 import {readSavedJson,SavedReadError} from '../lib/saved-read';
@@ -834,7 +834,7 @@ const copy = {
     daysFocus: "主打最新：快速捕捉刚出现的问题、结果和方法。",
     monthsFocus: "新且高质量：兼顾时效、相关性、来源质量与早期引用信号。",
     yearsFocus: "高质量且有用：优先可复用、能指导方法或研究路线的工作。",
-    autoVisit: "后台每 10 分钟检查到期空间；每个研究空间每 24 小时最多完成一次常规扫描。打开页面时会立即显示上次结果，并继续展示本轮真实进度。",
+    autoVisit: "按北京时间，每个空间当天尚未检索时，打开「今日」会自动检索一次。当天再次检索需手动发起。已有候选到期后会自动继续评审。",
     lastScan: "上次扫描",
     nextScan: "下次可扫描",
     neverScanned: "尚未扫描",
@@ -1056,7 +1056,7 @@ const copy = {
     daysFocus: "Newest first: catch problems, results, and methods that just appeared.",
     monthsFocus: "New and high quality: balance recency, relevance, venue quality, and early citation signals.",
     yearsFocus: "High quality and useful: prioritize reusable work that guides methods or research direction.",
-    autoVisit: "The background checks due spaces every 10 minutes; each research space completes at most one routine scan every 24 hours. Opening the page shows the last results immediately while real progress continues.",
+    autoVisit: "Opening Today starts one search per workspace if none has run that day (China Standard Time). Start additional searches manually. Saved candidates resume review automatically when due.",
     lastScan: "Last scan",
     nextScan: "Next eligible scan",
     neverScanned: "Not scanned yet",
@@ -2505,7 +2505,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const analysisBudgetBlocked = monitor?.analysisBudget?.available === false;
   const manualCooldownBlocked = shouldBlockManualMonitorStart(monitor);
   const backgroundAutomationDeferred = Boolean(monitor?.automationDeferred && !scanIsActive);
-  const pendingTodayReviews = monitor?.qualityQueue?.pendingCount || 0;
   const failedScanJob = monitor?.status === "error" ? monitor.scanJob || null : null;
   const failedScanError = failedScanJob?.error || monitor?.error || "";
   const resumeAvailable = Boolean(failedScanJob && (failedScanJob.candidateCount || failedScanJob.reviewedCount || failedScanJob.checkpoint === "retry_pending"));
@@ -2521,6 +2520,14 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     : monitoring && resumeAvailable ? (locale === "zh" ? "正在检查模型并恢复已保存断点" : "Checking the model and restoring the saved checkpoint")
       : monitorPhaseLabel(scanIsActive ? effectiveScanStatus : monitor?.status, locale);
   const scanPhase = scanIsActive && activeScanJob?.currentSource ? `${baseScanPhase} · ${activeScanJob.currentSource}` : baseScanPhase;
+  const scanTrigger = discoveryTriggerLabel(activeScanJob, locale);
+  const showTodayScanAction = !scanIsActive || canResumeActiveScan;
+  const showTodayDiscoveryStatus = todaySurface === "home" && !demo && !todayEdition && !workspaceLoadFailed && todayDiscoveryState !== "idle";
+  const todayScanRestriction = manualCooldownBlocked
+    ? (locale === "zh" ? `约 ${monitor?.retryAfterMinutes} 分钟后可再扫描` : `Scan again in about ${monitor?.retryAfterMinutes} min`)
+    : analysisBudgetBlocked ? (locale === "zh" ? "今日扫描额度已用完" : "Today's scan allowance is used")
+      : modelConnectionState !== "connected" && modelConnectionState !== "checking"
+        ? (locale === "zh" ? "连接模型后启用每日扫描" : "Connect a model to enable daily scans") : "";
   const reloadSavedMonitor = async () => {
     const spaceId = activeSpace.id;
     if(savedMonitorReadRef.current?.spaceId===spaceId&&!savedMonitorReadRef.current.controller.signal.aborted)return;
@@ -5413,38 +5420,32 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&focusWorkspaceSection("#today-recommendations"))event.preventDefault();}}>
                   {locale==="zh"?`更多推荐 · ${moreReadingCount} 篇`:`More reading · ${moreReadingCount}`} <span aria-hidden="true">↓</span>
                 </a>}
-                {todaySurface!=="discovery"&&(todaySurface!=="home"||todayDiscoveryState==="idle")&&
+                {todaySurface!=="discovery"&&!showTodayDiscoveryStatus&&
                   <a href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery"})}>{locale==="zh"?"发现进度":"Discovery progress"}</a>}
                 {todaySurface!=="settings"&&<a href={workspaceHash({view:"today",space:activeSpace.id,panel:"settings"})}>{locale==="zh"?"设置":"Settings"}</a>}
               </nav>
             </section>
 
             {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&<section className="pi-today-archive" aria-label={locale==="zh"?"扫描与快报期次":"Scanning and brief editions"}>
-              <div className="pi-today-scan">
-                <button type="button" className="pi-today-scan-button" onClick={()=>{if(todayEdition)navigate("today",undefined,{panel:"home",todayEdition:undefined});void runManualMonitor(false,false,canResumeActiveScan?activeScanJob?.id:undefined)}} disabled={!monitor||monitoring||analysisBudgetBlocked||(!canResumeActiveScan&&(scanIsActive||manualCooldownBlocked))} aria-describedby="today-scan-policy">
+              {!todayEdition&&<div className="pi-today-scan">
+                {showTodayScanAction&&<button type="button" className="pi-today-scan-button" onClick={()=>void runManualMonitor(false,false,canResumeActiveScan?activeScanJob?.id:undefined)} disabled={!monitor||monitoring||analysisBudgetBlocked||(!canResumeActiveScan&&manualCooldownBlocked)} aria-describedby={todayScanRestriction?"today-scan-restriction":undefined}>
                   <InterfaceIcon name="refresh" />
-                  {canResumeActiveScan?(locale==="zh"?"从断点继续":"Resume saved scan"):scanIsActive?(activeScanJob?.scanMode==="quality_queue"?(locale==="zh"?"继续评审中…":"Reviewing saved candidates…"):(locale==="zh"?"扫描进行中…":"Scan in progress…")):resumeAvailable?(locale==="zh"?"继续上次扫描":"Resume scan"):(locale==="zh"?"扫描新文献":"Scan for papers")}
-                </button>
-                <span id="today-scan-policy">{manualCooldownBlocked
-                  ? (locale==="zh"?`约 ${monitor?.retryAfterMinutes} 分钟后可再扫描`:`Scan again in about ${monitor?.retryAfterMinutes} min`)
-                  : analysisBudgetBlocked ? (locale==="zh"?"今日扫描额度已用完":"Today's scan allowance is used")
-                  : modelConnectionState!=="connected" && modelConnectionState!=="checking" ? (locale==="zh"?"连接模型后启用每日扫描":"Connect a model to enable daily scans")
-                  : !scanIsActive&&pendingTodayReviews>0&&!monitor?.automation?.paused
-                    ? (locale==="zh"?`${pendingTodayReviews} 篇候选待评审，会自动接续`:`${pendingTodayReviews} candidates awaiting automatic review`)
-                  : (locale==="zh"?"每日首次打开自动扫描 · 可手动加扫":"Auto-scans on your first visit each day · scan again manually")}</span>
-              </div>
+                  {canResumeActiveScan||resumeAvailable?(locale==="zh"?"从断点继续":"Resume saved scan"):(locale==="zh"?"扫描新文献":"Scan for papers")}
+                </button>}
+                {showTodayScanAction&&todayScanRestriction&&<span id="today-scan-restriction">{todayScanRestriction}</span>}
+                {showTodayDiscoveryStatus&&<TodayDiscoveryStatus state={todayDiscoveryState} phase={activeScanJob||resumeAvailable?baseScanPhase:""} trigger={scanTrigger} locale={locale} href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery",focus:monitor?.status==="error"?"recovery":undefined})}/>}
+              </div>}
               {Boolean(taskBriefState.archive?.editions.length)&&<label>{locale==="zh"?"快报期次":"Edition"}
                 <select value={todayEdition} onChange={event=>navigate("today",undefined,{panel:"home",todayEdition:event.target.value||undefined})}>
                   <option value="">{locale==="zh"?"最新一期":"Latest edition"}</option>
                   {taskBriefState.archive?.editions.filter(item=>item.id!==taskBriefState.archive?.currentId||todayEdition===item.id).map(item=><option key={item.id} value={item.id}>{formatMonitorDate(item.publishedAt,locale)}{item.trigger==="manual"?(locale==="zh"?" · 手动扫描":" · Manual scan"):item.trigger==="visit"?(locale==="zh"?" · 自动扫描":" · Automatic scan"):""}</option>)}
                 </select>
               </label>}
-              {taskBriefState.brief&&<span>{locale==="zh"?"发布于 ":"Published "}{formatMonitorDate(taskBriefState.brief.capturedAt,locale)}{taskBriefState.archive?.changes&&(locale==="zh"?" · 较上期新增 "+taskBriefState.archive.changes.added+" 篇，移出 "+taskBriefState.archive.changes.removed+" 篇":" · "+taskBriefState.archive.changes.added+" added, "+taskBriefState.archive.changes.removed+" removed")}</span>}
+              {taskBriefState.brief&&<span className="pi-today-edition-meta">{locale==="zh"?"发布于 ":"Published "}{formatMonitorDate(taskBriefState.brief.capturedAt,locale)}{taskBriefState.archive?.changes&&(locale==="zh"?" · 较上期新增 "+taskBriefState.archive.changes.added+" 篇，移出 "+taskBriefState.archive.changes.removed+" 篇":" · "+taskBriefState.archive.changes.added+" added, "+taskBriefState.archive.changes.removed+" removed")}</span>}
             </section>}
-            {todaySurface==="home"&&!demo&&<TodayDiscoveryStatus state={todayDiscoveryState} hasReading={Boolean(resumePaper || currentQuestionReadingIds.length || dailyBriefPapers.length || additionalTodayPapers.length)} phase={baseScanPhase} discovered={activeScanJob?.discoveredCount} screened={activeScanJob?.reviewedCount} locale={locale} href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery",focus:monitor?.status==="error"?"recovery":undefined})}/>}
 
 
-            {todaySurface!=="settings" && !workspaceLoadFailed && (activeSpaceSupportsLearning||todaySurface==="home") && <DeferredWorkspacePanel locale={locale}><ResearchEntry unreadRecommendations={unreadRecommendations} published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={taskBriefState.loading} discoveryNoticeVisible={todaySurface==="home"&&!demo&&todayDiscoveryState!=="idle"} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={taskBriefState.brief} taskBriefError={taskBriefState.error} overview={monitorLoadFailed?null:taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={monitorLoadFailed?[]:historyPapers} briefDate={monitor?.dailyBrief?.date} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.status}:${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
+            {todaySurface!=="settings" && !workspaceLoadFailed && (activeSpaceSupportsLearning||todaySurface==="home") && <DeferredWorkspacePanel locale={locale}><ResearchEntry unreadRecommendations={unreadRecommendations} published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={taskBriefState.loading} discoveryNoticeVisible={showTodayDiscoveryStatus} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={taskBriefState.brief} taskBriefError={taskBriefState.error} overview={monitorLoadFailed?null:taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={monitorLoadFailed?[]:historyPapers} briefDate={monitor?.dailyBrief?.date} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.status}:${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
             {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&!resumePaper&&<TodayContinuation key={`${user.userId}:${activeSpace.id}`} userId={user.userId} spaceId={activeSpace.id} locale={locale} onResume={hash=>{navigationScroll.current.set(window.location.hash,window.scrollY);window.location.hash=hash;setMobileNav(false);}}/>}
 
             {todaySurface==="home"&&!todayEdition&&(monitor?.dailyBrief||readReferencePapers.length>0)&&
@@ -5547,6 +5548,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   <div><span>{scanPhase}</span><strong>{scanProgressLabel}</strong></div>
                   <i><b style={{ width: `${scanProgress}%` }} /></i>
                   <small>
+                    {scanTrigger && <>{scanTrigger} · </>}
                     {activeScanJob?.discoveredCount || 0} {locale === "zh" ? "条候选" : "candidates"}
                     {["screening", "deep_reviewing", "reviewing"].includes(effectiveScanStatus) && <> · {activeScanJob?.reviewedCount || 0}{activeScanJob?.candidateCount ? ` / ${activeScanJob.candidateCount}` : ""} {locale === "zh" ? "篇已筛选保存" : "screened and saved"}</>}
                     {effectiveScanStatus === "deep_reviewing" && !verificationInProgress && <> · {activeScanJob?.deepCompletedCount || 0} {locale === "zh" ? "篇深度解读已保存" : "deep interpretations saved"}</>}

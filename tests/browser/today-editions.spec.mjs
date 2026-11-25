@@ -58,7 +58,8 @@ test('Today groups all remaining selections and unread recommendations with orig
   const dialog=page.getByRole('dialog',{name:'原文图 1',exact:true});
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('期刊正式版');
-  await expect(dialog.getByRole('link',{name:'查看原论文图注'})).toHaveAttribute('href',/https:\/\//);
+  const sourceLabel=row===selectedRow?'查看 PDF 原页':'查看原论文图注';
+  await expect(dialog.getByRole('link',{name:sourceLabel})).toHaveAttribute('href',/https:\/\//);
   await page.keyboard.press('Escape');
   await expect(dialog).not.toBeVisible();
  }
@@ -211,6 +212,35 @@ test('Today scans once on entry, continues review and archives separate same-day
  await expect(featured).toContainText(first.title);
  expect(scans).toHaveLength(3);
  await page.unrouteAll({behavior:'wait'});
+});
+
+test('Today shows one compact progress line for automatic review of saved candidates',async({page})=>{
+ await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
+  if(route.request().method()!=='GET')return route.abort();
+  const response=await route.fetch(),body=await response.json();
+  const monitor={...body.monitor,status:'deep_reviewing',lastRunAt:new Date().toISOString(),
+   leaseExpiresAt:new Date(Date.now()+120_000).toISOString(),
+   scanJob:{id:'quality-follow-up',status:'deep_reviewing',checkpoint:'verifying_recommendations',
+    scanMode:'quality_queue',triggerSource:'visit',discoveredCount:218,reviewedCount:56,
+    startedAt:new Date().toISOString(),progress:92}};
+  return route.fulfill({response,json:{...body,monitor}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#today?space=acceptance-library');
+ const toolbar=page.getByRole('region',{name:'扫描与快报期次',exact:true});
+ const progress=toolbar.getByRole('status');
+ await expect(progress).toHaveCount(1);
+ await expect(progress).toHaveText('正在核对推荐依据 · 自动接续已有候选');
+ await expect(toolbar.getByRole('button',{name:/扫描|评审中/})).toHaveCount(0);
+ await expect(toolbar.getByText(/218|每日首次/)).toHaveCount(0);
+ const viewport=page.viewportSize();
+ expect((await toolbar.boundingBox()).width).toBeLessThanOrEqual(viewport.width);
+ await page.reload();
+ await expect(progress).toHaveText('正在核对推荐依据 · 自动接续已有候选');
+ await toolbar.getByRole('link',{name:'查看进度',exact:true}).click();
+ await expect(page).toHaveURL(/panel=discovery/);
+ await expect(page.locator('.v2-scan-progress')).toContainText('218 条候选');
+ await expect(page.locator('.v2-scan-progress')).toContainText('自动接续已有候选');
 });
 
 test('discovery resumes the same released checkpoint after an interrupted advance',async({page})=>{

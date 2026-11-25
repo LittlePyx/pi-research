@@ -121,30 +121,6 @@
 .pi-discovery-brief button:focus-visible { outline:2px solid #365e7b; outline-offset:3px; }
 @media(max-width:640px) { .v2-app.pi-workspace .pi-discovery-brief { padding:22px 20px; }.pi-discovery-brief header { align-items:flex-start; flex-direction:column; gap:8px; }.v2-app.pi-workspace .pi-discovery-brief h2 { font-size:23px; } }
 
-.v2-app.pi-workspace .pi-focus-today .pi-discovery-notice { display:flex; align-items:flex-start; gap:20px; padding:28px 30px; margin:0 0 28px; background:#edf3f8; border:1px solid #cbd9e5; border-left:4px solid #557e9d; border-radius:6px; }
-.pi-discovery-message { flex:1; min-width:0; }
-.v2-app.pi-workspace .pi-focus-today .pi-discovery-notice h2 { margin:0 0 10px; font-size:23px; line-height:1.35; color:#294b68; font-weight:600; }
-.v2-app.pi-workspace .pi-focus-today .pi-discovery-notice p { margin:0; font-size:15px; line-height:1.7; color:#526c80; }
-.v2-app.pi-workspace .pi-focus-today .pi-discovery-notice .pi-discovery-phase { margin-top:16px; font-weight:600; font-size:14px; }
-.v2-app.pi-workspace .pi-focus-today .pi-discovery-notice .pi-discovery-counts { margin-top:6px; font-size:13px; }
-.pi-discovery-indicator { display:grid; place-items:center; flex-shrink:0; width:32px; height:32px; border:1px solid #b5c8d7; border-radius:50%; color:#365e7b; }
-.pi-discovery-indicator span { width:10px; height:10px; background:#557e9d; border-radius:50%; animation:pi-discovery-pulse 1.8s ease-in-out infinite; }
-.v2-app.pi-workspace .pi-focus-today .pi-discovery-notice>a { align-self:center; display:inline-flex; align-items:center; gap:12px; min-height:44px; padding:8px 16px; border:1px solid #b5c8d7; border-radius:4px; white-space:nowrap; font-size:14px; font-weight:600; color:#315974; text-decoration:none; background:#fafcff; }
-.pi-discovery-notice>a:hover { background:white; }
-.pi-discovery-notice>a:focus-visible { outline:2px solid #365e7b; outline-offset:3px; }
-.v2-app.pi-workspace .pi-focus-today .pi-discovery-notice.is-compact { padding:18px 22px; gap:16px; }
-.v2-app.pi-workspace .pi-focus-today .pi-discovery-notice.is-compact h2 { font-size:17px; margin-bottom:4px; }
-.v2-app.pi-workspace .pi-focus-today .pi-discovery-notice.is-error { background:#faf4e9; border-color:#d9c9a9; }
-.pi-discovery-notice.is-error .pi-discovery-indicator { border-color:#c7ae7e; color:#80632d; }
-@keyframes pi-discovery-pulse { 50% { opacity:.35; transform:scale(.8); } }
-@media(prefers-reduced-motion:reduce) { .pi-discovery-indicator span { animation:none; } }
-@media(max-width:640px) {
- .v2-app.pi-workspace .pi-focus-today .pi-discovery-notice { flex-wrap:wrap; gap:12px; padding:22px 18px; }
- .v2-app.pi-workspace .pi-focus-today .pi-discovery-notice h2 { font-size:20px; }
- .pi-discovery-message { flex-basis:calc(100% - 44px); }
- .v2-app.pi-workspace .pi-focus-today .pi-discovery-notice>a { margin-left:44px; }
-}
-
 /* Field mode keeps the editorial cover primary, without repeating it in a second brief. */
 .v2-app.pi-workspace .pi-home-entry>.pi-field-scope { margin:12px 0 24px; max-width:70ch; font-size:15px; color:#62768a; }
 .v2-app.pi-workspace .pi-home-entry .pi-field-resume { display:block; width:100%; margin:12px 0 20px; padding:14px 16px; border:1px solid #d2dfe8; border-radius:6px; background:#f5f8fa; color:#304c61; font-size:14px; line-height:1.6; text-align:left; white-space:normal; overflow-wrap:anywhere; cursor:pointer; }
@@ -286,3 +262,10 @@
 .v2-app.pi-workspace .pi-today-scan > .pi-today-scan-button:focus-visible {outline:2px solid #295080;outline-offset:3px}
 .v2-app.pi-workspace .pi-today-scan > .pi-today-scan-button:disabled {background:#e8edf4;border-color:#d6e0eb;color:#4b6079;opacity:1}
 .pi-today-scan-button svg {width:16px;height:16px}
+.pi-today-edition-meta {flex:1 1 100%;font-size:.8125rem}
+.pi-today-discovery {display:flex;align-items:baseline;flex-wrap:wrap;gap:0 .75rem;min-width:0}
+.pi-today-discovery-status {font-weight:600;line-height:1.55;color:#324b63}
+.pi-today-discovery-trigger {font-weight:400;color:var(--pi-text-secondary,#4c5d70)}
+.v2-app.pi-workspace .pi-today-discovery>a {display:inline-flex;align-items:center;gap:.3rem;min-height:44px;color:#295080;text-decoration:none;white-space:nowrap}
+.v2-app.pi-workspace .pi-today-discovery>a:hover {text-decoration:underline;text-underline-offset:3px}
+.pi-today-discovery>a:focus-visible {outline:2px solid #295080;outline-offset:3px}
