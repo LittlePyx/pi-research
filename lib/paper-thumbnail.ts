@@ -1,0 +1,52 @@
+import { editorialPaperFigure, figureDoi } from "./editorial-paper-figure";
+import { figureArxivId, type PaperFigure } from "./paper-figure";
+
+type PaperIdentity = { id: string; canonicalId?: string; doi?: string | null; url?: string };
+export type PaperThumbnail = Pick<PaperFigure, "label" | "sourceUrl" | "credit" | "version" | "license" | "method"> & { url: string };
+
+const imageHosts = new Set(["journals.aps.org", "content.cld.iop.org", "media.springernature.com", "cdn.ncbi.nlm.nih.gov", "pmc-oa-opendata.s3.amazonaws.com", "arxiv.org"]);
+const staticFigurePath = /^\/brief-demo\/[\w.-]+\.(?:png|jpe?g|webp)$/i;
+
+export function paperThumbnailKey(spaceId: string, paper: PaperIdentity) {
+  const doi = figureDoi(paper.doi, paper.url) || (paper.canonicalId?.startsWith("doi:") ? paper.canonicalId.slice(4) : null);
+  if (doi && !doi.startsWith("10.48550/arxiv.")) return `doi:${doi.toLowerCase()}`;
+  const arxiv = figureArxivId(paper.url || "", doi) || (paper.canonicalId?.startsWith("arxiv:") ? paper.canonicalId.slice(6) : "");
+  return arxiv ? `arxiv:${arxiv.toLowerCase().replace(/v\d+$/, "")}` : `space:${spaceId}:${paper.id}`;
+}
+
+export function reusableThumbnailUrl(figure: PaperFigure | null | undefined) {
+  if (!figure || figure.license !== "by/4.0" || !figure.credit || staticFigurePath.test(figure.url)) return null;
+  try {
+    const url = new URL(figure.url);
+    return url.protocol === "https:" && !url.username && !url.password && !url.port && imageHosts.has(url.hostname) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function thumbnailMetadata(figure: PaperFigure, url: string): PaperThumbnail {
+  const { label, sourceUrl, credit, version, license, method } = figure;
+  return { url, label, sourceUrl, credit, version, license, method };
+}
+
+export function curatedPaperThumbnail(paper: PaperIdentity): PaperThumbnail | null {
+  const image = editorialPaperFigure(paper.doi, paper.url)?.figure;
+  if (!image || !staticFigurePath.test(image.url)) return null;
+  return thumbnailMetadata(image, image.url.replace("/brief-demo/", "/brief-demo/thumbs/").replace(/\.[^.]+$/, ".webp"));
+}
+
+export async function attachPaperThumbnails<T extends PaperIdentity>(db: D1Database, spaceId: string, papers: T[]) {
+  const keys = [...new Set(papers.map(paper => paperThumbnailKey(spaceId, paper)))];
+  if (!keys.length) return papers;
+  const { results } = await db.prepare(`SELECT paper_key,metadata_json FROM paper_thumbnails
+    WHERE state='ready' AND paper_key IN (${keys.map(() => "?").join(",")})`)
+    .bind(...keys).all<{ paper_key: string; metadata_json: string }>();
+  const stored = new Map(results.map(row => [row.paper_key, JSON.parse(row.metadata_json) as Omit<PaperThumbnail,"url">]));
+  return papers.map(paper => {
+    const metadata = stored.get(paperThumbnailKey(spaceId, paper));
+    const thumbnail = curatedPaperThumbnail(paper) || (metadata && {
+      ...metadata, url: "/api/library-thumbnail?" + new URLSearchParams({ spaceId, paperId: paper.id }),
+    });
+    return thumbnail ? { ...paper, thumbnail } : paper;
+  });
+}

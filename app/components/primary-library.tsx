@@ -6,6 +6,7 @@ import { LibraryExport } from "./library-export";
 import { MathText } from "./math-text";
 import type {RouteSelection} from './use-route-selection';
 import {comparisonEligibilityText,type ComparisonEligibility} from '../../lib/comparison-eligibility';
+import {curatedPaperThumbnail,type PaperThumbnail} from "../../lib/paper-thumbnail";
 import {useLibraryReturn} from './use-library-return';
 
 type Locale = "zh" | "en";
@@ -17,6 +18,9 @@ type ReadingStatus = "unread" | "queued" | "reading" | "read" | "mastered" | "ci
 type LibraryPaper = {
   id: string;
   canonicalId?: string;
+  doi?: string | null;
+  url?: string;
+  thumbnail?: PaperThumbnail;
   comparisonEligibility?: ComparisonEligibility;
   routeMembership?: {status:'included'|'excluded';category:string};
   title: string;
@@ -123,13 +127,23 @@ function PaperDiscoverySourceBadge({ paper, locale }: { paper: LibraryPaper; loc
   return <span className="v2-paper-discovery-source" title={labels.join(" · ")} aria-label={labels.join(" · ")}><i />{primary}{labels.length > 1 ? ` +${labels.length - 1}` : ""}</span>;
 }
 
+function LibraryThumbnail({thumbnail,locale,onOpen}:{thumbnail:PaperThumbnail;locale:Locale;onOpen:()=>void}) {
+  const [failed,setFailed]=useState(false);
+  if(failed)return null;
+  const label=thumbnail.label?(locale==="zh"?`查看原文图 ${thumbnail.label}`:`Read original figure ${thumbnail.label}`)
+    :(locale==="zh"?"查看论文配图":"Read the paper figure");
+  return <button type="button" className="pi-library-thumbnail" aria-label={label} title={[label,thumbnail.credit].filter(Boolean).join(" · ")} onClick={onOpen}>
+    <img src={thumbnail.url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
+  </button>;
+}
+
 export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibraryProps<Paper>) {
   const { locale, labels, page } = props;
   const [openManagement, setOpenManagement] = useState('');
   const rememberReading=useLibraryReturn(props.userId,props.spaceId,props.visible,!page.busy&&!page.error&&Boolean(page.data&&page.data.offset===page.offset),JSON.stringify([props.search,props.filter,props.sort,props.tag,page.offset,props.papers.map(p=>p.id)]));
   return <main hidden={!props.visible} className="v2-page v2-library-page pi-library-workspace">
     {props.monitorReadNotice}
-    <section className="v2-page-head"><div><p className="v2-kicker">{props.spaceName}</p><h1>{locale === "zh" ? "论文库" : "Library"}</h1><p className="pi-page-purpose">{locale === "zh" ? "查找已发现的论文，查看评审结果，安排阅读并留下笔记。" : "Find discovered papers, inspect reviews, plan reading and keep notes."}</p></div><LibraryExport spaceId={props.spaceId} locale={locale}/></section>
+    <section className="v2-page-head"><div><p className="v2-kicker">{props.spaceName}</p><h1>{locale === "zh" ? "论文库" : "Library"}</h1></div><LibraryExport spaceId={props.spaceId} locale={locale}/></section>
     {props.collection&&<section className="pi-content-loading" aria-label={locale==='zh'?'补充路线材料':'Add route materials'}>
       <strong>{locale==='zh'?'从论文库补充路线材料':'Add material from the library'}</strong>
       {props.collection.onBack&&<button type="button" onClick={props.collection.onBack}>{locale==='zh'?'返回路线材料':'Back to route materials'}</button>}
@@ -154,11 +168,26 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
       {props.papers.map((paper) => {
         const managementId = `library-management-${props.spaceId}-${paper.id}`;
         const managing = openManagement === managementId;
+        const thumbnail = paper.thumbnail || curatedPaperThumbnail(paper);
+        const selectedForComparison = props.comparisonSelection?.value.papers.some(selected =>
+          selected.canonicalId.toLowerCase() === paper.canonicalId?.toLowerCase()) || false;
+        const canCompare = Boolean(props.comparisonTrackId && paper.canonicalId &&
+          paper.comparisonEligibility === "eligible" && (props.comparisonSelection?.value.papers.length || 0) < 3);
+        const compareHint = !props.comparisonTrackId
+          ? (locale === "zh" ? "先选择比较所属路线" : "Choose a comparison route first")
+          : comparisonEligibilityText(paper.comparisonEligibility, locale === "zh");
+        const openPaper = () => { rememberReading(paper.id); props.onOpen(paper); };
         return <article className={`v2-library-paper ${paper.userState}`} key={paper.id} data-library-paper={paper.id}>
-          {props.comparisonSelection&&<div className="pi-library-compare-choice"><label><input type="checkbox" aria-label={`${locale==='zh'?'选择比较':'Select for comparison'} ${paper.title}`} checked={props.comparisonSelection.value.papers.some(p=>p.canonicalId.toLowerCase()===paper.canonicalId?.toLowerCase())} disabled={!props.comparisonSelection.value.papers.some(p=>p.canonicalId.toLowerCase()===paper.canonicalId?.toLowerCase())&&(!props.comparisonTrackId||!paper.canonicalId||paper.comparisonEligibility!=='eligible'||props.comparisonSelection.value.papers.length>=3)} onChange={()=>{if(paper.canonicalId)props.comparisonSelection?.toggle({canonicalId:paper.canonicalId,title:paper.title});}} />{locale==='zh'?'加入比较':'Select to compare'}</label><small>{!props.comparisonTrackId?(locale==='zh'?'先选择比较所属路线':'Choose a comparison route first'):comparisonEligibilityText(paper.comparisonEligibility,locale==='zh')}</small></div>}
-          <button className="v2-library-paper-main" type="button" onClick={() => {rememberReading(paper.id);props.onOpen(paper);}}><h2><MathText inline>{paper.title}</MathText></h2><p className="v2-library-paper-meta">{paper.authors} · {paper.venue} · {formatPaperDate(paper.publishedAt, locale)}</p><div className="v2-library-paper-flags"><span className={`v2-history-state ${paper.userState}`}>{paper.userState === "unseen" ? labels.unseen : paper.userState === "accepted" ? labels.accepted : paper.userState === "dismissed" ? labels.ignored : paper.userState === "snoozed" ? labels.snoozed : labels.seenPending}</span><span className={`v2-tier-badge ${paper.qualityStage === "recommended" ? paper.recommendationTier || "browse" : paper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{paper.qualityStage === "recommended" ? recommendationTierLabel(paper.recommendationTier || "browse", locale) : paper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(paper, locale) : archiveQualityStagePresentation(paper.qualityStage, locale).label}</span><span>{readingStatusLabel(paper.readingStatus || "unread", locale)}</span></div><footer><b>{labels.viewAnalysis} →</b></footer></button>
+          <div className="pi-library-paper-content" data-comparison={Boolean(props.comparisonSelection)}>
+            {props.comparisonSelection&&<label className="pi-library-compare-toggle" title={compareHint}>
+              <input type="checkbox" aria-label={`${locale==="zh"?"选择比较":"Select for comparison"} ${paper.title}`}
+                aria-description={compareHint} checked={selectedForComparison} disabled={!selectedForComparison&&!canCompare}
+                onChange={()=>{if(paper.canonicalId)props.comparisonSelection?.toggle({canonicalId:paper.canonicalId,title:paper.title});}}/>
+            </label>}
+            <button className="v2-library-paper-main" type="button" onClick={openPaper}><h2><MathText inline>{paper.title}</MathText></h2><p className="v2-library-paper-meta">{paper.authors} · {paper.venue} · {formatPaperDate(paper.publishedAt, locale)}</p><div className="v2-library-paper-flags"><span className={`v2-history-state ${paper.userState}`}>{paper.userState === "unseen" ? labels.unseen : paper.userState === "accepted" ? labels.accepted : paper.userState === "dismissed" ? labels.ignored : paper.userState === "snoozed" ? labels.snoozed : labels.seenPending}</span><span className={`v2-tier-badge ${paper.qualityStage === "recommended" ? paper.recommendationTier || "browse" : paper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{paper.qualityStage === "recommended" ? recommendationTierLabel(paper.recommendationTier || "browse", locale) : paper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(paper, locale) : archiveQualityStagePresentation(paper.qualityStage, locale).label}</span><span>{readingStatusLabel(paper.readingStatus || "unread", locale)}</span></div></button>
+          </div>
           <div className="pi-library-row-actions">
-            <button type="button" onClick={() => {rememberReading(paper.id);props.onExploreGraph(paper);}}>{locale === "zh" ? "在图谱中探索" : "Explore in graph"}</button>
+            {thumbnail&&<LibraryThumbnail key={thumbnail.url} thumbnail={thumbnail} locale={locale} onOpen={openPaper}/>}
             <button type="button" className="pi-library-manage-button" aria-expanded={managing} aria-controls={managementId} onClick={() => setOpenManagement(managing ? '' : managementId)}>{locale === "zh" ? "管理" : "Manage"} <span aria-hidden="true">{managing ? '−' : '+'}</span></button>
           </div>
           {props.collection&&<div className="pi-library-management" role="group" aria-label={locale==='zh'?'路线收录':'Route collection'}>
@@ -171,6 +200,7 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
             {paper.routeMembership?.status==='included'&&<button type="button" disabled={Boolean(props.collection.pending)} onClick={()=>props.collection?.onSave(paper,'excluded',paper.routeMembership!.category)}>{locale==='zh'?'从集合排除':'Exclude from collection'}</button>}
           </div>}
           <div className="pi-library-management" id={managementId} hidden={!managing} role="group" aria-label={locale === "zh" ? "论文管理操作" : "Paper management actions"}>
+            <button type="button" onClick={() => {rememberReading(paper.id);props.onExploreGraph(paper);}}>{locale === "zh" ? "在图谱中探索" : "Explore in graph"}</button>
             <select disabled={props.readingSaving} value={paper.readingStatus || "unread"} onChange={(event) => props.onReadingStatus(paper, event.target.value as ReadingStatus)} aria-label={locale === "zh" ? "阅读状态" : "Reading status"}>{(["unread", "queued", "reading", "read", "mastered", "cited"] as ReadingStatus[]).map((status) => <option value={status} key={status}>{readingStatusLabel(status, locale)}</option>)}</select>
             {!["accepted", "dismissed"].includes(paper.userState) ? <>
               <button type="button" onClick={() => props.onRelevant(paper)}>✓ {labels.relevant}</button>

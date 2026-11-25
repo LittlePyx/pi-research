@@ -1,0 +1,55 @@
+import type { PaperFigureResult } from "./paper-figure";
+import { curatedPaperThumbnail, paperThumbnailKey, reusableThumbnailUrl, thumbnailMetadata } from "./paper-thumbnail";
+
+export type ThumbnailPaper = { id: string; doi: string | null; url: string; canonicalId: string };
+type ResizeImage = (input: ReadableStream) => Promise<Response>;
+
+export async function preparePaperThumbnail(
+  db: D1Database, spaceId: string, paper: ThumbnailPaper,
+  loadFigure: () => Promise<PaperFigureResult | null>, resizeImage: ResizeImage,
+  knownFigure = false,
+) {
+  if (curatedPaperThumbnail(paper)) return;
+  const key = paperThumbnailKey(spaceId, paper);
+  const now = new Date();
+  const lease = new Date(now.getTime() + 30_000).toISOString();
+  const claim = await db.prepare(`INSERT INTO paper_thumbnails(paper_key,state,next_attempt_at)
+    VALUES(?,'pending',?) ON CONFLICT(paper_key) DO UPDATE SET state='pending', next_attempt_at=excluded.next_attempt_at
+    WHERE paper_thumbnails.state!='ready' AND (paper_thumbnails.next_attempt_at<=?
+      OR (? AND paper_thumbnails.state='unavailable'))`).bind(key, lease, now.toISOString(), knownFigure ? 1 : 0).run();
+  if (!claim.meta.changes) return;
+  let saved = false;
+  let outcome = "deferred";
+  try {
+    const result = await loadFigure();
+    const figure = result?.figure;
+    const source = reusableThumbnailUrl(figure);
+    if (!source || !figure) { outcome = "unavailable"; return; }
+    const response = await fetch(source, { redirect: "error", signal: AbortSignal.timeout(6000) });
+    const limit = 5_000_000;
+    if (!response.ok || !response.body || Number(response.headers.get("Content-Length")) > limit ||
+      !/^image\/(?:png|jpeg|webp)$/i.test(response.headers.get("Content-Type") || "")) {
+      await response.body?.cancel();
+      return;
+    }
+    let size = 0;
+    const input = response.body.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength;
+        if (size > limit) controller.error(new Error("Source image exceeds thumbnail limit"));
+        else controller.enqueue(chunk);
+      },
+    }));
+    const image = await resizeImage(input);
+    const bytes = await image.arrayBuffer();
+    const magic = new TextDecoder().decode(bytes.slice(0,12));
+    if (!image.ok || bytes.byteLength > 48_000 || !magic.startsWith("RIFF") || !magic.endsWith("WEBP")) return;
+    const metadata = thumbnailMetadata(figure, "");
+    saved = Boolean((await db.prepare(`UPDATE paper_thumbnails SET state='ready', image=?, metadata_json=?,
+      updated_at=CURRENT_TIMESTAMP WHERE paper_key=? AND next_attempt_at=?`)
+      .bind(bytes, JSON.stringify(metadata), key, lease).run()).meta.changes);
+  } finally {
+    if (!saved) await db.prepare(`UPDATE paper_thumbnails SET state=?, next_attempt_at=?, updated_at=CURRENT_TIMESTAMP
+      WHERE paper_key=? AND next_attempt_at=?`).bind(outcome,new Date(Date.now()+12*3600_000).toISOString(),key,lease).run();
+  }
+}

@@ -20,6 +20,17 @@ test('full-library search and exports find oldest notes beyond display limits an
   for(const q of ['Oldest Lossy','oldest author','10.fixture/0','Unique dispersion']){
    const result=await search('q='+encodeURIComponent(q));assert.deepEqual(result.papers.map(p=>p.id),['p0000']);assert.equal(result.papers[0].readingNote,'Unique dispersion note');assert.equal(result.total,1);
   }
+  const image=Buffer.from('RIFF\x04\x00\x00\x00WEBP','binary');
+  await sql([{sql:`INSERT INTO paper_thumbnails(paper_key,state,metadata_json,image)
+    VALUES(?,'ready',?,X'${image.toString('hex')}')`,values:['doi:10.fixture/0',JSON.stringify({label:'1',sourceUrl:'https://example.test/figure1',version:'published'})]}]);
+  const withFigure=(await search('q=Oldest%20Lossy')).papers[0];
+  assert.equal(withFigure.thumbnail.label,'1');
+  assert.equal(withFigure.thumbnail.sourceUrl,'https://example.test/figure1');
+  const thumb=await call(withFigure.thumbnail.url);
+  assert.equal(thumb.headers.get('content-type'),'image/webp');
+  assert.deepEqual(Buffer.from(await thumb.arrayBuffer()),image);
+  assert.equal((await call(withFigure.thumbnail.url,null,'other-library-owner-0001')).status,404);
+  assert.equal((await call('/api/library-thumbnail?spaceId=s&paperId=p0001')).status,404);
   assert.equal((await search('tag=saved')).papers[0].id,'p0000');assert.equal((await search('tag=notes')).total,1);
   const first=await search('q=Sequence&sort=newest'),second=await search('q=Sequence&sort=newest&offset=60'),third=await search('q=Sequence&sort=newest&offset=120');
   assert.equal(first.total,129);assert.equal(first.nextOffset,60);assert.equal(third.nextOffset,null);assert.equal(new Set([...first.papers,...second.papers,...third.papers].map(p=>p.id)).size,129);

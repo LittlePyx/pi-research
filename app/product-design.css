@@ -331,10 +331,6 @@
   .v2-app.pi-workspace.pi-product .pi-route-selection-bar ul { max-height: 60px; }
   .v2-app.pi-workspace.pi-product:has(.pi-route-selection-bar) .v2-library-page { padding-bottom: 360px; }
 }
-.v2-app.pi-workspace.pi-product .pi-library-compare-choice { grid-column: 1/-1; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 0; }
-.v2-app.pi-workspace.pi-product .pi-library-compare-choice label { display: flex; align-items: center; gap: 8px; min-height: 44px; font: 500 13px/1.6 var(--ui-font); }
-.v2-app.pi-workspace.pi-product .pi-library-compare-choice input { width: 18px; height: 18px; accent-color: #30343b; }
-.v2-app.pi-workspace.pi-product .pi-library-compare-choice small { font: 400 12px/1.6 var(--ui-font); color: var(--ui-secondary); }
 .v2-app.pi-workspace.pi-product:has(.pi-route-selection-bar) .v2-library-page { padding-bottom: 260px; }
 .v2-app.pi-workspace.pi-product .pi-workbook-progress { padding: 18px 20px; border: 1px solid var(--ui-border); border-radius: 10px; background: #f8f9fb; margin: 24px 0; }
 .v2-app.pi-workspace.pi-product .pi-workbook-progress ol { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 0; margin: 0 0 14px; }

@@ -42,6 +42,7 @@ function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedErr
         return { results: has.has("monitor") ? [{ id: "space-a", owner_user_id: "anonymous:fixture" }] : [] };
       },
       async first() {
+        if (sql.includes("j.checkpoint='main_complete'")) return null;
         if (sql === VISIT_SCHEDULER_ORDINAL_SQL) return { count: state.ordinal };
         if (sql === ROUTE_SCHEDULER_ORDINAL_SQL) return { count: state.ordinal };
         if (sql === SCHEDULED_MONITOR_ERROR_SPACE_SQL) return savedError ? { id: "saved-error", owner_user_id: "anonymous:saved" } : null;

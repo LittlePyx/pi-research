@@ -33,7 +33,7 @@ function harness(returnStatement, fail) {
     lockToken:'fixture-lock', leaseGeneration:1, stageStartedAt:Date.now(), advanceLockJobId:'job', advanceLockToken:'fixture-advance',
     leaseHeartbeat: {stop:()=>events.push('heartbeat stopped')}, MonitorLeaseLostError: class extends Error {},
     normalizedMonitorError: e=>e.message, monitorRetryDecision:()=>({errorCode:'stage_failed',retryCount:1,nextRetryAt:'future',retryable:true}),
-    recordReliabilityEvent: async (_db, event)=>recorded.push(event), readState:async()=>({status:'error'}),
+    recordReliabilityEvent: async (_db, event)=>recorded.push(event), readRunState:async()=>({status:'error'}),
   };
   const code = ts.transpileModule(`async function run(){try {${returnStatement}} ${recovery} finally ${cleanup}}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   const run = new Function(...Object.keys(deps), `${code};return run;`)(...Object.values(deps));

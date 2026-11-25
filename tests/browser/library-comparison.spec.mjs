@@ -50,7 +50,10 @@ async function selectFromSearch(page){
   await page.getByRole('button',{name:'下一页',exact:true}).click();
   await choose(page,1).check();
   await expect(tray(page)).toContainText('2/3');
-  await expect(tray(page).getByRole('button',{name:/^(开始新比较|继续这次比较) →$/})).toBeEnabled();
+  await expect(async()=>{
+    await expandTask(page);
+    await expect(tray(page).getByRole('button',{name:/^(开始新比较|继续这次比较) →$/})).toBeEnabled({timeout:1000});
+  }).toPass({timeout:15000});
 }
 async function enterComparison(page){
   await selectFromSearch(page);
@@ -132,6 +135,7 @@ test('Today distinguishes discarding a draft, keeping a question and stopping tr
 test('a library paper opens its citation network first and keeps the starting point through reading and refresh',async({page},info)=>{
   await page.goto('/__acceptance/start');
   const origin=page.locator('[data-library-paper]').filter({has:page.getByRole('heading',{name:sample.sources[0].title,exact:true})});
+  await origin.getByRole('button',{name:'管理',exact:true}).click();
   await origin.getByRole('button',{name:'在图谱中探索',exact:true}).click();
   const network=page.getByRole('region',{name:'引用网络',exact:true});
   const references=network.locator('[data-kind="reference"]'),citations=network.locator('[data-kind="citation"]');
@@ -169,6 +173,7 @@ test('a library paper opens its citation network first and keeps the starting po
 test('graph comparison preserves two papers, the question and the selected similarity after returning',async({page},info)=>{
   await page.goto('/__acceptance/start');
   const origin=page.locator('[data-library-paper]').filter({has:page.getByRole('heading',{name:sample.sources[0].title,exact:true})});
+  await origin.getByRole('button',{name:'管理',exact:true}).click();
   await origin.getByRole('button',{name:'在图谱中探索',exact:true}).click();
   const controls=page.getByRole('region',{name:'从图谱开始比较',exact:true});
   await controls.getByRole('combobox',{name:'比较所属路线'}).selectOption('acceptance-quantum');
@@ -365,6 +370,37 @@ test('research memory finds an older saved comparison after a new draft and retu
   await expect(record).toHaveCount(0);
   await filter.selectOption('acceptance-quantum');await expect(record).toBeVisible();
 });
+test('library thumbnails use saved artwork and leave unillustrated rows aligned',async({page})=>{
+ const requests=[];
+ page.on('request',request=>{if(new URL(request.url()).pathname==='/api/paper-figure')requests.push(request.url());});
+ await page.route(url=>url.pathname==='/api/library/search',async route=>{
+  const response=await route.fetch();
+  const data=await response.json();
+  if(data.papers?.length){
+   data.papers[0].thumbnail={url:'/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',label:'1',
+    sourceUrl:'https://doi.org/10.1103/PRXQuantum.3.020341',version:'published'};
+  }
+  return route.fulfill({response,json:data});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#library?space=acceptance-library');
+ const rows=page.locator('[data-library-paper]');
+ const first=rows.first(),second=rows.nth(1);
+ const thumbnail=first.getByRole('button',{name:'查看原文图 1',exact:true});
+ await expect(thumbnail).toBeVisible();
+ await expect.poll(()=>thumbnail.locator('img').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+ await expect(second.locator('.pi-library-thumbnail')).toHaveCount(0);
+ const title=row=>row.getByRole('heading',{level:2}).boundingBox();
+ expect((await title(first)).x).toBeCloseTo((await title(second)).x);
+ await page.reload();
+ await expect(thumbnail).toBeVisible();
+ expect(requests).toEqual([]);
+ await thumbnail.click();
+ await expect(page).toHaveURL(/#paper\//);
+ await page.goBack();
+ await expect(thumbnail).toBeVisible();
+});
+
 test('library management expands inside the paper card and every action is reachable',async({page})=>{
   await page.goto('/__acceptance/start');
   const cards=page.locator('[data-library-paper]');
@@ -392,6 +428,9 @@ test('library management expands inside the paper card and every action is reach
   await expect(actions(next)).toBeHidden();
 });
 test('search, filters, pagination, exact selections and drafts survive reading, refresh, save and route switches',async({page},info)=>{
+  const draftNote = '核对反馈与初始纠缠条件；全文中继续确认适用范围。' + info.project.name;
+  const decision = '不同信道和编码限制下的性能量不作直接排序。' + info.project.name;
+  const unresolved = '下一步核对全文中的编码器限制及定理编号。' + info.project.name;
   await selectFromSearch(page);
   const card=await page.locator('.v2-library-paper').first().evaluate(node=>({width:node.getBoundingClientRect().width,titleWidth:node.querySelector('.v2-library-paper-main').getBoundingClientRect().width}));
   expect(card.titleWidth).toBeGreaterThan(card.width*.55);
@@ -411,14 +450,14 @@ test('search, filters, pagination, exact selections and drafts survive reading, 
   await page.getByRole('button',{name:'准备有据的比较与任务',exact:true}).click();await ready(page);
   await page.locator('button[data-evidence-id]').first().click();
   const note=page.getByRole('textbox',{name:'这一项的核查笔记',exact:true});
-  await note.fill('核对反馈与初始纠缠条件；全文中继续确认适用范围。');
+  await note.fill(draftNote);
   await page.reload();
   await page.getByRole('button',{name:'恢复到编辑区',exact:true}).click();
-  await expect(note).toHaveValue('核对反馈与初始纠缠条件；全文中继续确认适用范围。');
+  await expect(note).toHaveValue(draftNote);
   await page.getByRole('button',{name:'关闭依据 ×',exact:true}).click();
   await expect(page.locator('button[data-evidence-id]').first()).toBeFocused();
-  await page.getByRole('textbox',{name:'目前的判断及依据',exact:true}).fill('不同信道和编码限制下的性能量不作直接排序。');
-  await page.getByRole('textbox',{name:'仍缺的条件或待解决问题',exact:true}).fill('下一步核对全文中的编码器限制及定理编号。');
+  await page.getByRole('textbox',{name:'目前的判断及依据',exact:true}).fill(decision);
+  await page.getByRole('textbox',{name:'仍缺的条件或待解决问题',exact:true}).fill(unresolved);
   await page.getByRole('button',{name:'保存并返回原任务',exact:true}).click();await assertSearchRestored(page);
   await expect(tray(page).getByRole('button',{name:'查看已保存判断 →',exact:true})).toBeVisible();
   await expect(tray(page).locator('.pi-selection-compare:visible')).toHaveCount(0);
@@ -435,7 +474,7 @@ test('search, filters, pagination, exact selections and drafts survive reading, 
   await route(page).selectOption('acceptance-quantum');
   await assertSearchRestored(page);await page.reload();await assertSearchRestored(page);
   await taskClick(page,{name:/^(开始新比较|继续这次比较) →$/});await ready(page);
-  await expect(page.getByRole('textbox',{name:'目前的判断及依据',exact:true})).toHaveValue('不同信道和编码限制下的性能量不作直接排序。');
+  await expect(page.getByRole('textbox',{name:'目前的判断及依据',exact:true})).toHaveValue(decision);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:info.outputPath('saved-comparison.png'),fullPage:true});
 });

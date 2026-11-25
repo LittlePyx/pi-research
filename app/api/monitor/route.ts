@@ -6661,7 +6661,28 @@ async function runLegacyMonitor(request: Request) {
   }
 }
 
+async function readMonitorPipelineState(database:D1Database, space:SpaceRow, extra:Record<string,unknown>={}) {
+  const row=await database.prepare(`SELECT r.status,r.lease_generation,r.automation_paused_at,
+    j.id,j.checkpoint,j.discovered_count,j.reviewed_count,j.recommended_count,
+    CASE WHEN json_valid(j.work_queue_json) THEN json_extract(j.work_queue_json,'$.scanMode') END AS scan_mode
+    FROM monitor_runs r LEFT JOIN monitor_scan_jobs j ON j.id=COALESCE(r.active_job_id,
+      (SELECT id FROM monitor_scan_jobs WHERE space_id=r.space_id ORDER BY datetime(started_at) DESC,rowid DESC LIMIT 1))
+    WHERE r.space_id=?`).bind(space.id).first<{
+    status:string; lease_generation:number; automation_paused_at:string|null; id:string|null; checkpoint:string;
+    discovered_count:number; reviewed_count:number; recommended_count:number; scan_mode:string|null;
+  }>();
+  return {monitor:{
+    status:row?.status||"idle",
+    leaseGeneration:row?.lease_generation||0,
+    automation:{paused:Boolean(row?.automation_paused_at)},
+    scanJob:row?.id?{id:row.id,checkpoint:row.checkpoint,scanMode:row.scan_mode,
+      discoveredCount:row.discovered_count,reviewedCount:row.reviewed_count,recommendedCount:row.recommended_count}:null,
+    ...extra,
+  }};
+}
+
 export async function POST(request: Request) {
+  const readRunState = new URL(request.url).searchParams.get("pipeline") === "1" ? readMonitorPipelineState : readState;
   let payload: { spaceId?: string; force?: boolean; reviewPending?: boolean; dailyVisit?: boolean; trigger?: ScanTrigger; action?: "start" | "advance" | "enhance" | "legacy"; jobId?: string; idempotencyKey?: string; leaseToken?: string; leaseGeneration?: number };
   try {
     payload = await request.json();
@@ -6694,7 +6715,7 @@ export async function POST(request: Request) {
     const allowed = budgetClass === "manual" ? budget.available : budget.backgroundAvailable;
     if (allowed) return null;
     if (budgetClass === "background") await deferMonitorAutomation(database, space.id, budget.resetsAt);
-    const state = await readState(database, space, {
+    const state = await readRunState(database, space, {
       cached: true,
       throttled: true,
       quotaActionRequired: budgetClass === "manual",
@@ -6742,7 +6763,7 @@ export async function POST(request: Request) {
       ...(lease ? [lease.lockToken, lease.jobId, lease.leaseGeneration] : [])));
     const failureUpdates = await database.batch(statements);
     if (lease && failureUpdates.some((result) => !Number(result.meta?.changes || 0))) {
-      return Response.json(await readState(database, space, {
+      return Response.json(await readRunState(database, space, {
         cached: true, staleLease: true, leaseOwner: false,
       }), { status: 202 });
     }
@@ -6766,7 +6787,7 @@ export async function POST(request: Request) {
         nextRetryAt: retry.nextRetryAt,
       },
     });
-    const state = await readState(database, space, {
+    const state = await readRunState(database, space, {
       cached: true,
       credentialActionRequired: isNonRetryableDeepSeekError(message),
     });
@@ -6804,9 +6825,9 @@ export async function POST(request: Request) {
 
   try {
     if (action === "start") {
-      if(trigger==="visit"&&!payload.jobId&&!dailyVisit)return Response.json(await readState(database,space,{cached:true}));
+      if(trigger==="visit"&&!payload.jobId&&!dailyVisit)return Response.json(await readRunState(database,space,{cached:true}));
       const restoredPause=await database.prepare("SELECT automation_pause_reason FROM monitor_runs WHERE space_id=?").bind(space.id).first<{automation_pause_reason:string}>();
-      if(trigger!=='manual'&&restoredPause?.automation_pause_reason==='space_deleted')return Response.json(await readState(database,space,{cached:true,automationPaused:true}));
+      if(trigger!=='manual'&&restoredPause?.automation_pause_reason==='space_deleted')return Response.json(await readRunState(database,space,{cached:true,automationPaused:true}));
       await database.prepare(
         `INSERT OR IGNORE INTO monitor_runs
          (id, space_id, status, last_trigger, last_user_activity_at, updated_at)
@@ -6821,7 +6842,7 @@ export async function POST(request: Request) {
       if (!apiKey) {
         if (trigger === "scheduled") {
           await pauseMonitorAutomation(database, space.id, "model_unavailable");
-          return Response.json(await readState(database, space, { cached: true, automationPaused: true }));
+          return Response.json(await readRunState(database, space, { cached: true, automationPaused: true }));
         }
         return Response.json({ error: "请先在网页中连接 DeepSeek API Key" }, { status: 400 });
       }
@@ -6836,7 +6857,7 @@ export async function POST(request: Request) {
       ).bind(space.id, previous?.active_job_id || "").first<{ id: string; status: string; checkpoint: string; work_queue_json: string; retry_count: number; current_source: string }>();
       const now = new Date();
       const lockExpiry = previous?.lock_expires_at ? Date.parse(previous.lock_expires_at) : 0;
-      if (payload.jobId && activeJob?.id !== payload.jobId) return Response.json(await readState(database,space,{cached:true}));
+      if (payload.jobId && activeJob?.id !== payload.jobId) return Response.json(await readRunState(database,space,{cached:true}));
       if (activeJob && previous) {
         const durableCheckpoint = durableMonitorCheckpoint(activeJob.status, activeJob.checkpoint);
         if (durableCheckpoint !== activeJob.checkpoint) {
@@ -6846,7 +6867,7 @@ export async function POST(request: Request) {
           activeJob.checkpoint = durableCheckpoint;
         }
         if (previous.lock_token && lockExpiry > now.getTime()) {
-          return Response.json(await readState(database, space, { cached: true, alreadyRunning: true, leaseOwner: false }), { status: 202 });
+          return Response.json(await readRunState(database, space, { cached: true, alreadyRunning: true, leaseOwner: false }), { status: 202 });
         }
         const quotaResponse = await enforceAnalysisBudget(minimumAnalysisCallsForCheckpoint(activeJob.checkpoint));
         if (quotaResponse) return quotaResponse;
@@ -6854,11 +6875,11 @@ export async function POST(request: Request) {
         const resumed = await database.prepare(MONITOR_RESUME_RUN_CLAIM_SQL)
           .bind(resumedLock, monitorLeaseExpiry(now.getTime()), activeJob.id, activeJob.id, space.id).run();
         if (!Number(resumed.meta?.changes || 0)) {
-          return Response.json(await readState(database, space, { cached: true, alreadyRunning: true, leaseOwner: false }), { status: 202 });
+          return Response.json(await readRunState(database, space, { cached: true, alreadyRunning: true, leaseOwner: false }), { status: 202 });
         }
         const resumedGeneration = await protectClaimedRunLease(activeJob.id, resumedLock);
         if (resumedGeneration === null) {
-          return Response.json(await readState(database, space, {
+          return Response.json(await readRunState(database, space, {
             cached: true, staleLease: true, leaseOwner: false,
           }), { status: 202 });
         }
@@ -6869,7 +6890,7 @@ export async function POST(request: Request) {
           if (modelResponse) return modelResponse;
         }
         await assertLeaseOwned();
-        return Response.json(await readState(database, space, {
+        return Response.json(await readRunState(database, space, {
           cached: true, resumed: true, leaseOwner: true, leaseToken: resumedLock,
           leaseGeneration: resumedGeneration,
         }), { status: 202 });
@@ -6886,10 +6907,10 @@ export async function POST(request: Request) {
           if (pauseReason === "daily_budget") {
             const budget = await readMonitorAnalysisBudget(database, user.userId, space.id, 1);
             await deferMonitorAutomation(database, space.id, budget.resetsAt);
-            return Response.json(await readState(database, space, { cached: true, automationDeferred: true }));
+            return Response.json(await readRunState(database, space, { cached: true, automationDeferred: true }));
           }
           await pauseMonitorAutomation(database, space.id, pauseReason);
-          return Response.json(await readState(database, space, { cached: true, automationPaused: true }));
+          return Response.json(await readRunState(database, space, { cached: true, automationPaused: true }));
         }
       }
       const previousJob = await database.prepare(
@@ -6904,7 +6925,7 @@ export async function POST(request: Request) {
       ).bind(space.id, space.id).first<StagedJobRow>();
       if (trigger !== "manual" && previousJob?.status === "error" && isNonRetryableDeepSeekError(previousJob.error)) {
         if (trigger === "scheduled") await pauseMonitorAutomation(database, space.id, "model_unavailable");
-        return Response.json(await readState(database, space, { cached: true, credentialActionRequired: true }));
+        return Response.json(await readRunState(database, space, { cached: true, credentialActionRequired: true }));
       }
       const previousWork = parseScanWorkQueue(previousJob?.work_queue_json);
       const pipelineOutdated = Boolean(previousJob && !COMPATIBLE_MONITOR_PIPELINE_VERSIONS.has(previousWork.pipelineVersion));
@@ -6928,7 +6949,7 @@ export async function POST(request: Request) {
       const freshDailyScan = dailyVisit && !sourceScanCoversToday(previous?.last_run_at, now) && !dailyAttempt;
       const retryAt = Date.parse(previousJob?.next_retry_at || "");
       if (dailyVisit && previousJob?.status === "error" && retryAt > now.getTime()) {
-        return Response.json(await readState(database, space, { cached: true }));
+        return Response.json(await readRunState(database, space, { cached: true }));
       }
       const queueDue = !previous?.next_run_at || Date.parse(previous.next_run_at) <= now.getTime();
       const continueDueQueue = !freshDailyScan && (dailyVisit || trigger === "scheduled") && queueDue
@@ -6941,7 +6962,7 @@ export async function POST(request: Request) {
       const explicitQualityQueue = reviewPending && !(previousJob?.status === "error"
         && previousJob.failure_kind !== "space_deleted" && !pipelineOutdated
         && inferResumeCheckpoint(previousJob, previousWork) !== "planning");
-      if (explicitQualityQueue && !pendingQualityCandidates.length) return Response.json(await readState(database, space, { cached: true, qualityQueueEmpty: true }));
+      if (explicitQualityQueue && !pendingQualityCandidates.length) return Response.json(await readRunState(database, space, { cached: true, qualityQueueEmpty: true }));
       const carryoverQueueHandoff = shouldYieldVerificationCarryover({
         trigger, previousJobStatus: previousJob?.status || "", pipelineOutdated,
         verificationCarryover, incompleteDraftCarryover, previousAttempt: previousJob?.attempt || 0,
@@ -6960,7 +6981,7 @@ export async function POST(request: Request) {
         cadenceMs: CADENCE_MS,
       })));
       if (dailyVisit && !freshDailyScan && !queueDue && previousJob?.status !== "error") {
-        return Response.json(await readState(database, space, { cached: true }));
+        return Response.json(await readRunState(database, space, { cached: true }));
       }
       const compactResetEligible = trigger !== "manual"
         && previousWork.scanMode === "fresh_only"
@@ -6973,7 +6994,7 @@ export async function POST(request: Request) {
       const minimumAge = developmentAnalysisUnbounded() && trigger === "manual"
         ? 0 : compactResetEligible ? 0 : payload.force ? MANUAL_COOLDOWN_MS : CADENCE_MS;
       if (!freshDailyScan && !dailyTopup && !qualityCarryover && !qualityQueueContinuation && !pipelineOutdated && previousJob?.status !== "error" && previousTime >= MONITOR_LLM_REVIEW_RELEASED_AT && now.getTime() - previousTime < minimumAge) {
-        return Response.json(await readState(database, space, {
+        return Response.json(await readRunState(database, space, {
           cached: true,
           throttled: Boolean(payload.force),
           retryAfterMinutes: Math.max(1, Math.ceil((minimumAge - (now.getTime() - previousTime)) / 60_000)),
@@ -6991,7 +7012,7 @@ export async function POST(request: Request) {
         && (previousJob?.status === "error" || (qualityCarryover && trigger !== "manual")));
       // Unattended work drains saved queues. A fresh automatic scan needs a Today visit.
       if(trigger!=="manual"&&!freshDailyScan&&!resumable&&!qualityQueueContinuation)
-        return Response.json(await readState(database,space,{cached:true,manualScanRequired:true}));
+        return Response.json(await readRunState(database,space,{cached:true,manualScanRequired:true}));
       const retryLineageJobId = previousJob?.status === "error" && !pipelineOutdated
         ? previousJob.id : resumable ? previousJob?.id || "" : "";
       const nextAttempt = retryLineageJobId ? Math.max(2, (previousJob?.attempt || 1) + 1) : 1;
@@ -7067,7 +7088,7 @@ export async function POST(request: Request) {
         `SELECT id, status FROM monitor_scan_jobs WHERE space_id = ? AND request_key = ? LIMIT 1`,
       ).bind(space.id, requestKey).first<{ id: string; status: string }>();
       if (requestReplay) {
-        return Response.json(await readState(database, space, {
+        return Response.json(await readRunState(database, space, {
           cached: true,
           idempotentReplay: true,
           alreadyRunning: !["ready", "error"].includes(requestReplay.status),
@@ -7109,20 +7130,20 @@ export async function POST(request: Request) {
           "SELECT id FROM monitor_scan_jobs WHERE space_id = ? AND request_key = ? LIMIT 1",
         ).bind(space.id, requestKey).first<{ id: string }>();
         if (replay) {
-          return Response.json(await readState(database, space, {
+          return Response.json(await readRunState(database, space, {
             cached: true, idempotentReplay: true, alreadyRunning: true, leaseOwner: false,
           }), { status: 202 });
         }
         throw error;
       }
       if (!Number(leaseResults[0]?.meta?.changes || 0) || !Number(leaseResults[1]?.meta?.changes || 0)) {
-        return Response.json(await readState(database, space, {
+        return Response.json(await readRunState(database, space, {
           cached: true, alreadyRunning: true, leaseOwner: false,
         }), { status: 202 });
       }
       const leaseGeneration = await protectClaimedRunLease(jobId, lockToken);
       if (leaseGeneration === null) {
-        return Response.json(await readState(database, space, {
+        return Response.json(await readRunState(database, space, {
           cached: true, staleLease: true, leaseOwner: false,
         }), { status: 202 });
       }
@@ -7152,7 +7173,7 @@ export async function POST(request: Request) {
           requestKey,
         },
       });
-      return Response.json(await readState(database, space, {
+      return Response.json(await readRunState(database, space, {
         accepted: true, leaseOwner: true, leaseToken: lockToken, leaseGeneration,
       }), { status: 202 });
     }
@@ -7178,7 +7199,7 @@ export async function POST(request: Request) {
       ).bind(space.id, space.id).first<StagedJobRow>();
     if (!job) return Response.json({ error: "No scan job is available" }, { status: 404 });
     if (action === "advance" && ["ready", "error"].includes(job.status)) {
-      return Response.json(await readState(database, space, { cached: true }));
+      return Response.json(await readRunState(database, space, { cached: true }));
     }
     const requestedLease = {
       jobId: job.id,
@@ -7191,7 +7212,7 @@ export async function POST(request: Request) {
         "SELECT status, discovery_round, last_run_at, lock_token, lock_expires_at, active_job_id, lease_generation FROM monitor_runs WHERE space_id = ? LIMIT 1",
       ).bind(space.id).first<MonitorLeaseRun>();
       if (!monitorLeaseCredentialsMatch(validatedRun, requestedLease)) {
-        return Response.json(await readState(database, space, {
+        return Response.json(await readRunState(database, space, {
           cached: true, staleLease: true, leaseOwner: false,
         }), { status: 202 });
       }
@@ -7211,8 +7232,17 @@ export async function POST(request: Request) {
     const enrichedSpace = await enrichSpaceWithImportedMemory(database, space);
 
     if (action === "enhance") {
-      if (!["main_complete", "complete"].includes(job.checkpoint)) return Response.json(await readState(database, space, { enhancementPending: true }), { status: 202 });
-      if (job.checkpoint === "complete") return Response.json(await readState(database, space, { enhanced: true }));
+      if (!["main_complete", "complete"].includes(job.checkpoint)) return Response.json(await readRunState(database, space, { enhancementPending: true }), { status: 202 });
+      if (job.checkpoint === "complete") return Response.json(await readRunState(database, space, { enhanced: true }));
+      const enhancementToken = crypto.randomUUID();
+      const enhancementClaim = await database.prepare(`UPDATE monitor_scan_jobs SET advance_lock_token=?, advance_lock_expires_at=?
+        WHERE id=? AND space_id=? AND checkpoint='main_complete' AND
+        (advance_lock_token IS NULL OR datetime(advance_lock_expires_at)<=CURRENT_TIMESTAMP)`)
+        .bind(enhancementToken, monitorLeaseExpiry(Date.now(), MONITOR_ADVANCE_LEASE_MS), job.id, space.id).run();
+      if (!Number(enhancementClaim.meta.changes || 0))
+        return Response.json(await readRunState(database, space, { enhancementPending: true }), { status: 202 });
+      advanceLockJobId = job.id;
+      advanceLockToken = enhancementToken;
       const candidates = await pendingCandidateQueue(database, space.id, work.deepIds);
       const reviews = await loadPersistedReviews(database, space.id, work.deepCompletedIds);
       const completedAt = job.completed_at ? new Date(job.completed_at) : new Date();
@@ -7246,7 +7276,9 @@ export async function POST(request: Request) {
       await database.prepare(
         "UPDATE monitor_scan_jobs SET checkpoint = 'complete', current_source = '', error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
       ).bind(job.id).run();
-      return Response.json(await readState(database, space, { enhanced: true }));
+      return Response.json(await readRunState(database, space, { enhanced: true }), {
+        headers: { "X-Pi-Completed-Review": JSON.stringify([space.id, job.id]) },
+      });
     }
 
     if (action !== "advance") return Response.json({ error: "Unknown monitoring action" }, { status: 400 });
@@ -7268,7 +7300,7 @@ export async function POST(request: Request) {
     ).bind(advanceLockToken, monitorLeaseExpiry(Date.now(), MONITOR_ADVANCE_LEASE_MS), job.id, space.id).run();
     if (!Number(advanceLock.meta?.changes || 0)) {
       advanceLockToken = "";
-      return Response.json(await readState(database, space, {
+      return Response.json(await readRunState(database, space, {
         cached: true, alreadyAdvancing: true, leaseOwner: false,
       }), { status: 202 });
     }
@@ -7277,7 +7309,7 @@ export async function POST(request: Request) {
       "SELECT status, discovery_round, lock_token, lock_expires_at, active_job_id, lease_generation FROM monitor_runs WHERE space_id = ? LIMIT 1",
     ).bind(space.id).first<MonitorLeaseRun>();
     if (!monitorLeaseCredentialsMatch(run, requestedLease)) {
-      return Response.json(await readState(database, space, {
+      return Response.json(await readRunState(database, space, {
         cached: true, staleLease: true, leaseOwner: false,
       }), { status: 202 });
     }
@@ -7289,7 +7321,7 @@ export async function POST(request: Request) {
         AND datetime(lock_expires_at) > CURRENT_TIMESTAMP`,
     ).bind(monitorLeaseExpiry(), space.id, job.id, lockToken, leaseGeneration).run();
     if (!Number(renewed.meta?.changes || 0)) {
-      return Response.json(await readState(database, space, {
+      return Response.json(await readRunState(database, space, {
         cached: true, staleLease: true, leaseOwner: false,
       }), { status: 202 });
     }
@@ -7302,7 +7334,7 @@ export async function POST(request: Request) {
     });
     const readOwnedState = async (extra: Record<string, unknown> = {}) => {
       await leaseHeartbeat?.assertOwned();
-      return readState(database, space, {
+      return readRunState(database, space, {
         ...extra,
         leaseOwner: true,
         leaseToken: lockToken,
@@ -7449,6 +7481,9 @@ export async function POST(request: Request) {
       const compactResetAt = new Date(`${shanghaiDateKey(new Date(completedAt.getTime() + CADENCE_MS))}T00:00:00+08:00`).toISOString();
       const remainingQualityCandidates = await pendingCandidateQueue(database, space.id);
       const remainingQualityQueueCount = remainingQualityCandidates.length;
+      const attemptedIds = new Set(work.candidateIds);
+      const freshQueueWork = remainingQualityCandidates.some(candidate =>
+        !attemptedIds.has(candidate.canonicalId) && !candidate.verificationPending);
       const lastSourceScanAt = monitorLastSourceScanAt({
         scanMode: work.scanMode,
         previousLastRunAt: validatedRun?.last_run_at || null,
@@ -7462,8 +7497,7 @@ export async function POST(request: Request) {
         scanMode: work.scanMode,
         compactResetAt,
         cadenceMs: CADENCE_MS,
-        continuationMs: verificationPending || work.deepDeferredIds.length || job.trigger_source === "scheduled"
-          ? BACKGROUND_VERIFICATION_RETRY_MS : 60_000,
+        continuationMs: freshQueueWork ? 1 : BACKGROUND_VERIFICATION_RETRY_MS,
       });
       const dailyProgress = await readDailyReviewProgress(database, space.id, completedAt.getTime());
       if (work.scanMode !== "fresh_only" && needsDailyReviewTopup(dailyProgress)) {
@@ -7729,7 +7763,9 @@ export async function POST(request: Request) {
           remainingQualityQueue: remainingQualityQueueCount,
         },
       });
-      return Response.json(await readState(database, space, { mainComplete: true }));
+      return Response.json(await readRunState(database, space, { mainComplete: true }), {
+        headers: { "X-Pi-Ready-To-Publish": JSON.stringify([space.id, job.id]) },
+      });
     };
 
     try {
@@ -8532,7 +8568,7 @@ export async function POST(request: Request) {
       return Response.json(await readOwnedState({ advanced: true }), { status: 202 });
     } catch (error) {
       if (error instanceof MonitorLeaseLostError) {
-        return Response.json(await readState(database, space, {
+        return Response.json(await readRunState(database, space, {
           cached: true, staleLease: true, leaseOwner: false,
         }), { status: 202 });
       }
@@ -8558,7 +8594,7 @@ export async function POST(request: Request) {
         ).bind(retry.nextRetryAt, message, space.id, lockToken, job.id, leaseGeneration),
       ]);
       if (!Number(failureUpdates[0]?.meta?.changes || 0) || !Number(failureUpdates[1]?.meta?.changes || 0)) {
-        return Response.json(await readState(database, space, {
+        return Response.json(await readRunState(database, space, {
           cached: true, staleLease: true, leaseOwner: false,
         }), { status: 202 });
       }
@@ -8582,11 +8618,11 @@ export async function POST(request: Request) {
           nextRetryAt: retry.nextRetryAt,
         },
       });
-      return Response.json(await readState(database, space), { status: 502 });
+      return Response.json(await readRunState(database, space), { status: 502 });
     }
   } catch (error) {
     if (error instanceof MonitorLeaseLostError) {
-      return Response.json(await readState(database, space, {
+      return Response.json(await readRunState(database, space, {
         cached: true, staleLease: true, leaseOwner: false,
       }), { status: 202 });
     }
