@@ -7,15 +7,21 @@ test('shares a historical edition in order and opens it in a new visitor session
   const header=page.locator('main.pi-today-home .pi-home-heading');
   const selector=header.getByRole('button',{name:/^快报期次 ·/});
   const share=header.getByRole('button',{name:'分享本期'});
-  await expect(share).toBeVisible();
+  await expect(share).toBeEnabled();
   await expect(header.getByRole('button',{name:'扫描新文献'})).toBeVisible();
+  const slots=()=>header.locator('.pi-edition-trigger,.pi-today-tool').evaluateAll(nodes=>nodes.map(node=>{
+    const {x,y,width,height}=node.getBoundingClientRect();
+    return [x,y,width,height].map(Math.round);
+  }));
+  const latestSlots=await slots();
   await selector.click();
   const choice=header.getByRole('list',{name:'快报期次',exact:true}).getByRole('button').last();
   const oldId=await choice.getAttribute('data-edition-id');
   await choice.click();
   await expect(page).toHaveURL(new RegExp('edition='+oldId));
   await expect(share).toBeVisible();
-  await expect(header.getByRole('button',{name:'扫描新文献'})).toHaveCount(0);
+  await expect(header.getByRole('button',{name:'扫描新文献'})).toBeDisabled();
+  expect(await slots()).toEqual(latestSlots);
   await share.click();
   const dialog=page.getByRole('dialog',{name:'分享这期快报'});
   await expect(dialog.getByRole('listitem')).toHaveCount(7);

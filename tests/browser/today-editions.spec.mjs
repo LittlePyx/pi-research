@@ -322,30 +322,54 @@ test('Today keeps the saved view stable during repeated automatic checks that st
  }
 });
 
-test('Today shows one compact progress line for automatic review of saved candidates',async({page})=>{
+test('Today keeps the tools in place while discovery waits, runs, or needs recovery',async({page})=>{
+ let scanState='ready';
  await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
   if(route.request().method()!=='GET')return route.abort();
   const response=await route.fetch(),body=await response.json();
-  const monitor={...body.monitor,status:'deep_reviewing',lastRunAt:new Date().toISOString(),
+  const error=scanState==='error';
+  const monitor={...body.monitor,status:scanState,lastRunAt:new Date().toISOString(),
    leaseExpiresAt:new Date(Date.now()+120_000).toISOString(),
-   scanJob:{id:'quality-follow-up',status:'deep_reviewing',checkpoint:'verifying_recommendations',
-    scanMode:'quality_queue',triggerSource:'visit',discoveredCount:218,reviewedCount:56,
+   scanJob:scanState==='ready'?null:{id:'quality-follow-up',status:scanState,checkpoint:error?'retry_pending':'verifying_recommendations',
+    scanMode:'quality_queue',triggerSource:'visit',discoveredCount:218,reviewedCount:56,candidateCount:56,
     startedAt:new Date().toISOString(),progress:92}};
   return route.fulfill({response,json:{...body,monitor}});
  });
  await page.goto('/__acceptance/start');
  await page.goto('/#today?space=acceptance-library');
  const toolbar=page.locator('main.pi-today-home .pi-home-heading');
+ const tools=toolbar.getByRole('navigation',{name:'今日工具'});
+ const geometry=()=>tools.locator('.pi-edition-trigger,.pi-today-tool').evaluateAll(elements=>elements.map(node=>{
+  const {x,y,width,height}=node.getBoundingClientRect();
+  return [x,y,width,height].map(Math.round);
+ }));
+ const discovery=tools.getByRole('link',{name:'发现进度',exact:true});
+ const scan=tools.locator('.pi-today-scan-button');
+ await expect(scan).toHaveAccessibleName('扫描新文献');
+ await expect(discovery).toBeVisible();
+ const before=await geometry();
+ expect(before).toHaveLength(6);
+ scanState='deep_reviewing';
+ await page.reload();
  const progress=toolbar.getByRole('status');
  await expect(progress).toHaveCount(1);
  await expect(progress).toHaveText('正在核对推荐依据 · 自动接续已有候选');
- await expect(toolbar.getByRole('button',{name:/扫描|评审中/})).toHaveCount(0);
+ await expect(scan).toHaveAccessibleName('扫描进行中');
+ await expect(scan).toBeDisabled();
+ expect(await geometry()).toEqual(before);
  await expect(toolbar.getByText(/218|每日首次/)).toHaveCount(0);
  const viewport=page.viewportSize();
  expect((await toolbar.boundingBox()).width).toBeLessThanOrEqual(viewport.width);
+ scanState='error';
+ await page.reload();
+ await expect(progress).toHaveText('文献处理暂时中断');
+ await expect(scan).toHaveAccessibleName('从断点继续');
+ await expect(discovery).toHaveAttribute('href',/focus=recovery/);
+ expect(await geometry()).toEqual(before);
+ scanState='deep_reviewing';
  await page.reload();
  await expect(progress).toHaveText('正在核对推荐依据 · 自动接续已有候选');
- await toolbar.getByRole('link',{name:'查看进度',exact:true}).click();
+ await discovery.click();
  await expect(page).toHaveURL(/panel=discovery/);
  await expect(page.locator('.v2-scan-progress')).toContainText('218 条候选');
  await expect(page.locator('.v2-scan-progress')).toContainText('自动接续已有候选');

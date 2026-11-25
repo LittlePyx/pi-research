@@ -2586,6 +2586,18 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   );
   const editionReadingCount=demo&&featuredReadings.spaceId===activeSpace.id?featuredReadings.ids.length:editionPaperIds.length;
   const moreReadingCount=Math.max(0,editionReadingCount-3)+(todayEdition?0:additionalTodayPapers.length);
+  const todayMoreLabel=locale==="zh"?`更多推荐 · ${moreReadingCount} 篇`:`More reading · ${moreReadingCount}`;
+  const todayDiscoveryLabel=locale==="zh"?"发现进度":"Discovery progress";
+  const todayDiscoveryHref=workspaceHash({view:"today",space:activeSpace.id,panel:"discovery",todayEdition:todayEdition||undefined,
+    focus:!todayEdition&&todayDiscoveryState==="error"?"recovery":undefined});
+  const todayScanAvailable=!todayEdition&&!demo&&!workspaceLoadFailed;
+  const todayScanRunning=todayScanAvailable&&!showTodayScanAction;
+  const todayScanResumable=todayScanAvailable&&(canResumeActiveScan||resumeAvailable)&&!todayScanRunning;
+  const todayScanLabel=todayScanRunning?(locale==="zh"?"扫描进行中":"Scan in progress")
+    :todayScanResumable?(locale==="zh"?"从断点继续":"Resume saved scan"):(locale==="zh"?"扫描新文献":"Scan for papers");
+  const todayScanHint=todayEdition?(locale==="zh"?"返回最新一期后可扫描":"Return to the latest edition to scan")
+    :demo?(locale==="zh"?"演示空间仅供浏览":"Scanning is unavailable in the demo")
+    :todayScanRunning?baseScanPhase:todayScanRestriction||todayScanLabel;
   const nextReadingId = nextReadingPaperId(currentQuestionReadingIds, [...dailyBriefPapers, ...additionalTodayPapers], excludedReadingIds, [selectedMonitorPaper?.id, feedbackReceipt?.spaceId === activeSpace.id ? feedbackReceipt.paper.id : undefined]);
   const pendingActionNotifications = useMemo(() => (monitor?.notifications || []).filter((notification) => ACTION_NOTIFICATION_KINDS.has(notification.kind) && !notification.readAt), [monitor?.notifications]);
   const activityGroups = useMemo(() => {
@@ -5360,7 +5372,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         {view === "today" && (
           <main className={`v2-page v2-today pi-editorial-today pi-focus-today pi-today-${todaySurface}`}>
 
-            {monitorReadNotice}
+            {todaySurface!=="home"&&monitorReadNotice}
             <section className="pi-home-heading">
               <div className="pi-today-heading-copy">
                 <h1>{locale==="zh"?({home:"今日快报",discovery:"发现进度",settings:"今日设置",records:"研究提醒"}[todaySurface]):({home:"Today’s brief",discovery:"Discovery",settings:"Today settings",records:"Research alerts"}[todaySurface])}</h1>
@@ -5369,38 +5381,51 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   : <p>{formatTodayDate(locale)}</p>}
               </div>
               <nav className="pi-today-navigation" aria-label={locale==="zh"?"今日工具":"Today tools"}>
-                {(todaySurface==="home"||todaySurface==="discovery")&&!demo&&!workspaceLoadFailed&&Boolean(taskBriefState.archive?.editions.length)&&
+                {(todaySurface==="home"||todaySurface==="discovery"&&!demo&&!workspaceLoadFailed&&Boolean(taskBriefState.archive?.editions.length))&&
                   <TodayEditionPicker key={activeSpace.id} locale={locale} value={todayEdition}
-                    editions={taskBriefState.archive!.editions.filter(item=>item.id!==taskBriefState.archive?.currentId||todayEdition===item.id).map(item=>({
+                    compact={todaySurface==="home"} disabled={demo||workspaceLoadFailed||!taskBriefState.archive?.editions.length}
+                    editions={(taskBriefState.archive?.editions||[]).filter(item=>item.id!==taskBriefState.archive?.currentId||todayEdition===item.id).map(item=>({
                       id:item.id,date:formatMonitorDate(item.publishedAt,locale),
                       source:item.trigger==="manual"?(locale==="zh"?"手动扫描":"Manual scan"):item.trigger==="visit"?(locale==="zh"?"自动扫描":"Automatic scan"):undefined,
                     }))}
                     onChange={id=>{if(id!==todayEdition)navigate("today",undefined,{panel:todaySurface,todayEdition:id||undefined});}}/>}
                 {todaySurface!=="home"&&<a href={workspaceHash({view:"today",space:activeSpace.id,todayEdition:todaySurface==="discovery"?todayEdition||undefined:undefined})}>{locale==="zh"?"返回今日":"Back to Today"}</a>}
-                {todaySurface==="home"&&moreReadingCount>0&&<a className="pi-more-reading-jump" href={workspaceHash({view:"today",space:activeSpace.id,panel:"reading",todayEdition:todayEdition||undefined})}
-                  onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&focusWorkspaceSection("#today-recommendations"))event.preventDefault();}}>
-                  {locale==="zh"?`更多推荐 · ${moreReadingCount} 篇`:`More reading · ${moreReadingCount}`} <span aria-hidden="true">↓</span>
-                </a>}
-                {todaySurface!=="discovery"&&todaySurface!=="records"&&!showTodayDiscoveryStatus&&
-                  <a href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery",todayEdition:todaySurface==="home"?todayEdition||undefined:undefined})}>{locale==="zh"?"发现进度":"Discovery progress"}</a>}
-                {todaySurface!=="settings"&&todaySurface!=="records"&&<a href={workspaceHash({view:"today",space:activeSpace.id,panel:"settings"})}>{locale==="zh"?"设置":"Settings"}</a>}
-                {todaySurface==="home"&&shareEditionPapers.length>0&&
-                  <button className="pi-today-share-button" type="button" onClick={()=>setSnapshotDraft({
-                    spaceId:activeSpace.id,kind:"daily",editionId:taskBriefState.brief?.snapshotId,papers:shareEditionPapers,
-                  })}>{locale==="zh"?"分享本期":"Share edition"}</button>}
-                {todaySurface==="home"&&!todayEdition&&!demo&&!workspaceLoadFailed&&showTodayScanAction&&
-                  <button type="button" className="pi-today-scan-button" onClick={()=>void runManualMonitor(false,false,canResumeActiveScan?activeScanJob?.id:undefined)} disabled={!monitor||monitoring||analysisBudgetBlocked||(!canResumeActiveScan&&manualCooldownBlocked)} aria-describedby={todayScanRestriction?"today-scan-restriction":undefined}>
-                    <InterfaceIcon name="refresh" />
-                    {canResumeActiveScan||resumeAvailable?(locale==="zh"?"从断点继续":"Resume saved scan"):(locale==="zh"?"扫描新文献":"Scan for papers")}
-                  </button>}
+                {todaySurface==="home"?<div className="pi-today-tool-buttons">
+                  <a className="pi-today-tool pi-more-reading-jump" aria-label={todayMoreLabel} title={todayMoreLabel}
+                    aria-disabled={!moreReadingCount||undefined}
+                    href={moreReadingCount?workspaceHash({view:"today",space:activeSpace.id,panel:"reading",todayEdition:todayEdition||undefined}):undefined}
+                    onClick={event=>{if(moreReadingCount&&!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&focusWorkspaceSection("#today-recommendations"))event.preventDefault();}}>
+                    <InterfaceIcon name="list" />
+                    {moreReadingCount>0&&<span className="pi-today-more-count" aria-hidden="true">{compactNavCount(moreReadingCount)}</span>}
+                  </a>
+                  <a className="pi-today-tool" href={todayDiscoveryHref} aria-label={todayDiscoveryLabel} title={todayDiscoveryLabel}><InterfaceIcon name="activity" /></a>
+                  <a className="pi-today-tool" href={workspaceHash({view:"today",space:activeSpace.id,panel:"settings"})}
+                    aria-label={locale==="zh"?"设置":"Settings"} title={locale==="zh"?"设置":"Settings"}><InterfaceIcon name="settings" /></a>
+                  <button className="pi-today-tool" type="button" disabled={!shareEditionPapers.length}
+                    aria-label={locale==="zh"?"分享本期":"Share edition"} title={locale==="zh"?"分享本期":"Share edition"}
+                    onClick={()=>setSnapshotDraft({spaceId:activeSpace.id,kind:"daily",editionId:taskBriefState.brief?.snapshotId,papers:shareEditionPapers})}>
+                    <InterfaceIcon name="share" />
+                  </button>
+                  <button className="pi-today-tool pi-today-scan-button" type="button"
+                    aria-label={todayScanLabel} title={todayScanHint} data-running={todayScanRunning||undefined}
+                    aria-describedby={todayScanAvailable&&(showTodayDiscoveryStatus||todayScanRestriction)?"today-scan-status":undefined}
+                    disabled={!todayScanAvailable||!showTodayScanAction||!monitor||monitoring||analysisBudgetBlocked||(!canResumeActiveScan&&manualCooldownBlocked)}
+                    onClick={()=>void runManualMonitor(false,false,canResumeActiveScan?activeScanJob?.id:undefined)}>
+                    <InterfaceIcon name={todayScanRunning?"loading":todayScanResumable?"clock":"refresh"} />
+                  </button>
+                </div>:<>
+                  {todaySurface==="settings"&&<a href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery"})}>{todayDiscoveryLabel}</a>}
+                  {todaySurface==="discovery"&&<a href={workspaceHash({view:"today",space:activeSpace.id,panel:"settings"})}>{locale==="zh"?"设置":"Settings"}</a>}
+                </>}
               </nav>
-              {todaySurface==="home"&&!todayEdition&&!demo&&!workspaceLoadFailed&&(showTodayDiscoveryStatus||showTodayScanAction&&todayScanRestriction)&&
-                <div className="pi-today-scan-status">
-                  {showTodayScanAction&&todayScanRestriction&&<span id="today-scan-restriction">{todayScanRestriction}</span>}
-                  {showTodayDiscoveryStatus&&<TodayDiscoveryStatus state={todayDiscoveryState} phase={baseScanPhase} trigger={scanTrigger} locale={locale} href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery",focus:monitor?.status==="error"?"recovery":undefined})}/>}
+              {todaySurface==="home"&&
+                <div className="pi-today-scan-status" id="today-scan-status">
+                  {showTodayDiscoveryStatus?<TodayDiscoveryStatus state={todayDiscoveryState} phase={baseScanPhase} trigger={scanTrigger} locale={locale}/>
+                    :todayScanAvailable&&todayScanRestriction&&<span title={todayScanRestriction}>{todayScanRestriction}</span>}
                 </div>}
             </section>
 
+            {todaySurface==="home"&&monitorReadNotice}
             {!workspaceLoadFailed && (todaySurface==="home"||todaySurface==="discovery"&&activeSpaceSupportsLearning) && <DeferredWorkspacePanel locale={locale}><ResearchEntry unreadRecommendations={unreadRecommendations} published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={todaySurface==="home"&&taskBriefState.loading} discoveryNoticeVisible={showTodayDiscoveryStatus} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={todaySurface==="home"?taskBriefState.brief:null} taskBriefError={todaySurface==="home"&&taskBriefState.error} overview={monitorLoadFailed?null:todaySurface==="home"&&taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={monitorLoadFailed?[]:historyPapers} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.status}:${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
             {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&!resumePaper&&<TodayContinuation key={`${user.userId}:${activeSpace.id}`} userId={user.userId} spaceId={activeSpace.id} locale={locale} onResume={hash=>{navigationScroll.current.set(window.location.hash,window.scrollY);window.location.hash=hash;setMobileNav(false);}}/>}
 

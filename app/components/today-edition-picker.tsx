@@ -4,10 +4,12 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "re
 
 type Edition = { id: string; date: string; source?: string };
 
-export function TodayEditionPicker({ editions, value, locale, onChange }: {
+export function TodayEditionPicker({ editions, value, locale, compact = false, disabled = false, onChange }: {
   editions: Edition[];
   value: string;
   locale: "zh" | "en";
+  compact?: boolean;
+  disabled?: boolean;
   onChange: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -20,6 +22,7 @@ export function TodayEditionPicker({ editions, value, locale, onChange }: {
   const choices: Edition[] = [{ id: "", date: zh ? "最新一期" : "Latest edition" }, ...editions];
   const selected = choices.find(item => item.id === value);
   const selectedLabel = selected?.date || (zh ? "历史期次" : "Past edition");
+  const visibleLabel = disabled ? label : compact && value ? (zh ? "历史期次" : "Past edition") : selectedLabel;
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -68,9 +71,10 @@ export function TodayEditionPicker({ editions, value, locale, onChange }: {
   return <div className="pi-edition-picker" ref={root} onKeyDown={handleKeys} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
-    <button ref={trigger} type="button" className="pi-edition-trigger" aria-label={label + " · " + selectedLabel}
+    <button ref={trigger} type="button" className="pi-edition-trigger" aria-label={disabled ? label : label + " · " + selectedLabel}
+      disabled={disabled} title={disabled ? label : selectedLabel}
       aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => open ? close() : setOpen(true)}>
-      {selectedLabel}<span className="pi-edition-chevron" aria-hidden="true" />
+      <span className="pi-edition-label">{visibleLabel}</span><span className="pi-edition-chevron" aria-hidden="true" />
     </button>
     {open && <ul className="pi-edition-list" id={panelId} ref={panel} aria-label={label}>
       {choices.map(choice => <li key={choice.id}>

@@ -10,22 +10,21 @@ const mod={exports:{}};
 new Function('require','module','exports',output.outputFiles[0].text)(createRequire(import.meta.url),mod,mod.exports);
 const {TodayDiscoveryStatus,discoveryTriggerLabel}=mod.exports;
 const render=props=>renderToStaticMarkup(React.createElement(TodayDiscoveryStatus,{
- state:'running',phase:'正在核对推荐依据',trigger:'自动接续已有候选',href:'#today?panel=discovery',locale:'zh',...props
+ state:'running',phase:'正在核对推荐依据',trigger:'自动接续已有候选',locale:'zh',...props
 }));
 
-test('Today shows the actual review phase and trigger next to one progress link',()=>{
+test('Today shows the review phase and trigger in one status message',()=>{
  const html=render();
  assert.match(html,/role="status"/);
  assert.match(html,/正在核对推荐依据/);
  assert.match(html,/自动接续已有候选/);
- assert.match(html,/href="#today\?panel=discovery"/);
+ assert.doesNotMatch(html,/<a\b/);
  assert.doesNotMatch(html,/正在寻找新的文献|已找到|预计|分钟后/);
 });
 
-test('paused discovery has a recovery link and idle discovery is silent',()=>{
+test('paused discovery has a status message and idle discovery is silent',()=>{
  const failed=render({state:'error'});
  assert.match(failed,/暂时中断/);
- assert.match(failed,/查看原因与恢复/);
  assert.doesNotMatch(failed,/正在核对|自动接续/);
  assert.equal(render({state:'idle'}),'');
 });

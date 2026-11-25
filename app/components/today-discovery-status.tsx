@@ -22,11 +22,10 @@ export function discoveryTriggerLabel(job: ScanOrigin | null, locale: "zh" | "en
   return "";
 }
 
-export function TodayDiscoveryStatus({state, phase, trigger, href, locale}: {
+export function TodayDiscoveryStatus({state, phase, trigger, locale}: {
   state: "running" | "error" | "idle";
   phase: string;
   trigger: string;
-  href: string;
   locale: "zh" | "en";
 }) {
   if (state === "idle") return null;
@@ -36,11 +35,8 @@ export function TodayDiscoveryStatus({state, phase, trigger, href, locale}: {
     ? phase
     : (zh ? "文献处理暂时中断" : "Literature processing paused");
   return (
-    <div className="pi-today-discovery">
-      <span className="pi-today-discovery-status" role="status">
-        {message}{running && trigger && <span className="pi-today-discovery-trigger"> · {trigger}</span>}
-      </span>
-      <a href={href}>{running ? (zh ? "查看进度" : "View progress") : (zh ? "查看原因与恢复" : "View recovery options")} <span aria-hidden="true">→</span></a>
-    </div>
+    <span className="pi-today-discovery-status" role="status" title={running && trigger ? message + " · " + trigger : message}>
+      {message}{running && trigger && <span className="pi-today-discovery-trigger"> · {trigger}</span>}
+    </span>
   );
 }
