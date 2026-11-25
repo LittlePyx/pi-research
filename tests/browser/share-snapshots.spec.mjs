@@ -45,12 +45,34 @@ test('shares a historical edition in order and opens it in a new visitor session
     await expect(visitor.getByText(/最新一期的推荐理由|仅供空间查看的候选|工作区私有检索范围|内部评审描述/)).toHaveCount(0);
     const image=visitor.getByRole('img',{name:'原文图 1'});
     await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBeGreaterThan(0);
+    await expect(image).toHaveAttribute('src',/\/brief-demo\/fitzke-star-qkd-figure-1\.png$/);
+    const cachedImage=visitor.getByRole('img',{name:'原文图 2'});
+    await cachedImage.scrollIntoViewIfNeeded();
+    await expect.poll(()=>cachedImage.evaluate(element=>element.naturalWidth)).toBeGreaterThan(0);
+    const cachedUrl=await cachedImage.getAttribute('src');
+    expect(cachedUrl).toContain('/api/share-figure?');
+    const direct=await visitor.request.get(cachedUrl);
+    expect(direct.status()).toBe(200);
+    expect(direct.headers()['content-type']).toBe('image/webp');
+    await expect(cachedImage.locator('..')).toHaveAttribute('href','https://example.test/figure/4');
+    const otherPaper=new URL(cachedUrl,baseURL);
+    otherPaper.searchParams.set('paperId','acceptance-share-paper-7');
+    expect((await visitor.request.get(otherPaper.href)).status()).toBe(404);
+    otherPaper.searchParams.set('paperId','acceptance-share-paper-4');
+    otherPaper.searchParams.set('token','invalid-share-token-not-a-match');
+    expect((await visitor.request.get(otherPaper.href)).status()).toBe(404);
     expect(await visitor.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(visitor.viewportSize().width);
     await visitor.reload();
     await expect(visitor.getByRole('article')).toHaveCount(7);
     await visitor.goto('/share/legacy-share-format-regression');
     await expect(visitor.getByRole('heading',{level:1})).toHaveText('快报论文 1');
     await expect(visitor.getByText('旧版保存的速览')).toBeVisible();
+    const archive=await (await page.request.get('/api/task-brief?spaceId=acceptance-share&archive=1')).json();
+    const latestShare=await page.request.post('/api/shares',{data:{spaceId:'acceptance-share',kind:'daily',editionId:archive.archive.currentId}});
+    expect(latestShare.status()).toBe(201);
+    await visitor.goto((await latestShare.json()).url);
+    await expect(visitor.locator('meta[property="og:image"]')).toHaveAttribute('content',/\/api\/share-figure\?/);
+    await expect(visitor.getByRole('article').first().getByRole('img',{name:'原文图 2'})).toBeVisible();
   }finally{
     await visitor.close();
   }

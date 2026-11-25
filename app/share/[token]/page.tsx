@@ -1,14 +1,23 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
+import { getDatabase } from "../../../db/repository";
 import { getShareSnapshot, type SharePaper } from "../../../db/share-snapshots";
-import { curatedPaperThumbnail } from "../../../lib/paper-thumbnail";
+import type { PaperThumbnail } from "../../../lib/paper-thumbnail";
+import { readSharePaperFigures } from "../../../lib/share-paper-figures";
 import { MathText } from "../../components/math-text";
 import ShareActions from "./share-actions";
 import "./share-page.css";
 
 type SharePageProps = { params: Promise<{ token: string }> };
 type Locale = "zh" | "en";
+
+const readSharePage = cache(async (token: string) => {
+  const snapshot = await getShareSnapshot(token);
+  if (!snapshot) return null;
+  return { snapshot, figures: await readSharePaperFigures(getDatabase(), snapshot) };
+});
 
 function originalLink(paper: SharePaper) {
   if (/^https?:\/\//i.test(paper.url)) return paper.url;
@@ -31,10 +40,10 @@ function paperCopy(paper: SharePaper, locale: Locale) {
 
 export async function generateMetadata({ params }: SharePageProps): Promise<Metadata> {
   const { token } = await params;
-  const snapshot = await getShareSnapshot(token);
+  const page = await readSharePage(token);
   const robots = { index: false, follow: false };
-  if (!snapshot) return { title: "Snapshot not found · Pi Research", robots };
-  const { payload, locale, title } = snapshot;
+  if (!page) return { title: "Snapshot not found · Pi Research", robots };
+  const { snapshot: { payload, locale, title }, figures } = page;
   const zh = locale === "zh", first = payload.papers[0];
   const { summary, rationale } = paperCopy(first, locale);
   const text = payload.kind === "daily"
@@ -42,19 +51,24 @@ export async function generateMetadata({ params }: SharePageProps): Promise<Meta
     : summary || rationale || [first.authors, first.venue].filter(Boolean).join(" · ") || first.title;
   const normalized = text.replace(/\s+/g, " ").trim();
   const description = normalized.length > 180 ? normalized.slice(0, 177) + "…" : normalized;
-  const cover = curatedPaperThumbnail(first)?.url ?? "/pi-research-social.png";
+  const coverPaper = payload.papers.find(paper => {
+    const image = figures.get(paper.id);
+    return image && !image.url.endsWith(".svg");
+  });
+  const cover = (coverPaper && figures.get(coverPaper.id)?.url) || "/pi-research-social.png";
   return {
     title, description, robots,
-    openGraph: { title, description, type: "article", images: [{ url: cover, alt: first.title }] },
+    openGraph: { title, description, type: "article", images: [{ url: cover, alt: coverPaper?.title || "Pi Research" }] },
     twitter: { card: cover === "/pi-research-social.png" ? "summary_large_image" : "summary", title, description, images: [cover] },
   };
 }
 
-function SharedPaper({ paper, locale, lead, single }: { paper: SharePaper; locale: Locale; lead: boolean; single: boolean }) {
+function SharedPaper({ paper, locale, lead, single, image }: {
+  paper: SharePaper; locale: Locale; lead: boolean; single: boolean; image?: PaperThumbnail;
+}) {
   const zh = locale === "zh";
   const date = dateLabel(paper.publishedAt, locale);
   const original = originalLink(paper);
-  const image = curatedPaperThumbnail(paper);
   const figureLabel = [zh ? "原文图" : "Original figure", image?.label].filter(Boolean).join(" ");
   const figureVersion = image?.version && (zh
     ? { published: "期刊正式版", preprint: "预印本", accepted: "作者接受稿" }[image.version]
@@ -62,9 +76,17 @@ function SharedPaper({ paper, locale, lead, single }: { paper: SharePaper; local
   const Heading = lead ? "h2" : "h3";
   const { summary, rationale, focus, limit } = paperCopy(paper, locale);
   return <article className="share-story" data-lead={lead || undefined} id={single ? undefined : `paper-${paper.id}`}>
-    <div className="share-story-copy">
+    <header className="share-story-heading">
       {!single && <Heading><MathText inline>{paper.title}</MathText></Heading>}
       <p className="share-byline">{[paper.authors, paper.venue, date].filter(Boolean).join(" · ")}</p>
+    </header>
+    {image && <figure className="share-figure">
+      <a href={image.sourceUrl} target="_blank" rel="noreferrer">
+        <img src={image.url} alt={figureLabel} width="288" height="216" loading={lead ? "eager" : "lazy"} decoding="async" />
+      </a>
+      <figcaption>{[figureLabel, image.credit, figureVersion, image.license === "by/4.0" && "CC BY 4.0"].filter(Boolean).join(" · ")}</figcaption>
+    </figure>}
+    <div className="share-story-copy">
       {summary && summary.trim() !== rationale?.trim() && <p><MathText inline>{summary}</MathText></p>}
       {rationale && <p><strong>{zh ? "为什么读" : "Why read"}</strong> <MathText inline>{rationale}</MathText></p>}
       {(focus || limit) && <details className="share-reading-note">
@@ -74,20 +96,14 @@ function SharedPaper({ paper, locale, lead, single }: { paper: SharePaper; local
       </details>}
       {original && <a className="share-original" href={original} target="_blank" rel="noreferrer">{zh ? "查看论文原文" : "Read the original"}</a>}
     </div>
-    {image && <figure className="share-figure">
-      <a href={image.sourceUrl} target="_blank" rel="noreferrer">
-        <img src={image.url} alt={figureLabel} width="288" height="216" loading={lead ? "eager" : "lazy"} decoding="async" />
-      </a>
-      <figcaption>{[figureLabel, image.credit, figureVersion, image.license === "by/4.0" && "CC BY 4.0"].filter(Boolean).join(" · ")}</figcaption>
-    </figure>}
   </article>;
 }
 
 export default async function SharePage({ params }: SharePageProps) {
   const { token } = await params;
-  const snapshot = await getShareSnapshot(token);
-  if (!snapshot) notFound();
-  const { locale, payload } = snapshot;
+  const page = await readSharePage(token);
+  if (!page) notFound();
+  const { snapshot: { locale, payload }, figures } = page;
   const zh = locale === "zh", single = payload.kind === "paper";
   const date = dateLabel(payload.editionPublishedAt || payload.createdAt, locale);
   const title = single ? payload.papers[0].title : (zh ? `${payload.spaceName} · 研究快报` : `${payload.spaceName} · Research brief`);
@@ -105,10 +121,10 @@ export default async function SharePage({ params }: SharePageProps) {
           {!single && <span>{payload.papers.length} {zh ? "篇论文" : payload.papers.length === 1 ? "paper" : "papers"}</span>}</div>
       </section>
       <div className="share-paper-list">
-        <SharedPaper paper={payload.papers[0]} locale={locale} lead single={single} />
+        <SharedPaper paper={payload.papers[0]} locale={locale} lead single={single} image={figures.get(payload.papers[0].id)} />
         {!single && payload.papers.length > 1 && <section className="share-more" aria-labelledby="share-more-title">
           <h2 id="share-more-title">{zh ? "本期其他论文" : "More in this edition"}</h2>
-          {payload.papers.slice(1).map(paper => <SharedPaper key={paper.id} paper={paper} locale={locale} lead={false} single={false} />)}
+          {payload.papers.slice(1).map(paper => <SharedPaper key={paper.id} paper={paper} locale={locale} lead={false} single={false} image={figures.get(paper.id)} />)}
         </section>}
       </div>
       <footer className="share-page-footer">

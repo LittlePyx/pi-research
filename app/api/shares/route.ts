@@ -5,6 +5,7 @@ import { readTodayArchive } from "../../../lib/task-brief";
 type SpaceRow = { id: string; name: string };
 type PaperRow = {
   id: string;
+  canonical_id: string;
   doi: string | null;
   title: string;
   authors: string;
@@ -25,6 +26,7 @@ type PaperRow = {
 function toSharePaper(row: PaperRow): SharePaper {
   return {
     id: row.id,
+    canonicalId: row.canonical_id,
     doi: row.doi,
     title: row.title,
     authors: row.authors,
@@ -74,7 +76,7 @@ export async function POST(request: Request) {
       if (!issue || issue.snapshotId !== editionId) return Response.json({ error: "Edition not found" }, { status: 404 });
       editionPublishedAt = editions.find(item => item.id === editionId)?.publishedAt || issue.capturedAt;
       papers = issue.records.filter(record => record.selected && record.paperId).map(record => ({
-        id: record.paperId!, doi: record.doi, title: record.title, authors: record.authors, venue: record.venue,
+        id: record.paperId!, canonicalId: record.canonicalId, doi: record.doi, title: record.title, authors: record.authors, venue: record.venue,
         url: record.url, publishedAt: record.publishedAt,
         horizon: record.horizon === "days" || record.horizon === "months" ? record.horizon : "years",
         citationCount: 0, relevanceScore: 0, qualityScore: 0, priorityVenue: false,
@@ -90,7 +92,7 @@ export async function POST(request: Request) {
     } else {
       const placeholders = paperIds.map(() => "?").join(", ");
       const rows = await database.prepare(`
-      SELECT p.id, p.doi, p.title, p.authors, p.venue, p.url, p.published_at, p.horizon,
+      SELECT p.id, p.canonical_id, p.doi, p.title, p.authors, p.venue, p.url, p.published_at, p.horizon,
         p.citation_count, p.relevance_score, i.summary_zh, i.summary_en, i.why_read_zh,
         i.why_read_en, i.quality_score, i.priority_venue
       FROM monitored_papers p

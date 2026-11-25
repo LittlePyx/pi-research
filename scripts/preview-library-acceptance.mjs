@@ -116,10 +116,15 @@ const shareSpace='acceptance-share', sharePapers=Array.from({length:8},(_,index)
   url:'https://example.test/shared/'+index,publishedAt:'2026-10-01',abstractText:'Raw source evidence',
   source:'fixture',horizon:'days',
 }));
+const shareImage=await readFile(new URL('../public/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',import.meta.url));
 await db.batch([
   insert('research_spaces',{id:shareSpace,owner_user_id:'anonymous:'+owner,name:'分享验收空间',member_name:'Regression'}),
   ...sharePapers.map(({id,canonicalId,title,authors,venue,doi,url})=>insert('monitored_papers',{
     id,space_id:shareSpace,canonical_id:canonicalId,title,authors,venue,doi,url,horizon:'days',
+  })),
+  ...[4,7].map(index=>insert('paper_thumbnails',{
+    paper_key:`space:${shareSpace}:${sharePapers[index].id}`,state:'ready',image:Uint8Array.from(shareImage).buffer,
+    metadata_json:JSON.stringify({label:'2',sourceUrl:'https://example.test/figure/'+index,credit:'Fixture author',version:'published',license:'by/4.0'}),
   })),
   ...['old','new'].map((edition,index)=>insert('monitor_scan_jobs',{
     id:'share-fixture-'+edition,space_id:shareSpace,status:'ready',

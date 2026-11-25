@@ -57,6 +57,20 @@ async function workspaceHandler(request:Request,env:Env,ctx:ExecutionContext){
  }
  const response = await nativeHandler.fetch(request,env,ctx);
  const url = new URL(request.url);
+ if (env.IMAGES && request.method === "POST" && url.pathname === "/api/shares" && response.status === 201) {
+   const copy = response.clone();
+   ctx.waitUntil((async () => {
+     const { token } = await copy.json() as { token: string };
+     const { getShareSnapshot } = await import("../db/share-snapshots");
+     const snapshot = await getShareSnapshot(token, env.DB);
+     if (!snapshot) return;
+     const ids = snapshot.payload.papers.map(paper => paper.id);
+     const { results } = await env.DB.prepare(`SELECT id,doi,url,canonical_id AS canonicalId FROM monitored_papers
+       WHERE space_id=? AND id IN (${ids.map(()=>"?").join(",")})`).bind(snapshot.spaceId,...ids).all<ThumbnailPaper>();
+     const byId = new Map(results.map(paper => [paper.id, paper]));
+     await warmPaperThumbnails(env,ctx,snapshot.spaceId,ids.flatMap(id => byId.get(id) || []),request.headers);
+   })().catch(()=>console.error("Share thumbnail preparation deferred")));
+ }
  if (env.IMAGES && response.ok && url.pathname === "/api/paper-figure" && !url.searchParams.has("pdf")) {
    const copy = response.clone();
    ctx.waitUntil((async () => {
@@ -121,7 +135,11 @@ async function warmLibraryThumbnails(env: Env, ctx: ExecutionContext, spaceId: s
     WHERE p.space_id=? AND (i.ever_recommended=1 OR r.status IN ('reading','queued'))
     ORDER BY CASE WHEN r.status='reading' THEN 0 ELSE 1 END, datetime(i.last_recommended_at) DESC LIMIT 16`)
     .bind(spaceId).all<ThumbnailPaper>();
-  const eligible=results.filter(paper=>!curatedPaperThumbnail(paper));
+  await warmPaperThumbnails(env,ctx,spaceId,results,headers);
+}
+
+async function warmPaperThumbnails(env: Env, ctx: ExecutionContext, spaceId: string, papers: ThumbnailPaper[], headers: HeadersInit) {
+  const eligible=papers.filter(paper=>!curatedPaperThumbnail(paper));
   if (!eligible.length) return;
   const keys=eligible.map(paper=>paperThumbnailKey(spaceId,paper));
   const cache=await env.DB.prepare(`SELECT paper_key FROM paper_thumbnails
