@@ -1,4 +1,4 @@
-import { ensureSchema, getDatabase } from "./repository";
+import { getDatabase } from "./repository";
 import {spaceDeletionAvailable} from '../lib/space-deletion';
 
 export type ShareKind = "daily" | "paper";
@@ -73,12 +73,15 @@ function isSnapshotPayload(value: unknown): value is ShareSnapshotPayload {
 export async function getShareSnapshot(token: string, database?: D1Database): Promise<ShareSnapshot | null> {
   if (!/^[a-zA-Z0-9_-]{24,64}$/.test(token)) return null;
   database ??= getDatabase();
-  await ensureSchema(database);
   const deletionAvailable=await spaceDeletionAvailable(database);
   const row = await database
     .prepare(`SELECT token, space_id, kind, locale, title, payload, created_at FROM share_snapshots WHERE token = ?${deletionAvailable?' AND NOT EXISTS(SELECT 1 FROM research_space_deletions d WHERE d.space_id=share_snapshots.space_id)':''}`)
     .bind(token)
-    .first<ShareRow>();
+    .first<ShareRow>().catch((error: unknown) => {
+      // A fresh database cannot contain public links before the first snapshot is saved.
+      if (error instanceof Error && /no such table: (?:main\.)?share_snapshots\b/i.test(error.message)) return null;
+      throw error;
+    });
   if (!row || (row.kind !== "daily" && row.kind !== "paper") || (row.locale !== "zh" && row.locale !== "en")) return null;
 
   try {

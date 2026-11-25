@@ -39,9 +39,14 @@ export async function readPaperThumbnailMetadata(db: D1Database, spaceId: string
   const keys = [...new Set(papers.map(paper => paperThumbnailKey(spaceId, paper)))];
   if (!keys.length) return new Map<string, Omit<PaperThumbnail, "url">>();
   const { results } = await db.prepare(`SELECT paper_key,metadata_json FROM paper_thumbnails
-    WHERE state='ready' AND paper_key IN (${keys.map(() => "?").join(",")})`)
+    WHERE state='ready' AND json_valid(metadata_json) AND paper_key IN (${keys.map(() => "?").join(",")})`)
     .bind(...keys).all<{ paper_key: string; metadata_json: string }>();
-  return new Map(results.map(row => [row.paper_key, JSON.parse(row.metadata_json) as Omit<PaperThumbnail, "url">]));
+  const metadata = new Map<string, Omit<PaperThumbnail, "url">>();
+  for (const row of results) {
+    const image = JSON.parse(row.metadata_json) as Omit<PaperThumbnail, "url"> | null;
+    if (typeof image?.sourceUrl === "string") metadata.set(row.paper_key, image);
+  }
+  return metadata;
 }
 
 export async function attachPaperThumbnails<T extends PaperIdentity>(db: D1Database, spaceId: string, papers: T[]) {

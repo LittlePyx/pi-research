@@ -29,15 +29,25 @@ test('shares a historical edition in order and opens it in a new visitor session
   await page.keyboard.press('Escape');
   await expect(share).toBeFocused();
   await share.click();
+  await page.route('**/api/shares',async route=>{
+    const response=await route.fetch();
+    const snapshot=await response.json();
+    await route.fulfill({response,json:{...snapshot,url:`https://internal-release.invalid/share/${snapshot.token}`}});
+  });
   const creation=page.waitForResponse(response=>response.url().endsWith('/api/shares'));
   await dialog.getByRole('button',{name:'生成公开链接'}).click();
   const response=await creation;
   expect(response.status()).toBe(201);
   expect(response.request().postDataJSON()).toEqual({spaceId:'acceptance-share',kind:'daily',editionId:oldId,locale:'zh'});
-  const {url}=await response.json();
+  const {token}=await response.json();
+  const url=new URL('/share/'+token,baseURL).href;
   await expect(dialog.getByLabel('公开快照链接')).toHaveValue(url);
   await expect(dialog.getByLabel('公开快照链接')).toBeFocused();
-  await expect(dialog.getByRole('link',{name:'打开访客预览'})).toHaveAttribute('href',url);
+  const preview=dialog.getByRole('link',{name:'打开访客预览'});
+  await expect(preview).toHaveAttribute('href',url);
+  await preview.click();
+  await expect(page).toHaveURL(url);
+  await expect(page.getByRole('heading',{level:1})).toHaveText('分享验收空间 · 研究快报');
 
   const visitor=await browser.newPage({baseURL,viewport:page.viewportSize()});
   try{
@@ -45,6 +55,8 @@ test('shares a historical edition in order and opens it in a new visitor session
     await visitor.goto(url);
     await expect(visitor.getByRole('heading',{level:1})).toHaveText('分享验收空间 · 研究快报');
     await expect(visitor.getByRole('article')).toHaveCount(7);
+    await expect(visitor.getByRole('article').nth(2).getByRole('heading')).toHaveText('快报论文 3');
+    await expect(visitor.getByRole('article').nth(2).getByRole('img')).toHaveCount(0);
     await expect(visitor.getByRole('article').first().getByRole('heading')).toHaveText('快报论文 1');
     await expect(visitor.getByRole('article').first().getByRole('link',{name:'查看论文原文'})).toHaveAttribute('href','https://example.test/shared/0');
     await expect(visitor.getByText('旧期快报保存的推荐理由',{exact:false})).toHaveCount(7);

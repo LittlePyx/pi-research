@@ -66,9 +66,13 @@ export default function ShareSnapshotDialog({ draft, locale, onClose, onCreated 
           : (zh ? "暂时无法生成快照，请重试。" : "Could not create the snapshot. Try again."));
         return;
       }
-      const result = await response.json() as { url: string };
+      const result = await response.json() as { token?: unknown };
+      if (typeof result.token !== "string" || !/^[a-zA-Z0-9_-]{24,64}$/.test(result.token)) {
+        setError(zh ? "生成的快照链接无效，请重试。" : "The snapshot link is invalid. Try again.");
+        return;
+      }
       if (!controller.signal.aborted) {
-        setUrl(result.url);
+        setUrl(new URL(`/share/${result.token}`, window.location.origin).href);
         onCreated();
       }
     } catch {
@@ -102,7 +106,7 @@ export default function ShareSnapshotDialog({ draft, locale, onClose, onCreated 
       <label htmlFor="pi-snapshot-url">{zh ? "公开快照链接" : "Public snapshot link"}</label>
       <input id="pi-snapshot-url" ref={input} value={url} readOnly onFocus={event => event.currentTarget.select()} />
       <footer>
-        <a href={url} target="_blank" rel="noreferrer">{zh ? "打开访客预览" : "Open visitor preview"}</a>
+        <a href={url} rel="noreferrer">{zh ? "打开访客预览" : "Open visitor preview"}</a>
         <button className="pi-snapshot-primary" type="button" onClick={() => void copy()}>{zh ? "复制链接" : "Copy link"}</button>
       </footer>
       <span role="status">{feedback}</span>

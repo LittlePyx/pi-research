@@ -12,7 +12,8 @@ export async function readSharePaperFigures(db: D1Database, snapshot: ShareSnaps
     figures.set(paper.id, thumbnailMetadata(original, url));
     return false;
   });
-  const stored = await readPaperThumbnailMetadata(db, snapshot.spaceId, missing);
+  const stored = await readPaperThumbnailMetadata(db, snapshot.spaceId, missing).catch(() => null);
+  if (!stored) return figures;
   for (const paper of missing) {
     const meta = stored.get(paperThumbnailKey(snapshot.spaceId, paper));
     if (meta?.license !== "by/4.0" || !meta.credit) continue;

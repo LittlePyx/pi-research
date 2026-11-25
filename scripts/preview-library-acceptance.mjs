@@ -126,6 +126,7 @@ await db.batch([
     paper_key:`space:${shareSpace}:${sharePapers[index].id}`,state:'ready',image:Uint8Array.from(shareImage).buffer,
     metadata_json:JSON.stringify({label:'2',sourceUrl:'https://example.test/figure/'+index,credit:'Fixture author',version:'published',license:'by/4.0'}),
   })),
+  insert('paper_thumbnails',{paper_key:`space:${shareSpace}:${sharePapers[2].id}`,state:'ready',metadata_json:'{incomplete'}),
   ...['old','new'].map((edition,index)=>insert('monitor_scan_jobs',{
     id:'share-fixture-'+edition,space_id:shareSpace,status:'ready',
     started_at:'2026-10-2'+(index+1)+'T07:00:00Z',completed_at:'2026-10-2'+(index+1)+'T08:00:00Z',
