@@ -51,6 +51,9 @@ test('shares a historical edition in order and opens it in a new visitor session
 
   const visitor=await browser.newPage({baseURL,viewport:page.viewportSize()});
   try{
+    await visitor.route(url=>url.hostname==='arxiv.org'&&url.pathname.endsWith('.png'),route=>route.fulfill({
+      path:'public/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',contentType:'image/webp',
+    }));
     expect((await visitor.request.post('/api/shares',{data:{spaceId:'acceptance-share',kind:'daily',editionId:oldId}})).status()).toBe(401);
     await visitor.goto(url);
     await expect(visitor.getByRole('heading',{level:1})).toHaveText('分享验收空间 · 研究快报');
@@ -61,9 +64,19 @@ test('shares a historical edition in order and opens it in a new visitor session
     await expect(visitor.getByRole('article').first().getByRole('link',{name:'查看论文原文'})).toHaveAttribute('href','https://example.test/shared/0');
     await expect(visitor.getByText('旧期快报保存的推荐理由',{exact:false})).toHaveCount(7);
     await expect(visitor.getByText(/最新一期的推荐理由|仅供空间查看的候选|工作区私有检索范围|内部评审描述/)).toHaveCount(0);
-    const image=visitor.getByRole('img',{name:'原文图 1'});
+    const image=visitor.getByRole('article').first().getByRole('img',{name:'原文图 1',exact:true});
     await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBeGreaterThan(0);
     await expect(image).toHaveAttribute('src',/\/brief-demo\/fitzke-star-qkd-figure-1\.png$/);
+    const remote=visitor.getByRole('article').nth(1).locator('figure');
+    await expect(remote.getByRole('img')).toHaveCount(8);
+    await expect(remote.getByRole('link')).toHaveAttribute('href','https://arxiv.org/html/2606.09805v1#S1.F1');
+    await remote.getByRole('img').first().scrollIntoViewIfNeeded();
+    await expect.poll(()=>remote.getByRole('img').first().evaluate(element=>element.naturalWidth)).toBeGreaterThan(0);
+    await expect(remote.locator('figcaption')).toContainText('预印本');
+    const discovered=visitor.getByRole('article').nth(3).getByRole('img',{name:'原文图 1'});
+    await discovered.scrollIntoViewIfNeeded();
+    await expect(discovered).toHaveAttribute('src','https://arxiv.org/html/9901.12345v1/setup.png');
+    await expect.poll(()=>discovered.evaluate(element=>element.naturalWidth)).toBeGreaterThan(0);
     const cachedImage=visitor.getByRole('img',{name:'原文图 2'});
     await cachedImage.scrollIntoViewIfNeeded();
     await expect.poll(()=>cachedImage.evaluate(element=>element.naturalWidth)).toBeGreaterThan(0);
@@ -74,6 +87,7 @@ test('shares a historical edition in order and opens it in a new visitor session
     expect(direct.headers()['content-type']).toBe('image/webp');
     await expect(cachedImage.locator('..')).toHaveAttribute('href','https://example.test/figure/4');
     const otherPaper=new URL(cachedUrl,baseURL);
+    otherPaper.searchParams.set('resolve','1');
     otherPaper.searchParams.set('paperId','acceptance-share-paper-7');
     expect((await visitor.request.get(otherPaper.href)).status()).toBe(404);
     otherPaper.searchParams.set('paperId','acceptance-share-paper-4');

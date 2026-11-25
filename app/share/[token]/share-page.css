@@ -26,6 +26,7 @@
 .share-figure img { display:block; width:100%; height:auto; max-height:220px; object-fit:contain; }
 .share-story[data-lead] .share-figure img { max-height:360px; }
 .share-story[data-lead] .share-figure a { padding:clamp(5px, 1vw, 12px); }
+.share-figure .share-figure-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .share-figure figcaption { margin: 5px 0 0; color: #516377; font-size: 13px; line-height: 1.4; }
 .share-more > h2 { margin: 24px 0 0; color: #365271; font-size: 15px; }
 .share-page-footer { margin-top: 16px; border-bottom: 0; }

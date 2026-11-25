@@ -34,6 +34,10 @@ if(u.pathname==='/_next/image'&&u.searchParams.get('url')?.startsWith('/pi-'))re
 if(u.pathname.startsWith('/_next/')||/\\.(png|svg|ico|woff2?)$/.test(u.pathname))return e.ASSETS.fetch(r);
 return app.fetch(r,e,c)}}`},...modules],outboundService:async request=>{
   const url=new URL(request.url);
+  if(url.hostname==='arxiv.org'&&url.pathname==='/html/9901.12345')return new Response(
+    '<meta name="citation_title" content="快报论文 4"><div id="watermark-tr">arXiv:9901.12345v1</div><article class="ltx_document"><span class="ltx_personname">Paper author</span><figure id="S1.F1"><img src="setup.png"><figcaption>Figure 1: Experimental setup.</figcaption></figure></article>',
+    {headers:{'Content-Type':'text/html;charset=utf-8'}},
+  );
   if(url.hostname==='api.semanticscholar.org'&&decodeURIComponent(url.pathname).startsWith('/graph/v1/paper/ARXIV:2610.01941/')){
     const work=(suffix,title)=>({paperId:'test-'+suffix,externalIds:{DOI:'10.1234/'+suffix},title,year:2026,authors:[]});
     if(url.pathname.endsWith('/references'))return Response.json({data:[{citedPaper:work('ref','New external reference')}]});
@@ -112,8 +116,10 @@ await db.batch(Array.from({length:61},(_,index)=>[
 const shareSpace='acceptance-share', sharePapers=Array.from({length:8},(_,index)=>({
   id:'acceptance-share-paper-'+index,canonicalId:'fixture:shared-'+index,
   title:index===7?'仅供空间查看的候选':'快报论文 '+(index+1),
-  authors:'Paper author',venue:'Fixture Journal',doi:index===0?'10.1103/PRXQuantum.3.020341':null,
-  url:'https://example.test/shared/'+index,publishedAt:'2026-10-01',abstractText:'Raw source evidence',
+  authors:'Paper author',venue:'Fixture Journal',
+  doi:({0:'10.1103/PRXQuantum.3.020341',1:'10.1088/2058-9565/aec62d'})[index]??null,
+  url:index===3?'https://arxiv.org/abs/9901.12345':'https://example.test/shared/'+index,
+  publishedAt:'2026-10-01',abstractText:'Raw source evidence',
   source:'fixture',horizon:'days',
 }));
 const shareImage=await readFile(new URL('../public/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',import.meta.url));

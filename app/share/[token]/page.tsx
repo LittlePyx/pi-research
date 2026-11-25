@@ -4,11 +4,11 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { getDatabase } from "../../../db/repository";
 import { getShareSnapshot, type SharePaper } from "../../../db/share-snapshots";
-import type { PaperThumbnail } from "../../../lib/paper-thumbnail";
-import { readSharePaperFigures } from "../../../lib/share-paper-figures";
+import { readSharePaperFigures, shareFigureLookupUrl, type ShareFigure } from "../../../lib/share-paper-figures";
 import { MathText } from "../../components/math-text";
 import { plainMathText } from "../../../lib/math-text";
 import ShareActions from "./share-actions";
+import SharedFigure from "./share-figure";
 import "./share-page.css";
 
 type SharePageProps = { params: Promise<{ token: string }> };
@@ -54,7 +54,7 @@ export async function generateMetadata({ params }: SharePageProps): Promise<Meta
   const description = normalized.length > 180 ? normalized.slice(0, 177) + "…" : normalized;
   const coverPaper = payload.papers.find(paper => {
     const image = figures.get(paper.id);
-    return image && !image.url.endsWith(".svg");
+    return image && !image.url.startsWith("data:") && !/\.svg(?:[?#]|$)/i.test(image.url);
   });
   const cover = (coverPaper && figures.get(coverPaper.id)?.url) || "/pi-research-social.png";
   const displayTitle = plainMathText(title);
@@ -65,16 +65,12 @@ export async function generateMetadata({ params }: SharePageProps): Promise<Meta
   };
 }
 
-function SharedPaper({ paper, locale, lead, single, image }: {
-  paper: SharePaper; locale: Locale; lead: boolean; single: boolean; image?: PaperThumbnail;
+function SharedPaper({ paper, token, locale, lead, single, image }: {
+  paper: SharePaper; token: string; locale: Locale; lead: boolean; single: boolean; image?: ShareFigure;
 }) {
   const zh = locale === "zh";
   const date = dateLabel(paper.publishedAt, locale);
   const original = originalLink(paper);
-  const figureLabel = [zh ? "原文图" : "Original figure", image?.label].filter(Boolean).join(" ");
-  const figureVersion = image?.version && (zh
-    ? { published: "期刊正式版", preprint: "预印本", accepted: "作者接受稿" }[image.version]
-    : { published: "Published version", preprint: "Preprint", accepted: "Accepted manuscript" }[image.version]);
   const Heading = lead ? "h2" : "h3";
   const { summary, rationale, focus, limit } = paperCopy(paper, locale);
   return <article className="share-story" data-lead={lead || undefined} id={single ? undefined : `paper-${paper.id}`}>
@@ -82,12 +78,7 @@ function SharedPaper({ paper, locale, lead, single, image }: {
       {!single && <Heading><MathText inline>{paper.title}</MathText></Heading>}
       <p className="share-byline">{[paper.authors, paper.venue, date].filter(Boolean).join(" · ")}</p>
     </header>
-    {image && <figure className="share-figure">
-      <a href={image.sourceUrl} target="_blank" rel="noreferrer">
-        <img src={image.url} alt={figureLabel} width="288" height="216" loading={lead ? "eager" : "lazy"} decoding="async" />
-      </a>
-      <figcaption>{[figureLabel, image.credit, figureVersion, image.license === "by/4.0" && "CC BY 4.0"].filter(Boolean).join(" · ")}</figcaption>
-    </figure>}
+    <SharedFigure image={image} lookupUrl={shareFigureLookupUrl(token, paper)} locale={locale} lead={lead} />
     <div className="share-story-copy">
       {summary && summary.trim() !== rationale?.trim() && <p><MathText>{summary}</MathText></p>}
       {rationale && <p><strong>{zh ? "为什么读" : "Why read"}</strong> <MathText inline>{rationale}</MathText></p>}
@@ -105,7 +96,7 @@ export default async function SharePage({ params }: SharePageProps) {
   const { token } = await params;
   const page = await readSharePage(token);
   if (!page) notFound();
-  const { snapshot: { locale, payload }, figures } = page;
+  const { snapshot: { locale, payload, token: shareToken }, figures } = page;
   const zh = locale === "zh", single = payload.kind === "paper";
   const date = dateLabel(payload.editionPublishedAt || payload.createdAt, locale);
   const title = single ? payload.papers[0].title : (zh ? `${payload.spaceName} · 研究快报` : `${payload.spaceName} · Research brief`);
@@ -123,10 +114,10 @@ export default async function SharePage({ params }: SharePageProps) {
           {!single && <span>{payload.papers.length} {zh ? "篇论文" : payload.papers.length === 1 ? "paper" : "papers"}</span>}</div>
       </section>
       <div className="share-paper-list">
-        <SharedPaper paper={payload.papers[0]} locale={locale} lead single={single} image={figures.get(payload.papers[0].id)} />
+        <SharedPaper paper={payload.papers[0]} token={shareToken} locale={locale} lead single={single} image={figures.get(payload.papers[0].id)} />
         {!single && payload.papers.length > 1 && <section className="share-more" aria-labelledby="share-more-title">
           <h2 id="share-more-title">{zh ? "本期其他论文" : "More in this edition"}</h2>
-          {payload.papers.slice(1).map(paper => <SharedPaper key={paper.id} paper={paper} locale={locale} lead={false} single={false} image={figures.get(paper.id)} />)}
+          {payload.papers.slice(1).map(paper => <SharedPaper key={paper.id} paper={paper} token={shareToken} locale={locale} lead={false} single={false} image={figures.get(paper.id)} />)}
         </section>}
       </div>
       <footer className="share-page-footer">
