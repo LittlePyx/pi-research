@@ -13,10 +13,12 @@ import {initializeWorkspaceSession} from '../lib/workspace-initialization';
 import type {WorkspaceSession} from '../lib/workspace-identity';
 import "./today-focus.css";
 import {useTaskBrief} from "./components/use-task-brief";
-import {taskBriefOverview} from "../lib/task-brief-presentation.mjs";
+import {publishedBriefReading, taskBriefOverview} from "../lib/task-brief-presentation.mjs";
 import {useLibrarySearch} from "./components/use-library-search";
 import {digestOverview} from "../lib/digest-overview.mjs";
 import {discoveryTriggerLabel, TodayDiscoveryStatus} from "./components/today-discovery-status";
+import ShareSnapshotDialog, { type SnapshotDraft } from "./components/share-snapshot-dialog";
+import "./components/share-snapshot-dialog.css";
 import { RecommendationMemoryLink } from "./components/recommendation-memory-link";
 import { ResearchPreferencesPanel } from "./components/research-preferences-panel";
 import {readSavedJson,SavedReadError} from '../lib/saved-read';
@@ -882,13 +884,7 @@ const copy = {
     recommendationSignals: "推荐信号",
     sourceRecord: "来源记录",
     currentSpaceFit: "当前空间匹配",
-    shareDaily: "分享今日推荐",
     sharePaper: "生成单篇快照",
-    creatingShare: "正在生成快照",
-    snapshotCopied: "公开快照链接已复制，可以直接转发",
-    snapshotShared: "公开快照已生成",
-    snapshotOpened: "公开快照已在新窗口打开",
-    shareFailed: "快照生成失败，请稍后重试",
     importResearch: "导入 AI 项目 / 研究资料",
     importIntro: "让 Pi 从聊天记录、已发表论文和公开项目材料中提取真实关注、知识基础、未解问题，并扩展可继续研究的方向。",
     importSafetyTitle: "上传前请确认资料可以公开处理",
@@ -1104,13 +1100,7 @@ const copy = {
     recommendationSignals: "Recommendation signals",
     sourceRecord: "Source record",
     currentSpaceFit: "Current space match",
-    shareDaily: "Share today's picks",
     sharePaper: "Create paper snapshot",
-    creatingShare: "Creating snapshot",
-    snapshotCopied: "Public snapshot link copied and ready to forward",
-    snapshotShared: "Public snapshot created",
-    snapshotOpened: "Public snapshot opened in a new window",
-    shareFailed: "Could not create the snapshot. Please try again.",
     importResearch: "Import AI project / research materials",
     importIntro: "Let Pi infer real interests, knowledge, unresolved questions, and promising adjacent directions from chats, published papers, and public project materials.",
     importSafetyTitle: "Confirm these materials are safe for external processing",
@@ -2331,7 +2321,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const learningPaperRequestRef = useRef(0);
   const [openingLearningResourceId, setOpeningLearningResourceId] = useState<string | null>(null);
   const [notificationsExpanded, setNotificationsExpanded] = useState(false);
-  const [sharingSnapshot, setSharingSnapshot] = useState<string | null>(null);
+  const [snapshotDraft, setSnapshotDraft] = useState<SnapshotDraft | null>(null);
+  useEffect(() => setSnapshotDraft(null), [activeSpaceId]);
   const [researchImports, setResearchImports] = useState<ResearchImportRecord[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   const [importSourceKind, setImportSourceKind] = useState<ImportSourceKind>("chat");
@@ -2488,6 +2479,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     });
   }, [historyPapers, inboxFilter, libraryFilter, librarySearch, librarySort, libraryStageFilter,libraryTag]);
   const taskBriefState=useTaskBrief(activeSpace.id,view==='today'&&todaySurface==='home'&&navigationIssue!=='space'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),monitor?.lastRunAt||'',demo?undefined:todayEdition);
+  const editionPublishedAt=taskBriefState.archive?.editions.find(edition=>edition.id===taskBriefState.brief?.snapshotId)?.publishedAt||taskBriefState.brief?.capturedAt;
   const libraryPage=useLibrarySearch<MonitorPaper>({spaceId:activeSpace.id,collection:libraryCollection,enabled:!demo&&view==='library'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),q:librarySearch,filter:libraryFilter,stage:libraryStageFilter,inbox:inboxFilter,sort:librarySort,tag:libraryTag,page:libraryPageNumber,onPage:page=>{setLibraryPageNumber(page);updateWorkspaceHash({libraryPage:page},'push');},refresh:JSON.stringify([libraryRevision,monitor?.lastRunAt,monitor?.historyCounts,selectedMonitorPaper?.id,selectedMonitorPaper?.feedback,selectedMonitorPaper?.saved,selectedMonitorPaper?.readingStatus,selectedMonitorPaper?.readingNote])});
   const visibleLibraryPapers = demo?libraryPapers.slice(0,libraryVisibleCount):libraryPage.data?.papers||[];
   const libraryTotal=demo?libraryPapers.length:libraryPage.data?.total;
@@ -2583,6 +2575,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const dailyBriefPaperIds = new Set(monitor?.dailyBrief?.paperIds || []);
   const editionPaperIds = taskBriefState.brief?.records.flatMap(record=>record.selected&&record.paperId?[record.paperId]:[])||[];
   const hasPublishedTodayBrief = !demo && Boolean(taskBriefState.brief);
+  const shareEditionPapers = hasPublishedTodayBrief && !workspaceLoadFailed ? publishedBriefReading(taskBriefState.brief) : [];
   const additionalTodayPapers: MonitorPaper[] = supplementaryReading(
     hasPublishedTodayBrief ? [...preferredTodayReadings,...dailyBriefPapers] : preferredTodayReadings,
     [...(hasPublishedTodayBrief ? [] : dailyBriefPaperIds), ...editionPaperIds, ...featuredReadingIds],
@@ -4379,41 +4372,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     }
   };
 
-  const shareSnapshot = async (kind: "daily" | "paper", papers: MonitorPaper[]) => {
-    const shareKey = kind === "daily" ? "daily" : papers[0]?.id;
-    if (!shareKey || !papers.length || sharingSnapshot || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
-    setSharingSnapshot(shareKey);
-    try {
-      const response = await fetch("/api/shares", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spaceId: activeSpace.id, kind, paperIds: papers.slice(0, 6).map((paper) => paper.id), locale }),
-      });
-      const data = await response.json() as { url?: string; title?: string; error?: string };
-      if (!response.ok || !data.url) throw new Error(data.error || "share failed");
-      if (kind === "paper" && papers[0]) recordPaperEngagement(papers[0], "share", { context: "paper_detail" });
-
-      if (navigator.share) {
-        try {
-          await navigator.share({ title: data.title || "Pi Research", url: data.url });
-          setToast(t.snapshotShared);
-          return;
-        } catch (error) {
-          if (error instanceof DOMException && error.name === "AbortError") return;
-        }
-      }
-      try {
-        await navigator.clipboard.writeText(data.url);
-        setToast(t.snapshotCopied);
-      } catch {
-        window.open(data.url, "_blank", "noopener,noreferrer");
-        setToast(t.snapshotOpened);
-      }
-    } catch {
-      setToast(t.shareFailed);
-    } finally {
-      setSharingSnapshot(null);
-    }
+  const sharePaperSnapshot = (paper: MonitorPaper) => {
+    if (demo || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
+    setSnapshotDraft({ spaceId: activeSpace.id, kind: "paper", papers: [{ id: paper.id, title: paper.title }] });
   };
 
   const openResearchImport = () => {
@@ -5397,15 +5358,15 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
             {monitorReadNotice}
             <section className="pi-home-heading">
-              <div>
+              <div className="pi-today-heading-copy">
                 <h1>{locale==="zh"?({home:"今日快报",discovery:"发现进度",settings:"今日设置",records:"研究提醒"}[todaySurface]):({home:"Today’s brief",discovery:"Discovery",settings:"Today settings",records:"Research alerts"}[todaySurface])}</h1>
-                {todaySurface==="home" && taskBriefState.brief
-                  ? <p className="pi-today-edition-meta"><time dateTime={taskBriefState.brief.capturedAt}>{locale==="zh"?"发布于 ":"Published "}{formatMonitorDate(taskBriefState.brief.capturedAt,locale)}</time>{taskBriefState.archive?.changes&&(locale==="zh"?" · 较上期新增 "+taskBriefState.archive.changes.added+" 篇，移出 "+taskBriefState.archive.changes.removed+" 篇":" · "+taskBriefState.archive.changes.added+" added, "+taskBriefState.archive.changes.removed+" removed")}</p>
+                {todaySurface==="home" && editionPublishedAt
+                  ? <p className="pi-today-edition-meta"><time dateTime={editionPublishedAt}>{locale==="zh"?"发布于 ":"Published "}{formatMonitorDate(editionPublishedAt,locale)}</time>{taskBriefState.archive?.changes&&(taskBriefState.archive.changes.added>0||taskBriefState.archive.changes.removed>0)&&(locale==="zh"?" · 较上期新增 "+taskBriefState.archive.changes.added+" 篇，移出 "+taskBriefState.archive.changes.removed+" 篇":" · "+taskBriefState.archive.changes.added+" added, "+taskBriefState.archive.changes.removed+" removed")}</p>
                   : <p>{formatTodayDate(locale)}</p>}
               </div>
               <nav className="pi-today-navigation" aria-label={locale==="zh"?"今日工具":"Today tools"}>
                 {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&Boolean(taskBriefState.archive?.editions.length)&&
-                  <select className="pi-today-edition-select" aria-label={locale==="zh"?"快报期次":"Edition"} value={todayEdition} onChange={event=>navigate("today",undefined,{panel:"home",todayEdition:event.target.value||undefined})}>
+                  <select className="pi-today-edition-select" data-archived={Boolean(todayEdition)} aria-label={locale==="zh"?"快报期次":"Edition"} value={todayEdition} onChange={event=>navigate("today",undefined,{panel:"home",todayEdition:event.target.value||undefined})}>
                   <option value="">{locale==="zh"?"最新一期":"Latest edition"}</option>
                   {taskBriefState.archive?.editions.filter(item=>item.id!==taskBriefState.archive?.currentId||todayEdition===item.id).map(item=><option key={item.id} value={item.id}>{formatMonitorDate(item.publishedAt,locale)}{item.trigger==="manual"?(locale==="zh"?" · 手动扫描":" · Manual scan"):item.trigger==="visit"?(locale==="zh"?" · 自动扫描":" · Automatic scan"):""}</option>)}
                 </select>}
@@ -5414,22 +5375,25 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&focusWorkspaceSection("#today-recommendations"))event.preventDefault();}}>
                   {locale==="zh"?`更多推荐 · ${moreReadingCount} 篇`:`More reading · ${moreReadingCount}`} <span aria-hidden="true">↓</span>
                 </a>}
-                {todaySurface!=="discovery"&&todaySurface!=="records"&&(todaySurface!=="home"||demo||todayEdition||workspaceLoadFailed)&&
+                {todaySurface!=="discovery"&&todaySurface!=="records"&&!showTodayDiscoveryStatus&&
                   <a href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery"})}>{locale==="zh"?"发现进度":"Discovery progress"}</a>}
                 {todaySurface!=="settings"&&todaySurface!=="records"&&<a href={workspaceHash({view:"today",space:activeSpace.id,panel:"settings"})}>{locale==="zh"?"设置":"Settings"}</a>}
+                {todaySurface==="home"&&shareEditionPapers.length>0&&
+                  <button className="pi-today-share-button" type="button" onClick={()=>setSnapshotDraft({
+                    spaceId:activeSpace.id,kind:"daily",editionId:taskBriefState.brief?.snapshotId,papers:shareEditionPapers,
+                  })}>{locale==="zh"?"分享本期":"Share edition"}</button>}
+                {todaySurface==="home"&&!todayEdition&&!demo&&!workspaceLoadFailed&&showTodayScanAction&&
+                  <button type="button" className="pi-today-scan-button" onClick={()=>void runManualMonitor(false,false,canResumeActiveScan?activeScanJob?.id:undefined)} disabled={!monitor||monitoring||analysisBudgetBlocked||(!canResumeActiveScan&&manualCooldownBlocked)} aria-describedby={todayScanRestriction?"today-scan-restriction":undefined}>
+                    <InterfaceIcon name="refresh" />
+                    {canResumeActiveScan||resumeAvailable?(locale==="zh"?"从断点继续":"Resume saved scan"):(locale==="zh"?"扫描新文献":"Scan for papers")}
+                  </button>}
               </nav>
+              {todaySurface==="home"&&!todayEdition&&!demo&&!workspaceLoadFailed&&(showTodayDiscoveryStatus||showTodayScanAction&&todayScanRestriction)&&
+                <div className="pi-today-scan-status">
+                  {showTodayScanAction&&todayScanRestriction&&<span id="today-scan-restriction">{todayScanRestriction}</span>}
+                  {showTodayDiscoveryStatus&&<TodayDiscoveryStatus state={todayDiscoveryState} phase={baseScanPhase} trigger={scanTrigger} locale={locale} href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery",focus:monitor?.status==="error"?"recovery":undefined})}/>}
+                </div>}
             </section>
-
-            {todaySurface==="home"&&!todayEdition&&!demo&&!workspaceLoadFailed&&<section className="pi-today-scan" aria-label={locale==="zh"?"文献扫描":"Literature scan"}>
-                {showTodayScanAction&&<button type="button" className="pi-today-scan-button" onClick={()=>void runManualMonitor(false,false,canResumeActiveScan?activeScanJob?.id:undefined)} disabled={!monitor||monitoring||analysisBudgetBlocked||(!canResumeActiveScan&&manualCooldownBlocked)} aria-describedby={todayScanRestriction?"today-scan-restriction":undefined}>
-                  <InterfaceIcon name="refresh" />
-                  {canResumeActiveScan||resumeAvailable?(locale==="zh"?"从断点继续":"Resume saved scan"):(locale==="zh"?"扫描新文献":"Scan for papers")}
-                </button>}
-                {showTodayScanAction&&todayScanRestriction&&<span id="today-scan-restriction">{todayScanRestriction}</span>}
-                {showTodayDiscoveryStatus&&<TodayDiscoveryStatus state={todayDiscoveryState} phase={baseScanPhase} trigger={scanTrigger} locale={locale} href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery",focus:monitor?.status==="error"?"recovery":undefined})}/>}
-                {!showTodayDiscoveryStatus&&<a className="pi-today-scan-link" href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery"})}>{locale==="zh"?"发现进度":"Discovery progress"}</a>}
-            </section>}
-
 
             {!workspaceLoadFailed && (todaySurface==="home"||todaySurface==="discovery"&&activeSpaceSupportsLearning) && <DeferredWorkspacePanel locale={locale}><ResearchEntry unreadRecommendations={unreadRecommendations} published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={taskBriefState.loading} discoveryNoticeVisible={showTodayDiscoveryStatus} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={taskBriefState.brief} taskBriefError={taskBriefState.error} overview={monitorLoadFailed?null:taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={monitorLoadFailed?[]:historyPapers} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.status}:${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
             {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&!resumePaper&&<TodayContinuation key={`${user.userId}:${activeSpace.id}`} userId={user.userId} spaceId={activeSpace.id} locale={locale} onResume={hash=>{navigationScroll.current.set(window.location.hash,window.scrollY);window.location.hash=hash;setMobileNav(false);}}/>}
@@ -5448,7 +5412,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 </section>}
               <nav id="today-more-reading" className="pi-today-reading-tools" aria-label={locale==="zh"?"阅读工具":"Reading tools"}>
                 <a href={workspaceHash({view:"memory",space:activeSpace.id,memorySection:"reading"})}>{locale==="zh"?"阅读记录":"Reading history"} <span aria-hidden="true">→</span></a>
-                {dailyBriefPapers.length>0&&<button type="button" onClick={()=>shareSnapshot("daily",dailyBriefPapers)} disabled={Boolean(sharingSnapshot)}>{sharingSnapshot==="daily"?t.creatingShare:t.shareDaily}</button>}
               </nav>
             </>}
 
@@ -5929,7 +5892,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             total={libraryTotal}
             page={libraryPage}
             readingSaving={readingSaving}
-            sharingSnapshot={Boolean(sharingSnapshot)}
             remainingDemoCount={Math.max(0, libraryPapers.length - visibleLibraryPapers.length)}
             onFilter={(filter) => {
               setLibraryFilter(filter);
@@ -5983,7 +5945,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             onLater={(paper) => saveFeedback(paper, "later")}
             onNotRelevant={(paper) => requestPaperDecision(paper, "not_relevant")}
             onReturnInbox={returnPaperToInbox}
-            onShare={(paper) => shareSnapshot("paper", [paper])}
+            onShare={demo ? undefined : sharePaperSnapshot}
             onLoadMore={() => setLibraryVisibleCount((count) => count + 60)}
           />
         )}
@@ -6037,7 +5999,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               const focus = step.guidanceStatus === "grounded" && step.resources.some(resource => learningResourcePaperId(resource) === selectedMonitorPaper.id) ? (locale === "zh" ? step.readFocusZh : step.readFocusEn) : "";
               return <aside className="pi-paper-study-context"><span>{activeLearningState.path.target} / {locale === "zh" ? step.titleZh : step.titleEn}</span>{focus && <p><strong>{locale === "zh" ? "本次阅读重点：" : "Reading focus: "}</strong><MathText inline>{focus}</MathText></p>}<button type="button" onClick={() => navigate("learn")}>{locale === "zh" ? "返回学习阶段" : "Return to stage"} →</button></aside>;
             })()}
-            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions"><a className="v2-original-link" href={paperSourceUrl || "#"} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{t.openOriginal} ↗</a><button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions"><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div>{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => returnPaperToInbox(selectedMonitorPaper)}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "relevant")}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => saveFeedback(selectedMonitorPaper, "later")}>◷ {t.readLater}</button><button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "not_relevant")}>× {t.notRelevant}</button><button type="button" onClick={() => shareSnapshot("paper", [selectedMonitorPaper])} disabled={Boolean(sharingSnapshot)}>↗ {sharingSnapshot === selectedMonitorPaper.id ? t.creatingShare : t.sharePaper}</button></div></details></div></div>
+            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions"><a className="v2-original-link" href={paperSourceUrl || "#"} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{t.openOriginal} ↗</a><button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions"><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div>{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => returnPaperToInbox(selectedMonitorPaper)}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "relevant")}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => saveFeedback(selectedMonitorPaper, "later")}>◷ {t.readLater}</button><button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "not_relevant")}>× {t.notRelevant}</button>{!demo&&<button type="button" onClick={() => sharePaperSnapshot(selectedMonitorPaper)}>{t.sharePaper}</button>}</div></details></div></div>
             <div className="v2-paper-detail-grid">
               <div className="pi-paper-panel" hidden={paperPanel!=="reading"}>
                 <section className="pi-paper-overview" aria-labelledby="pi-paper-overview-title">
@@ -6110,6 +6072,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         )}
       </div>
 
+      {snapshotDraft?.spaceId === activeSpace.id && <ShareSnapshotDialog draft={snapshotDraft} locale={locale}
+        onClose={()=>setSnapshotDraft(null)}
+        onCreated={()=>{
+          if(snapshotDraft.kind==="paper"&&selectedMonitorPaper?.id===snapshotDraft.papers[0]?.id)
+            recordPaperEngagement(selectedMonitorPaper,"share",{context:"paper_detail"});
+        }}/>}
       {spaceDialog && (
         <div className="v2-modal pi-dialog-workspace" data-pi-dialog="space" tabIndex={-1} role="dialog" aria-modal="true" aria-label={t.spaceDialogTitle}>
           <button className="v2-modal-backdrop" type="button" aria-label={t.close} onClick={() => setSpaceDialog(false)} />

@@ -21,6 +21,10 @@ export type SharePaper = {
   whyReadEn: string;
   qualityScore: number;
   priorityVenue: boolean;
+  focusZh?: string;
+  focusEn?: string;
+  limitZh?: string;
+  limitEn?: string;
 };
 
 export type ShareSnapshotPayload = {
@@ -29,6 +33,7 @@ export type ShareSnapshotPayload = {
   locale: ShareLocale;
   spaceName: string;
   createdAt: string;
+  editionPublishedAt?: string;
   papers: SharePaper[];
 };
 

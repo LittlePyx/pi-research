@@ -217,7 +217,7 @@ test("today and its daily brief are capped at six and reranked across directions
   assert.match(client, /近 14 天新论文/);
   assert.match(monitor, /重点期刊前向扫描/);
   assert.match(monitor, /重点论文引用追踪/);
-  assert.equal((client.match(/shareSnapshot\("daily"/g) || []).length, 1);
+  assert.equal((client.match(/kind:"daily",editionId:taskBriefState\.brief\?\.snapshotId/g) || []).length, 1);
   assert.match(styles, /\.v2-daily-brief-list/);
   assert.match(styles, /focused daily research desk/);
   assert.doesNotMatch(monitor, /reviews\.filter\(\(review\) => review\.recommended\)[\s\S]{0,220}slice\(0, 8\)/);

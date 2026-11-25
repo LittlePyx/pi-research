@@ -76,7 +76,6 @@ type PrimaryLibraryProps<Paper extends LibraryPaper> = {
   total?: number;
   page: LibraryPageState;
   readingSaving: boolean;
-  sharingSnapshot: boolean;
   remainingDemoCount: number;
   onFilter: (filter: LibraryFilter) => void;
   onSearch: (query: string, history: "push" | "replace") => void;
@@ -90,7 +89,7 @@ type PrimaryLibraryProps<Paper extends LibraryPaper> = {
   onLater: (paper: Paper) => void;
   onNotRelevant: (paper: Paper) => void;
   onReturnInbox: (paper: Paper) => void;
-  onShare: (paper: Paper) => void;
+  onShare?: (paper: Paper) => void;
   onLoadMore: () => void;
 };
 
@@ -207,7 +206,7 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
               <button type="button" onClick={() => props.onLater(paper)}>◷ {labels.readLater}</button>
               <button type="button" onClick={() => props.onNotRelevant(paper)}>× {labels.notRelevant}</button>
             </> : <button type="button" onClick={() => props.onReturnInbox(paper)}>↶ {labels.returnPending}</button>}
-            <button type="button" onClick={() => props.onShare(paper)} disabled={props.sharingSnapshot}>↗ {labels.sharePaper}</button>
+            {props.onShare&&<button type="button" onClick={() => props.onShare?.(paper)}>{labels.sharePaper}</button>}
           </div>
           <details className="pi-library-context"><summary>{locale === "zh" ? "推荐理由与来源" : "Rationale & sources"}</summary><p className="v2-library-paper-why"><b>{isRecommendationQualityStage(paper.qualityStage) ? labels.whySuitable : locale === "zh" ? "归档说明" : "Archive note"}</b>{isRecommendationQualityStage(paper.qualityStage) ? ((locale === "zh" ? paper.whyReadZh : paper.whyReadEn) || (locale === "zh" ? "正在共享质量队列中核对，尚未形成正式推荐。" : "This candidate is still being checked in the shared quality queue and is not yet a formal recommendation.")) : archiveQualityStagePresentation(paper.qualityStage, locale).note}</p><PaperDiscoverySourceBadge paper={paper} locale={locale} /></details>
         </article>;

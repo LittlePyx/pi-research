@@ -274,7 +274,7 @@ test('Today keeps the saved view stable during repeated automatic checks that st
   await page.goto('/__acceptance/start');
   await page.goto('/#today?space=acceptance-library');
   await expect.poll(()=>checks).toBe(1);
-  const toolbar=page.getByRole('region',{name:'文献扫描',exact:true});
+  const toolbar=page.locator('main.pi-today-home .pi-home-heading');
   const scan=toolbar.getByRole('button',{name:'扫描新文献',exact:true});
   await expect(scan).toBeVisible();
   await expect(scan).toBeDisabled();
@@ -303,7 +303,7 @@ test('Today shows one compact progress line for automatic review of saved candid
  });
  await page.goto('/__acceptance/start');
  await page.goto('/#today?space=acceptance-library');
- const toolbar=page.getByRole('region',{name:'文献扫描',exact:true});
+ const toolbar=page.locator('main.pi-today-home .pi-home-heading');
  const progress=toolbar.getByRole('status');
  await expect(progress).toHaveCount(1);
  await expect(progress).toHaveText('正在核对推荐依据 · 自动接续已有候选');

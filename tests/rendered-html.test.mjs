@@ -469,7 +469,7 @@ test("creates immutable public snapshots with live paper links and independent m
     readFile(new URL("../app/share/[token]/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/share/[token]/share-actions.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+    readFile(new URL("../app/share/[token]/share-page.css", import.meta.url), "utf8"),
   ]);
 
   assert.match(route, /kind === "daily"/);
@@ -481,16 +481,15 @@ test("creates immutable public snapshots with live paper links and independent m
   assert.match(route, /INSERT INTO share_snapshots/);
   assert.match(snapshotStore, /JSON\.parse\(row\.payload\)/);
   assert.match(sharePage, /generateMetadata/);
-  assert.match(sharePage, /images: \[\]/);
-  assert.match(sharePage, /打开原文/);
-  assert.match(sharePage, /Content was frozen when shared/);
-  assert.match(shareActions, /navigator\.share/);
+  assert.match(route, /readTodayArchive\(database, space\.id, editionId\)/);
+  assert.match(sharePage, /images: \[\{ url: cover/);
+  assert.match(sharePage, /查看论文原文/);
+  assert.match(sharePage, /index: false, follow: false/);
   assert.match(shareActions, /navigator\.clipboard\.writeText/);
-  assert.match(client, /shareSnapshot/);
-  assert.match(client, /分享今日推荐/);
+  assert.match(client, /ShareSnapshotDialog/);
+  assert.match(client, /分享本期/);
   assert.match(client, /生成单篇快照/);
-  assert.match(css, /Pi Research V5 — immutable, link-rich recommendation snapshots/);
-  assert.match(css, /\.share-paper/);
+  assert.match(css, /\.share-story/);
 });
 
 test("imports public research materials into reviewed, space-isolated profile memory", async () => {
@@ -577,8 +576,8 @@ test("uses the official Pi Research and P&I Lab logos across product surfaces", 
   assert.match(client, /src="\/pi-lab-logo\.png"/);
   assert.match(client, /v2-lab-attribution/);
   assert.doesNotMatch(client, /v2-sidebar-bottom[^]*v2-team-credit/);
-  assert.match(sharePage, /share-product-mark/);
-  assert.match(sharePage, /share-team-mark/);
+  assert.match(sharePage, /share-brand[\s\S]*?\/pi-research-mark\.png/);
+  assert.match(sharePage, /share-page-footer[\s\S]*?\/pi-lab-logo\.png/);
   assert.match(layout, /icon: "\/pi-research-mark\.png"/);
   assert.match(css, /Pi Research V8 — official product and P&I Lab branding/);
 });

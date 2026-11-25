@@ -22,10 +22,13 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
       <div>{edition&&<span>{edition}</span>}{date&&<time dateTime={date}>{date}</time>}</div>
     </header>}
     {field&&<section className="pi-bulletin-field" aria-label={zh?'领域精选':'Field picks'}>
-      <div>
+      {compact&&field.scope?<details className="pi-bulletin-scope">
+        <summary>{zh?'领域精选':'Field picks'}</summary>
+        <p><MathText inline>{field.scope}</MathText></p>
+      </details>:<div>
         <h3>{zh?'领域精选':'Field picks'}</h3>
         {field.scope&&<p><MathText inline>{field.scope}</MathText></p>}
-      </div>
+      </div>}
       {field.action}
     </section>}
     {papers.length>0&&<section className="pi-bulletin-feature" data-edition={topic?'topic':papers.length===1?'single':'independent'} data-layout={field?'field':undefined}

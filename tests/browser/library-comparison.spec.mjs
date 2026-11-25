@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 const sample=JSON.parse(await readFile(new URL('../fixtures/library-comparison.json',import.meta.url),'utf8'));
 const question='比较反馈擦除信道和通用编码的适用条件；不跨设定直接排序。';
-const controls='http://127.0.0.1:8147';
+const controls=`http://127.0.0.1:${process.env.PI_BROWSER_TEST_CONTROL_PORT||8147}`;
 const pageErrors=new WeakMap();
 const route=page=>page.getByRole('combobox',{name:'比较所属路线',exact:true});
 const query=page=>page.getByRole('textbox',{name:'搜索标题、作者、期刊或论文介绍',exact:true});
@@ -76,7 +76,7 @@ async function assertSearchRestored(page){
 }
 test.beforeEach(async({page,request})=>{
   const errors=[];pageErrors.set(page,errors);page.on('pageerror',error=>errors.push(error.message));
-  await request.get('http://127.0.0.1:8146/__acceptance/reset');
+  await request.get('/__acceptance/reset');
   await request.get(controls+'/scenario');
   await page.route('**/*',async routed=>{const url=new URL(routed.request().url());if(['127.0.0.1','localhost'].includes(url.hostname))await routed.continue();else await routed.abort();});
 });
