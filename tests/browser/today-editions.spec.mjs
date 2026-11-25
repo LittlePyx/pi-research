@@ -238,6 +238,50 @@ test('Today scans once on entry, continues review and archives separate same-day
  await page.unrouteAll({behavior:'wait'});
 });
 
+test('Today keeps the saved view stable during repeated automatic checks that start no work',async({page})=>{
+ const now=new Date();
+ let checks=0;
+ let release;
+ const hold=new Promise(resolve=>{release=resolve});
+ await page.clock.install({time:now});
+ await page.route(url=>url.pathname==='/api/spaces',async route=>{
+  if(route.request().method()!=='GET')return route.continue();
+  const response=await route.fetch();
+  return route.fulfill({response,json:{...await response.json(),modelConfigured:true,model:'deepseek-flash'}});
+ });
+ await page.route(url=>url.pathname==='/api/model-settings',route=>route.fulfill({json:{configured:true,model:'deepseek-flash'}}));
+ await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
+  const body=await(await page.request.get('/api/monitor?spaceId=acceptance-library')).json();
+  const monitor={...body.monitor,status:'ready',scanJob:null,automationDeferred:false,
+   lastRunAt:now.toISOString(),nextRunAt:now.toISOString(),qualityQueue:{pendingCount:1},
+   analysisBudget:{available:true,backgroundAvailable:true}};
+  if(route.request().method()==='POST'){
+   expect(route.request().postDataJSON()).toMatchObject({action:'start',trigger:'visit',dailyVisit:true});
+   checks++;
+   if(checks===1)await hold;
+  }
+  return route.fulfill({json:{...body,monitor}});
+ });
+ try{
+  await page.goto('/__acceptance/start');
+  await page.goto('/#today?space=acceptance-library');
+  await expect.poll(()=>checks).toBe(1);
+  const toolbar=page.getByRole('region',{name:'扫描与快报期次',exact:true});
+  const scan=toolbar.getByRole('button',{name:'扫描新文献',exact:true});
+  await expect(scan).toBeVisible();
+  await expect(scan).toBeDisabled();
+  await expect(toolbar.getByRole('status')).toHaveCount(0);
+  release();
+  await expect(scan).toBeEnabled();
+  await page.clock.fastForward(16_000);
+  await expect.poll(()=>checks).toBe(2);
+  await expect(toolbar.getByRole('status')).toHaveCount(0);
+ }finally{
+  release();
+  await page.unrouteAll({behavior:'wait'});
+ }
+});
+
 test('Today shows one compact progress line for automatic review of saved candidates',async({page})=>{
  await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
   if(route.request().method()!=='GET')return route.abort();

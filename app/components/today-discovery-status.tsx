@@ -33,7 +33,7 @@ export function TodayDiscoveryStatus({state, phase, trigger, href, locale}: {
   const zh = locale === "zh";
   const running = state === "running";
   const message = running
-    ? phase || (zh ? "正在读取扫描进度" : "Loading scan progress")
+    ? phase
     : (zh ? "文献处理暂时中断" : "Literature processing paused");
   return (
     <div className="pi-today-discovery">

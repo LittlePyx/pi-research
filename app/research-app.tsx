@@ -2281,7 +2281,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [toast, setToast] = useState("");
   const [mobileNav, setMobileNav] = useState(false);
   const [monitor, setMonitor] = useState<MonitorState | null>(null);
-  const [monitoring, setMonitoring] = useState(false);
+  const [monitorRequest, setMonitorRequest] = useState<"reading" | "automatic" | "manual" | null>(null);
+  const monitoring = monitorRequest !== null;
+  const manualScanRequested = monitorRequest === "manual";
   const [workspaceLoadFailed, setWorkspaceLoadFailed] = useState(false);
   const [monitorLoadFailed, setMonitorLoadFailed] = useState(false);
   const [reloadingMonitor, setReloadingMonitor] = useState(false);
@@ -2491,9 +2493,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const libraryTotal=demo?libraryPapers.length:libraryPage.data?.total;
   const libraryCounts=demo?{...monitor?.historyCounts,total:historyPapers.length}:libraryPage.data?.counts;
 
-  const scanIsActive = Boolean(monitor) && (monitoring || isMonitorScanning(monitor?.status));
+  const scanIsActive = Boolean(monitor) && (manualScanRequested || isMonitorScanning(monitor?.status));
   const todayDiscoveryState=scanIsActive?"running":monitor?.status==="error"?"error":"idle";
-  const effectiveScanStatus: MonitorStatus = monitoring && !isMonitorScanning(monitor?.status) ? "scanning" : monitor?.status || "idle";
+  const effectiveScanStatus: MonitorStatus = manualScanRequested && !isMonitorScanning(monitor?.status) ? "scanning" : monitor?.status || "idle";
   const activeScanJob = monitor?.scanJob && !["ready", "error"].includes(monitor.scanJob.status) ? monitor.scanJob : null;
   const scanNeedsResume = Boolean(!monitoring && activeScanJob && shouldReclaimMonitorLease(monitor));
   const canResumeActiveScan = Boolean(scanNeedsResume && monitor?.analysisBudget?.available !== false);
@@ -2513,7 +2515,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     ? (locale === "zh" ? "已保存进度，等待接续" : "Progress saved, waiting to resume")
     : verificationInProgress ? (locale === "zh" ? "正在核对推荐依据" : "Checking recommendation evidence")
     : activeScanJob?.checkpoint === "enriching_abstracts" ? (locale === "zh" ? "补全摘要证据" : "Gathering abstract evidence")
-    : monitoring && resumeAvailable ? (locale === "zh" ? "正在检查模型并恢复已保存断点" : "Checking the model and restoring the saved checkpoint")
+    : manualScanRequested && resumeAvailable ? (locale === "zh" ? "正在检查模型并恢复已保存断点" : "Checking the model and restoring the saved checkpoint")
+      : manualScanRequested && !isMonitorScanning(monitor?.status) ? (locale === "zh" ? "正在启动扫描" : "Starting scan")
       : monitorPhaseLabel(scanIsActive ? effectiveScanStatus : monitor?.status, locale);
   const scanPhase = scanIsActive && activeScanJob?.currentSource ? `${baseScanPhase} · ${activeScanJob.currentSource}` : baseScanPhase;
   const scanTrigger = discoveryTriggerLabel(activeScanJob, locale);
@@ -3134,7 +3137,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     const timer = window.setTimeout(() => {
       if (monitorSpaceRef.current !== activeSpace.id) setMonitor(null);
       monitorSpaceRef.current = activeSpace.id;
-      setMonitoring(true);
+      setMonitorRequest(current=>current??"reading");
       setMonitorLoadFailed(false);
       // Load saved data first. Only the latest Today view can request a daily start.
       fetch("/api/monitor?spaceId=" + encodeURIComponent(activeSpace.id), { cache: "no-store", signal: AbortSignal.any([abort.signal,AbortSignal.timeout(20_000)]) })
@@ -3149,7 +3152,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
           },false);
         })
         .catch(() => {if(!cancelled)setMonitorLoadFailed(true);})
-        .finally(() => {if(!cancelled)setMonitoring(false);});
+        .finally(() => {if(!cancelled)setMonitorRequest(current=>current==="reading"?null:current);});
     }, 0);
     return () => { cancelled = true; abort.abort(); stopPolling(); window.clearTimeout(timer); };
   }, [activeSpace.id, learningMonitorWake]);
@@ -3664,7 +3667,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     setMonitor(null);
     setMonitorLoadFailed(false);
     setReloadingMonitor(false);
-    setMonitoring(false);
+    setMonitorRequest(null);
     setResearchMap(emptyResearchMapState());
     setMapReadSpaceId("");
     lastMapRead.current = {spaceId:"",loadedAt:0,revision:-1};
@@ -3828,7 +3831,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     const isCurrentSpace = () => monitorSpaceRef.current === spaceId;
     const updateMonitor = (next: MonitorState) => { if (isCurrentSpace()) setMonitor(next); };
     monitorActionRef.current.add(spaceId);
-    setMonitoring(true);
+    setMonitorRequest(dailyVisit ? "automatic" : "manual");
     const stopPolling = dailyVisit ? () => undefined : startMonitorPolling(spaceId, updateMonitor, false);
     const handlePipelineFailure = (error: unknown) => {
       if (!isCurrentSpace()) return;
@@ -3867,7 +3870,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     } finally {
       stopPolling();
       monitorActionRef.current.delete(spaceId);
-      if (isCurrentSpace()) setMonitoring(false);
+      if (isCurrentSpace()) setMonitorRequest(current=>current===(dailyVisit?"automatic":"manual")?null:current);
     }
   };
 
@@ -3935,7 +3938,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       setSourceSettingsOpen(false);
       setToast(rescan ? t.sourcesSaved : (locale === "zh" ? "关注来源已保存，将用于后续扫描" : "Sources saved for future discovery"));
       if (!rescan) return;
-      setMonitoring(true);
+      setMonitorRequest("manual");
       stopPolling = startMonitorPolling(activeSpace.id, setMonitor);
       const scanResponse = await fetch("/api/monitor", {
         method: "POST",
@@ -3958,7 +3961,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       setToast(locale === "zh" ? "来源设置未能完成，请重试" : "Source settings could not be updated; retry");
     } finally {
       stopPolling?.();
-      if (rescan) setMonitoring(false);
+      if (rescan) setMonitorRequest(current=>current==="manual"?null:current);
       setSavingPreferences(false);
     }
   };
@@ -5414,7 +5417,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   {canResumeActiveScan||resumeAvailable?(locale==="zh"?"从断点继续":"Resume saved scan"):(locale==="zh"?"扫描新文献":"Scan for papers")}
                 </button>}
                 {showTodayScanAction&&todayScanRestriction&&<span id="today-scan-restriction">{todayScanRestriction}</span>}
-                {showTodayDiscoveryStatus&&<TodayDiscoveryStatus state={todayDiscoveryState} phase={activeScanJob||resumeAvailable?baseScanPhase:""} trigger={scanTrigger} locale={locale} href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery",focus:monitor?.status==="error"?"recovery":undefined})}/>}
+                {showTodayDiscoveryStatus&&<TodayDiscoveryStatus state={todayDiscoveryState} phase={baseScanPhase} trigger={scanTrigger} locale={locale} href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery",focus:monitor?.status==="error"?"recovery":undefined})}/>}
               </div>}
               {Boolean(taskBriefState.archive?.editions.length)&&<label>{locale==="zh"?"快报期次":"Edition"}
                 <select value={todayEdition} onChange={event=>navigate("today",undefined,{panel:"home",todayEdition:event.target.value||undefined})}>
