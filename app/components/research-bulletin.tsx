@@ -53,18 +53,16 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,on
             <p className="pi-bulletin-reason"><strong>{zh?'为什么读':'Why read'}</strong>
               <MathText inline>{paper.reason||(zh?'先核对摘要与当前研究的联系。':'No saved reading rationale. Start by checking how the abstract relates to your research.')}</MathText>
             </p>
-            {(paper.focus||paper.limit)&&<details className="pi-bulletin-reading-guide">
-              <summary>{zh?'阅读重点与适用边界':'Reading guide & limits'}</summary>
+            {(paper.focus||paper.limit||onRead&&onEvidence)&&<details className="pi-bulletin-reading-guide">
+              <summary>{paper.focus||paper.limit?(zh?'阅读重点与适用边界':'Reading guide & limits'):(zh?'简报依据':'Brief evidence')}</summary>
               {paper.focus&&<p><strong>{zh?'先看哪里':'Start with'}</strong> <MathText inline>{paper.focus}</MathText></p>}
               {paper.limit&&<p><strong>{zh?'仍需核对':'Check next'}</strong> <MathText inline>{paper.limit}</MathText></p>}
+              {onRead&&onEvidence&&<button className="pi-bulletin-evidence" type="button" onClick={()=>onEvidence(paper.id)}>{zh?'打开本期引用的摘要':'Open the abstract cited in this edition'}</button>}
             </details>}
-            <footer className="pi-bulletin-actions">
-              {onRead?<button className="pi-bulletin-read" type="button" onClick={()=>onRead(paper.id)}>{zh?'阅读与笔记':'Read & take notes'} →</button>:
-                paper.source&&<a className="pi-bulletin-read" href={paper.source} target="_blank" rel="noreferrer">{zh?'阅读论文':'Read paper'} ↗</a>}
-              {onEvidence?<button type="button" onClick={()=>onEvidence(paper.id)}>{zh?'查看摘要依据':'View abstract evidence'}</button>:
-                paper.evidenceUrl?<a href={paper.evidenceUrl} target="_blank" rel="noreferrer">{zh?'查看依据':'View evidence'} ↗</a>:
-                onRead&&paper.source&&<a href={paper.source} target="_blank" rel="noreferrer">{zh?'查看原文':'Original paper'} ↗</a>}
-            </footer>
+            {!onRead&&(paper.source||paper.evidenceUrl)&&<footer className="pi-bulletin-actions">
+              {paper.source&&<a className="pi-bulletin-read" href={paper.source} target="_blank" rel="noreferrer">{zh?'阅读论文':'Read paper'} ↗</a>}
+              {paper.evidenceUrl&&<a href={paper.evidenceUrl} target="_blank" rel="noreferrer">{zh?'查看依据':'View evidence'} ↗</a>}
+            </footer>}
           </div>
         </article>)}
       </div>

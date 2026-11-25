@@ -210,7 +210,7 @@ test('Today groups papers around one question and preserves the reading links',a
   await expect(feature).toHaveAttribute('data-edition','topic');
   await expect(feature.getByRole('article')).toHaveCount(2);
   await expect(feature.getByText('Annals of Mathematics',{exact:false})).toBeVisible();
-  const read=feature.getByRole('button',{name:'阅读与笔记 →'}).first();
+  const read=feature.getByRole('article').first().getByRole('heading').getByRole('button');
   await read.click();
   await expect(page).toHaveURL(/#paper\//);
   await page.getByRole('button',{name:'← 返回今日',exact:true}).click();

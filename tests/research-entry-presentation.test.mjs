@@ -24,7 +24,7 @@ const paper=id=>({id,title:id,whyEn:'Saved reason',focusEn:'Saved focus',checkEn
 const goal={id:'g',trackId:'t',question:'Current question',status:'active',monitoringStatus:'active'};
 test('home shows discovered reading even before a research question is supplied',()=>{
  const html=render({goal:null,papers:[]},null,[],false,'home',[paper('Discovered paper')]);
- assert.match(html,/Discovered paper/);assert.match(html,/Add a research question/);assert.match(html,/Read &amp; take notes/);assert.doesNotMatch(html,/<form/);
+ assert.match(html,/<h3><button type="button">[^<]*Discovered paper<\/button><\/h3>/);assert.match(html,/Add a research question/);assert.doesNotMatch(html,/<form|Read &amp; take notes/);
  const resumed=render({goal:null,papers:[]},{id:'resume',title:'Saved reading',readingNote:'Original note'},[],false,'home');
  assert.equal(resumed.split('Saved reading').length-1,1);assert.match(resumed,/Original note/);
  assert.doesNotMatch(render({goal:null,papers:[]},null,[],false,'home'),/<form/);
@@ -84,10 +84,12 @@ test('every home paper explains relevance, a reading action and limits with a ta
  const records=[{paperId:'A',selected:true,title:'A',review:{whyReadEn:'Relevant to the actual question',readingFocusEn:'Check the channel assumptions',contributionEn:'A saved result',limitationsEn:'Abstract does not establish a common scale'}}];
  const taskBrief={snapshotId:'frozen',summary:{briefDate:'2026-10-16'},records,scope:{problemId:'g'},currentStates:[{paperId:'A',recommended:true,readingStatus:'unread',feedback:null}]};
  const html=render({goal,papers:[]},null,[],false,'home',[],{taskBrief});
- assert.match(html,/Why read/);assert.match(html,/Relevant to the actual question/);assert.match(html,/Start with/);assert.match(html,/Check the channel assumptions/);assert.match(html,/A saved result/);assert.match(html,/Abstract does not establish a common scale/);assert.match(html,/View abstract evidence/);
+ assert.match(html,/Why read/);assert.match(html,/Relevant to the actual question/);assert.match(html,/Start with/);assert.match(html,/Check the channel assumptions/);assert.match(html,/A saved result/);assert.match(html,/Abstract does not establish a common scale/);
+ assert.match(html,/<details class="pi-bulletin-reading-guide">[\s\S]*?Open the abstract cited in this edition<\/button><\/details>/);
+ assert.doesNotMatch(html,/View abstract evidence|pi-bulletin-actions/);
  assert.match(html,/<details class="pi-bulletin-reading-guide"><summary>/);
  const fallback=render({goal:null,papers:[]},null,[],false,'home',[{...paper('Legacy'),whyEn:'',focusEn:''}]);
- assert.match(fallback,/No saved reading rationale/);assert.doesNotMatch(fallback,/View abstract evidence/,'no snapshot means no invented citation');
+ assert.match(fallback,/No saved reading rationale/);assert.doesNotMatch(fallback,/Open the abstract cited in this edition/,'no snapshot means no invented citation');
 });
 
 test('without a question the field brief keeps multiple readings and a compact continuation, not an empty form',()=>{

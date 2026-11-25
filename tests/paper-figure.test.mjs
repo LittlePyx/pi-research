@@ -4,6 +4,7 @@ import {build} from 'esbuild';
 import vm from 'node:vm';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
+import {editorialPaperFigure,figureDoi} from '../lib/editorial-paper-figure.ts';
 import {quantumEditorial,quantumPapers} from '../lib/quantum-experiment-preview.mjs';
 import {quantumCommunicationPapers,quantumMemoryPapers,quantumTimingPapers} from '../lib/quantum-experiment-additions.mjs';
 const built=await build({entryPoints:['lib/paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
@@ -25,6 +26,32 @@ const apsUrl='https://journals.aps.org/prresearch/abstract/'+apsDoi;
 const apsVariant=(id,variant)=>({uuid:id,content_type:'image/png',size:45000,meta:{number:'1',variant},parent_meta:{doi:apsDoi}});
 const apsLarge='11e11e11-2222-3333-4444-555555555555';
 const apsThumb='00e00e00-2222-3333-4444-555555555555';
+
+test('verified optics figures resolve for the journal and the matched preprint and ship with the app',()=>{
+ const items=[
+  ['10.1103/594z-74r2','2604.26791v1','S2.F1',['2','3']],
+  ['10.1364/jocn.575396','2504.08927v2','S1.F1',['4']],
+ ];
+ for(const [doi,arxivId,anchor,extra] of items){
+  const journal=editorialPaperFigure(doi);
+  assert.deepEqual(editorialPaperFigure(null,'https://arxiv.org/abs/'+arxivId),journal);
+  assert.equal(journal.figure.label,'1');
+  assert.equal(journal.figure.sourceUrl,'https://arxiv.org/html/'+arxivId+'#'+anchor);
+  assert.deepEqual(journal.moreFigures.map(x=>x.label),extra);
+  for(const figure of [journal.figure,...journal.moreFigures]){
+   assert.equal(figure.version,'preprint');
+   assert.equal(figure.license,'by/4.0');
+   for(const path of [figure.url,...figure.additionalUrls||[]]){
+    const png=readFileSync(new URL('../public'+path,import.meta.url));
+    assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+    assert.ok(png.readUInt32BE(16)>300);
+   }
+  }
+ }
+ const aps='https://journals.aps.org/prxquantum/abstract/10.1103/594z-74r2';
+ assert.equal(figureDoi(null,aps),items[0][0]);
+ assert.equal(editorialPaperFigure(null,aps).figure.url,'/brief-demo/chip-entanglement-1.png');
+});
 const apsFixture=(caption='Architecture of the source-coding apparatus.',credit=null,license=true)=>
  '<meta name="citation_author" content="First Author">'+(license?'<p class="usage-statement"><a href="https://creativecommons.org/licenses/by/4.0/">CC BY</a></p>':'')+
  '<script>window.APS = '+JSON.stringify({article:{id:apsDoi,figures:[{label:'1',xmlid:'f1',caption:{html:'<p>'+caption+'</p>'},credit,

@@ -8,6 +8,42 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rec
 const figure=(label,caption)=>({label,caption,url:images+label+'.svg',sourceUrl:paper.url+'#figure-'+label});
 const galleryResult={status:'available',figure:figure('2','Experimental setup'),moreFigures:[figure('1','Main result'),figure('S1','Instrument workflow')]};
 
+test('the verified chip and Berlin papers show Figure 1 in Today and in the reader',async({page})=>{
+ const sources=[
+  {...sample.sources[0],title:'Chip-to-Chip Entanglement Distribution Over an 80-km Multicore Fiber Link',doi:'10.1103/594z-74r2',url:'https://doi.org/10.1103/594z-74r2',width:1335,figures:3},
+  {...sample.sources[1],title:'High-fidelity quantum entanglement distribution in metropolitan fiber networks with co-propagating classical traffic',doi:'10.1364/jocn.575396',url:'https://doi.org/10.1364/jocn.575396',width:582,figures:2},
+ ];
+ const today='/#today?space=acceptance-library';
+ await page.route(url=>url.pathname==='/api/monitor',async route=>{
+  if(route.request().method()!=='GET')return route.abort();
+  const response=await route.fetch(),body=await response.json();
+  const replace=item=>{const source=sources.find(p=>p.id===item.id);return source?{...item,title:source.title,doi:source.doi,url:source.url}:item};
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt:new Date().toISOString(),qualityQueue:null,scanJob:null,
+   papers:body.monitor.papers?.map(replace),historyPapers:body.monitor.historyPapers?.map(replace)}}});
+ });
+ await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>route.fulfill({json:{
+  brief:{snapshotId:'optics-figure-fixture',capturedAt:'2026-11-25T03:00:00Z',job:{trigger:'manual'},scope:{problemId:null},
+   summary:{briefDate:'2026-11-25'},records:sources.map(p=>({paperId:p.id,selected:true,title:p.title,doi:p.doi,url:p.url,signalZh:'核对装置。',queries:[]})),currentStates:[],
+   coverage:{bounded:false,capturedCount:2,candidateCount:2,reviewCount:2}},
+  archive:{editions:[],currentId:'optics-figure-fixture',changes:null},
+ }}));
+ await page.goto('/__acceptance/start');
+ await page.goto(today);
+ for(const source of sources){
+  const card=page.getByRole('region',{name:'本期主推',exact:true}).getByRole('article').filter({hasText:source.title});
+  await expect.poll(()=>card.getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
+  await expect(card.getByRole('button',{name:/阅读与笔记|查看摘要依据/})).toHaveCount(0);
+  await card.getByRole('heading').getByRole('button').click();
+  const gallery=page.getByRole('region',{name:'论文原图'});
+  await expect(gallery.locator('.pi-figure-gallery-position')).toHaveText('1 / '+source.figures);
+  await expect(gallery.getByRole('button',{name:'图 1',exact:true})).toHaveAttribute('aria-current','true');
+  await expect.poll(()=>gallery.locator('.pi-figure-slide').first().getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
+  await page.goBack();
+  await expect(page).toHaveURL(/#today/);
+ }
+ await page.unrouteAll({behavior:'wait'});
+});
+
 test('a library record saved from an arXiv preprint displays verified journal PDF crops',async({page})=>{
  const title='Hierarchical memories: Simulating quantum LDPC codes with local gates';
  const doi='10.48550/arxiv.2303.04798';
@@ -64,7 +100,7 @@ test('an uncurated paper recovers its cover and keeps gallery position when swit
   await expect(cover).toBeVisible();
   await expect.poll(()=>cover.evaluate(image=>image.naturalWidth)).toBe(480);
   rejectCover=false;
-  await card.getByRole('button',{name:'阅读与笔记 →'}).click();
+  await card.getByRole('heading').getByRole('button').click();
   const gallery=page.getByRole('region',{name:'论文原图'});
   const rail=gallery.locator('.pi-figure-rail');
   const next=gallery.getByRole('button',{name:'下一张图'});

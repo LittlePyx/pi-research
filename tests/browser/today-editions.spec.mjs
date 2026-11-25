@@ -163,7 +163,9 @@ test('Today scans once on entry, continues review and archives separate same-day
  await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
   const saved=await page.request.get('/api/monitor?spaceId=acceptance-library');
   const body=await saved.json();
-  if(route.request().method()!=='POST')return route.fulfill({json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt,nextRunAt:todayClock,qualityQueue:queue()}}});
+  const status=()=>({ ...body.monitor,status:'ready',scanJob:null,automationDeferred:false,
+   analysisBudget:{available:true,backgroundAvailable:true},lastRunAt,nextRunAt:todayClock,qualityQueue:queue() });
+  if(route.request().method()!=='POST')return route.fulfill({json:{...body,monitor:status()}});
   const start=route.request().postDataJSON();
   scans.push(start);
   if(start.dailyVisit&&!lastRunAt){
@@ -176,7 +178,7 @@ test('Today scans once on entry, continues review and archives separate same-day
    current=next;
    lastRunAt=new Date(Date.parse(todayClock)+1000).toISOString();
   }
-  return route.fulfill({json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt,nextRunAt:todayClock,qualityQueue:queue()}}});
+  return route.fulfill({json:{...body,monitor:status()}});
  });
  const today='/#today?space=acceptance-library';
  const featured=page.getByRole('region',{name:'本期主推',exact:true});
@@ -199,7 +201,8 @@ test('Today scans once on entry, continues review and archives separate same-day
  await page.getByRole('combobox',{name:'快报期次',exact:true}).selectOption(original.snapshotId);
  await expect(page).toHaveURL(/edition=edition-first/);
  await expect(featured).toContainText(first.title);
- await featured.getByRole('button',{name:'阅读与笔记 →'}).click();
+ await expect(featured.getByRole('button',{name:/阅读与笔记|查看摘要依据/})).toHaveCount(0);
+ await featured.getByRole('heading').getByRole('button').click();
  await expect(page).toHaveURL(/#paper\//);
  await page.goBack();
  await expect(page).toHaveURL(/edition=edition-first/);

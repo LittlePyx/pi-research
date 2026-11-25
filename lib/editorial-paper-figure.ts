@@ -9,8 +9,9 @@ const hierarchicalMemoryPdf = "https://preskill.caltech.edu/pubs/preskill-2025-h
 
 export function figureDoi(doi?:string|null,sourceUrl?:string){
   const quantumArticle=sourceUrl?.match(/^https:\/\/quantum-journal\.org\/papers\/(q-\d{4}-\d{2}-\d{2}-\d+)(?:[/?#]|$)/i)?.[1];
+  const apsArticle=sourceUrl?.match(/^https:\/\/journals\.aps\.org\/[a-z][a-z0-9]+\/(?:abstract|article|pdf)\/(10\.1103\/[a-z0-9.-]+)(?:\/?(?:[?#]|$))/i)?.[1];
   return (doi?.trim()||sourceUrl?.match(/^https:\/\/doi\.org\/(10\.\d+\/[^?#]+)/i)?.[1]||
-    (quantumArticle?'10.22331/'+quantumArticle:null))?.toLowerCase()||null;
+    apsArticle||(quantumArticle?'10.22331/'+quantumArticle:null))?.toLowerCase()||null;
 }
 
 function preprintIdentity(doi:string|null,sourceUrl?:string){
@@ -59,10 +60,33 @@ const verifiedNatureSources = [
   },
 ];
 
+// Original arXiv images under CC BY 4.0, with an independently checked journal identity.
+const verifiedOpticsPreprints = [
+  {doi:"10.1103/594z-74r2",arxivId:"2604.26791",version:1,credit:"Damien Roux et al.",figures:[
+    {label:"1",anchor:"S2.F1",files:["chip-entanglement-1.png"],zh:"芯片到芯片的量子态分发概念图，展示发射芯片、双芯光纤和接收芯片。",en:"Conceptual schematic of quantum state distribution between the transmitter and receiver chips over dual-core fiber."},
+    {label:"2",anchor:"S2.F2",files:["chip-entanglement-2.png"],zh:"硅光芯片和实验装置，显示光子对产生、链路稳相和接收端测量。",en:"Experimental setup and integrated silicon photonic chips for photon-pair generation, phase stabilization, and receiver measurements."},
+    {label:"3",anchor:"S2.F3",files:["chip-entanglement-3.png"],zh:"80 公里双芯光纤传输后的双光子量子态层析，以及不同链路长度的对照。",en:"Two-photon state tomography after transmission over 80 km and comparison across link lengths."},
+  ],links:[{label:"4",anchor:"S2.F4",caption:"安全密钥率随链路长度的变化",captionEn:"Secure key rate versus fiber length"}]},
+  {doi:"10.1364/jocn.575396",arxivId:"2504.08927",version:2,credit:"Matheus Sena et al.",figures:[
+    {label:"1",anchor:"S1.F1",files:["bearlinq-1.png"],zh:"BearlinQ 实验装置和柏林光纤节点示意，展示可切换链路、偏振补偿和经典业务复用的位置。",en:"BearlinQ layout showing the Berlin fiber nodes, switchable paths, polarization compensation, and classical-channel multiplexing."},
+    {label:"4",anchor:"S2.F4",files:["bearlinq-4a.png","bearlinq-4b.png","bearlinq-4c.png","bearlinq-4d.png"],zh:"不同长度光纤链路上的 CHSH 测量。",en:"CHSH measurements across the BearlinQ fiber links."},
+  ],links:[{label:"5",anchor:"S3.F5",caption:"持续运行期间的自动多路径切换",captionEn:"Sustained automated multipath switching"}]},
+];
+
 export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): PaperFigureResult | null {
   const normalizedDoi=figureDoi(doi,sourceUrl);
   const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s41586-[\w-]+)(?:[/?#]|$)/i)?.[1]?.toLowerCase();
   const arxivId=preprintIdentity(normalizedDoi,sourceUrl);
+  const optics=verifiedOpticsPreprints.find(item=>item.doi===normalizedDoi||item.arxivId===arxivId);
+  if(optics){
+    const preprint=`https://arxiv.org/html/${optics.arxivId}v${optics.version}`;
+    const [figure,...moreFigures]=optics.figures.map(({label,anchor,files,zh,en}):PaperFigure=>{
+      const [url,...additionalUrls]=files.map(file=>"/brief-demo/"+file);
+      return {url,additionalUrls,label,sourceUrl:preprint+"#"+anchor,caption:zh,captionEn:en,
+        credit:optics.credit,license:"by/4.0",version:"preprint"};
+    });
+    return {status:"available",figure,moreFigures,linkedFigures:optics.links.map(({anchor,...item})=>({...item,sourceUrl:preprint+"#"+anchor}))};
+  }
   if(normalizedDoi===hierarchicalMemoryDoi||arxivId==='2303.04798'){
     // Author-hosted copy of the Quantum version of record, CC BY 4.0.
     const [figure,...moreFigures]=[
