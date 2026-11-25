@@ -5,12 +5,14 @@ test('shares a historical edition in order and opens it in a new visitor session
   await page.goto('/__acceptance/start');
   await page.goto('/#today?space=acceptance-share');
   const header=page.locator('main.pi-today-home .pi-home-heading');
-  const selector=header.getByRole('combobox',{name:'快报期次'});
+  const selector=header.getByRole('button',{name:/^快报期次 ·/});
   const share=header.getByRole('button',{name:'分享本期'});
   await expect(share).toBeVisible();
   await expect(header.getByRole('button',{name:'扫描新文献'})).toBeVisible();
-  const oldId=await selector.locator('option').last().getAttribute('value');
-  await selector.selectOption(oldId);
+  await selector.click();
+  const choice=header.getByRole('list',{name:'快报期次',exact:true}).getByRole('button').last();
+  const oldId=await choice.getAttribute('data-edition-id');
+  await choice.click();
   await expect(page).toHaveURL(new RegExp('edition='+oldId));
   await expect(share).toBeVisible();
   await expect(header.getByRole('button',{name:'扫描新文献'})).toHaveCount(0);

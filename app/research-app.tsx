@@ -13,6 +13,7 @@ import {initializeWorkspaceSession} from '../lib/workspace-initialization';
 import type {WorkspaceSession} from '../lib/workspace-identity';
 import "./today-focus.css";
 import {useTaskBrief} from "./components/use-task-brief";
+import {TodayEditionPicker} from "./components/today-edition-picker";
 import {publishedBriefReading, taskBriefOverview} from "../lib/task-brief-presentation.mjs";
 import {useLibrarySearch} from "./components/use-library-search";
 import {digestOverview} from "../lib/digest-overview.mjs";
@@ -5366,10 +5367,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               </div>
               <nav className="pi-today-navigation" aria-label={locale==="zh"?"今日工具":"Today tools"}>
                 {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&Boolean(taskBriefState.archive?.editions.length)&&
-                  <select className="pi-today-edition-select" data-archived={Boolean(todayEdition)} aria-label={locale==="zh"?"快报期次":"Edition"} value={todayEdition} onChange={event=>navigate("today",undefined,{panel:"home",todayEdition:event.target.value||undefined})}>
-                  <option value="">{locale==="zh"?"最新一期":"Latest edition"}</option>
-                  {taskBriefState.archive?.editions.filter(item=>item.id!==taskBriefState.archive?.currentId||todayEdition===item.id).map(item=><option key={item.id} value={item.id}>{formatMonitorDate(item.publishedAt,locale)}{item.trigger==="manual"?(locale==="zh"?" · 手动扫描":" · Manual scan"):item.trigger==="visit"?(locale==="zh"?" · 自动扫描":" · Automatic scan"):""}</option>)}
-                </select>}
+                  <TodayEditionPicker key={activeSpace.id} locale={locale} value={todayEdition}
+                    editions={taskBriefState.archive!.editions.filter(item=>item.id!==taskBriefState.archive?.currentId||todayEdition===item.id).map(item=>({
+                      id:item.id,date:formatMonitorDate(item.publishedAt,locale),
+                      source:item.trigger==="manual"?(locale==="zh"?"手动扫描":"Manual scan"):item.trigger==="visit"?(locale==="zh"?"自动扫描":"Automatic scan"):undefined,
+                    }))}
+                    onChange={id=>{if(id!==todayEdition)navigate("today",undefined,{panel:"home",todayEdition:id||undefined});}}/>}
                 {todaySurface!=="home"&&<a href={workspaceHash({view:"today",space:activeSpace.id})}>{locale==="zh"?"返回今日":"Back to Today"}</a>}
                 {todaySurface==="home"&&moreReadingCount>0&&<a className="pi-more-reading-jump" href={workspaceHash({view:"today",space:activeSpace.id,panel:"reading",todayEdition:todayEdition||undefined})}
                   onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&focusWorkspaceSection("#today-recommendations"))event.preventDefault();}}>

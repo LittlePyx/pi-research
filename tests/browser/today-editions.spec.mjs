@@ -1,6 +1,10 @@
 import {test,expect} from '@playwright/test';
 import sample from '../fixtures/library-comparison.json' with {type:'json'};
 
+const editionTrigger=page=>page.getByRole('button',{name:/^快报期次 ·/});
+const editionList=page=>page.getByRole('list',{name:'快报期次',exact:true});
+const editionOption=(page,id)=>editionList(page).locator(`button[data-edition-id="${id}"]`);
+
 test('Today groups all remaining selections and unread recommendations with original figure thumbnails',async({page})=>{
  const [first,last]=sample.sources;
  const papers=[first,...Array.from({length:5},(_,index)=>({id:'issue-extra-'+index,title:'入选论文 '+(index+2),url:first.url})),last];
@@ -51,7 +55,7 @@ test('Today groups all remaining selections and unread recommendations with orig
  const header=main.locator('.pi-home-heading');
  await expect(header.getByRole('heading',{name:'今日快报',level:1})).toBeVisible();
  await expect(header.locator('time')).toHaveAttribute('datetime',issue.capturedAt);
- await expect(header.getByRole('combobox',{name:'快报期次',exact:true})).toBeVisible();
+ await expect(editionTrigger(header)).toBeVisible();
  await expect(main.getByRole('heading',{name:'Pi 研究快报',exact:true})).toHaveCount(0);
  await expect(header.getByRole('link',{name:/更多推荐/})).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
  expect((await feature.boundingBox()).y-(await header.boundingBox()).y).toBeLessThan(230);
@@ -116,7 +120,24 @@ test('Today groups all remaining selections and unread recommendations with orig
  await expect(page).toHaveURL(/#paper\//);
  await page.goBack();
  await expect(remainder.getByRole('button',{name:last.title,exact:true})).toBeVisible();
- await page.getByRole('combobox',{name:'快报期次',exact:true}).selectOption(history.snapshotId);
+ const trigger=editionTrigger(page);
+ await trigger.press('Enter');
+ const list=editionList(page);
+ await expect(list).toBeVisible();
+ const bounds=await list.boundingBox();
+ expect(bounds.x).toBeGreaterThanOrEqual(0);
+ expect(bounds.x+bounds.width).toBeLessThanOrEqual(page.viewportSize().width);
+ await expect(editionOption(page,'')).toBeFocused();
+ await page.keyboard.press('Escape');
+ await expect(trigger).toBeFocused();
+ await expect(list).toHaveCount(0);
+ await trigger.click();
+ await header.getByRole('heading',{name:'今日快报',exact:true}).click();
+ await expect(list).toHaveCount(0);
+ await trigger.press('ArrowDown');
+ await page.keyboard.press('ArrowDown');
+ await expect(editionOption(page,history.snapshotId)).toBeFocused();
+ await page.keyboard.press('Enter');
  await expect(remainder.getByRole('listitem')).toHaveCount(4);
  await expect(unread).toHaveCount(0);
 });
@@ -156,7 +177,8 @@ test('two browsers reconcile the latest issue on focus and keep a pinned issue u
   await expect(first.getByRole('region',{name:'本期主推',exact:true})).toContainText(sample.sources[1].title);
   await focus(second);
   await expect(second.getByRole('region',{name:'本期主推',exact:true})).toContainText(sample.sources[1].title);
-  await first.getByRole('combobox',{name:'快报期次',exact:true}).selectOption(editions[0].snapshotId);
+  await editionTrigger(first).click();
+  await editionOption(first,editions[0].snapshotId).click();
   await focus(first);
   await expect(first.getByRole('region',{name:'本期主推',exact:true})).toContainText(sample.sources[0].title);
   await expect(first).toHaveURL(/edition=shared-edition-0/);
@@ -230,8 +252,9 @@ test('Today scans once on entry, continues review and archives separate same-day
  await expect(featured).toContainText(first.title);
  await expect(page.getByText('较上期新增 1 篇，移出 1 篇',{exact:false})).toBeVisible();
  expect(scans.at(-1)).toMatchObject({trigger:'manual',action:'start'});
- await expect(page.getByRole('option',{name:/自动扫描/})).toHaveCount(1);
- await page.getByRole('combobox',{name:'快报期次',exact:true}).selectOption(original.snapshotId);
+ await editionTrigger(page).click();
+ await expect(editionList(page).getByRole('button',{name:/自动扫描/})).toHaveCount(1);
+ await editionOption(page,original.snapshotId).click();
  await expect(page).toHaveURL(/edition=edition-first/);
  await expect(featured).toContainText(first.title);
  await expect(featured.getByRole('button',{name:/阅读与笔记|查看摘要依据/})).toHaveCount(0);
