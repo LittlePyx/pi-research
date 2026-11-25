@@ -66,7 +66,6 @@ interface Env {
   PI_DEVELOPMENT_UNBOUNDED?: string;
   MONITOR_SCHEDULER_SECRET?: string;
   MONITOR_INDEPENDENT_SCHEDULER_SECRET?: string;
-  PI_FIGURE_INVENTORY_ACCESS?: string;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -841,43 +840,9 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
 // dangerouslyAllowSVG: true in next.config.js and uncomment below:
 // const imageConfig: ImageConfig = { dangerouslyAllowSVG: true };
 
-async function readFigureInventory(request: Request, env: Env, url: URL) {
-  const headers = { "Cache-Control": "private, no-store" };
-  let access: { token?: string; spaceId?: string; expiresAt?: number };
-  try {
-    access = JSON.parse(env.PI_FIGURE_INVENTORY_ACCESS || "{}");
-  } catch {
-    return new Response(null, { status: 404, headers });
-  }
-  if (request.method !== "GET" || !access?.spaceId || !access.expiresAt ||
-    access.expiresAt <= Date.now() || !monitorSchedulerSecretMatches(request.headers.get("Authorization"), access.token)) {
-    return new Response(null, { status: 404, headers });
-  }
-  const cursor = Number(url.searchParams.get("cursor") || 0);
-  const upper = url.searchParams.get("through");
-  const through = upper === null
-    ? (await env.DB.prepare("SELECT COALESCE(MAX(rowid),0) AS value FROM monitored_papers WHERE space_id=?")
-        .bind(access.spaceId).first<{value:number}>())?.value || 0
-    : Number(upper);
-  if (!Number.isSafeInteger(cursor) || cursor < 0 || !Number.isSafeInteger(through) || through < cursor)
-    return new Response(null, { status: 400, headers });
-  const rows = await env.DB.prepare(`SELECT p.rowid AS rowCursor,p.id,p.title,p.authors,p.doi,p.url,p.venue,p.canonical_id,p.discovered_at,
-    COALESCE(i.ever_recommended,0) AS recommended FROM monitored_papers p
-    LEFT JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id
-    WHERE p.space_id=? AND p.rowid>? AND p.rowid<=? ORDER BY p.rowid LIMIT 151`)
-    .bind(access.spaceId,cursor,through).all<{rowCursor:number}>();
-  return Response.json({
-    items:rows.results.slice(0,150),
-    nextCursor:rows.results.length>150?rows.results[149].rowCursor:null,
-    through,
-  }, { headers });
-}
-
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-
-    if (url.pathname === "/api/internal/figure-audit-inventory") return readFigureInventory(request,env,url);
 
     if (url.pathname === "/api/internal/scheduler" && request.method === "POST") {
       if (!env.MONITOR_SCHEDULER_SECRET && !env.MONITOR_INDEPENDENT_SCHEDULER_SECRET) return Response.json({ error: "scheduler_not_configured" }, { status: 503 });

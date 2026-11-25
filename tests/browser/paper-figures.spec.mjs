@@ -53,6 +53,27 @@ for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Tod
  await page.unrouteAll({behavior:'wait'});
 });
 
+test('the transatlantic paper shows eight original panels and its relay illustration',async({page})=>{
+ const title='On the viability of transatlantic quantum entanglement distribution using combined satellite and stratospheric relay nodes';
+ const doi='10.1088/2058-9565/aec62d';
+ const original=page.getByRole('region',{name:'论文原图'});
+ await page.route('https://arxiv.org/html/2606.09805v1/Figures/**',route=>route.fulfill({contentType:'image/svg+xml',body:svg}));
+ await page.route(url=>url.pathname==='/api/monitor'&&url.searchParams.get('paperId')===paper.id,async route=>{
+  const response=await route.fetch(),body=await response.json();
+  const update=item=>item.id===paper.id?{...item,title,doi,url:'https://doi.org/'+doi}:item;
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,
+   papers:body.monitor.papers?.map(update),historyPapers:body.monitor.historyPapers?.map(update)}}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ await expect(original.getByRole('button',{name:'图 1',exact:true})).toHaveAttribute('aria-current','true');
+ await expect(original.locator('.pi-figure-slide').first().getByRole('img')).toHaveCount(8);
+ await expect(original.locator('.pi-figure-slide').first().getByRole('link',{name:'查看原文图注'}))
+  .toHaveAttribute('href','https://arxiv.org/html/2606.09805v1#S1.F1');
+ await original.getByRole('button',{name:'图 4',exact:true}).click();
+ await expect(original.getByRole('img',{name:/卫星携带纠缠光源/})).toBeInViewport();
+});
+
 test('a library record saved from an arXiv preprint displays verified journal PDF crops',async({page})=>{
  const title='Hierarchical memories: Simulating quantum LDPC codes with local gates';
  const doi='10.48550/arxiv.2303.04798';

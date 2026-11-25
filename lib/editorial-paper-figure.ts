@@ -1,3 +1,4 @@
+import { verifiedPublisherFigureSets } from "./verified-publisher-figures.ts";
 import { quantumEditorial } from "./quantum-experiment-preview.mjs";
 import { figureArxivId, type PaperFigure, type PaperFigureResult } from "./paper-figure.ts";
 
@@ -23,6 +24,20 @@ export function isMetropolitanFibrePaper(doi?:string|null,sourceUrl?:string){
 }
 
 export function verifiedPreprintFigures(doi:string|null):PaperFigureResult|null {
+  if(doi==="10.1088/2058-9565/aec62d"){
+    // Same title and all three authors in Crossref and the pinned arXiv version.
+    const preprint="https://arxiv.org/html/2606.09805v1";
+    const scenarios=["1-1","2-2","3","4","5","6","7","8"].map(file=>"Figures/scenarios/"+file+".png");
+    const [figure,...moreFigures]=[
+      {id:"S1.F1",label:"1",images:scenarios,zh:"跨大西洋纠缠分发的八种候选链路，比较上行、下行和卫星与高空平台的组合。",en:"Eight transatlantic entanglement distribution configurations, comparing uplinks, downlinks and satellite and high-altitude platform combinations."},
+      {id:"S2.F4",label:"4",images:["Figures/HAP_Diagram4.png"],zh:"卫星携带纠缠光源，两侧平流层平台将光子分别转发到地面站。",en:"A satellite carries the entangled-photon source while two stratospheric platforms relay photons to ground stations."},
+    ].map(({id,label,images,zh,en}):PaperFigure=>{
+      const [url,...additionalUrls]=images.map(path=>preprint+"/"+path);
+      return {url,additionalUrls,label,sourceUrl:preprint+"#"+id,caption:zh,captionEn:en,version:"preprint",credit:"Kimia Mohammadi et al."};
+    });
+    return {status:"available",figure,moreFigures};
+  }
+
   if(doi!=="10.1103/physrevlett.130.090803")return null;
   // The Oxford lab lists this DOI and the matching arXiv paper together.
   // Link the author's original hosted SVGs. This version has no CC license for PDF crops.
@@ -85,6 +100,13 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const normalizedDoi=figureDoi(doi,sourceUrl);
   const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s41586-[\w-]+)(?:[/?#]|$)/i)?.[1]?.toLowerCase();
   const arxivId=preprintIdentity(normalizedDoi,sourceUrl);
+  const checkedPublisher=normalizedDoi?verifiedPublisherFigureSets[normalizedDoi]:undefined;
+  if(checkedPublisher?.length){
+    const [figure,...moreFigures]=checkedPublisher;
+    return {status:"available",figure,moreFigures};
+  }
+  if(normalizedDoi==="10.1088/2058-9565/aec62d"||arxivId==="2606.09805")
+    return verifiedPreprintFigures("10.1088/2058-9565/aec62d");
   const optics=verifiedOpticsPreprints.find(item=>item.doi===normalizedDoi||item.arxivId===arxivId);
   if(optics){
     const preprint=`https://arxiv.org/html/${optics.arxivId}v${optics.version}`;
@@ -94,6 +116,17 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
         credit:optics.credit,license:"by/4.0",version:"preprint"};
     });
     return {status:"available",figure,moreFigures,linkedFigures:optics.links.map(({anchor,...item})=>({...item,sourceUrl:preprint+"#"+anchor}))};
+  }
+  if(normalizedDoi==="10.1364/jocn.518226"||normalizedDoi==="10.1038/s41586-023-06032-5"){
+    const fiber=normalizedDoi==="10.1364/jocn.518226";
+    const sourceUrl=fiber?"https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=957266":"https://arxiv.org/pdf/2212.12541";
+    const linkedFigures=fiber?[
+      {label:"1",sourceUrl:sourceUrl+"#page=2",caption:"纠缠分发原理",captionEn:"Principle of entanglement distribution"},
+      {label:"2",sourceUrl:sourceUrl+"#page=3",caption:"同纤传输实验装置",captionEn:"Experimental setup for coexistence in one fiber"},
+    ]:[
+      {label:"1",sourceUrl:sourceUrl+"#page=3",caption:"光学授时装置和实验链路",captionEn:"Optical time transfer setup and test link"},
+    ];
+    return {status:"source_only",figure:null,sourceNote:"reuse",sourceUrl,linkedFigures};
   }
   if(normalizedDoi==="10.1038/s41586-025-08801-w"){
     // The accepted manuscript in the Cambridge repository is CC BY 4.0.

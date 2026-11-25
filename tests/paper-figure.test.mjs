@@ -4,13 +4,13 @@ import {build} from 'esbuild';
 import vm from 'node:vm';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {editorialPaperFigure,figureDoi} from '../lib/editorial-paper-figure.ts';
+import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from '../lib/editorial-paper-figure.ts';
 import {quantumEditorial,quantumPapers} from '../lib/quantum-experiment-preview.mjs';
 import {quantumCommunicationPapers,quantumMemoryPapers,quantumTimingPapers} from '../lib/quantum-experiment-additions.mjs';
 const built=await build({entryPoints:['lib/paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
 const context={module:{exports:{}},exports:{},URL,TextDecoder,Uint8Array};
 vm.runInNewContext(built.outputFiles[0].text,context);
-const {figureArxivId,arxivFigureResult,arxivPdfSource,boundedFigureHtml,selectPaperFigures,MAX_PAPER_FIGURES}=context.module.exports;
+const {dataCiteFigurePreprint,dataCiteFigureSearch,figureArxivId,arxivFigureResult,arxivPdfSource,boundedFigureHtml,selectPaperFigures,MAX_PAPER_FIGURES}=context.module.exports;
 const html='<meta name="citation_title" content="A real paper"><figure id="S1.F1"><img src="x1.png"><figcaption><span>Figure 1:</span> Source coding model.</figcaption></figure>';
 const erasureDoi='10.1126/science.adn2618';
 const erasureTitle='Erasure cooling, control, and hyperentanglement of motion in optical tweezers.';
@@ -26,6 +26,38 @@ const apsUrl='https://journals.aps.org/prresearch/abstract/'+apsDoi;
 const apsVariant=(id,variant)=>({uuid:id,content_type:'image/png',size:45000,meta:{number:'1',variant},parent_meta:{doi:apsDoi}});
 const apsLarge='11e11e11-2222-3333-4444-555555555555';
 const apsThumb='00e00e00-2222-3333-4444-555555555555';
+
+const transatlanticTitle='On the viability of transatlantic quantum entanglement distribution using combined satellite and stratospheric relay nodes';
+const transatlanticDoi='10.1088/2058-9565/journal-metadata-fixture';
+const dataCiteMatch=(overrides={})=>({
+ id:'10.48550/arxiv.2606.09805',
+ attributes:{
+  titles:[{title:transatlanticTitle}],creators:[{name:'Mohammadi, Kimia'}],
+  descriptions:[{description:'A study of satellite and stratospheric architectures.',descriptionType:'Abstract'}],
+  ...overrides,
+ },
+});
+const dataCiteResponse=(...records)=>({data:records,meta:{total:records.length}});
+
+test('the transatlantic paper displays the original configurations and the relay overview',()=>{
+ const result=verifiedPreprintFigures('10.1088/2058-9565/aec62d');
+ assert.equal(result.figure.sourceUrl,'https://arxiv.org/html/2606.09805v1#S1.F1');
+ assert.equal(result.figure.additionalUrls.length,7);
+ assert.equal(result.moreFigures[0].label,'4');
+ assert.equal(result.moreFigures[0].sourceUrl,'https://arxiv.org/html/2606.09805v1#S2.F4');
+});
+
+test('the DataCite search chooses a unique arXiv record using the exact title and first author',()=>{
+ const resolve=(...records)=>dataCiteFigurePreprint(dataCiteResponse(...records),transatlanticDoi,transatlanticTitle,'Kimia Mohammadi');
+ assert.equal(new URL(dataCiteFigureSearch(transatlanticTitle)).hostname,'api.datacite.org');
+ assert.match(new URL(dataCiteFigureSearch(transatlanticTitle)).searchParams.get('query'),/ AND prefix:10.48550$/);
+ assert.equal(resolve(dataCiteMatch()).id,'2606.09805');
+ assert.equal(resolve(dataCiteMatch({creators:[{name:'K. Mohammadi'}]})).id,'2606.09805');
+ assert.equal(resolve(dataCiteMatch({creators:[{name:'R. Mohammadi'}]})),null);
+ assert.equal(resolve(dataCiteMatch({titles:[{title:'A very different paper'}]})),null);
+ assert.equal(resolve(dataCiteMatch(),{...dataCiteMatch(),id:'10.48550/arxiv.2606.09806'}),null);
+ assert.equal(resolve(dataCiteMatch({relatedIdentifiers:[{relationType:'IsVersionOf',relatedIdentifierType:'DOI',relatedIdentifier:'10.0000/other'}]})),null);
+});
 
 test('verified optics figures resolve for the journal and the matched preprint and ship with the app',()=>{
  const items=[
@@ -84,6 +116,16 @@ test('figure lookup accepts hyphenation changes and keeps the cited arXiv versio
  assert.equal(mismatchedImage.linkedFigures[0].label,'1');
  const abstract=pdfOnlyAbstract.replace('A real paper','A spin-motion protocol');
  assert.ok(arxivPdfSource(abstract,'2401.54328','A spinmotion protocol'));
+});
+test('a renamed arXiv paper keeps its figures when the stored identifier and author still match',()=>{
+ const source=html.replace('A real paper','A newer title')+
+  '<div id="watermark-tr">arXiv:2401.12345v2 [quant-ph]</div><span class="ltx_personname">Maria Cole<sup>1</sup></span>';
+ const find=(markup,id,author)=>arxivFigureResult(markup,id,'A real paper',false,author);
+ assert.equal(find(source,'2401.12345','Maria Cole').figure.credit,'Maria Cole et al.');
+ assert.equal(find(source,'2401.12345','M. Cole').figure.label,'1');
+ assert.equal(find(source,'2401.12345','Maya Cole').status,'unavailable');
+ assert.equal(find(source,'2401.12346','Maria Cole').status,'unavailable');
+ assert.equal(find(source.replace('watermark-tr','unknown'),'2401.12345','Maria Cole').status,'unavailable');
 });
 test('lead figure requires matching paper title and a complete set of numbered panels',()=>{
  const find=(markup,title='A real paper')=>arxivFigureResult(markup,'2401.12345v2',title);
@@ -209,7 +251,7 @@ test('publisher figure discovery requires the canonical DOI, an open license and
  const buildResult=await build({entryPoints:['lib/paper-publisher-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
  const context={module:{exports:{}},URLSearchParams,URL,Response,TextDecoder,Uint8Array};
  vm.runInNewContext(buildResult.outputFiles[0].text,context);
- const {openPublisherFigure,publisherPaperFigure}=context.module.exports;
+ const {openPublisherFigure,pmcCloudFigureMedia,publisherPaperFigure}=context.module.exports;
  const doi='10.1038/s41467-024-54691-3';
  const entry=(label,info)=>'<fig><label>Fig. '+label+'</label><caption><p>'+info+'</p></caption><graphic xlink:href="41467_2024_54691_Fig'+label+'_HTML.jpg"/></fig>';
  const base='<article><article-id pub-id-type="doi">'+doi+'</article-id><contrib contrib-type="author"><surname>Zhang</surname></contrib>'+
@@ -252,6 +294,25 @@ test('publisher figure discovery requires the canonical DOI, an open license and
  });
  assert.equal(result.figure.label,'2');
  assert.match(hits[1],/\/PMC1234567\/fullTextXML$/);
+ const cloudMetadata={pmcid:'PMC1234567',doi:archiveDoi,version:1,is_pmc_openaccess:true,
+  is_manuscript:false,is_retracted:false,media_urls:[
+   's3://pmc-oa-opendata/PMC1234567.1/overview.jpg?md5=abcd',
+   's3://pmc-oa-opendata/PMC7654321.1/other.jpg',
+   's3://pmc-oa-opendata/PMC1234567.1/../foreign.jpg',
+  ]};
+ const cloudAssets=pmcCloudFigureMedia(cloudMetadata,archiveDoi,'PMC1234567');
+ assert.equal(cloudAssets.size,1);
+ assert.equal(pmcCloudFigureMedia({...cloudMetadata,is_retracted:true},archiveDoi,'PMC1234567'),null);
+ assert.equal(pmcCloudFigureMedia({...cloudMetadata,doi:doi},archiveDoi,'PMC1234567'),null);
+ const cloudResult=await publisherPaperFigure(archiveDoi,async url=>{
+  if(url.includes('/search?'))return Response.json({resultList:{result:[{doi:archiveDoi,pmcid:'PMC1234567'}]}});
+  if(url.endsWith('/fullTextXML'))return new Response(null,{status:503});
+  if(url.endsWith('.json'))return new Response(JSON.stringify(cloudMetadata),{headers:{'Content-Type':'binary/octet-stream'}});
+  assert.match(url,/pmc-oa-opendata.*PMC1234567[.]1[.]xml$/);
+  return new Response(archive.replace(/<\?cloudpmc-path[^>]+>/,''),{headers:{'Content-Type':'binary/octet-stream'}});
+ });
+ assert.equal(cloudResult.figure.url,'https://pmc-oa-opendata.s3.amazonaws.com/PMC1234567.1/overview.jpg');
+ assert.equal(cloudResult.figure.sourceUrl,archived.figure.sourceUrl);
 });
 test('APS resolves the article, prefers full-size official artwork, and checks reuse per figure',async()=>{
  const compiled=await build({entryPoints:['lib/aps-paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
@@ -332,6 +393,10 @@ test('owned paper lookup gates external fetching, caches known images, and block
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('metro-network','s',?,?,?,'')").run(
   'Creation of memory–memory entanglement in a metropolitan quantum network','https://doi.org/'+metropolisDoi,metropolisDoi,
  );
+ sqlite.exec("ALTER TABLE monitored_papers ADD COLUMN authors TEXT NOT NULL DEFAULT ''");
+ sqlite.prepare("INSERT INTO monitored_papers (id,space_id,title,url,doi,authors) VALUES ('transatlantic','s',?,?,?,?)").run(
+  transatlanticTitle,'https://doi.org/'+transatlanticDoi,transatlanticDoi,'Kimia Mohammadi, Paul J. Godin, Thomas Jennewein',
+ );
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
  let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0,opticaLookups=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export class ExternalSourceCooldownError extends Error {}; export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
@@ -349,6 +414,18 @@ test('owned paper lookup gates external fetching, caches known images, and block
   );
   assert.ok(!(url.startsWith('https://api.crossref.org/')||url.startsWith('https://api.openalex.org/'))||
    !decodeURIComponent(url).includes(metropolisDoi),'known preprint uses the verified version directly');
+  if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).endsWith(transatlanticDoi))
+   return Response.json({message:{DOI:transatlanticDoi,relation:{}}});
+  if(url.startsWith('https://api.openalex.org/')&&decodeURIComponent(url).includes(transatlanticDoi))
+   return new Response(null,{status:404});
+  if(url.startsWith('https://api.datacite.org/')&&new URL(url).searchParams.get('query')?.includes(transatlanticTitle))
+   return Response.json(dataCiteResponse(dataCiteMatch()),{headers:{'Content-Type':'application/vnd.api+json'}});
+  if(url==='https://arxiv.org/html/2606.09805')return new Response(
+   '<title>'+transatlanticTitle+'</title><div id="watermark-tr">arXiv:2606.09805v1 [quant-ph]</div>'+
+   '<figure id="S1.F1">'+Array.from({length:8},(_,index)=>'<figure><img src="panel-'+index+'.png"><figcaption>Panel '+index+'</figcaption></figure>').join('')+
+   '<figcaption>Figure 1: Network architectures across the Atlantic.</figcaption></figure>',
+   {headers:{'Content-Type':'text/html'}},
+  );
   if(url.startsWith('https://www.ebi.ac.uk/'))return new Response(null,{status:503});
   if(url.startsWith('https://link.aps.org/')&&url.endsWith('130.090803'))return new Response(null,{status:503});
   if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).endsWith(opticaDoi)){
@@ -453,6 +530,10 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(metro.figure.url,'https://arxiv.org/html/2309.00221v1/phase.png');
  assert.equal(metro.figure.version,'preprint');
  assert.deepEqual(metro.linkedFigures.map(({label,sourceUrl})=>[label,sourceUrl]),[['1','https://arxiv.org/html/2309.00221v1#S0.F1']]);
+ const transatlantic=await detail('transatlantic');
+ assert.equal(transatlantic.figure.label,'1');
+ assert.equal(transatlantic.figure.sourceUrl,'https://arxiv.org/html/2606.09805v1#S1.F1');
+ assert.equal(transatlantic.figure.additionalUrls.length,7);
  const erasure=await detail('erasure-cooling');
  assert.equal(erasure.figure.url,'https://arxiv.org/html/2311.15580v3/fig1_v8.png');
  assert.equal(erasure.figure.version,'preprint');

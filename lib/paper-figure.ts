@@ -1,4 +1,5 @@
 import {normalizeWorkTitle} from './discovery/arxiv.ts';
+import {parseDataCiteArxivRecords} from './discovery/datacite.ts';
 export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'by-nc-nd/4.0';method?:'pdf_crop'};
 export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
 export type PaperFigurePdf={url:string;sourceUrl?:string;version:'published'|'preprint';credit:string;figures:{label:string;caption:string}[]};
@@ -69,6 +70,43 @@ function sameFigureTitle(left:string,right:string){
  return hyphenPattern(left).test(b)||hyphenPattern(right).test(a);
 }
 
+export function dataCiteFigureSearch(title:string) {
+ const url=new URL('https://api.datacite.org/dois');
+ url.searchParams.set('query','titles.title:"'+title.trim().slice(0,300).replace(/["\\]/g,' ')+'" AND prefix:10.48550');
+ url.searchParams.set('page[size]','5');
+ return url.href;
+}
+
+function figureAuthorTokens(author:string) {
+ return normalizeWorkTitle(author.normalize('NFKD').replace(/\p{M}/gu,'')).split(' ').filter(Boolean);
+}
+
+function sameFigureAuthor(candidate:string,expected:string) {
+ const author=figureAuthorTokens(expected);
+ const [family,given]=candidate.includes(',')?candidate.split(',',2).map(figureAuthorTokens):
+  [figureAuthorTokens(candidate).slice(-1),figureAuthorTokens(candidate).slice(0,-1)];
+ const familyName=family.join(' ');
+ const givenName=given[0]||'';
+ return author.length>=2&&familyName&&givenName&&author.join(' ').endsWith(' '+familyName)&&
+  (givenName===author[0]||Math.min(givenName.length,author[0].length)===1&&givenName[0]===author[0][0]);
+}
+
+export function dataCiteFigurePreprint(payload:unknown,doi:string,title:string,firstAuthor:string) {
+ if(figureAuthorTokens(firstAuthor).length<2||!normalizeWorkTitle(title))return null;
+ const result=payload as {data?:unknown;meta?:{total?:number}}|null;
+ if(!Array.isArray(result?.data)||result.meta?.total===undefined||result.meta.total>5)return null;
+ const matches=new Map<string,boolean>();
+ for(const record of parseDataCiteArxivRecords(payload)){
+  const id=figureArxivId('',record.dataCiteDoi);
+  if(!id||!sameFigureTitle(record.title,title)||record.publishedDoi&&record.publishedDoi!==doi)continue;
+  if(!sameFigureAuthor(record.authors[0]||'',firstAuthor))continue;
+  matches.set(id,record.publishedDoi===doi);
+ }
+ if(matches.size!==1)return null;
+ const [id,confirmed]=matches.entries().next().value!;
+ return {id,confirmed};
+}
+
 export function arxivPdfSource(html:string,id:string,title:string):PaperFigurePdf|undefined {
  const metadata=html.match(/<meta\b[^>]*>/gi)||[];
  const content=(key:string,name:string)=>attribute(metadata.find(tag=>attribute(tag,key)===name)||'','content');
@@ -104,7 +142,7 @@ function inlineArxivFigure(svg:string) {
  return url.length<=MAX_INLINE_FIGURE_URL?url:'';
 }
 
-export function arxivFigureResult(html:string,id:string,title:string,confirmedRelation=false):PaperFigureResult {
+export function arxivFigureResult(html:string,id:string,title:string,confirmedRelation=false,firstAuthor=''):PaperFigureResult {
  const unavailable={status:'unavailable',figure:null} as const;
  const documentId=id.replace(/v\d+$/,'');
  const declaredId=html.match(/id=["']watermark-tr["'][^>]*>\s*arXiv:([^\s<]+)/i)?.[1];
@@ -115,7 +153,6 @@ export function arxivFigureResult(html:string,id:string,title:string,confirmedRe
  const meta=(html.match(/<meta\b[^>]*>/gi)||[]).find(tag=>attribute(tag,'name')==='citation_title');
  const headings=meta?[attribute(meta,'content')]:['title','h1'].map(tag=>
   html.match(new RegExp('<'+tag+'\\b[^>]*>([\\s\\S]*?)</'+tag+'>','i'))?.[1]||'');
- if(!normalizeWorkTitle(title)||!headings.some(heading=>sameFigureTitle(plain(heading),title))&&!(confirmedRelation&&sourceId===documentId))return unavailable;
  const article=(html.match(/<article\b[^>]*>[\s\S]*?<\/article>/gi)||[]).find(block=>attribute(block.split('>')[0],'class').split(/\s+/).includes('ltx_document'));
  const document=article||html;
  const openLicense=/<a\b[^>]*\bid=["']license-tr["'][^>]*>\s*License:\s*CC BY 4\.0\s*<\/a>/i.test(html);
@@ -123,6 +160,8 @@ export function arxivFigureResult(html:string,id:string,title:string,confirmedRe
  const licensedCaptions:PaperFigure[]=[];
  const linkedFigures:PaperFigureLink[]=[];
  const author=plain(document.match(/<span\b[^>]*class=["'][^"']*\bltx_personname\b[^"']*["'][^>]*>([\s\S]*?)(?=<sup\b|<\/span>)/i)?.[1]||'');
+ const sameIdentifiedPreprint=sourceId===documentId&&(confirmedRelation||sameFigureAuthor(author,firstAuthor));
+ if(!normalizeWorkTitle(title)||!headings.some(heading=>sameFigureTitle(plain(heading),title))&&!sameIdentifiedPreprint)return unavailable;
  let inlineBudget=650_000;
  for(const block of figureBlocks(document)){
   const caption=plain([...block.matchAll(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/gi)].at(-1)?.[1]||'');
