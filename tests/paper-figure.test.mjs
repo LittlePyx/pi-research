@@ -201,7 +201,7 @@ test('the quantum experiment additions preserve original assets or a direct sour
     assert.match(figure.sourceUrl,new RegExp('/figures/'+figure.label+'$'));
    }
   }else{
-   assert.match(figureSource,/^https:\/\/(?:www\.nature\.com|arxiv\.org)\//);
+   assert.match(figureSource,/^https:\/\/(?:www\.nature\.com|arxiv\.org|www\.repository\.cam\.ac\.uk)\//);
   }
  }
 });
@@ -328,6 +328,10 @@ test('owned paper lookup gates external fetching, caches known images, and block
  ])sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s',?,?,?)").run(id,hierarchyTitle,url,doi);
  sqlite.exec("ALTER TABLE monitored_papers ADD COLUMN canonical_id TEXT NOT NULL DEFAULT ''");
  sqlite.exec("UPDATE monitored_papers SET canonical_id='arxiv:2303.04798' WHERE id='hierarchy-canonical'");
+ const metropolisDoi='10.1038/s41586-024-07308-0';
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('metro-network','s',?,?,?,'')").run(
+  'Creation of memory–memory entanglement in a metropolitan quantum network','https://doi.org/'+metropolisDoi,metropolisDoi,
+ );
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
  let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0,opticaLookups=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export class ExternalSourceCooldownError extends Error {}; export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
@@ -337,6 +341,14 @@ test('owned paper lookup gates external fetching, caches known images, and block
   assert.equal(init.redirect,'manual','the deployed Worker supports manual redirect validation');
   if(url===apsUrl)return new Response(apsFixture(),{headers:{'Content-Type':'text/html'}});
   if(url==='https://harvest.aps.org/v2/journals/articles/'+apsDoi)return new Response('%PDF-1.7 fixture',{headers:{'Content-Type':'application/pdf'}});
+  if(url==='https://arxiv.org/html/2309.00221v1')return new Response(
+   '<title>A multinode quantum network over a metropolitan area</title><div id="watermark-tr">arXiv:2309.00221v1 [quant-ph]</div>'+
+   '<figure id="S0.F1"><img src="setup.png"><figcaption>Figure 1: Network layout. Map data from Mapbox.</figcaption></figure>'+
+   '<figure id="Sx1.F2"><img src="phase.png"><figcaption>Figure 2: Schematic of the phase stabilization apparatus.</figcaption></figure>',
+   {headers:{'Content-Type':'text/html'}},
+  );
+  assert.ok(!(url.startsWith('https://api.crossref.org/')||url.startsWith('https://api.openalex.org/'))||
+   !decodeURIComponent(url).includes(metropolisDoi),'known preprint uses the verified version directly');
   if(url.startsWith('https://www.ebi.ac.uk/'))return new Response(null,{status:503});
   if(url.startsWith('https://link.aps.org/')&&url.endsWith('130.090803'))return new Response(null,{status:503});
   if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).endsWith(opticaDoi)){
@@ -437,6 +449,10 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(outageCalls,2,'repeated clicks share a failed retry until its cooldown expires');
  assert.match((await detail('journal')).figure.url,/2401\.54325\/x1\.png$/);
  assert.match((await detail('journal-unlinked')).figure.url,/2401\.54326\/x1\.png$/);
+ const metro=await detail('metro-network');
+ assert.equal(metro.figure.url,'https://arxiv.org/html/2309.00221v1/phase.png');
+ assert.equal(metro.figure.version,'preprint');
+ assert.deepEqual(metro.linkedFigures.map(({label,sourceUrl})=>[label,sourceUrl]),[['1','https://arxiv.org/html/2309.00221v1#S0.F1']]);
  const erasure=await detail('erasure-cooling');
  assert.equal(erasure.figure.url,'https://arxiv.org/html/2311.15580v3/fig1_v8.png');
  assert.equal(erasure.figure.version,'preprint');

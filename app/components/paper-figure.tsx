@@ -41,6 +41,9 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
  const title=figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
  const caption=(!zh&&figure.captionEn)||figure.caption;
  const license=figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
+ const version=figure.version==='preprint'?(zh?'预印本图版':'Preprint figure'):
+  figure.version==='published'?(zh?'期刊正式版':'Published version'):
+  figure.version==='accepted'?(zh?'作者接受稿':'Accepted manuscript'):undefined;
  const sourceAlreadyLinked=links?.some(item=>item.sourceUrl===figure.sourceUrl);
  const images=[figure.url,...(figure.additionalUrls||[])];
  const unavailable=failed.length===images.length;
@@ -65,8 +68,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
   </button>
   {!thumbnail&&(detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption>{caption}<small>
    {figure.credit&&<>{figure.credit} · </>}
-   {figure.version==='preprint'&&(zh?'预印本图版 · ':'Preprint figure · ')}
-   {figure.version==='published'&&(zh?'期刊正式版 · ':'Published version · ')}
+   {version&&<>{version} · </>}
    {figure.method==='pdf_crop'&&(zh?'原文 PDF 裁图 · ':'Cropped from the source PDF · ')}
    {license&&<><a href={'https://creativecommons.org/licenses/'+figure.license+'/'}>{license}</a>{!sourceAlreadyLinked&&' · '}</>}
    {!sourceAlreadyLinked&&<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原文图注':'View original figure caption')}</a>}
@@ -78,8 +80,8 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
    <button ref={closeButton} className="pi-figure-close" type="button" onClick={()=>dialog.current?.close()} aria-label={zh?'关闭图片':'Close figure'}>×</button>
    {enlarged&&imagePanels(true)}
    <p>{caption}</p>
-   {thumbnail&&<p>{[title,figure.credit,figure.version==='preprint'?(zh?'预印本':'Preprint'):figure.version==='published'?(zh?'期刊正式版':'Published version'):undefined,figure.method==='pdf_crop'?(zh?'原文 PDF 裁图':'Cropped from the source PDF'):undefined,license].filter(Boolean).join(' · ')}</p>}
-   <a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{zh?'查看原论文图注':'View original figure caption'}</a>
+   {thumbnail&&<p>{[title,figure.credit,version,figure.method==='pdf_crop'?(zh?'原文 PDF 裁图':'Cropped from the source PDF'):undefined,license].filter(Boolean).join(' · ')}</p>}
+   <a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原论文图注':'View original figure caption')}</a>
   </dialog>
  </figure>;
 }

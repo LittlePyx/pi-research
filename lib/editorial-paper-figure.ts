@@ -43,6 +43,14 @@ export function verifiedPreprintFigures(doi:string|null):PaperFigureResult|null 
 // Unmodified publisher PNGs. Each figure is covered by the article's CC BY 4.0 license.
 const verifiedNatureSources = [
   {
+    article:"s41586-023-06481-y", arxivId:"2304.05420", pmcId:"PMC10567572",
+    asset:"parallel-atom-gates", credit:"Simon J. Evered et al.",
+    captions:[
+      ["中性原子阵列的并行纠缠门架构，包括光镊排布、里德伯激发和控制脉冲。","Parallel entangling gates in a neutral-atom array, showing the tweezer layout, Rydberg excitation and control pulses."],
+      ["通过制备和测量贝尔态评估并行 CZ 门的保真度。","Characterizing parallel CZ gate fidelity by preparing and measuring Bell states."],
+    ],
+  },
+  {
     article:"s41586-024-07107-7", arxivId:"2308.07915", pmcId:"PMC10972743",
     asset:"fault-tolerant-quantum-memory", credit:"Bravyi et al.",
     captions:[
@@ -86,6 +94,18 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
         credit:optics.credit,license:"by/4.0",version:"preprint"};
     });
     return {status:"available",figure,moreFigures,linkedFigures:optics.links.map(({anchor,...item})=>({...item,sourceUrl:preprint+"#"+anchor}))};
+  }
+  if(normalizedDoi==="10.1038/s41586-025-08801-w"){
+    // The accepted manuscript in the Cambridge repository is CC BY 4.0.
+    const pdf="https://www.repository.cam.ac.uk/bitstreams/4e96ac71-1b23-4b03-a0f4-5670a2967fa6/download";
+    const [figure,...moreFigures]=[
+      {label:"1",page:13,zh:"双场量子密钥分发的三节点部署，展示两个发送端、中间接收端和三层设备。",en:"Three-node twin-field QKD deployment, with two transmitters, a central receiver and three equipment layers."},
+      {label:"2",page:14,zh:"三座站点之间的光信号路由，展示服务光纤、量子光纤和中间站的干涉测量。",en:"Optical signal routing across the three sites, showing service and quantum fibers and interference at the central node."},
+    ].map(({label,page,zh,en}):PaperFigure=>({
+      url:"/brief-demo/field-twin-field-qkd-figure-"+label+".png",label,caption:zh,captionEn:en,
+      sourceUrl:pdf+"#page="+page,credit:"Mirko Pittaluga et al.",version:"accepted",license:"by/4.0",method:"pdf_crop",
+    }));
+    return {status:"available",figure,moreFigures};
   }
   if(normalizedDoi===hierarchicalMemoryDoi||arxivId==='2303.04798'){
     // Author-hosted copy of the Quantum version of record, CC BY 4.0.

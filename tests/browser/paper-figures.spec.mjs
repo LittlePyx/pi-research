@@ -8,11 +8,19 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rec
 const figure=(label,caption)=>({label,caption,url:images+label+'.svg',sourceUrl:paper.url+'#figure-'+label});
 const galleryResult={status:'available',figure:figure('2','Experimental setup'),moreFigures:[figure('1','Main result'),figure('S1','Instrument workflow')]};
 
-test('the verified chip and Berlin papers show Figure 1 in Today and in the reader',async({page})=>{
- const sources=[
-  {...sample.sources[0],title:'Chip-to-Chip Entanglement Distribution Over an 80-km Multicore Fiber Link',doi:'10.1103/594z-74r2',url:'https://doi.org/10.1103/594z-74r2',width:1335,figures:3},
-  {...sample.sources[1],title:'High-fidelity quantum entanglement distribution in metropolitan fiber networks with co-propagating classical traffic',doi:'10.1364/jocn.575396',url:'https://doi.org/10.1364/jocn.575396',width:582,figures:2},
- ];
+const originalFigureCases=[
+ ['the verified chip and Berlin papers',[
+  {title:'Chip-to-Chip Entanglement Distribution Over an 80-km Multicore Fiber Link',doi:'10.1103/594z-74r2',width:1335,figures:3,version:'预印本图版'},
+  {title:'High-fidelity quantum entanglement distribution in metropolitan fiber networks with co-propagating classical traffic',doi:'10.1364/jocn.575396',width:582,figures:2,version:'预印本图版'},
+ ]],
+ ['the Nature source and the Cambridge accepted manuscript',[
+  {title:'High-fidelity parallel entangling gates on a neutral-atom quantum computer',doi:'10.1038/s41586-023-06481-y',width:1400,figures:2,version:'期刊正式版'},
+  {title:'Long-distance coherent quantum communications in deployed telecom networks',doi:'10.1038/s41586-025-08801-w',width:1465,figures:2,version:'作者接受稿'},
+ ]],
+];
+
+for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Today and in the reader',async({page})=>{
+ const sources=cases.map((source,index)=>({...sample.sources[index],...source,url:'https://doi.org/'+source.doi}));
  const today='/#today?space=acceptance-library';
  await page.route(url=>url.pathname==='/api/monitor',async route=>{
   if(route.request().method()!=='GET')return route.abort();
@@ -38,6 +46,7 @@ test('the verified chip and Berlin papers show Figure 1 in Today and in the read
   await expect(gallery.locator('.pi-figure-gallery-position')).toHaveText('1 / '+source.figures);
   await expect(gallery.getByRole('button',{name:'图 1',exact:true})).toHaveAttribute('aria-current','true');
   await expect.poll(()=>gallery.locator('.pi-figure-slide').first().getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
+  await expect(gallery.locator('.pi-figure-slide').first().locator('figcaption')).toContainText(source.version);
   await page.goBack();
   await expect(page).toHaveURL(/#today/);
  }

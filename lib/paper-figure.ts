@@ -1,5 +1,5 @@
 import {normalizeWorkTitle} from './discovery/arxiv.ts';
-export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'published'|'preprint';license?:'by/4.0'|'by-nc-nd/4.0';method?:'pdf_crop'};
+export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'by-nc-nd/4.0';method?:'pdf_crop'};
 export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
 export type PaperFigurePdf={url:string;sourceUrl?:string;version:'published'|'preprint';credit:string;figures:{label:string;caption:string}[]};
 export type PaperFigureResult={
@@ -122,7 +122,7 @@ export function arxivFigureResult(html:string,id:string,title:string,confirmedRe
  const figures:PaperFigure[]=[];
  const licensedCaptions:PaperFigure[]=[];
  const linkedFigures:PaperFigureLink[]=[];
- const author=plain(document.match(/<span\b[^>]*class=["'][^"']*\bltx_personname\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1]||'');
+ const author=plain(document.match(/<span\b[^>]*class=["'][^"']*\bltx_personname\b[^"']*["'][^>]*>([\s\S]*?)(?=<sup\b|<\/span>)/i)?.[1]||'');
  let inlineBudget=650_000;
  for(const block of figureBlocks(document)){
   const caption=plain([...block.matchAll(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/gi)].at(-1)?.[1]||'');
@@ -168,7 +168,7 @@ export function arxivFigureResult(html:string,id:string,title:string,confirmedRe
   inlineBudget-=vectorSize;
   urls.push(...vectorUrls);
   const [url,...additionalUrls]=new Set(urls);
-  figures.push({url,additionalUrls,label,caption:caption.slice(0,2000),version:'preprint',sourceUrl:figureUrl,...(openLicense?{license:'by/4.0'}:{})});
+  figures.push({url,additionalUrls,label,caption:caption.slice(0,2000),version:'preprint',sourceUrl:figureUrl,...(author?{credit:author+' et al.'}:{}),...(openLicense?{license:'by/4.0'}:{})});
  }
  const ordered=selectPaperFigures(licensedCaptions);
  const pdf=ordered.figure?{url:'https://arxiv.org/pdf/'+pinnedId,version:'preprint' as const,credit:author+' et al.',

@@ -8,6 +8,7 @@ const figures=new Map<string,{until:number;result:PaperFigureResult;gallery:bool
 const inFlight=new Map<string,{result:Promise<PaperFigureResult>;gallery:boolean}>();
 const unavailable:PaperFigureResult={status:'unavailable',figure:null};
 type FigureDatabase=ReturnType<typeof getDatabase>;
+type FigurePreprint={id:string;confirmed:boolean};
 
 function lookupFailure(error:unknown):PaperFigureResult {
  if(error instanceof ExternalSourceCooldownError)return {...unavailable,retryAfterMs:error.retryAfterSeconds*1000};
@@ -41,7 +42,7 @@ async function relatedPreprint(db:FigureDatabase,doi:string,signal:AbortSignal) 
  return preprints.length===1?{id:preprints[0],confirmed:false}:null;
 }
 
-async function findFigures(db:FigureDatabase,doi:string|null,id:string,title:string,paperUrl:string,open:boolean):Promise<PaperFigureResult> {
+async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:FigurePreprint|null,title:string,paperUrl:string,open:boolean):Promise<PaperFigureResult> {
  const signal=AbortSignal.timeout(8500);
  const journalDoi=doi&&!doi.startsWith('10.48550/arxiv.')?doi:null;
  const directAps=journalDoi?.startsWith('10.1103/')?await apsPaperFigures(journalDoi,paperUrl,
@@ -56,7 +57,7 @@ async function findFigures(db:FigureDatabase,doi:string|null,id:string,title:str
  const openPreprint=(async()=>{
   const verified=verifiedPreprintFigures(journalDoi);
   if(verified)return verified;
-  const related=id?{id,confirmed:false}:journalDoi?await relatedPreprint(db,journalDoi,signal):null;
+  const related=knownPreprint||(journalDoi?await relatedPreprint(db,journalDoi,signal):null);
   return related?findPreprint(db,related.id,title,signal,related.confirmed):unavailable;
  })().catch(lookupFailure);
  const [published,preprint]=await Promise.all([openPublisher,openPreprint]);
@@ -91,8 +92,8 @@ async function findPreprint(db:FigureDatabase,id:string,title:string,signal:Abor
  return {...result,retryAfterMs:Math.max(result.retryAfterMs||0,abstractDelay)||undefined};
 }
 
-function lookupFigures(db:FigureDatabase,doi:string|null,id:string,title:string,paperUrl:string,gallery:boolean,retry:boolean,open:boolean) {
- const key=JSON.stringify([doi,id,title,open]);
+function lookupFigures(db:FigureDatabase,doi:string|null,knownPreprint:FigurePreprint|null,title:string,paperUrl:string,gallery:boolean,retry:boolean,open:boolean) {
+ const key=JSON.stringify([doi,knownPreprint,title,open]);
  const entry=figures.get(key);
  const cached=entry&&entry.until>Date.now()?entry:undefined;
  const pending=inFlight.get(key);
@@ -101,7 +102,7 @@ function lookupFigures(db:FigureDatabase,doi:string|null,id:string,title:string,
  // Give the gallery and a deliberate retry one chance each during a short failure cooldown.
  const retryable=cached&&(cached.result.status==='unavailable'||cached.result.status==='source_only'&&!cached.result.pdf);
  if(cached&&(!retryable||(!canRetry&&(!gallery||cached.gallery))))return cached.result;
- const lookup={gallery,result:findFigures(db,doi,id,title,paperUrl,open)};
+ const lookup={gallery,result:findFigures(db,doi,knownPreprint,title,paperUrl,open)};
  lookup.result=lookup.result.then(result=>{
   if(figures.size>=128)figures.delete(figures.keys().next().value!);
   const ttl=result.retryAfterMs||(result.figure||result.pdf||result.status==='no_figure'?3_600_000:20_000);
@@ -155,11 +156,14 @@ export async function GET(request:Request) {
   (canonical.startsWith('arxiv:')?figureArxivId('','10.48550/arxiv.'+canonical.slice(6)):'');
  const editorial=editorialPaperFigure(doi,paper.url)||
   (id?editorialPaperFigure('10.48550/arxiv.'+id):null);
+ // A curated source is matched by publication identity and can point to a differently titled preprint.
+ const curatedId=figureArxivId(editorial?.sourceUrl||'',null);
+ const knownPreprint=curatedId?{id:curatedId,confirmed:true}:id?{id,confirmed:false}:null;
  const gallery=params.has('gallery'),open=params.get('tier')==='open',pdfRequest=params.get('pdf')==='1';
  const editorialCrop=editorial?.figure?.method==='pdf_crop'&&!editorial.moreFigures?.length;
  if(!pdfRequest&&!open&&editorial?.figure&&!editorialCrop&&(!gallery||editorial.moreFigures?.length))
   return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});
- let result=id||doi?await lookupFigures(db,doi,id,paper.title,paper.url,gallery,params.get('retry')==='1',open):unavailable;
+ let result=knownPreprint||doi?await lookupFigures(db,doi,knownPreprint,paper.title,paper.url,gallery,params.get('retry')==='1',open):unavailable;
  if(pdfRequest){
   if(!result.pdf)return Response.json({error:'No verified reusable PDF'},{status:404});
   try{return await serveFigurePdf(db,result.pdf.url)}catch{return Response.json({error:'PDF source unavailable'},{status:502})}
