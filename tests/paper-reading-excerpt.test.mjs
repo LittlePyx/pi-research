@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
+import { quantumEditorial, quantumPapers } from "../lib/quantum-experiment-preview.mjs";
 
 const bundle = await build({ entryPoints:["lib/paper-reading-excerpt.ts"], bundle:true, write:false, platform:"node", format:"esm" });
-const { selectReadingExcerpt } = await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { isCoreReadingExcerpt, selectReadingExcerpt } = await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const paper = (abstractText, fields={}) => ({
   abstractText, doi:"10.9999/excerpt-fixture", url:"https://doi.org/10.9999/excerpt-fixture", source:"crossref",
   verificationStatus:"", verificationJson:"{}", methodZh:"", methodEn:"", contributionZh:"", contributionEn:"", ...fields,
@@ -18,6 +19,7 @@ test("a complete result outranks a method and retains the numbers and source", (
   assert.equal(excerpt.locatorZh,"摘要 · 结果");
   assert.equal(excerpt.sourceUrl,"https://doi.org/10.9999/excerpt-fixture");
   assert.match(excerpt.contextZh,/从 12\.7 到 8\.4/);
+  assert.match(excerpt.contextZh,/时延从 12\.7 到 8\.4毫秒/);
   assert.equal(excerpt.contextKind,"reading-note");
   assert.equal(excerpt.expandAbstract,true);
 });
@@ -61,4 +63,28 @@ test("a located full-text result takes priority and preserves its original locat
   assert.equal(excerpt.sourceUrl,fulltext.url);
   assert.equal(selectReadingExcerpt(paper(result),"",[{...fulltext,quote:"in error across all three test sites."}]).zh,result);
   assert.equal(selectReadingExcerpt(paper(result),"",[{...fulltext,kind:"method",quote:method}]).zh,result);
+});
+
+test("background and future benefits cannot borrow a result label from a stored review or full-text claim", () => {
+  const background="Coherently controlling the motion of single atoms in optical tweezers would enable new applications in quantum information science.";
+  const legacy={verificationStatus:"verified",verificationJson:JSON.stringify({claimChecks:[{field:"contribution",grounded:true,
+    verdict:"supported",evidenceQuote:background,claimExcerpt:background}]})};
+  assert.equal(quote(background,legacy),undefined);
+  assert.equal(quote(background+" "+result,legacy).zh,result);
+  assert.equal(quote("Existing work relies on better sample quality to reduce error rates."),undefined);
+  const mislabeled={kind:"result",quote:background,claimZh:"这句话是研究背景。",claimEn:"Motivation.",section:"Abstract",locator:"Opening sentence",url:"https://example.test/paper"};
+  assert.equal(selectReadingExcerpt(paper(method,legacy),"",[mislabeled]).locatorZh,"摘要 · 方法");
+});
+
+test("the optical-tweezer paper gets a located experimental comparison and specific Chinese explanation", () => {
+  const excerpt=quote("Coherently controlling the motion of single atoms in optical tweezers would enable new applications in quantum information science.", {doi:"10.1126/science.adn2618"});
+  assert.match(excerpt.zh,/outperforms/);
+  assert.equal(excerpt.locatorEn,"Erasure correction cooling · Fig. 2F");
+  assert.equal(excerpt.sourceUrl,"https://arxiv.org/html/2311.15580v3#S0.F2");
+  assert.match(excerpt.contextZh,/较低陷阱频率/);
+  assert.equal(excerpt.contextKind,"interpretation");
+});
+
+test("curated excerpts also satisfy the shared completeness and contribution gate", () => {
+  for (const { doi } of quantumPapers) assert.ok(isCoreReadingExcerpt(quantumEditorial(doi).readingExcerpt.text), doi);
 });

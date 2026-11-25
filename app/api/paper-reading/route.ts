@@ -1,6 +1,6 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { readAbstractRecovery, recoverPaperAbstract, type Recovery } from "../../../lib/abstract-recovery";
-import { selectReadingExcerpt, type ExcerptPaper, type FulltextExcerptClaim } from "../../../lib/paper-reading-excerpt";
+import { isCoreReadingExcerpt, selectReadingExcerpt, type ExcerptPaper, type FulltextExcerptClaim } from "../../../lib/paper-reading-excerpt";
 import { quantumEditorial } from "../../../lib/quantum-experiment-preview.mjs";
 
 function readOwnedPaper(db: ReturnType<typeof getDatabase>, spaceId: string, paperId: string, userId: string) {
@@ -21,6 +21,7 @@ function savedEditorialExcerpt({ doi, abstractText, analysisSource }: ReadingPap
   const editorial = quantumEditorial(doi);
   if (!editorial || abstractText.trim() !== editorial.excerpt + " […]") return null;
   const { text, ...reference } = editorial.readingExcerpt;
+  if (!isCoreReadingExcerpt(text)) return null;
   const readingSummary = { ...reference, zh: text, en: text, kind: "source-excerpt" };
   return Response.json({ paper: { abstractText, analysisSource, readingSummary }, recovery: null }, { headers: { "Cache-Control": "private, no-store" } });
 }

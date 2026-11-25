@@ -32,17 +32,23 @@ test('review cooldown expires without a render-time clock or automatic model cal
  const old=[],latest=[];let updates=0;
  const h=harness('app/components/paper-review-refresh.tsx','PaperReviewRefresh',{spaceId:'s',paperId:'p',locale:'en',onReady:value=>old.push(value),onUpdated:async()=>{updates++}});
  const initial=h.requests.shift();h.props.onReady=value=>latest.push(value);h.render();
- initial.resolve({eligible:true,status:'pending',retryAt:101000});await settle();h.render();
+ initial.resolve({eligible:true,needsRefresh:true,status:'pending',retryAt:101000});await settle();h.render();
  assert.equal(h.nodes().find(n=>n.type==='button').props.disabled,true);
  h.advance(1002);const button=h.nodes().find(n=>n.type==='button');assert.equal(Boolean(button.props.disabled),false);assert.equal(h.requests.length,0,'cooldown expiry does not request an assessment');
- button.props.onClick();h.render();const request=h.requests.shift();assert.equal(request.init.method,'POST');request.resolve({eligible:true,status:'ready',retryAt:0});await settle();h.render();
- assert.equal(updates,1);assert.deepEqual(old,[]);assert.deepEqual(latest,[false,true]);assert.match(h.text(),/Review checked/);h.unmount();
+ button.props.onClick();h.render();const request=h.requests.shift();assert.equal(request.init.method,'POST');request.resolve({eligible:true,needsRefresh:false,status:'ready',retryAt:0});await settle();h.render();
+ assert.equal(updates,1);assert.deepEqual(old,[]);assert.deepEqual(latest,[false,true]);assert.equal(h.nodes().length,0);h.unmount();
 });
 
 test('review attempt limit still disables manual assessment after cooldown',async()=>{
  const h=harness('app/components/paper-review-refresh.tsx','PaperReviewRefresh',{spaceId:'s',paperId:'p',locale:'zh',onReady:()=>{},onUpdated:async()=>{}});
- h.requests.shift().resolve({eligible:true,status:'pending',retryAt:0,attempts:4});await settle();h.render();
+ h.requests.shift().resolve({eligible:true,needsRefresh:true,status:'pending',retryAt:0,attempts:4});await settle();h.render();
  assert.equal(h.nodes().find(n=>n.type==='button').props.disabled,true);assert.match(h.text(),/重试上限/);assert.equal(h.requests.length,0);h.unmount();
+});
+
+test('a paper that could be reviewed has no notice without a known evidence change',async()=>{
+ const h=harness('app/components/paper-review-refresh.tsx','PaperReviewRefresh',{spaceId:'s',paperId:'p',locale:'zh',onReady:()=>{},onUpdated:async()=>{}});
+ h.requests.shift().resolve({eligible:true,needsRefresh:false,status:'pending',retryAt:0});await settle();h.render();
+ assert.equal(h.nodes().length,0);assert.equal(h.requests.length,0);h.unmount();
 });
 
 test('expanded discovery records show loading, timeout releases refresh, and failed refresh preserves saved results',async()=>{

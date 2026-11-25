@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {Miniflare} from 'miniflare';
 const compiled=await build({entryPoints:['lib/paper-review-refresh.ts'],bundle:true,write:false,platform:'node',format:'esm'});
-const {advanceReviewRefresh,readReviewRefresh,reviewRefreshSchema,reviewTextFields}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
+const {advanceReviewRefresh,readReviewRefresh,reviewRefreshSchema,reviewTextFields,evidenceRevision}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
 const textFields=[...reviewTextFields.flatMap(f=>[f+'_zh',f+'_en']),'research_questions_zh','research_questions_en'];
 async function fixture(run){
  const mf=new Miniflare({host:'127.0.0.1',cf:false,modules:true,d1Databases:['DB'],script:'export default {fetch(){return new Response("QA")}}'});
  try{
   const db=await mf.getD1Database('DB');
   await db.batch([db.prepare(reviewRefreshSchema),db.prepare(`CREATE TABLE paper_insights(space_id TEXT,paper_id TEXT,abstract_text TEXT,${textFields.map(f=>f+" TEXT DEFAULT 'Original evidence-grounded draft'").join(',')},verification_json TEXT DEFAULT '{}',verification_status TEXT DEFAULT 'verified',verification_coverage_score INTEGER DEFAULT 95,analysis_source TEXT DEFAULT 'deepseek',llm_recommended INTEGER DEFAULT 1,updated_at TEXT,reading_note TEXT DEFAULT 'User note',reading_status TEXT DEFAULT 'reading',quality_score INTEGER DEFAULT 88,PRIMARY KEY(space_id,paper_id))`)]);
+  await db.prepare("CREATE TABLE paper_abstract_recovery (space_id TEXT, paper_id TEXT, status TEXT, source_url TEXT)").run();
   await db.prepare('INSERT INTO paper_insights(space_id,paper_id,abstract_text) VALUES (?,?,?)').bind('s','p','An independently identified source abstract. '.repeat(20)).run();
   await run(db);
  }finally{await mf.dispose()}
@@ -19,6 +20,24 @@ function result(){
  for(const f of textFields)r[f.replace(/_([a-z])/g,(_,c)=>c.toUpperCase())]=f.startsWith('research_questions')?['Question one?','Question two?']:'Corrected scope, grounded in the full abstract.';
  return r;
 }
+test('review notice needs a changed abstract or an outstanding review for the current evidence',()=>fixture(async db=>{
+ const state=()=>readReviewRefresh(db,'s','p');
+ const initial=await state();
+ assert.equal(initial.eligible,true);
+ assert.equal(initial.needsRefresh,false);
+ await db.prepare("INSERT INTO paper_abstract_recovery VALUES ('s','p','related_version','https://example.test/paper')").run();
+ assert.equal((await state()).needsRefresh,false);
+ await db.prepare("UPDATE paper_abstract_recovery SET status='found'").run();
+ assert.equal((await state()).needsRefresh,true);
+ await advanceReviewRefresh(db,'s','p',async()=>result());
+ assert.equal((await state()).needsRefresh,false);
+ const original=(await db.prepare('SELECT abstract_text FROM paper_insights').first()).abstract_text;
+ const revised=original.replace('identified','documented');
+ assert.equal(revised.length,original.length);
+ assert.notEqual(await evidenceRevision(revised),await evidenceRevision(original));
+ await db.prepare('UPDATE paper_insights SET abstract_text=?').bind(revised).run();
+ assert.equal((await state()).needsRefresh,true);
+}));
 test('verified refresh replaces explanation fields atomically, preserves user state, and does not repeat on retry',()=>fixture(async db=>{
  let calls=0;
  const audit=async()=>{calls++;return result()};
