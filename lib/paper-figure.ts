@@ -1,5 +1,6 @@
 import {normalizeWorkTitle} from './discovery/arxiv.ts';
 import {parseDataCiteArxivRecords} from './discovery/datacite.ts';
+import {publicationText} from './publication-text.ts';
 export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'by-nc-nd/4.0';method?:'pdf_crop'};
 export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
 export type PaperFigurePdf={url:string;sourceUrl?:string;version:'published'|'preprint';credit:string;figures:{label:string;caption:string}[]};
@@ -169,7 +170,7 @@ export function arxivFigureResult(html:string,id:string,title:string,confirmedRe
  if(!normalizeWorkTitle(title)||!headings.some(heading=>sameFigureTitle(plain(heading),title))&&!sameIdentifiedPreprint)return unavailable;
  let inlineBudget=650_000;
  for(const block of figureBlocks(document)){
-  const caption=plain([...block.matchAll(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/gi)].at(-1)?.[1]||'');
+  const caption=publicationText([...block.matchAll(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/gi)].at(-1)?.[1]||'');
   const label=paperFigureLabel(caption);
   if(!label)continue;
   const anchor=attribute(block.split('>')[0],'id');

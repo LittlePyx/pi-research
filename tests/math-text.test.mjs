@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { renderMathText } from '../lib/math-text.ts';
+import { renderMathText, plainMathText } from '../lib/math-text.ts';
+import { publicationText } from '../lib/publication-text.ts';
 
 test('paper title renders the supplied KLS formula without changing its source identity', () => {
   const title = String.raw`The KLS constant is $O(\log^{1/4} n)$`;
@@ -39,4 +40,21 @@ test('title context renders display delimiters inline while body retains display
   assert.ok(inline.filter(p => p.html).every(p => p.display === false));
   assert.doesNotMatch(inline.map(p => p.html || '').join(''), /katex-display/);
   assert.ok(renderMathText(title).filter(p => p.html).every(p => p.display === true));
+});
+
+test('arXiv MathML and its TeX annotation represent one formula each', () => {
+  const markup = '<p>A metacheck <math alttext="m_{1}"><semantics><msub><mi>m</mi><mn>1</mn></msub><annotation encoding="application/x-tex">m_{1}</annotation></semantics></math>, followed by <math alttext="m_{1}=f_{1}+f_{2}+f_{3}"><semantics><mrow><mi>m</mi><mn>1</mn></mrow><annotation encoding="application/x-tex">m_{1}=f_{1}+f_{2}+f_{3}</annotation></semantics></math>.</p>';
+  const source = publicationText(markup);
+  assert.equal(source, String.raw`A metacheck \(m_{1}\), followed by \(m_{1}=f_{1}+f_{2}+f_{3}\).`);
+  assert.equal(renderMathText(source).filter(part => part.html).length, 2);
+  assert.equal(plainMathText(markup), 'A metacheck m₁, followed by m₁=f₁+f₂+f₃.');
+});
+
+test('publisher XML alternatives, angle brackets and display environments retain their math source', () => {
+  assert.equal(publicationText('<p>Assume <inline-formula><alternatives><tex-math><![CDATA[$x<2$]]></tex-math><mml:math><mml:mi>duplicate</mml:mi></mml:math></alternatives></inline-formula>.</p>'), 'Assume $x<2$.');
+  assert.equal(publicationText('<p>Assume $x<2$ and $y>3$.</p>'), 'Assume $x<2$ and $y>3$.');
+  const display = renderMathText(String.raw`Proof: \begin{equation}f_1=x^2\end{equation}`).find(part => part.html);
+  assert.equal(display?.display, true);
+  assert.match(display?.html || '', /katex-display/);
+  assert.equal(plainMathText(String.raw`Bound $x^2+y_1$`), 'Bound x²+y₁');
 });

@@ -4,7 +4,7 @@ export function DigestOverview({data,locale,demo,onRead,onEvidence}:{data:Digest
  const zh=locale==='zh';
  return <section className="pi-digest-overview" aria-label={zh?'本期检索综述':'Discovery overview'}>
   <p className="pi-digest-edition">{demo?(zh?'演示综述':'SAMPLE OVERVIEW'):data.boundToTask?(zh?'单次任务简报':'TASK BRIEF'):(zh?'空间检索综述 · 日汇总':'SPACE DAILY OVERVIEW')} · {data.date}{!demo&&!data.boundToTask&&data.historical?(zh?' · 历史记录':' · Earlier edition'):''}</p>
-  <h3>{data.headline||(zh?'本期发现与关注点':'Findings & priorities')}</h3>
+  <h3><MathText inline>{data.headline||(zh?'本期发现与关注点':'Findings & priorities')}</MathText></h3>
   {data.overview&&<p className="pi-digest-opening"><MathText inline>{data.overview}</MathText></p>}
   {data.overviewSources?.length&&<nav className="pi-digest-sources" aria-label={zh?'简报依据':'Brief sources'}>{data.overviewSources.map((source,index)=><button type="button" key={source.id} onClick={()=>(onEvidence||onRead)(source.id)}>[{index+1}] <MathText inline>{source.title}</MathText> →</button>)}</nav>}
   {data.process&&<details className="pi-digest-process"><summary>{zh?'检索与核验过程':'Search & verification process'}</summary><p><MathText inline>{data.process}</MathText></p></details>}

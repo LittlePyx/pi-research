@@ -174,7 +174,7 @@ function FocusCitations({focus,spaceId,locale,demo,onSelect,onRead,onAgenda,sele
         message||sourceStatus}{remote?.capped&&(zh?' 已达到显示上限。':' Display limit reached.')}</p>
       {saved.error&&<p role="alert">{zh?'已保存的库外引用暂未载入。':'Saved external links could not load.'} <button type="button" onClick={saved.reload}>{zh?'重试':'Retry'}</button></p>}
       <div className="pi-route-citation-columns" role="region" aria-label={zh?'已核验引用关系':'Verified citation links'}>
-        {groups.map(group=><section key={group.id} data-kind={group.id}><header><h4>{group.title}</h4><span>{group.items.length}</span></header>
+        {groups.map(group=><section key={group.id} data-kind={group.id}><header><h4><MathText inline>{group.title}</MathText></h4><span>{group.items.length}</span></header>
           {group.items.length?<ul>{group.items.slice(0,5).map(renderPaper)}</ul>:
             <p>{zh?'这个范围暂无已查到的记录。':'No links found in this scope.'}</p>}
           {group.items.length>5&&<details><summary>{zh?`展开其余 ${group.items.length-5} 篇`:`Show ${group.items.length-5} more`}</summary><ul>{group.items.slice(5).map(renderPaper)}</ul></details>}

@@ -1,3 +1,4 @@
+import {MathText} from "./math-text";
 import { workspaceFetch as fetch } from "../../lib/workspace-request";
 import { useEffect, useState } from "react";
 import type { ResearchSourcePlan } from "../../lib/research-source-plan";
@@ -30,10 +31,10 @@ export function ResearchSourceSuggestions({ spaceId, locale, selected, onChange,
       const found = records.reduce((n, r) => n + r.discovered, 0), passed = records.reduce((n, r) => n + r.recommended, 0);
       const papers = records.flatMap(r => r.papers).filter((p, i, all) => all.findIndex(other => other.id === p.id) === i).slice(0, 2);
       return <article key={source.title}>
-        <label aria-label={source.title}><input type="checkbox" checked={checked} onChange={() => onChange(checked ? selected.filter(s => normalizeSourceTitle(s) !== key) : [...selected, source.title])} /><span><strong>{source.title}</strong><small>{source.role === "core" ? (zh ? "核心来源" : "Core source") : source.role === "support" ? (zh ? "补充来源" : "Supporting source") : (zh ? "领域默认" : "Field default")}{source.authority && ` · ${source.authority}`}</small></span></label>
-        <p>{zh ? source.reasonZh : source.reasonEn}</p>
+        <label aria-label={source.title}><input type="checkbox" checked={checked} onChange={() => onChange(checked ? selected.filter(s => normalizeSourceTitle(s) !== key) : [...selected, source.title])} /><span><strong><MathText inline>{source.title}</MathText></strong><small>{source.role === "core" ? (zh ? "核心来源" : "Core source") : source.role === "support" ? (zh ? "补充来源" : "Supporting source") : (zh ? "领域默认" : "Field default")}{source.authority && ` · ${source.authority}`}</small></span></label>
+        <p><MathText>{zh ? source.reasonZh : source.reasonEn}</MathText></p>
         <div className="pi-source-meta">{source.scopeUrl && <a href={source.scopeUrl} target="_blank" rel="noreferrer">{zh ? "官方范围说明" : "Official scope"} ↗</a>}<span>{zh ? `近30天发现 ${found} 篇 · 曾通过推荐 ${passed} 篇` : `30 days: ${found} discovered · ${passed} recommended`}</span></div>
-        {papers.length > 0 && <details><summary>{zh ? "查看最近发现（含候选）" : "Recent discoveries (including candidates)"}</summary>{papers.map(p => <button type="button" key={p.id} onClick={() => onOpenPaper(p.id)}>{p.title} →</button>)}</details>}
+        {papers.length > 0 && <details><summary>{zh ? "查看最近发现（含候选）" : "Recent discoveries (including candidates)"}</summary>{papers.map(p => <button type="button" key={p.id} onClick={() => onOpenPaper(p.id)}><MathText inline>{p.title}</MathText> →</button>)}</details>}
       </article>;
     })}</div>
     <small>{zh ? `范围说明核对日期：${data.plan.reviewedOn}。勾选只修改当前草稿，保存后生效。` : `Scope references reviewed ${data.plan.reviewedOn}. Selection changes are drafts until saved.`}</small>

@@ -1,4 +1,5 @@
 import { boundedFigureHtml, hasThirdPartyFigureCredit, MAX_PAPER_FIGURES, paperFigureLabel, selectPaperFigures, type PaperFigure, type PaperFigureLink, type PaperFigureResult } from "./paper-figure";
+import { publicationText } from "./publication-text";
 
 const pmcCloud="https://pmc-oa-opendata.s3.amazonaws.com/";
 const europePmc="https://www.ebi.ac.uk/europepmc/webservices/rest/";
@@ -25,8 +26,8 @@ export function openPublisherFigure(xml:string,doi:string,pmcid?:string,cloudMed
   for(const [entry] of figures){
     const label=paperFigureLabel(text(entry.match(/<label>([\s\S]*?)<\/label>/i)?.[1]||""));
     const caption=entry.match(/<caption\b[^>]*>([\s\S]*?)<\/caption>/i)?.[1]||"";
-    const heading=text(caption.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]||"");
-    const description=text(caption.replace(/<title\b[^>]*>[\s\S]*?<\/title>/i,""));
+    const heading=publicationText(caption.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]||"");
+    const description=publicationText(caption.replace(/<title\b[^>]*>[\s\S]*?<\/title>/i,""));
     const captionText=[heading,description].filter(Boolean).join(heading&&/[.!?]$/.test(heading)?" ":". ");
     const file=entry.match(/<graphic\b[^>]*\bxlink:href=["']([\w.-]+)["']/i)?.[1];
     if(!label||!captionText)continue;

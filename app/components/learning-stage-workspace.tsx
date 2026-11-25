@@ -23,7 +23,7 @@ export function LearningStageWorkspace({ step, locale, openingId, onOpen, signal
     : 'Record a sourced claim, its conditions, and one question to verify in your paper notes.');
   const list = (resources: LearningResource[]) => renderResources ? renderResources(resources) : <LearningResourceList resources={resources} locale={locale} openingId={openingId} onOpen={onOpen} signals={signals} supplementary />;
   return <section id="learning-stage-content" className="pi-lesson" aria-label={zh ? '阶段材料' : 'Stage materials'}>
-    <header className="pi-lesson-heading"><span>{zh ? '本阶段' : 'THIS STAGE'} · {duration}</span><h2>{zh ? step.titleZh : step.titleEn}</h2><p><MathText inline>{zh ? step.goalZh : step.goalEn}</MathText></p></header>
+    <header className="pi-lesson-heading"><span>{zh ? '本阶段' : 'THIS STAGE'} · {duration}</span><h2><MathText inline>{zh ? step.titleZh : step.titleEn}</MathText></h2><p><MathText inline>{zh ? step.goalZh : step.goalEn}</MathText></p></header>
     {why && <p className="pi-lesson-purpose"><strong>{zh ? '为什么学' : 'Why this stage'}</strong><MathText inline>{why}</MathText></p>}
     <section className="pi-lesson-papers"><header><h3>{zh ? '阅读材料' : 'Reading material'}</h3><span>{step.resources.length} {zh ? '篇' : 'papers'}</span></header>
       {step.resources.length ? list(step.resources) : <p className="pi-lesson-empty">{zh ? '合适的材料会在后台补充。你可以先了解阶段目标，或查看其他阶段。' : 'Suitable material will be added in the background. Review the goal or explore another stage.'}</p>}

@@ -27,6 +27,12 @@ const apsVariant=(id,variant)=>({uuid:id,content_type:'image/png',size:45000,met
 const apsLarge='11e11e11-2222-3333-4444-555555555555';
 const apsThumb='00e00e00-2222-3333-4444-555555555555';
 
+test('arXiv figure captions preserve a single source TeX value instead of flattened presentation math',()=>{
+ const markup=html.replace('Source coding model.','Metacheck <math alttext="m_{1}"><semantics><msub><mi>m</mi><mn>1</mn></msub><annotation encoding="application/x-tex">m_{1}</annotation></semantics></math>.');
+ const result=arxivFigureResult(markup,'2401.54328','A real paper',true);
+ assert.equal(result.figure.caption,String.raw`Figure 1: Metacheck \(m_{1}\).`);
+});
+
 const transatlanticTitle='On the viability of transatlantic quantum entanglement distribution using combined satellite and stratospheric relay nodes';
 const transatlanticDoi='10.1088/2058-9565/journal-metadata-fixture';
 const dataCiteMatch=(overrides={})=>({

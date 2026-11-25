@@ -1,6 +1,8 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
+import {MathText} from './math-text';
+import {plainMathText} from '../../lib/math-text';
 import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,type PaperFigure as Figure,type PaperFigureLink,type PaperFigureResult,type PaperFigurePdf} from '../../lib/paper-figure';
 
 const https=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\//i.test(value);
@@ -30,7 +32,7 @@ function FigureSourceLink({item,zh}:{item:PaperFigureLink;zh:boolean}) {
  const caption=zh?item.caption:item.captionEn;
  const label=(zh?'图 ':'Fig. ')+item.label;
  return <a className="pi-figure-source-link" href={item.sourceUrl} target="_blank" rel="noreferrer">
-  {caption?label+' · '+caption:zh?'到原文查看'+label:'View '+label+' at the source'} ↗
+  {caption?<MathText inline>{label+' · '+caption}</MathText>:zh?'到原文查看'+label:'View '+label+' at the source'} ↗
  </a>;
 }
 
@@ -52,7 +54,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
   {images.map((url,index)=>failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
    {zh?'分图未加载':'Panel unavailable'} · {index+1}
   </span>:<img key={index+':'+retry} src={retry&&!url.startsWith('data:')?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
-   alt={images.length===1?caption:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
+   alt={images.length===1?plainMathText(caption):(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
    loading={!inDialog&&lazy?'lazy':undefined}
    onError={inDialog?undefined:()=>setFailed(current=>current.includes(index)?current:[...current,index])}/>)}
  </div>;
@@ -66,7 +68,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
    {imagePanels(false)}
    {!thumbnail&&<span>{title} · {zh?'点击放大':'Enlarge'}</span>}
   </button>
-  {!thumbnail&&(detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption>{caption}<small>
+  {!thumbnail&&(detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption><MathText>{caption}</MathText><small>
    {figure.credit&&<>{figure.credit} · </>}
    {version&&<>{version} · </>}
    {figure.method==='pdf_crop'&&(zh?'原文 PDF 裁图 · ':'Cropped from the source PDF · ')}
@@ -79,7 +81,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
   <dialog ref={dialog} className="pi-figure-dialog" aria-label={title} onClose={()=>setEnlarged(false)} onClick={event=>{if(event.target===event.currentTarget)event.currentTarget.close()}}>
    <button ref={closeButton} className="pi-figure-close" type="button" onClick={()=>dialog.current?.close()} aria-label={zh?'关闭图片':'Close figure'}>×</button>
    {enlarged&&imagePanels(true)}
-   <p>{caption}</p>
+   <p><MathText>{caption}</MathText></p>
    {thumbnail&&<p>{[title,figure.credit,version,figure.method==='pdf_crop'?(zh?'原文 PDF 裁图':'Cropped from the source PDF'):undefined,license].filter(Boolean).join(' · ')}</p>}
    <a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原论文图注':'View original figure caption')}</a>
   </dialog>
@@ -209,7 +211,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   const abort=new AbortController();
   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
   let recovery:ReturnType<typeof setTimeout>|undefined;
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'8',...(openFallback?{tier:'open'}:{}),...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'9',...(openFallback?{tier:'open'}:{}),...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
    .then(async response=>response.ok?response.json():null)
    .then(data=>{
     if(abort.signal.aborted)return;

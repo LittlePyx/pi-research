@@ -246,7 +246,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     <details className="pi-workbook-processing" open={!content||state?.status!=='ready'||Boolean(busy)||Boolean(error)||Boolean(state?.stale)}><summary>{zh?'处理记录':'Processing record'}</summary>
     <section className="pi-workbook-progress" aria-label={zh?"比较进度与恢复":"Comparison progress and recovery"}>
       <ol aria-label={zh?"比较步骤":"Comparison steps"}>{([['sources','选材','Sources'],['draft','生成','Draft'],['review','核对','Review'],...(state?.revisionFlow?[['repair','按需修订','Correct if needed'] as const]:[]),['record','记录判断','Judgment']] as const).map(([phase,zhLabel,enLabel])=><li key={phase} aria-current={progress.phase===phase?'step':undefined}>{zh?zhLabel:enLabel}</li>)}</ol>
-      <strong role="status">{progress.title}</strong>
+      <strong role="status"><MathText inline>{progress.title}</MathText></strong>
       {progress.reviewLabel&&<p className="pi-workbook-round" role="status">{zh?'系统核对：':'System review: '}{progress.reviewLabel}</p>}
       {progress.preservation&&<p className="pi-workbook-preservation">{progress.preservation}</p>}
       {!!state?.protocolRecoveries&&<p>{zh?`已自动恢复 ${state.protocolRecoveries} 次格式或引用异常；仍需通过完整证据核对。`:`Automatically recovered ${state.protocolRecoveries} format or reference errors; full evidence review is still required.`}</p>}
@@ -256,7 +256,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
       <p><b>{zh?'下一步：':'Next: '}</b>{progress.next}</p>
       </details>
       {error&&<div role="alert"><p>{saveConflict?(zh?'保存版本有变化，本地输入已保留。请核对最新保存内容后恢复草稿。':'The saved version changed. Local input is retained; check the latest saved content before restoring your draft.'):(zh?'本次操作未完成，输入仍保留在当前页。':'The action did not complete; input is retained on this page.')}</p><details><summary>{zh?'查看错误详情':'Error details'}</summary><p>{error}</p></details></div>}
-      {state?.failure?.detail&&<details><summary>{zh?'查看具体原因':'Failure details'}</summary><p>{workbookResponseDetailText(state.failure.detail,zh)}</p></details>}
+      {state?.failure?.detail&&<details><summary>{zh?'查看具体原因':'Failure details'}</summary><p><MathText>{workbookResponseDetailText(state.failure.detail,zh)}</MathText></p></details>}
       {!busy&&(error||state&&['draft','verifying','retryable'].includes(state.status))&&<div className="pi-workbook-recovery-actions">
         {state?.id&&!error&&<button type="button" disabled={state.stale||dirty||questionDirty||state.retryAt>now||(state.busyUntil||0)>now} onClick={()=>void prepare(true)}>{progress.resumeLabel}</button>}
         <button type="button" disabled={dirty||Boolean(state&&questionDirty)} onClick={refreshProgress}>{zh?'刷新进度':'Refresh progress'}</button>
@@ -268,7 +268,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     </section>
     </details>
     {notice&&<p role="status">{notice}</p>}
-    {taskContext && <details className="pi-graph-handoff" open={missing.length>0}><summary>{zh ? "来源任务与初始选材" : "Original task and starting papers"}</summary><p>{taskContext.question}</p><ul>{taskContext.papers.map(p=><li key={p.canonicalId}>{p.title}{missing.includes(p.canonicalId.toLowerCase()) ? (zh ? " · 尚未通过摘要评审，未用于正式比较" : " · not yet eligible for reviewed comparison") : ""}</li>)}</ul>{missing.length>0&&<p>{zh ? "保留了你的选择，不会换成其他论文。可以返回原任务查看原文或完成材料评审后重试。" : "Your selection is preserved; other papers will not be substituted. Return to the task to inspect originals or retry after review."}</p>}</details>}
+    {taskContext && <details className="pi-graph-handoff" open={missing.length>0}><summary>{zh ? "来源任务与初始选材" : "Original task and starting papers"}</summary><p><MathText>{taskContext.question}</MathText></p><ul>{taskContext.papers.map(p=><li key={p.canonicalId}><MathText inline>{p.title}</MathText>{missing.includes(p.canonicalId.toLowerCase()) ? (zh ? " · 尚未通过摘要评审，未用于正式比较" : " · not yet eligible for reviewed comparison") : ""}</li>)}</ul>{missing.length>0&&<p>{zh ? "保留了你的选择，不会换成其他论文。可以返回原任务查看原文或完成材料评审后重试。" : "Your selection is preserved; other papers will not be substituted. Return to the task to inspect originals or retry after review."}</p>}</details>}
     <details className="pi-workbook-picker" open={!content}>
       <summary>{zh ? "调整比较材料" : "Change comparison sources"}</summary>
       <p>{zh ? "选择 2–3 篇已审核论文。原始成果与补充阅读的身份不会因此改变。" : "Select 2–3 reviewed papers. This does not change their original or supplementary evidence roles."}</p>
@@ -282,7 +282,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
       {versions.length > 1 && <label>{zh ? "历史版本" : "History"}<select value={state?.id || ""} disabled={Boolean(busy) || dirty || questionDirty} onChange={e => void openVersion(e.target.value)}>{versions.map((v, i) => <option key={v.id} value={v.id}>{versions.length - i} · {v.created_at} · {workbookStatusLabel(v.status,zh)}</option>)}</select></label>}
     </details>
     {state?.status === "rejected" && <section className="pi-workbook-review-issues"><h2>{zh ? '比较未通过的原因' : 'Why the comparison did not pass'}</h2><p>{zh ? "请按具体原因核查材料。未通过的内容尚未发布为研究结论。" : "Check the sources against these specific reasons. Rejected content has not been published as a research finding."}</p>
-      {!!state.reviewIssues?.length && <ul>{state.reviewIssues.map(issue => <li key={issue.id}><strong>{reviewIssueLabel(issue.id, zh)}</strong><p><MathText>{issue.reason}</MathText></p>{issue.issueType === 'evidence_gap' && <small>{zh ? '需要补充证据，自动修订已停止。' : 'Additional evidence is needed; automatic correction has stopped.'}</small>}<div>{issue.paperIds.map(id => { const paper = state.sources.find(s => s.id === id); return paper && <button type="button" key={id} onClick={() => onOpenPaper(paper, issue.reason)}>{zh ? '核查材料：' : 'Inspect source: '}{paper.title}</button>; })}</div></li>)}</ul>}
+      {!!state.reviewIssues?.length && <ul>{state.reviewIssues.map(issue => <li key={issue.id}><strong>{reviewIssueLabel(issue.id, zh)}</strong><p><MathText>{issue.reason}</MathText></p>{issue.issueType === 'evidence_gap' && <small>{zh ? '需要补充证据，自动修订已停止。' : 'Additional evidence is needed; automatic correction has stopped.'}</small>}<div>{issue.paperIds.map(id => { const paper = state.sources.find(s => s.id === id); return paper && <button type="button" key={id} onClick={() => onOpenPaper(paper, issue.reason)}>{zh ? '核查材料：' : 'Inspect source: '}<MathText inline>{paper.title}</MathText></button>; })}</div></li>)}</ul>}
       {!state.revisionFlow && <button type="button" disabled={Boolean(busy) || state.stale || dirty} onClick={() => void prepare(false, true)}>{zh ? '试用按反馈修订一次' : 'Try one feedback correction'}</button>}
     </section>}
     {content && <>
@@ -295,7 +295,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
         {panel === "task" && <WorkbookTaskPanel content={content} sources={state.sources} practice={state.artifact?.value.practice} locale={locale} focus={focus} disabled={saveUI.taskBlocked} dirty={dirty} onInspect={inspect} onStartPractice={onStartPractice?startPractice:undefined} />}
 
       </div><dialog id="workbook-evidence-inspector" tabIndex={-1} className="pi-workbook-inspector" aria-modal={inspectorModal || undefined} onCancel={event => { event.preventDefault(); closeInspector(); }} aria-label={zh ? "证据与核查笔记" : "Evidence and check notes"}>{focused && source ? <>
-        <div className="pi-inspector-toolbar"><div className="pi-inspector-heading"><h2>{text(focused.dimension, "label")}</h2><button type="button" onClick={closeInspector}>{zh ? "关闭依据" : "Close evidence"} ×</button></div>
+        <div className="pi-inspector-toolbar"><div className="pi-inspector-heading"><h2><MathText inline>{text(focused.dimension, "label")}</MathText></h2><button type="button" onClick={closeInspector}>{zh ? "关闭依据" : "Close evidence"} ×</button></div>
           <WorkbookEvidenceNavigation content={content} sources={state.sources} focus={focus} locale={locale} onChange={switchEvidence} />
         </div>
         <WorkbookEvidenceContext content={content} sources={state.sources} focus={focus} locale={locale} />

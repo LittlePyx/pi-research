@@ -16,7 +16,7 @@ export function DiscoveryBrief({context,active,demo,locale,onRead,onLibrary,onPr
  return <section className="pi-discovery-brief" aria-label={zh?'文献发现简报':'Discovery brief'}>
   <header><div><p className="pi-brief-eyebrow">{demo?(zh?'演示材料':'DEMO MATERIALS'):(context?.goal?(zh?'围绕当前问题':'YOUR RESEARCH QUESTION'):(zh?'你的研究领域':'YOUR RESEARCH FIELD'))}</p><h2>{zh?'研究简报':'Research brief'}</h2></div><button type="button" onClick={onProgress}>{zh?'查看发现进度':'View discovery'} →</button></header>
   {!context?.goal&&context?.fieldDescription&&<p className="pi-brief-scope">{context.fieldDescription}</p>}
-  <p className="pi-brief-summary">{summary}</p>
+  <p className="pi-brief-summary"><MathText>{summary}</MathText></p>
   {active&&!demo&&<p className="pi-brief-scope">{zh?'本空间有检索或评审任务正在进行；具体问题的执行记录见发现进度。':'A discovery or review task is running in this space. See Discovery for the question-specific records.'}</p>}
   {papers.length>0&&<ol>{papers.map(p=><li key={p.id}><button className="pi-brief-paper" type="button" onClick={()=>onRead(p.id)}><MathText inline>{p.title}</MathText><span aria-hidden="true">↗</span></button><p><MathText inline>{zh?p.whyZh:p.whyEn}</MathText></p></li>)}</ol>}
   <button type="button" onClick={onLibrary}>{zh?'浏览空间文献库':'Browse space library'} →</button>

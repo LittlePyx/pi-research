@@ -1,5 +1,6 @@
 "use client";
 
+import {MathText} from "./math-text";
 import { useEffect, useRef, useState } from "react";
 import { workspaceFetch as fetch } from "../../lib/workspace-request";
 
@@ -107,7 +108,7 @@ export default function ShareSnapshotDialog({ draft, locale, onClose, onCreated 
       <span role="status">{feedback}</span>
     </div> : <form onSubmit={create}>
       <p>{zh ? "持链接的人可以看到空间名称、下列论文及其推荐文字。生成后，这份内容保持固定。" : "Anyone with the link can see the space name, these papers, and their saved recommendations. The snapshot stays fixed."}</p>
-      <ul>{draft.papers.map(paper => <li key={paper.id}>{paper.title}</li>)}</ul>
+      <ul>{draft.papers.map(paper => <li key={paper.id}><MathText inline>{paper.title}</MathText></li>)}</ul>
       {error && <p role="alert">{error}</p>}
       <footer><button className="pi-snapshot-primary" type="submit" disabled={busy}>{busy ? (zh ? "正在生成…" : "Creating…") : (zh ? "生成公开链接" : "Create public link")}</button></footer>
     </form>}

@@ -13,7 +13,7 @@ function harness({paperId='p7',loaded=brief,response=brief,sourceBrief=brief}={}
  let index=0;const effects=[],requests=[],changes=[];
  const hooks={...React,useState:initial=>{const slot=index++;return [slot===0?loaded:initial,value=>changes.push({slot,value})]},useRef:initial=>({current:initial}),useEffect:callback=>effects.push(callback)};
  const mod={exports:{}};
- new Function('require','exports',code)(name=>name==='react'?hooks:name.includes('workspace-request')?{workspaceFetch:async url=>{requests.push(url);return {ok:true,json:async()=>({brief:response})}}}:require(name),mod.exports);
+ new Function('require','exports',code)(name=>name==='react'?hooks:name==='./math-text'?{MathText:({children})=>children}:name==='../../lib/math-text'?{plainMathText:value=>value}:name.includes('workspace-request')?{workspaceFetch:async url=>{requests.push(url);return {ok:true,json:async()=>({brief:response})}}}:require(name),mod.exports);
  const tree=mod.exports.TaskBriefEvidence({spaceId:'s',brief:sourceBrief,locale:'en',demo:false,paperId,onRead:()=>{}});
  return {tree,html:renderToStaticMarkup(tree),requests,changes,effects};
 }

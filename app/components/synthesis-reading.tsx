@@ -30,7 +30,7 @@ export function SynthesisReading({ synthesis: s, locale, onScanGap }: { synthesi
         </div>
       </article>)}
     </section>
-    {s.nextSearchQuery && <section className="pi-synthesis-next-step"><p className="pi-synthesis-eyebrow">{zh ? "下一步核查" : "NEXT CHECK"}</p><h3>{next ? (zh ? next.titleZh : next.titleEn) : (zh ? "补充这组材料的证据" : "Find additional evidence")}</h3><details><summary>{zh ? "查看检索式" : "View search query"}</summary><code>{s.nextSearchQuery}</code></details><button type="button" disabled={s.stale} onClick={onScanGap}>{zh ? "检索相关材料" : "Search related material"} →</button></section>}
+    {s.nextSearchQuery && <section className="pi-synthesis-next-step"><p className="pi-synthesis-eyebrow">{zh ? "下一步核查" : "NEXT CHECK"}</p><h3><MathText inline>{next ? (zh ? next.titleZh : next.titleEn) : (zh ? "补充这组材料的证据" : "Find additional evidence")}</MathText></h3><details><summary>{zh ? "查看检索式" : "View search query"}</summary><code>{s.nextSearchQuery}</code></details><button type="button" disabled={s.stale} onClick={onScanGap}>{zh ? "检索相关材料" : "Search related material"} →</button></section>}
     <details className="pi-synthesis-version"><summary>{zh ? "版本变化与评估信息" : "Revision and assessment information"}</summary><p>{(zh ? s.changeSummaryZh : s.changeSummaryEn) || (zh ? "暂无版本变化说明。" : "No revision note available.")}</p><p>{zh ? `Pi 综合置信度 ${s.confidence}%；这是模型评估，不代表结论被证明的概率。` : `Pi synthesis confidence: ${s.confidence}%. This is a model assessment, not the probability that a conclusion is proved.`}</p></details>
   </div>;
 }

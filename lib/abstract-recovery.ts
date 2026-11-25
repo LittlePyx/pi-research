@@ -3,6 +3,7 @@ import { publisherAbstractUrl, parsePublisherAbstract } from "./publisher-abstra
 import { parseDataCiteArxivRecords } from "./discovery/datacite";
 import { arxivIdFromUrl, normalizeWorkTitle, parseArxivAtom } from "./discovery/arxiv";
 import { ExternalSourceCooldownError, fetchExternalSource } from "./external-source-throttle";
+import { hasPublicationMath, publicationText } from "./publication-text";
 
 export const ABSTRACT_BLOCK_REASON = "Abstract evidence unavailable after bounded enrichment";
 export type AbstractIdentity = { doi: string | null; title: string; authors: string; url: string };
@@ -13,7 +14,7 @@ export function parseAbstractAttempts(value: string): AbstractAttempt[] {
   try { const rows = JSON.parse(value); return Array.isArray(rows) ? rows.map(row => typeof row === "string" ? { source: row, outcome: "unknown" } : row).filter(row => row && typeof row.source === "string" && typeof row.outcome === "string") : []; } catch { return []; }
 }
 export type Recovery = { status: string; source_url: string; retry_at: number; attempted_json: string; result_json?: string; related?: RelatedAbstract | null };
-const clean = (text: string) => text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 12000);
+const clean = (text: string) => (hasPublicationMath(text) ? publicationText(text) : text.replace(/<\/?[a-z][\w:-]*(?:\s[^<>]*)?\/?>/gi, " ").replace(/\s+/g, " ").trim()).slice(0, 12000);
 const doiKey = (value: string) => value.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "").trim().toLowerCase();
 
 export function matchesAbstractIdentity(paper: AbstractIdentity, record: { doi?: string | null; title: string; authors: string[] }) {

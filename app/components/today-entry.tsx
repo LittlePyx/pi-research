@@ -8,7 +8,7 @@ export function TodayEntry({ locale, resume, empty, hasLibrary, discovering, onR
   const zh = locale === 'zh';
   if (resume) return <section className="pi-today-entry" aria-label={zh ? '继续阅读' : 'Continue reading'}>
     <div><p className="pi-entry-eyebrow">{zh ? '正在读' : 'IN PROGRESS'}</p><h2><MathText inline>{resume.title}</MathText></h2>
-    {resume.readingNote && <p className="pi-resume-note">{resume.readingNote}</p>}</div>
+    {resume.readingNote && <p className="pi-resume-note"><MathText>{resume.readingNote}</MathText></p>}</div>
     <button type="button" className="pi-entry-primary" onClick={() => onRead(resume.id)}>{zh ? '继续阅读与笔记' : 'Continue reading & notes'} →</button>
   </section>;
   if (!empty) return null;

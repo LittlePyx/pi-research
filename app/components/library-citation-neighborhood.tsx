@@ -100,7 +100,7 @@ export function LibraryCitationNeighborhood({ paper, graph, locale, checking, lo
           {graph?.focusCanonicalId&&<GraphPaperChoice paper={{canonicalId:graph.focusCanonicalId,title}} selection={selection} locale={locale}/>}</div>
       </div>
       {groups.map(group => <section key={group.kind} className="pi-citation-group" data-kind={group.kind}>
-        <h3>{group.title}{graph && <span>{group.items.length}</span>}</h3>
+        <h3><MathText inline>{group.title}</MathText>{graph && <span>{group.items.length}</span>}</h3>
         <ul>{(mode === 'graph' ? group.items.slice(0, graphLimit) : group.items).map(item => <li key={neighborKey(item)}>
           <button type="button" aria-pressed={selected === neighborKey(item)} onClick={() => onSelect(neighborKey(item))}>
             <span className="pi-citation-node-title"><MathText inline>{item.title}</MathText></span>

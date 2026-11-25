@@ -50,7 +50,7 @@ export function SimilarityNetwork({map,locale,selectedId,onSelect,onOrigin,onOpe
       </svg>
       {points.map(({paper,x,y,color})=><button type="button" key={paper.id} className="pi-similarity-node" data-pivot={paper.id===map.origin.id}
         style={{left:`${x}%`,top:`${y}%`,color}} aria-pressed={selected.id===paper.id} aria-label={paper.title} title={paper.title} onClick={()=>onSelect(paper.id)}>
-        <i aria-hidden="true"/><span>{paper.title}</span>
+        <i aria-hidden="true"/><span><MathText inline>{paper.title}</MathText></span>
       </button>)}
     </div>}
     {map.papers.length>0&&<p className="pi-similarity-legend">{zh?'同色邻居彼此有相似证据，线越粗表示相似程度越高。':'Matching colors mark connected groups. Thicker lines indicate stronger similarity.'}</p>}
@@ -67,7 +67,7 @@ export function SimilarityNetwork({map,locale,selectedId,onSelect,onOrigin,onOpe
       {/^https?:\/\//i.test(selected.url)&&<a href={selected.url} target="_blank" rel="noreferrer">{zh?'打开来源':'Open source'} ↗</a>}</div>
     </section>
     {map.papers.length>0&&<details className="pi-similarity-list"><summary>{zh?'按列表查看相似论文':'Browse similar papers as a list'}</summary>
-      <ul>{map.papers.map(paper=><li key={paper.id}><button type="button" aria-pressed={selected.id===paper.id} onClick={()=>onSelect(paper.id)}>{paper.title}</button></li>)}</ul>
+      <ul>{map.papers.map(paper=><li key={paper.id}><button type="button" aria-pressed={selected.id===paper.id} onClick={()=>onSelect(paper.id)}><MathText inline>{paper.title}</MathText></button></li>)}</ul>
     </details>}
   </section>;
 }

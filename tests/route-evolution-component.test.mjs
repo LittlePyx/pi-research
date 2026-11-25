@@ -16,7 +16,7 @@ const iconSource = await readFile(new URL("../app/components/interface-icon.tsx"
 new Function("require", "module", "exports", ts.transpileModule(iconSource, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText)(require, icons, icons.exports);
-new Function("require", "module", "exports", compiled)((name) => name === "./interface-icon" ? icons.exports : require(name), componentModule, componentModule.exports);
+new Function("require", "module", "exports", compiled)((name) => name === "./interface-icon" ? icons.exports : name === './math-text' ? { MathText: ({ children }) => children } : require(name), componentModule, componentModule.exports);
 const { RouteEvolutionWorkbench } = componentModule.exports;
 
 function revision(status, version) {

@@ -24,7 +24,7 @@ export function ResearchLeads({ tracks, locale, query, onQuery, onOpen }: {
           const papers = track.papers.filter(p => material.paperIds.includes(p.id));
           return <article key={track.id} className="pi-lead-row">
             <div className="pi-lead-main"><h3><MathText inline>{zh ? track.titleZh : track.titleEn}</MathText></h3>
-              <p>{zh ? track.summaryZh : track.summaryEn}</p>
+              <p><MathText>{zh ? track.summaryZh : track.summaryEn}</MathText></p>
               <div className="pi-lead-meta"><span>{papers.length} {zh ? "篇收录材料" : "collected papers"}</span>{material.pendingConfirmationCount > 0 && <span>{material.pendingConfirmationCount} {zh ? "篇待你选用" : "awaiting selection"}</span>}{track.monitoringStatus === "paused" && <span>{zh ? "发现已暂停" : "Discovery paused"}</span>}</div>
             </div>
             <div className="pi-lead-reading">

@@ -20,7 +20,7 @@ export function WorkbookFollowup({content,sources,artifact,savedArtifact,practic
   const visible=saved.length>0;
   useEffect(()=>{if(active&&reveal&&visible){target.current?.scrollIntoView({block:'center'});target.current?.focus({preventScroll:true});}},[active,reveal,visible]);
   return <div className="pi-workbook-followup">
-    {question.trim()&&<section aria-label={zh?'继续核查待查问题':'Continue checking open questions'}><h3>{zh?'继续核查':'Continue checking'}</h3><p>{zh?'选择论文，带着当前待查问题阅读；完整问题和草稿保留在本比较中。':'Choose a paper to read with the current question. The full question and draft remain in this comparison.'}</p><div className="pi-workbook-followup-actions">{sources.map(source=><button type="button" key={source.id} disabled={disabled} onClick={()=>onOpenPaper(source,workbookCheckFocus('',question))}>{zh?'核查论文：':'Check paper: '}{source.title} →</button>)}</div>{onStartPractice&&<button type="button" disabled={disabled||dirty} onClick={()=>onStartPractice(progress.taskId)}>{progress.label} →</button>}{dirty&&<small>{zh?'先保存判断与待查问题，再进入核查记录。':'Save your judgment and open questions before entering the check record.'}</small>}</section>}
+    {question.trim()&&<section aria-label={zh?'继续核查待查问题':'Continue checking open questions'}><h3>{zh?'继续核查':'Continue checking'}</h3><p>{zh?'选择论文，带着当前待查问题阅读；完整问题和草稿保留在本比较中。':'Choose a paper to read with the current question. The full question and draft remain in this comparison.'}</p><div className="pi-workbook-followup-actions">{sources.map(source=><button type="button" key={source.id} disabled={disabled} onClick={()=>onOpenPaper(source,workbookCheckFocus('',question))}>{zh?'核查论文：':'Check paper: '}<MathText inline>{source.title}</MathText> →</button>)}</div>{onStartPractice&&<button type="button" disabled={disabled||dirty} onClick={()=>onStartPractice(progress.taskId)}>{progress.label} →</button>}{dirty&&<small>{zh?'先保存判断与待查问题，再进入核查记录。':'Save your judgment and open questions before entering the check record.'}</small>}</section>}
     {visible&&<section ref={target} tabIndex={-1} aria-label={zh?'已保存核查成果':'Saved check results'}><details open={reveal}><summary>{zh?`${saved.length} 项已保存核查记录`:`${saved.length} saved check records`}</summary><p>{zh?'将核查成果关联到判断或待查问题后保存。已有正文保留原样。':'Link check results to your judgment or open questions, then save. Existing prose is retained.'}</p>{saved.map(task=>{
       const entry=practice!.entries[task.id];
       const shown=workbookTaskPresentation(entry,zh);
@@ -43,7 +43,7 @@ export function WorkbookFollowup({content,sources,artifact,savedArtifact,practic
         <h4>{label} · {shown.status}</h4>
         <p><MathText>{zh?task.goalZh:task.goalEn}</MathText></p>
         {entry.result&&<>
-          <h5>{zh?'成果与依据':'Result and evidence'}</h5><p className="pi-workbook-followup-note">{entry.result}</p>
+          <h5>{zh?'成果与依据':'Result and evidence'}</h5><p className="pi-workbook-followup-note"><MathText>{entry.result}</MathText></p>
           {linkButton('decision')}
         </>}
         {entry.unresolved&&<>
@@ -53,7 +53,7 @@ export function WorkbookFollowup({content,sources,artifact,savedArtifact,practic
         {dirty&&<small>{zh?'先保存当前判断，再返回这项核查。':'Save your current judgment before returning to this check.'}</small>}
         <div className="pi-workbook-followup-actions">
           {onStartPractice&&<button type="button" disabled={disabled||dirty} onClick={()=>onStartPractice(task.id)}>{shown.recordAction} →</button>}
-          {papers.map(source=><button key={source.id} type="button" disabled={disabled} onClick={()=>onOpenPaper(source,workbookCheckFocus(zh?task.goalZh:task.goalEn,entry.unresolved||question))}>{zh?'回看材料：':'Revisit source: '}{source.title}</button>)}
+          {papers.map(source=><button key={source.id} type="button" disabled={disabled} onClick={()=>onOpenPaper(source,workbookCheckFocus(zh?task.goalZh:task.goalEn,entry.unresolved||question))}>{zh?'回看材料：':'Revisit source: '}<MathText inline>{source.title}</MathText></button>)}
         </div>
       </article>;
     })}</details></section>}

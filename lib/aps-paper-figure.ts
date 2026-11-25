@@ -2,6 +2,7 @@ import {
   boundedFigureHtml, hasThirdPartyFigureCredit, MAX_PAPER_FIGURES, selectPaperFigures,
   type PaperFigure, type PaperFigureLink, type PaperFigureResult,
 } from './paper-figure';
+import { publicationText } from './publication-text';
 
 const hostname='journals.aps.org';
 const apsDoi=/^10\.1103\/[a-z0-9][a-z0-9.-]{1,100}$/i;
@@ -52,7 +53,7 @@ export function parseApsPaperFigures(html:string,articleUrl:string,doi:string):P
   for(const record of metadata.article.figures.slice(0,MAX_PAPER_FIGURES)){
     if(typeof record?.label!=='string'||!/^[1-9]\d{0,2}$/.test(record.label)||record.xmlid!=='f'+record.label)continue;
     const label=record.label,sourceUrl=article+'#'+record.xmlid;
-    const caption=typeof record.caption?.html==='string'?clean(record.caption.html):'';
+    const caption=typeof record.caption?.html==='string'?publicationText(record.caption.html):'';
     if(!reusable||!caption||record.credit||hasThirdPartyFigureCredit(caption)){
       links.push({label,sourceUrl});
       continue;

@@ -43,7 +43,7 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
             {paper.role&&<p className="pi-bulletin-role">{paper.role}</p>}
             <PaperHeading>{onRead?<button type="button" onClick={()=>onRead(paper.id)}><MathText inline>{paper.headline||paper.title}</MathText></button>:
               <MathText inline>{paper.headline||paper.title}</MathText>}</PaperHeading>
-            {paper.headline&&<p className="pi-bulletin-original">{paper.title}</p>}
+            {paper.headline&&<p className="pi-bulletin-original"><MathText>{paper.title}</MathText></p>}
             {paper.team&&<p className="pi-bulletin-team">{paper.team}</p>}
             {(paper.authors||paper.venue||paper.publishedAt)&&<p className="pi-bulletin-byline">
               {[paper.authors,paper.venue==='arXiv'&&zh?'arXiv 预印本':paper.venue].filter(Boolean).join(' · ')}

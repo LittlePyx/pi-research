@@ -7,6 +7,7 @@ import { getShareSnapshot, type SharePaper } from "../../../db/share-snapshots";
 import type { PaperThumbnail } from "../../../lib/paper-thumbnail";
 import { readSharePaperFigures } from "../../../lib/share-paper-figures";
 import { MathText } from "../../components/math-text";
+import { plainMathText } from "../../../lib/math-text";
 import ShareActions from "./share-actions";
 import "./share-page.css";
 
@@ -49,17 +50,18 @@ export async function generateMetadata({ params }: SharePageProps): Promise<Meta
   const text = payload.kind === "daily"
     ? (zh ? `${payload.spaceName} · ${payload.papers.length} 篇论文 · 主推《${first.title}》` : `${payload.papers.length} papers from ${payload.spaceName} · Lead paper: ${first.title}`)
     : summary || rationale || [first.authors, first.venue].filter(Boolean).join(" · ") || first.title;
-  const normalized = text.replace(/\s+/g, " ").trim();
+  const normalized = plainMathText(text).replace(/\s+/g, " ").trim();
   const description = normalized.length > 180 ? normalized.slice(0, 177) + "…" : normalized;
   const coverPaper = payload.papers.find(paper => {
     const image = figures.get(paper.id);
     return image && !image.url.endsWith(".svg");
   });
   const cover = (coverPaper && figures.get(coverPaper.id)?.url) || "/pi-research-social.png";
+  const displayTitle = plainMathText(title);
   return {
-    title, description, robots,
-    openGraph: { title, description, type: "article", images: [{ url: cover, alt: coverPaper?.title || "Pi Research" }] },
-    twitter: { card: cover === "/pi-research-social.png" ? "summary_large_image" : "summary", title, description, images: [cover] },
+    title: displayTitle, description, robots,
+    openGraph: { title: displayTitle, description, type: "article", images: [{ url: cover, alt: plainMathText(coverPaper?.title) || "Pi Research" }] },
+    twitter: { card: cover === "/pi-research-social.png" ? "summary_large_image" : "summary", title: displayTitle, description, images: [cover] },
   };
 }
 
@@ -87,7 +89,7 @@ function SharedPaper({ paper, locale, lead, single, image }: {
       <figcaption>{[figureLabel, image.credit, figureVersion, image.license === "by/4.0" && "CC BY 4.0"].filter(Boolean).join(" · ")}</figcaption>
     </figure>}
     <div className="share-story-copy">
-      {summary && summary.trim() !== rationale?.trim() && <p><MathText inline>{summary}</MathText></p>}
+      {summary && summary.trim() !== rationale?.trim() && <p><MathText>{summary}</MathText></p>}
       {rationale && <p><strong>{zh ? "为什么读" : "Why read"}</strong> <MathText inline>{rationale}</MathText></p>}
       {(focus || limit) && <details className="share-reading-note">
         <summary>{zh ? "阅读要点" : "Reading notes"}</summary>

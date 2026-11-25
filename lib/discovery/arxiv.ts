@@ -1,3 +1,5 @@
+import { hasPublicationMath, publicationText } from "../publication-text.ts";
+
 export type ArxivRecord = {
   arxivId: string;
   doi: string | null;
@@ -26,8 +28,10 @@ export function arxivIdFromUrl(value: string) {
 }
 
 function decodeXml(value: string) {
+  if (hasPublicationMath(value)) return publicationText(value);
   const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
   return value
+    .replace(/<\/?[a-z][\w:-]*(?:\s[^<>]*)?\/?>/gi, " ")
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/&#(x?[0-9a-f]+);/gi, (_match, entity: string) => {
       const numeric = entity.toLocaleLowerCase().startsWith("x")
@@ -36,7 +40,6 @@ function decodeXml(value: string) {
       return Number.isFinite(numeric) ? String.fromCodePoint(numeric) : "";
     })
     .replace(/&([a-z]+);/gi, (_match, entity: string) => named[entity.toLocaleLowerCase()] || "")
-    .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }

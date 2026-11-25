@@ -8,6 +8,39 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rec
 const figure=(label,caption)=>({label,caption,url:images+label+'.svg',sourceUrl:paper.url+'#figure-'+label});
 const galleryResult={status:'available',figure:figure('2','Experimental setup'),moreFigures:[figure('1','Main result'),figure('S1','Instrument workflow')]};
 
+test('Today and the paper reader display the same mathematical figure caption once',async({page})=>{
+ const title=String.raw`Mathematical paper $m_{1} = f_{1}+f_{2}+f_{3}$`;
+ const caption='<p>Metacheck <math alttext="m_{1}"><semantics><msub><mi>m</mi><mn>1</mn></msub><annotation encoding="application/x-tex">m_{1}</annotation></semantics></math>.</p>';
+ await page.route(images+'**',route=>route.fulfill({contentType:'image/svg+xml',body:svg}));
+ await page.route(url=>url.pathname==='/api/paper-figure',route=>route.fulfill({json:{status:'available',
+  figure:{...figure('1',caption),credit:'Source authors',version:'preprint'}}}));
+ await page.route(url=>url.pathname==='/api/monitor',async route=>{
+  if(route.request().method()!=='GET')return route.abort();
+  const response=await route.fetch(),body=await response.json();
+  const change=item=>item.id===paper.id?{...item,title}:item;
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt:new Date().toISOString(),scanJob:null,qualityQueue:null,
+   papers:body.monitor.papers?.map(change),historyPapers:body.monitor.historyPapers?.map(change)}}});
+ });
+ await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>route.fulfill({json:{
+  brief:{snapshotId:'math-figure-issue',capturedAt:'2026-11-25T03:00:00Z',job:{trigger:'manual'},scope:{problemId:null},
+   summary:{briefDate:'2026-11-25'},records:[{paperId:paper.id,selected:true,title,url:paper.url,signalZh:String.raw`依据为 \(m_{1}\)。`,queries:[]}],
+   currentStates:[],coverage:{bounded:false,capturedCount:1,candidateCount:1,reviewCount:1}},
+  archive:{editions:[],currentId:'math-figure-issue',changes:null},
+ }}));
+ await page.goto('/__acceptance/start');
+ await page.goto('/#today?space=acceptance-library');
+ const card=page.getByRole('region',{name:'本期主推'}).getByRole('article').first();
+ await expect(card.getByRole('heading').locator('.katex math')).toHaveCount(1);
+ await expect(card.locator('figcaption .katex math msub')).toHaveCount(1);
+ await expect(card.locator('figcaption')).not.toContainText('m 1');
+ await card.getByRole('heading').getByRole('button').click();
+ const reader=page.locator('main').filter({hasText:'Mathematical paper'});
+ await expect(reader.getByRole('heading',{level:1}).locator('.katex math')).toHaveCount(1);
+ await expect(reader.locator('figcaption .katex math msub')).toHaveCount(1);
+ await reader.getByRole('button',{name:'放大原文图 1'}).click();
+ await expect(reader.getByRole('dialog').locator('p .katex math msub')).toHaveCount(1);
+});
+
 const originalFigureCases=[
  ['the verified chip and Berlin papers',[
   {title:'Chip-to-Chip Entanglement Distribution Over an 80-km Multicore Fiber Link',doi:'10.1103/594z-74r2',width:1335,figures:3,version:'预印本图版'},
