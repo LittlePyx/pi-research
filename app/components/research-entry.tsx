@@ -8,8 +8,7 @@ import {PaperFigure} from './paper-figure';
 import {editorialPaperFigure} from '../../lib/editorial-paper-figure';
 import type {TaskBriefView} from '../../lib/task-brief';
 import {TaskBriefEvidence} from './task-brief-evidence';
-import {publishedBriefReading,taskBriefReading,taskBriefLeads} from '../../lib/task-brief-presentation.mjs';
-import {digestDiscoveries} from '../../lib/research-digest.mjs';
+import {publishedBriefReading,taskBriefReading} from '../../lib/task-brief-presentation.mjs';
 import {ProblemDiscovery} from './problem-discovery';
 import {ResearchBulletin} from './research-bulletin';
 import {quantumEditorial} from '../../lib/quantum-experiment-preview.mjs';
@@ -41,7 +40,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  resume:{id:string;title:string;readingNote:string}|null;onProgress:()=>void;
  excludedReadingIds?:string[];
  bibliography?:{id:string;venue:string;authors:string;publishedAt:string|null;recommendedAt?:string|null;url?:string;doi?:string|null}[];
- searchPapers?:{id:string;title:string;venue?:string;authors?:string;publishedAt?:string|null;discoveredAt?:string;qualityStage?:string|null;screeningReason?:string;researchProblemId?:string;discoverySources?:{key:string;labelZh:string;labelEn:string}[];userState?:string;feedback?:string|null;readingStatus?:string}[];
+ searchPapers?:{id:string;researchProblemId?:string}[];
  taskBrief?:TaskBriefView|null;taskBriefError?:boolean;overview?:DigestOverviewData|null;briefDate?:string;onLibrary?:()=>void;discoveryNoticeVisible?:boolean;
  mode?:"home"|"reading"|"discovery";fallbackPapers?:Reading[];onFeaturedReadings?:(ids:string[])=>void;
  published?:boolean;archived?:boolean;briefLoading?:boolean;unreadRecommendations?:ReactNode;
@@ -51,8 +50,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[readError,setReadError]=useState(false),[retry,setRetry]=useState(0),[saved,setSaved]=useState(false);
  const [removing,setRemoving]=useState(false);
  const [removed,setRemoved]=useState(false);
- const [evidenceRequest,setEvidenceRequest]=useState({paperId:'',nonce:0});
- const showEvidence=(paperId:string)=>setEvidenceRequest(current=>({paperId,nonce:current.nonce+1}));
+ const [evidenceRequest,setEvidenceRequest]=useState({paperId:'',snapshotId:'',nonce:0});
  const alive=useRef(true),chosen=useRef(''),generation=useRef(0),submitting=useRef(false);
  const questionHeading=useRef<HTMLHeadingElement>(null),addButton=useRef<HTMLButtonElement>(null),removeButton=useRef<HTMLButtonElement>(null);
  const keepButton=useRef<HTMLButtonElement>(null),questionInput=useRef<HTMLTextAreaElement>(null);
@@ -71,7 +69,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const clearQuestion=()=>{
   generation.current++;chosen.current='';setResult({goal:null,papers:[]});readingCallback.current([]);
   setRemoving(false);setSaved(false);setRemoved(true);setReadError(false);setError('');
-  setEvidenceRequest({paperId:'',nonce:0});
+  setEvidenceRequest({paperId:'',snapshotId:'',nonce:0});
  };
  useEffect(()=>{
   if(submitting.current)return;
@@ -102,7 +100,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
    if(!r.ok)throw Error(String(r.status));
    const data=checkedResult(await r.json(),true);
    if(!alive.current)return;
-   generation.current++;chosen.current=data.goal?.id||'';setResult(data);readingCallback.current(data.papers.map(p=>p.id));setEditing(false);setSaved(true);setRemoved(false);setReadError(false);setEvidenceRequest({paperId:'',nonce:0});onSaved();
+   generation.current++;chosen.current=data.goal?.id||'';setResult(data);readingCallback.current(data.papers.map(p=>p.id));setEditing(false);setSaved(true);setRemoved(false);setReadError(false);setEvidenceRequest({paperId:'',snapshotId:'',nonce:0});onSaved();
    if(!demo&&!blocked&&!published)onDiscover();
   } catch(e) {if(alive.current)setError(e instanceof Error&&e.message==='409'?(zh?'该问题已暂停或结束，请在研究路线中管理。':'This question is paused or resolved. Manage it in Research.'):(zh?'未能确认保存结果，输入已保留。可重试，同一问题不会重复创建。':'Could not confirm the save. Your input is preserved; retrying the same question is safe.'))}
   finally {submitting.current=false;if(alive.current)setBusy(false)}
@@ -131,6 +129,11 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const fieldEdition=mode==='home'&&Boolean(result)&&!readError&&!goal;
  const inactive=Boolean(goal&&(goal.status!=='active'||goal.monitoringStatus!=='active'));
  const currentBrief=published?taskBrief:result&&taskBrief&&(!demo||!goal||goal.trackId)&&(taskBrief.scope.problemId||'')===(goal?.id||'')?taskBrief:null;
+ const editionOverview=published&&(zh?currentBrief?.summary.overviewZh:currentBrief?.summary.overviewEn);
+ const evidencePaperId=evidenceRequest.snapshotId===currentBrief?.snapshotId?evidenceRequest.paperId:'';
+ const showEvidence=(paperId:string)=>{
+  if(currentBrief)setEvidenceRequest(current=>({paperId:evidencePaperId===paperId?'':paperId,snapshotId:currentBrief.snapshotId,nonce:current.nonce+1}));
+ };
  const currentOverview=overview?.boundToTask&&!currentBrief?null:overview;
  const readPaper=(id:string)=>{
   const linked=goal&&(result?.papers.some(p=>p.id===id)||currentBrief?.records.some(p=>p.paperId===id)||searchPapers?.some(p=>p.id===id&&p.researchProblemId===goal.id));
@@ -150,7 +153,6 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
   const emptyHome=mode==='home'&&!resume&&!digestPapers.length;
  const viewProgress=Boolean(scanStatus||blocked||inactive||demo);
  const showNextAction=emptyHome&&result&&!readError&&!editing&&!(viewProgress&&discoveryNoticeVisible);
- const discoveries=currentBrief?taskBriefLeads(currentBrief,excludedReadingIds):digestDiscoveries(searchPapers,[...excludedReadingIds,...homeReadings.map(p=>p.id),...(resume?[resume.id]:[])],4);
  const metadataFor=(id:string)=>{
   const record=currentBrief?.records.find(r=>r.paperId===id);
   const paper=bibliography.find(p=>p.id===id);
@@ -163,6 +165,8 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  };
  const showEditionRecommendations=(published||!readError)&&moreReadings.length>0;
  const spotlightIds=new Set(digestPapers.map(p=>p.id));
+ const evidenceFor=(paperId:string)=>currentBrief&&<TaskBriefEvidence key={currentBrief.snapshotId+':'+evidenceRequest.nonce}
+  spaceId={spaceId} brief={currentBrief} locale={locale} demo={demo} paperId={paperId} onRead={readPaper}/>;
  const topic=!published&&goal&&digestPapers.length>1?goal.question:undefined;
  const sampleDeck=demo&&spotlightIds.has('lee-vempala-localization')&&spotlightIds.has('chen-kls')
   ?(zh?'先看随机局部化如何给出等周界，再看等周系数的维数依赖怎样改进。':'See how stochastic localization gives isoperimetric bounds, then how the dimension dependence was improved.')
@@ -226,13 +230,13 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
           authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:editorial?.date||meta?.publishedAt?.slice(0,4),
           source:sourceFigure?.sourceNote==='public_pdf'?sourceFigure.sourceUrl:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,
           finding:zh?p.contributionZh:p.contributionEn,reason:zh?p.whyZh:p.whyEn,focus:zh?p.focusZh:p.focusEn,limit:zh?p.checkZh:p.checkEn,
-          figure,evidenceUrl:sourceFigure?.figure?.sourceUrl||evidence};
+          figure,evidenceUrl:sourceFigure?.figure?.sourceUrl||evidence,abstractEvidence:evidencePaperId===p.id?evidenceFor(p.id):undefined};
       })}
       topic={topic} deck={deck} onRead={readPaper} onEvidence={usingTaskReadings?showEvidence:undefined}/>
     {published?(briefLoading?<p role="status">{zh?'正在读取已发布快报…':'Loading the published edition…'}</p>:
       !taskBriefError&&!digestPapers.length&&<p className="pi-digest-empty">{currentBrief?(zh?'这轮扫描没有论文达到推荐门槛。可切换到上一期。':'No papers met the recommendation criteria. Earlier editions are still available.'):archived?(zh?'这期快报暂未找到。':'This edition was not found.'):(zh?'还没有已发布的快报。点击「扫描新文献」生成第一期。':'Choose Scan for papers to publish your first edition.')}</p>)
       :readError||!result?<p role="status">{readError?(zh?'问题关联暂未核对，推荐稍后显示。':'Question links could not be verified. Recommendations will appear when available.'):(zh?'正在整理已有阅读…':'Loading saved readings…')}</p>:
-      !digestPapers.length&&<p className="pi-digest-empty">{goal?(zh?'当前问题暂无可读的已核验推荐。下面仍可查看本领域检索材料。':'No verified reading is available for this question. Field discovery materials remain below.'):(zh?'本领域暂无可读的正式推荐。先看看已发现的材料，评审通过后会进入阅读区。':'No published reading is available for this field. Discovered materials remain below while reviews continue.')}</p>}
+      !digestPapers.length&&<p className="pi-digest-empty">{goal?(zh?'当前问题暂无可读的已核验推荐。可到「发现进度」查看检索材料。':'No verified reading is available for this question. Open Discovery to see retrieved materials.'):(zh?'本领域暂无可读的正式推荐。可到「发现进度」查看检索材料。':'No published reading is available for this field. Open Discovery to see retrieved materials.')}</p>}
     {(showEditionRecommendations||unreadRecommendations)&&<section id="today-recommendations" className="pi-today-recommendations" aria-labelledby="today-recommendations-title">
       <h2 id="today-recommendations-title">{zh?'更多推荐':'More recommendations'}</h2>
       {showEditionRecommendations&&<section id="today-issue-reading" className="pi-bulletin-more" aria-labelledby="today-issue-reading-title">
@@ -258,16 +262,11 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
    {!published&&showNextAction&&<section className="pi-home-next-action" aria-label={zh?'下一步':'Next step'}><div><h3>{viewProgress?(zh?'先查看当前任务与恢复进度':'Check the current task and recovery'):goal?(zh?'围绕当前问题查找可读材料':'Find reading for your research question'):(zh?'从论文库开始浏览':'Explore papers in the library')}</h3></div><button type="button" disabled={busy} onClick={()=>{if(viewProgress)onProgress();else if(goal)onDiscover();else (onLibrary||onProgress)()}}>{viewProgress?(zh?'查看进度与恢复':'View progress & recovery'):goal?(zh?'查找相关文献':'Find related papers'):(zh?'浏览论文库':'Browse paper library')} →</button></section>}
    {inactive&&<p className="pi-question-status">{zh?'此问题已暂停或结束':'This problem is paused or resolved'}</p>}
     {taskBriefError&&<p role="status" className="pi-digest-caption">{zh?'任务简报暂未更新，已有内容保留。':'Task brief could not refresh; saved content is preserved.'}</p>}
-    {published&&currentBrief&&(zh?currentBrief.summary.overviewZh:currentBrief.summary.overviewEn)&&<details className="pi-today-overview"><summary>{zh?'本期为什么推荐这些论文':'Why these papers were selected'}</summary><p><MathText inline>{zh?currentBrief.summary.overviewZh:currentBrief.summary.overviewEn}</MathText></p></details>}
     {!published&&currentOverview&&<details className="pi-today-overview"><summary>{zh?'查看检索综述':'View discovery overview'}</summary>
       <DigestOverview data={currentOverview} locale={locale} demo={demo} onRead={readPaper} onEvidence={currentBrief?showEvidence:undefined}/></details>}
-    {currentBrief&&currentBrief.job?.trigger!=='legacy'&&<TaskBriefEvidence key={currentBrief.snapshotId+':'+evidenceRequest.nonce} spaceId={spaceId} brief={currentBrief} locale={locale} demo={demo}
-      paperId={evidenceRequest.paperId||undefined} onRead={readPaper}/>}
-    <details className="pi-digest-leads"><summary><span>{zh?'检索线索':'Discovery leads'} · {discoveries.length}</span><span>{zh?'尚未入选，展开查看':'Not selected · expand to inspect'}</span></summary><section className="pi-digest-discoveries"><div className="pi-digest-section-heading"><h4>{zh?'检索线索':'Discovery leads'}</h4><button type="button" onClick={onProgress}>{zh?'查看发现进度':'View discovery'}</button></div>
-     <p className="pi-digest-caption">{demo?(zh?'空间检索样例，未执行真实检索或评审。':'Sample discovery materials; no live search or review.'):(currentBrief?(zh?'参与本次任务的材料，状态按简报保存时记录；包含此前候选，不等于新发现或正式推荐。':'Materials used in this task, with review status at capture; may include backlog candidates and are not formal recommendations.'):(zh?'来自本空间已有来源记录，按发现时间排列；不等于本轮新增或当前问题的推荐。':'From saved source records in this space, ordered by discovery date; not necessarily new this run or recommended for this question.'))}</p>
-     {discoveries.length?<ul>{discoveries.map(p=><li key={p.id}><div><p className="pi-digest-meta">{p.discoverySources?.map(source=>zh?source.labelZh:source.labelEn).filter(Boolean).join(' · ')}{p.discoveredAt?' · '+(zh?'发现于 ':'Found ')+p.discoveredAt.slice(0,10):''}</p><h4><button type="button" onClick={()=>readPaper(p.id)}><MathText inline>{p.title}</MathText></button></h4>{p.venue&&<p className="pi-digest-authors">{p.venue}{p.publishedAt?' · '+p.publishedAt.slice(0,4):''}</p>}{p.qualityStage==='reviewed'&&p.screeningReason&&<p className="pi-digest-reason">{p.screeningReason}</p>}</div><span className="pi-digest-stage">{p.qualityStage==='reviewed'?(zh?'已评审 · 未入选':'Reviewed · not selected'):p.qualityStage==='reviewing'?(zh?'核验中':'Under verification'):p.qualityStage==='awaiting_evidence'?(zh?'待补证据':'Evidence needed'):(zh?'待评审':'Awaiting review')}</span></li>)}</ul>:<p className="pi-digest-empty">{zh?'暂无可展示的未入选检索材料。可在发现进度中查看任务及来源记录。':'No unselected discovery materials are available. See Discovery for tasks and source records.'}</p>}
-    </section></details>
-    <footer className="pi-digest-footer"><button type="button" onClick={onLibrary||onProgress}>{zh?'查看检索文献库':'Browse discovered papers'}</button></footer>
+    {evidencePaperId&&!spotlightIds.has(evidencePaperId)&&evidenceFor(evidencePaperId)}
+    {currentBrief&&currentBrief.job?.trigger!=='legacy'&&<TaskBriefEvidence key={currentBrief.snapshotId} spaceId={spaceId} brief={currentBrief} locale={locale} demo={demo} onRead={readPaper}
+      overview={editionOverview&&<MathText inline>{editionOverview}</MathText>}/>}
    </section>
   </>:goal?<>
    {spaceName&&<p className="pi-question-status">{zh?'研究空间：':'Research space: '}{spaceName}</p>}

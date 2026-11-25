@@ -58,13 +58,14 @@ test("Today groups recommended reading and keeps scan records expandable", async
   const scanDetails = today.slice(today.indexOf('<details className="v2-scan-details">'), today.indexOf('</details>', today.indexOf('<details className="v2-scan-details">')));
 
   assert.doesNotMatch(today, /v2-today-briefing|v2-daily-brief-metrics/);
-  assert.match(today, /v2-daily-paper-queue/);
+  assert.match(today, /pi-today-legacy-brief/);
   assert.match(today, /v2-monitor-run-funnel/);
   assert.match(scanDetails, /v2-monitor-run-funnel[\s\S]*v2-horizon-strip[\s\S]*v2-source-profile/);
   assert.match(today, /<details className="v2-route-changes v2-route-changes-compact">/);
-  assert.match(today, /<ResearchEntry unreadRecommendations=\{unreadRecommendations\}[\s\S]*?<details id="today-more-reading"/);
+  assert.match(today, /<ResearchEntry unreadRecommendations=\{unreadRecommendations\}[\s\S]*?<nav id="today-more-reading"/);
   assert.match(entry, /<section id="today-recommendations"[\s\S]*?<section id="today-issue-reading"[\s\S]*?\{unreadRecommendations\}/);
-  assert.match(today, /!hasPublishedTodayBrief && monitor\?\.dailyBrief && <section className=\{`v2-ai-daily-brief/);
+  assert.match(today, /!hasPublishedTodayBrief&&monitor\?\.dailyBrief&&remainingBrief.length>0/);
+  assert.doesNotMatch(entry, /pi-digest-leads|pi-digest-footer/);
 });
 
 test("library and paper detail keep reading primary while management and audit stay on demand", async () => {

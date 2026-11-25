@@ -46,9 +46,6 @@
 .v2-app.pi-workspace .pi-today-navigation .pi-more-reading-jump:hover { background:#e2ecfb; }
 .pi-today-navigation a:hover { text-decoration:underline; text-underline-offset:4px; }
 .pi-today-navigation a:focus-visible { outline:2px solid #365e7b; outline-offset:3px; }
-.pi-today-secondary { margin-block:20px; scroll-margin-top:80px; }
-.pi-today-secondary > summary { padding:12px 0; border-block:1px solid #dce3e8; color:#345e75; cursor:pointer; }
-#today-reminders { scroll-margin-top:80px; }
 .v2-app.pi-workspace .pi-focus-today.pi-today-home .pi-reading-poster { position:relative; display:grid; grid-template-columns:minmax(0,1fr); gap:28px; padding:44px 44px 36px; border:0; border-top:4px solid #9bafc2; border-radius:4px; background:#fff; color:#243849; overflow:hidden; box-shadow:0 12px 30px -24px #21384d26; }
 .v2-app.pi-workspace .pi-focus-today.pi-today-home .pi-reading-poster:has(.pi-poster-figure) { grid-template-columns:minmax(0,1.15fr) minmax(230px,.85fr); column-gap:36px; }
 .v2-app.pi-workspace .pi-focus-today.pi-today-home .pi-reading-poster .pi-entry-eyebrow { font-size:12px; font-weight:500; letter-spacing:.15em; color:#63778a; margin:0 0 26px; }
@@ -131,13 +128,6 @@
 .v2-app.pi-workspace .pi-home-next-action h3 { margin:6px 0 0; font-size:18px; line-height:1.6; overflow-wrap:anywhere; }
 .v2-app.pi-workspace .pi-home-next-action>button { min-height:44px; padding:10px 16px; border:1px solid #315d80; border-radius:5px; background:#315d80; color:#fff; font-size:14px; font-weight:600; cursor:pointer; }
 .pi-home-next-action>button:disabled { opacity:.5; cursor:wait; }
-.pi-digest-leads { margin-top:24px; border-block:1px solid #e2e7ed; }
-.pi-digest-leads>summary { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 20px; padding:16px 0; min-height:44px; color:#526b7f; font-size:14px; cursor:pointer; list-style:none; }
-.pi-digest-leads>summary::-webkit-details-marker { display:none; }
-.pi-digest-leads>summary>span:first-child::before { content:'＋'; margin-right:8px; }
-.pi-digest-leads[open]>summary>span:first-child::before { content:'−'; }
-.pi-digest-leads>summary>span:last-child { font-size:13px; color:#687e90; }
-.pi-digest-leads .pi-digest-discoveries { margin-top:8px; }
 
 /* A shared editorial sheet: every paper has equal visual weight. */
 .v2-app.pi-workspace .pi-research-digest { margin-top:24px; padding:28px 34px 22px; background:#fff; border:1px solid #d9e1e9; border-top:3px solid #315d80; border-radius:3px; color:#253b4d; }
@@ -148,13 +138,8 @@
 .v2-app.pi-workspace .pi-research-digest .pi-digest-heading h3 { margin:0; font-size:28px !important; line-height:1.4; font-weight:600; letter-spacing:-.02em; }
 .pi-digest-heading>span { font-size:12px !important; letter-spacing:.1em; color:#788896; }
 .v2-app.pi-workspace .pi-research-digest .pi-digest-scope { font-size:15px !important; line-height:1.8; color:#607588; margin:0 0 24px; }
-.pi-digest-section-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:20px 0 16px; border-top:1px solid #dbe2e9; }
-.v2-app.pi-workspace .pi-research-digest .pi-digest-section-heading h4 { margin:0; font-size:17px !important; font-weight:600; }
-.pi-digest-section-heading>span { color:#71808e; font-size:13px !important; }
 .pi-digest-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:32px; }
 .pi-digest-grid>article { display:flex; flex-direction:column; min-width:0; padding:18px 0 26px; border-bottom:1px solid #e2e7ed; }
-.v2-app.pi-workspace .pi-research-digest :is(.pi-digest-grid,.pi-digest-discoveries) h4 { margin:8px 0 12px; }
-.v2-app.pi-workspace .pi-research-digest :is(.pi-digest-grid,.pi-digest-discoveries) h4 button { padding:0; border:0; background:none; color:#263f54; font-family:Georgia,'Times New Roman',serif; font-size:23px !important; line-height:1.35; font-weight:400; text-align:left; overflow-wrap:anywhere; cursor:pointer; }
 .v2-app.pi-workspace .pi-research-digest h4 button:hover { color:#1c6798; text-decoration:underline; text-underline-offset:4px; }
 .v2-app.pi-workspace .pi-research-digest .pi-digest-meta { margin:0; color:#6a7e8f; font-size:12px !important; line-height:1.7; overflow-wrap:anywhere; }
 .v2-app.pi-workspace .pi-research-digest .pi-digest-authors { margin:0 0 12px; font-size:13px !important; line-height:1.6; color:#7b8792; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
@@ -175,20 +160,11 @@
 .pi-task-brief-evidence summary { overflow-wrap:anywhere; }
 .v2-app.pi-workspace .pi-task-brief-evidence article>button,.pi-task-brief-evidence article>a { display:inline-block; min-height:44px; padding:10px 12px; margin:8px 12px 0 0; border:1px solid #c7d3df; border-radius:4px; background:none; color:#315d80; font-size:14px; text-decoration:none; cursor:pointer; }
 .pi-digest-grid article>footer>span { font-size:12px !important; color:#788896; }
-.v2-app.pi-workspace .pi-research-digest :is(footer button,.pi-digest-section-heading>button) { min-height:44px; padding:8px 14px; border:1px solid #c7d3df; border-radius:5px; background:#f8fafc; color:#315d80; font-size:14px !important; font-weight:600; cursor:pointer; }
-.v2-app.pi-workspace .pi-research-digest :is(footer button,.pi-digest-section-heading>button):hover { background:#edf3f8; border-color:#9bafc1; }
 .pi-research-digest .pi-poster-figure { margin:0 0 20px; }
 .pi-research-digest .pi-poster-figure>button { padding:12px; border:1px solid #e2e7ed; }
 .pi-research-digest .pi-poster-figure>button img { max-height:160px; }
-.pi-digest-discoveries { margin-top:28px; }
 .v2-app.pi-workspace .pi-research-digest .pi-digest-caption { font-size:13px !important; line-height:1.7; color:#748493; margin:0 0 12px; }
-.pi-digest-discoveries ul { list-style:none; margin:0; padding:0; }
-.pi-digest-discoveries li { display:flex; align-items:flex-start; justify-content:space-between; gap:24px; padding:22px 0; border-bottom:1px solid #e2e7ed; }
-.pi-digest-discoveries li>div { min-width:0; }
-.v2-app.pi-workspace .pi-research-digest .pi-digest-discoveries h4 button { font-size:19px !important; }
-.pi-digest-stage { font-size:13px !important; line-height:1.6; flex-shrink:0; color:#746d60; padding-top:4px; }
 .v2-app.pi-workspace .pi-research-digest .pi-digest-empty { font-size:15px !important; line-height:1.8; color:#63798b; margin:4px 0 20px; }
-.pi-research-digest .pi-digest-footer { display:flex; justify-content:flex-end; gap:12px; padding-top:22px; }
 .pi-field-resume small { display:block; margin-top:8px; font-size:13px !important; color:#758594; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media(max-width:700px) {
  .pi-home-next-action { flex-direction:column; align-items:stretch; gap:14px; }
@@ -197,9 +173,6 @@
  .pi-digest-grid { grid-template-columns:minmax(0,1fr); }
  .pi-digest-heading>span { display:none; }
  .v2-app.pi-workspace .pi-research-digest .pi-digest-heading h3 { font-size:25px !important; }
- .pi-digest-discoveries li { flex-direction:column; gap:4px; }
- .pi-digest-stage { padding:0; }
- .pi-research-digest .pi-digest-footer { justify-content:flex-start; }
 }
 
 /* A reading brief begins with a synthesis, followed by traceable findings. */
@@ -231,7 +204,7 @@
 .pi-library-pagination button:disabled,.v2-library-export button:disabled { opacity:.5; cursor:default; }
 @media(max-width:640px) { .pi-library-pagination { gap:10px; }.pi-library-pagination span { font-size:12px; } }
 
-.v2-app.pi-workspace .pi-task-brief-evidence { margin:0 0 24px; padding-bottom:16px; border-bottom:1px solid #dbe2e9; }
+.v2-app.pi-workspace .pi-task-brief-evidence { margin:12px 0 0; border-top:1px solid #e2e7ed; }
 .pi-task-brief-evidence>summary { min-height:44px; display:flex; align-items:center; gap:8px; font-size:14px; color:#315d80; cursor:pointer; list-style:none; }
 .pi-task-brief-evidence>summary:before { content:'+'; color:#718695; font-size:18px; }
 .pi-task-brief-evidence[open]>summary:before { content:'−'; }
@@ -269,3 +242,19 @@
 .v2-app.pi-workspace .pi-today-discovery>a {display:inline-flex;align-items:center;gap:.3rem;min-height:44px;color:#295080;text-decoration:none;white-space:nowrap}
 .v2-app.pi-workspace .pi-today-discovery>a:hover {text-decoration:underline;text-underline-offset:3px}
 .pi-today-discovery>a:focus-visible {outline:2px solid #295080;outline-offset:3px}
+
+.pi-today-reading-tools { display:flex; flex-wrap:wrap; align-items:center; gap:4px 20px; border-top:1px solid #e2e7ed; margin-top:16px; scroll-margin-top:80px; }
+.v2-app.pi-workspace .pi-focus-today :is(.pi-today-reading-tools,.pi-today-legacy-brief,.pi-today-alerts) :is(button,a) { display:inline-flex; align-items:center; gap:.35em; min-height:44px; padding:0; border:0; background:none; color:#295080; font-size:14px; text-align:left; text-decoration:none; }
+.pi-focus-today :is(.pi-today-reading-tools,.pi-today-legacy-brief,.pi-today-alerts) :is(button,a):hover { text-decoration:underline; text-underline-offset:3px; }
+.pi-focus-today :is(.pi-today-reading-tools,.pi-today-legacy-brief,.pi-today-alerts) :is(button,a):focus-visible { outline:2px solid #295080; outline-offset:3px; }
+.pi-today-legacy-brief,.pi-today-alerts { margin:20px 0 0; }
+.pi-focus-today :is(.pi-today-legacy-brief,.pi-today-alerts)>header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 16px; margin-bottom:4px; }
+.v2-app.pi-workspace .pi-focus-today :is(.pi-today-legacy-brief,.pi-today-alerts) h2 { margin:0; font-size:18px; }
+.pi-focus-today :is(.pi-today-legacy-brief,.pi-today-alerts) ul { list-style:none; margin:0; padding:0; }
+.pi-focus-today :is(.pi-today-legacy-brief,.pi-today-alerts) li { border-top:1px solid #e2e7ed; padding:12px 0; }
+.pi-today-alerts li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 20px; }
+.v2-app.pi-workspace .pi-today-alerts li h3,.v2-app.pi-workspace .pi-today-legacy-brief li h3 { margin:0; font-size:16px; }
+.v2-app.pi-workspace .pi-focus-today :is(.pi-today-legacy-brief,.pi-today-alerts) li p { margin:4px 0 0; font-size:14px; color:#4c5d70; }
+.v2-app.pi-workspace .pi-today-alerts li small,.pi-today-legacy-brief time { font-size:13px; color:#4c5d70; }
+.v2-app.pi-workspace .pi-focus-today .pi-paper-abstract-evidence { scroll-margin-top:80px; margin-top:6px; }
+.v2-app.pi-workspace .pi-focus-today .pi-paper-abstract-evidence article { border-top:0; padding:8px 0; }

@@ -6,7 +6,7 @@ export type BulletinPaper = {
   id:string; title:string; headline?:string; role?:string;
   authors?:string; team?:string; venue?:string; publishedAt?:string|null; source?:string;
   finding?:string; reason?:string; focus?:string; limit?:string;
-  figure?:ReactNode; evidenceUrl?:string;
+  figure?:ReactNode; evidenceUrl?:string; abstractEvidence?:ReactNode;
 };
 
 export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,onRead,onEvidence}:{
@@ -53,12 +53,15 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,on
             <p className="pi-bulletin-reason"><strong>{zh?'为什么读':'Why read'}</strong>
               <MathText inline>{paper.reason||(zh?'先核对摘要与当前研究的联系。':'No saved reading rationale. Start by checking how the abstract relates to your research.')}</MathText>
             </p>
-            {(paper.focus||paper.limit||onRead&&onEvidence)&&<details className="pi-bulletin-reading-guide">
-              <summary>{paper.focus||paper.limit?(zh?'阅读重点与适用边界':'Reading guide & limits'):(zh?'简报依据':'Brief evidence')}</summary>
-              {paper.focus&&<p><strong>{zh?'先看哪里':'Start with'}</strong> <MathText inline>{paper.focus}</MathText></p>}
-              {paper.limit&&<p><strong>{zh?'仍需核对':'Check next'}</strong> <MathText inline>{paper.limit}</MathText></p>}
-              {onRead&&onEvidence&&<button className="pi-bulletin-evidence" type="button" onClick={()=>onEvidence(paper.id)}>{zh?'打开本期引用的摘要':'Open the abstract cited in this edition'}</button>}
-            </details>}
+            <div className="pi-bulletin-reading-tools">
+              {(paper.focus||paper.limit)&&<details className="pi-bulletin-reading-guide">
+                <summary>{zh?'阅读重点与适用边界':'Reading guide & limits'}</summary>
+                {paper.focus&&<p><strong>{zh?'先看哪里':'Start with'}</strong> <MathText inline>{paper.focus}</MathText></p>}
+                {paper.limit&&<p><strong>{zh?'仍需核对':'Check next'}</strong> <MathText inline>{paper.limit}</MathText></p>}
+              </details>}
+              {onRead&&onEvidence&&<button className="pi-bulletin-evidence" type="button" aria-expanded={Boolean(paper.abstractEvidence)} onClick={()=>onEvidence(paper.id)}>{zh?'摘要依据':'Abstract evidence'}</button>}
+              {paper.abstractEvidence}
+            </div>
             {!onRead&&(paper.source||paper.evidenceUrl)&&<footer className="pi-bulletin-actions">
               {paper.source&&<a className="pi-bulletin-read" href={paper.source} target="_blank" rel="noreferrer">{zh?'阅读论文':'Read paper'} ↗</a>}
               {paper.evidenceUrl&&<a href={paper.evidenceUrl} target="_blank" rel="noreferrer">{zh?'查看依据':'View evidence'} ↗</a>}

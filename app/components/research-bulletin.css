@@ -59,13 +59,17 @@
 .pi-bulletin .pi-bulletin-finding { margin: 4px 0 8px; font-size: 15px; line-height: 1.57; overflow-wrap: anywhere; }
 .pi-bulletin .pi-bulletin-reason { margin: 3px 0 9px; color: var(--bulletin-muted); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .pi-bulletin-reason > strong, .pi-bulletin-reading-guide strong { margin-inline-end: .5em; color: var(--bulletin-ink); }
-.pi-bulletin-reading-guide { margin-bottom: 9px; color: var(--bulletin-muted); font-size: 13px; }
-.pi-bulletin-reading-guide summary { width: fit-content; padding-block: 4px; color: var(--bulletin-accent); cursor: pointer; }
+.pi-bulletin-reading-tools { display:flex; flex-wrap:wrap; align-items:flex-start; gap:0 18px; }
+.pi-bulletin-reading-guide { color: var(--bulletin-muted); font-size: 13px; }
+.pi-bulletin-reading-guide[open] { flex-basis:100%; }
+.pi-bulletin-reading-guide summary { width: fit-content; padding-block: 11px; color: var(--bulletin-accent); cursor: pointer; }
 .pi-bulletin-reading-guide p { margin: 5px 0 0; line-height: 1.65; overflow-wrap: anywhere; }
-.pi-bulletin .pi-bulletin-reading-guide .pi-bulletin-evidence {
-  margin: 6px 0 0; padding: 4px 0; border: 0; background: transparent;
-  color: var(--bulletin-accent); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+.pi-bulletin .pi-bulletin-evidence {
+  min-height:44px; margin:0; padding:0; border:0; background:transparent;
+  color:var(--bulletin-accent); font:inherit; font-size:13px; cursor:pointer;
 }
+.pi-bulletin .pi-bulletin-evidence:is(:hover,[aria-expanded=true]) { text-decoration:underline; text-underline-offset:3px; }
+.pi-bulletin-reading-tools .pi-paper-abstract-evidence { flex:1 1 100%; }
 .pi-bulletin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; margin-top: auto; padding-top: 7px; }
 .pi-bulletin-actions :is(a,button) { display: inline-flex; align-items: center; min-height: 41px; padding: 6px 0; border: 0; border-radius: 5px; background: transparent; color: var(--bulletin-accent); font: inherit; font-size: 13px; font-weight: 650; text-decoration: none; cursor: pointer; }
 .pi-bulletin-actions :is(a,button):hover { text-decoration: underline; text-underline-offset: 3px; }

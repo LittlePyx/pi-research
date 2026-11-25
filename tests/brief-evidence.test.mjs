@@ -18,7 +18,7 @@ function harness({paperId='p7',loaded=brief,response=brief,sourceBrief=brief}={}
  return {tree,html:renderToStaticMarkup(tree),requests,changes,effects};
 }
 test('opening a paper citation shows its own frozen abstract even beyond the general six-record preview',()=>{
- const h=harness();assert.match(h.html,/Original abstract 7/);assert.doesNotMatch(h.html,/Original abstract [0-6]/);assert.match(h.html,/Scope 7/);assert.match(h.html,/not full-text verification/);assert.match(h.html,/Read this paper &amp; take notes/);assert.match(h.html,/saved/);assert.match(h.html,/open=""/);
+ const h=harness();assert.match(h.html,/Original abstract 7/);assert.doesNotMatch(h.html,/Original abstract [0-6]/);assert.match(h.html,/Scope 7/);assert.match(h.html,/not full-text verification/);assert.match(h.html,/Read this paper &amp; take notes/);assert.match(h.html,/Original abstract at capture/);assert.match(h.html,/<section[^>]+aria-label="Abstract evidence: Paper 7"/);assert.doesNotMatch(h.html,/<details/);
 });
 test('a missing paper citation never falls back to another paper or claims unavailable evidence',()=>{
  const h=harness({paperId:'missing'});assert.match(h.html,/No captured abstract is available/);assert.doesNotMatch(h.html,/Original abstract|Read this paper/);

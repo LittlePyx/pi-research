@@ -4,7 +4,7 @@ import sample from '../fixtures/library-comparison.json' with {type:'json'};
 test('Today groups all remaining selections and unread recommendations with original figure thumbnails',async({page})=>{
  const [first,last]=sample.sources;
  const papers=[first,...Array.from({length:5},(_,index)=>({id:'issue-extra-'+index,title:'入选论文 '+(index+2),url:first.url})),last];
- const issue={snapshotId:'reading-list-issue',capturedAt:'2026-10-21T08:00:00Z',job:{trigger:'manual'},scope:{problemId:null},
+ const issue={snapshotId:'reading-list-issue',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},scope:{problemId:null},
   summary:{briefDate:'2026-10-21'},records:papers.map(paper=>({paperId:paper.id,title:paper.title,selected:true,
    signalZh:'比较不同设定下的误差界。',venue:'Fixture Journal',publishedAt:'2026-10-01',url:paper.url,
    doi:paper.id==='issue-extra-2'?'10.1364/PRJ.601824':undefined,queries:[]})),currentStates:[],
@@ -13,6 +13,11 @@ test('Today groups all remaining selections and unread recommendations with orig
  const archive={currentId:issue.snapshotId,changes:null,editions:[issue,history].map(item=>({id:item.snapshotId,publishedAt:item.capturedAt,trigger:'manual'}))};
  await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>
   route.fulfill({json:{archive,brief:new URL(route.request().url()).searchParams.get('editionId')?history:issue}}));
+ await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('evidence'),route=>{
+  const url=new URL(route.request().url());
+  expect(url.searchParams.get('snapshotId')).toBe(issue.snapshotId);
+  return route.fulfill({json:{brief:{...issue,records:issue.records.map(record=>({...record,canonicalId:record.paperId,abstractText:'本期保存的论文摘要依据'}))}}});
+ });
  const priorTitle='之前保存的未读推荐';
  const noImageTitle='没有配图的未读推荐';
  await page.route(url=>url.pathname==='/api/paper-figure',route=>{
@@ -31,7 +36,9 @@ test('Today groups all remaining selections and unread recommendations with orig
    headlineZh:'旧简报标题',overviewZh:'旧简报内容',signalsZh:[],signalsEn:[],readingPlanZh:[],readingPlanEn:[],
    paperIds:[first.id,prior.id],metrics:{}};
   return route.fulfill({response,json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt:new Date().toISOString(),qualityQueue:null,scanJob:null,
-   dailyBrief,historyPapers:[prior,withoutImage,...body.monitor.historyPapers]}}});
+   dailyBrief,historyPapers:[prior,withoutImage,...body.monitor.historyPapers],
+   notifications:[{id:'alert-one',kind:'must_read',createdAt:'2026-10-21T08:00:00Z',titleZh:'一篇论文值得优先读',
+    bodyZh:'这篇论文直接关联当前问题。',actionView:'today',readAt:null}]}}});
  });
  await page.goto('/__acceptance/start');
  await page.goto('/#today?space=acceptance-library');
@@ -40,6 +47,15 @@ test('Today groups all remaining selections and unread recommendations with orig
  const remainder=recommendations.getByRole('region',{name:'本期其他入选',exact:true});
  const unread=recommendations.getByRole('region',{name:'其他未读推荐',exact:true});
  await expect(feature.getByRole('article')).toHaveCount(3);
+ const story=feature.getByRole('article').first();
+ const evidence=story.getByRole('button',{name:'摘要依据',exact:true});
+ await expect(evidence).toHaveAttribute('aria-expanded','false');
+ await evidence.click();
+ const excerpt=story.getByRole('region',{name:/^摘要依据：/});
+ await expect(excerpt.getByText('本期保存的论文摘要依据',{exact:true})).toBeVisible();
+ await expect(excerpt).toBeFocused();
+ await evidence.click();
+ await expect(excerpt).toHaveCount(0);
  await expect(remainder.getByRole('listitem')).toHaveCount(4);
  await expect(remainder.getByText('Fixture Journal · 2026').first()).toBeVisible();
  await expect(unread.getByRole('button',{name:priorTitle,exact:true})).toBeVisible();
@@ -77,9 +93,17 @@ test('Today groups all remaining selections and unread recommendations with orig
   await page.goBack();
   await expect(unread.getByRole('button',{name:title,exact:true})).toBeVisible();
  }
- await page.getByText('简报记录与已读参考',{exact:true}).click();
- await expect(page.getByText('扫描简报 · 2026-10-19',{exact:true})).toBeVisible();
- await expect(page.locator('#today-more-reading .v2-ai-daily-brief')).toHaveCount(0);
+ await expect(page.getByText('本期选文依据',{exact:true})).toHaveCount(1);
+ await expect(page.getByText(/简报记录与已读参考|检索线索|查看检索文献库/)).toHaveCount(0);
+ await expect(page.locator('#today-more-reading').getByRole('link',{name:'阅读记录'})).toBeVisible();
+ await expect(page.locator('.pi-today-legacy-brief,#today-reminders')).toHaveCount(0);
+ await page.getByRole('button',{name:/^待处理研究提醒/}).click();
+ await expect(page).toHaveURL(/panel=records/);
+ await expect(page.getByRole('heading',{name:'研究提醒',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'一篇论文值得优先读',exact:true})).toBeVisible();
+ await expect(feature).toHaveCount(0);
+ await page.goBack();
+ await expect(feature).toBeVisible();
  await remainder.getByRole('button',{name:last.title,exact:true}).click();
  await expect(page).toHaveURL(/#paper\//);
  await page.goBack();

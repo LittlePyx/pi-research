@@ -98,13 +98,15 @@ test('legacy search and Today links reach the consolidated screens',async({page}
   await expect(page.getByRole('combobox',{name:'比较所属路线',exact:true})).toHaveValue('acceptance-quantum');
   await page.goto('/demo#today?space=demo-mathematics&panel=reading');
   await expect(page.getByRole('heading',{name:'今日',exact:true})).toBeVisible();
-  await expect(page.locator('#today-more-reading')).toHaveAttribute('open','');
+  await expect(page.locator('#today-more-reading').getByRole('link',{name:'阅读记录'})).toBeVisible();
   const utilities=page.getByRole('navigation',{name:'今日工具'});
   await expect(utilities.getByRole('link',{name:'全部阅读'})).toHaveCount(0);
   await expect(utilities.getByRole('link',{name:'研究记录'})).toHaveCount(0);
   await page.goto('/demo#today?space=demo-mathematics&panel=records');
-  await expect(page.getByRole('button',{name:'回看阅读记录'})).toBeVisible();
-  await page.getByRole('button',{name:'回看阅读记录'}).click();
+  await expect(page.getByRole('heading',{name:'研究提醒',exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'本期主推'})).toHaveCount(0);
+  await page.getByRole('link',{name:'返回今日',exact:true}).click();
+  await page.locator('#today-more-reading').getByRole('link',{name:'阅读记录'}).click();
   await expect(page).toHaveURL(/#memory\?.*section=reading/);
   await expect(page.getByText('按日期回看阅读')).toBeVisible();
 });

@@ -75,7 +75,7 @@ test('home gives the first three linked papers a shared lead and retains additio
 test('digest includes publication metadata and retains a useful empty edition',()=>{
  const extra={bibliography:[{id:'Paper',venue:'Verified Journal',authors:'Actual Author',publishedAt:'2024-01-01'}]};
  const selected=render({goal,papers:[paper('Paper')]},null,[],false,'home',[],extra);
- assert.match(selected,/Verified Journal · <time dateTime="2024">2024<\/time>/);assert.match(selected,/Actual Author/);assert.match(selected,/Discovery leads/);
+ assert.match(selected,/Verified Journal · <time dateTime="2024">2024<\/time>/);assert.match(selected,/Actual Author/);assert.doesNotMatch(selected,/Discovery leads/);
  const empty=render({goal:null,papers:[]},null,[],false,'home',[],extra);
  assert.match(empty,/pi-research-digest/);assert.doesNotMatch(empty,/<form/);assert.match(empty,/No published reading/);
 });
@@ -85,11 +85,11 @@ test('every home paper explains relevance, a reading action and limits with a ta
  const taskBrief={snapshotId:'frozen',summary:{briefDate:'2026-10-16'},records,scope:{problemId:'g'},currentStates:[{paperId:'A',recommended:true,readingStatus:'unread',feedback:null}]};
  const html=render({goal,papers:[]},null,[],false,'home',[],{taskBrief});
  assert.match(html,/Why read/);assert.match(html,/Relevant to the actual question/);assert.match(html,/Start with/);assert.match(html,/Check the channel assumptions/);assert.match(html,/A saved result/);assert.match(html,/Abstract does not establish a common scale/);
- assert.match(html,/<details class="pi-bulletin-reading-guide">[\s\S]*?Open the abstract cited in this edition<\/button><\/details>/);
+ assert.match(html,/<\/details><button class="pi-bulletin-evidence"[^>]+aria-expanded="false">Abstract evidence<\/button>/);
  assert.doesNotMatch(html,/View abstract evidence|pi-bulletin-actions/);
  assert.match(html,/<details class="pi-bulletin-reading-guide"><summary>/);
  const fallback=render({goal:null,papers:[]},null,[],false,'home',[{...paper('Legacy'),whyEn:'',focusEn:''}]);
- assert.match(fallback,/No saved reading rationale/);assert.doesNotMatch(fallback,/Open the abstract cited in this edition/,'no snapshot means no invented citation');
+ assert.match(fallback,/No saved reading rationale/);assert.doesNotMatch(fallback,/>Abstract evidence</,'no snapshot means no invented citation');
 });
 
 test('without a question the field brief keeps multiple readings and a compact continuation, not an empty form',()=>{
@@ -111,32 +111,21 @@ test('question mode never borrows unrelated field recommendations to fill a miss
  assert.doesNotMatch(html,/Unrelated field paper|FIELD BRIEF/);
 });
 
-test('discovery leads retain provenance and status without becoming recommendations',()=>{
+test('Today keeps candidates with provenance out of recommended reading',()=>{
  const source={key:'crossref',labelZh:'Crossref',labelEn:'Crossref'};
- const extra={searchPapers:[{id:'candidate',title:'Search candidate',qualityStage:'queued',discoveredAt:'2026-10-01',discoverySources:[source]}, {id:'rejected',title:'Reviewed lead',qualityStage:'reviewed',screeningReason:'Different assumptions',discoverySources:[source]}, {id:'hidden',title:'Hidden feedback',qualityStage:'queued',discoverySources:[source]}]};
- const html=render({goal,papers:[paper('Selected')]},null,['hidden'],false,'home',[],extra);
- assert.match(html,/Search candidate/);assert.match(html,/Awaiting review/);assert.match(html,/Crossref · Found 2026-10-01/);assert.match(html,/Different assumptions/);assert.match(html,/Reviewed · not selected/);assert.doesNotMatch(html,/Hidden feedback/);
- assert.ok(html.indexOf('Search candidate')>html.indexOf('Discovery leads'));
- assert.match(html,/not necessarily new this run or recommended for this question/);
+ const searchPapers=[{id:'candidate',title:'Search candidate',qualityStage:'queued',discoverySources:[source]},
+  {id:'reviewed',title:'Reviewed lead',qualityStage:'reviewed',screeningReason:'Different assumptions'}];
+ const html=render({goal,papers:[paper('Selected')]},null,[],false,'home',[],{searchPapers});
+ assert.match(html,/Selected/);
+ assert.doesNotMatch(html,/Search candidate|Reviewed lead|Discovery leads/);
 });
 
 test('returning readers can resume just below the cover without duplicate titles or notes',()=>{
  const html=render({goal,papers:[paper('Reading now'),paper('Next reading')]},{id:'Reading now',title:'Reading now',readingNote:'Saved note'},[],false,'home');
  assert.ok(html.indexOf('pi-field-resume')>html.indexOf('pi-bulletin-grid'));
- assert.ok(html.indexOf('pi-field-resume')<html.indexOf('pi-digest-leads'));
  assert.equal(html.split('Reading now').length-1,1);
  assert.equal(html.split('Saved note').length-1,1);
  assert.match(html,/Next reading/);
-});
-
-test('unselected leads are closed by default while preserving sources and honest review status',()=>{
- const html=render({goal,papers:[paper('Selected')]},null,[],false,'home',[],{searchPapers:[{id:'candidate',title:'Candidate lead',qualityStage:'queued',discoveredAt:'2026-10-01',discoverySources:[{key:'crossref',labelEn:'Crossref',labelZh:'Crossref'}]}]});
- const summary=html.match(/<details class="pi-digest-leads"([^>]*)><summary>([\s\S]*?)<\/summary>/);
- assert.ok(summary);
- assert.doesNotMatch(summary[1],/\bopen\b/);
- assert.match(summary[2],/Discovery leads/);
- assert.match(summary[2],/1/);
- assert.match(html,/Candidate lead|Awaiting review/);
 });
 
 test('an empty home offers a concrete next action and waiting never starts another scan',()=>{
