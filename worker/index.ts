@@ -4,6 +4,7 @@ import nativeHandler from "vinext/server/app-router-entry";
 import {deletedSpaceRequest} from '../lib/space-deletion';
 import {anonymousWorkspaceId} from '../lib/workspace-identity';
 import {workspaceOverloadResponse} from '../lib/workspace-overload';
+import {MONITOR_YIELD_RUN_LEASE_SQL} from "../lib/monitor-runtime-control.mjs";
 import {
   MONITOR_SCHEDULER_BUCKET_MS,
   SCHEDULED_MONITOR_INCIDENT_SPACE_SQL,
@@ -758,35 +759,45 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
       }
       startedCount += 1;
       let advanced = 0;
-      for (let step = 0; step < SCHEDULED_ADVANCE_STEPS && state.monitor && !["ready", "error"].includes(state.monitor.status || ""); step += 1) {
-        response = await handler.fetch(new Request("https://pi-research.internal/api/monitor", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            spaceId: space.id,
-            action: "advance",
-            jobId: state.monitor.scanJob?.id,
-            leaseToken: state.monitor.leaseToken,
-            leaseGeneration: state.monitor.leaseGeneration,
-          }),
-        }), env, ctx);
-        state = await response.json().catch(() => ({})) as typeof state;
-        if (!response.ok || !state.monitor) throw new Error(`Scheduled monitor advance returned ${response.status}`);
-        await recordProgress("advance", state.monitor.scanJob);
-        if (state.monitor.leaseOwner === false || state.monitor.alreadyAdvancing) {
-          return { paused: false, deferred: false, advanced, completed: false, following: true };
+      const claimedJobId = state.monitor.scanJob?.id;
+      const claimedToken = state.monitor.leaseToken;
+      const claimedGeneration = state.monitor.leaseGeneration;
+      try {
+        for (let step = 0; step < SCHEDULED_ADVANCE_STEPS && state.monitor && !["ready", "error"].includes(state.monitor.status || ""); step += 1) {
+          response = await handler.fetch(new Request("https://pi-research.internal/api/monitor", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              spaceId: space.id,
+              action: "advance",
+              jobId: state.monitor.scanJob?.id,
+              leaseToken: state.monitor.leaseToken,
+              leaseGeneration: state.monitor.leaseGeneration,
+            }),
+          }), env, ctx);
+          state = await response.json().catch(() => ({})) as typeof state;
+          if (!response.ok || !state.monitor) throw new Error(`Scheduled monitor advance returned ${response.status}`);
+          await recordProgress("advance", state.monitor.scanJob);
+          if (state.monitor.leaseOwner === false || state.monitor.alreadyAdvancing) {
+            return { paused: false, deferred: false, advanced, completed: false, following: true };
+          }
+          advanced += 1;
         }
-        advanced += 1;
+        if (state.monitor?.status === "ready" && state.monitor.scanJob?.checkpoint === "main_complete") {
+          const enhanceResponse = await handler.fetch(new Request("https://pi-research.internal/api/monitor", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ spaceId: space.id, action: "enhance", jobId: state.monitor.scanJob.id }),
+          }), env, ctx);
+          if (!enhanceResponse.ok) throw new Error(`Scheduled monitor enhancement returned ${enhanceResponse.status}`);
+        }
+        return { paused: false, deferred: false, advanced, completed: state.monitor?.status === "ready" };
+      } finally {
+        if (claimedJobId && claimedToken && claimedGeneration !== undefined && !["ready", "error"].includes(state.monitor?.status || "")) {
+          await env.DB.prepare(MONITOR_YIELD_RUN_LEASE_SQL)
+            .bind(space.id, claimedJobId, claimedToken, claimedGeneration).run();
+        }
       }
-      if (state.monitor?.status === "ready" && state.monitor.scanJob?.checkpoint === "main_complete") {
-        const enhanceResponse = await handler.fetch(new Request("https://pi-research.internal/api/monitor", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ spaceId: space.id, action: "enhance", jobId: state.monitor.scanJob.id }),
-        }), env, ctx);
-        if (!enhanceResponse.ok) throw new Error(`Scheduled monitor enhancement returned ${enhanceResponse.status}`);
-      }
-      return { paused: false, deferred: false, advanced, completed: state.monitor?.status === "ready" };
     }));
     for (const result of results) {
       if (result.status === "rejected") {

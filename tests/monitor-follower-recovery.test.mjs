@@ -26,6 +26,9 @@ test("follower reclaim is bounded and never restarts terminal or unleased work",
   assert.equal(shouldReclaimMonitorLease({ status: "error", leaseExpiresAt: expired }, { now }), false);
   assert.equal(shouldReclaimMonitorLease({ status: "discovering_days", leaseExpiresAt: null }, { now }), false);
   assert.equal(shouldReclaimMonitorLease({
+    status: "deep_reviewing", leaseExpiresAt: null, scanJob: {id:"saved-job"},
+  }, { now }), true);
+  assert.equal(shouldReclaimMonitorLease({
     status: "discovering_days",
     leaseExpiresAt: expired,
   }, { now, lastAttemptAt: now - MONITOR_FOLLOWER_RECLAIM_RETRY_MS + 1 }), false);
@@ -36,5 +39,5 @@ test("monitor state exposes the lease and the follower re-enters single-flight e
   const client = fs.readFileSync(new URL("../app/research-app.tsx", import.meta.url), "utf8");
   assert.match(route, /lock_expires_at[\s\S]*leaseExpiresAt: run\?\.lock_expires_at \|\| null/);
   assert.match(client, /shouldReclaimMonitorLease\(current,[\s\S]*trigger: "visit", action: "start"/);
-  assert.match(client, /leaseOwner !== false[\s\S]*return advanceMonitorPipeline\(spaceId, data\.monitor/);
+  assert.match(client, /data\.monitor\?\.leaseOwner[\s\S]*return advanceMonitorPipeline\(spaceId, data\.monitor/);
 });

@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 import test from "node:test";
 import ts from "typescript";
+import {MONITOR_YIELD_RUN_LEASE_SQL} from "../lib/monitor-runtime-control.mjs";
 import {
   SCHEDULED_MONITOR_INCIDENT_SPACE_SQL,
   SCHEDULED_MONITOR_ERROR_SPACE_SQL,
@@ -24,8 +25,8 @@ const compiled = ts.transpileModule(sweepSource, { compilerOptions: {
 } }).outputText;
 
 // Execute the production sweep, replacing only external workers and D1 I/O.
-function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedError = false, progress = false, failSavedStart = false } = {}) {
-  const calls = [], finalizations = [], attempts = [], snapshots = [];
+function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedError = false, progress = false, yieldAfterAdvance = false, failSavedStart = false } = {}) {
+  const calls = [], finalizations = [], attempts = [], snapshots = [], yielded = [];
   const state = { ordinal: 0, acquired: true };
   const has = new Set(available);
   const task = async (lane) => {
@@ -50,6 +51,7 @@ function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedErr
         assert.fail(`Unexpected read: ${sql}`);
       },
       async run() {
+        if (sql === MONITOR_YIELD_RUN_LEASE_SQL) { yielded.push(this.values); return { meta: { changes: 1 } }; }
         if (sql === RECORD_MONITOR_ERROR_ATTEMPT_SQL) { attempts.push(this.values); return { meta: { changes: 1 } }; }
         if (sql.includes("'monitor_scheduled_progress'")) { snapshots.push({ phase: this.values[2], ...JSON.parse(this.values[3]) }); return { meta: { changes: 1 } }; }
         assert.match(sql, /UPDATE monitor_scheduler_ticks SET completed_at/);
@@ -60,6 +62,7 @@ function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedErr
   } };
   const context = vm.createContext({
     Request, Response, Date, JSON, Promise, crypto,
+    MONITOR_YIELD_RUN_LEASE_SQL,
     SCHEDULED_MONITOR_ERROR_SPACE_SQL, RECORD_MONITOR_ERROR_ATTEMPT_SQL, scheduledMonitorProgressSnapshot,
     SCHEDULED_MONITOR_SPACE_SQL, SCHEDULED_MONITOR_INCIDENT_SPACE_SQL,
     SCHEDULED_MONITOR_RECOVERY_SPACE_SQL,
@@ -88,17 +91,26 @@ function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedErr
       if (failSavedStart && payload.spaceId === "saved-error") throw new Error("fixture start failed");
       if (payload.action === "advance") {
         assert.equal(payload.jobId, `job:${payload.spaceId}`);
+        if (yieldAfterAdvance) return Response.json({monitor:{status:"deep_reviewing",leaseOwner:true,scanJob:{id:payload.jobId,checkpoint:"deep_reviewing"}}});
         return Response.json({ monitor: { status: "ready", scanJob: { id: payload.jobId, checkpoint: "complete", discoveredCount: 10, reviewedCount: 2, recommendedCount: 0 } } });
       }
       assert.deepEqual(payload, { spaceId: payload.spaceId, trigger: "scheduled", action: "start" });
       calls.push("monitor");
-      if (progress) return Response.json({ monitor: { status: "deep_reviewing", leaseOwner: true, scanJob: { id: `job:${payload.spaceId}`, checkpoint: "deep_reviewing", discoveredCount: 10, reviewedCount: 0, recommendedCount: 0 } } });
+      if (progress) return Response.json({ monitor: { status: "deep_reviewing", leaseOwner: true, leaseToken:"scheduler-token",leaseGeneration:7,scanJob: { id: `job:${payload.spaceId}`, checkpoint: "deep_reviewing", discoveredCount: 10, reviewedCount: 0, recommendedCount: 0 } } });
       return Response.json({ monitor: { status: "ready", leaseOwner: true } });
     } },
   });
   vm.runInContext(compiled, context);
-  return { calls, finalizations, state, attempts, snapshots, run: (trigger = "visit_backstop") => context.runScheduledMonitorSweep({ DB: database }, {waitUntil:()=>{}}, trigger) };
+  return { calls, finalizations, state, attempts, snapshots, yielded, run: (trigger = "visit_backstop") => context.runScheduledMonitorSweep({ DB: database }, {waitUntil:()=>{}}, trigger) };
 }
+
+test("a scheduled pass releases an unfinished job immediately after its bounded advance", async () => {
+  const worker = harness({available:["monitor"],progress:true,yieldAfterAdvance:true});
+  const tick = await worker.run("external_watchdog");
+  assert.equal(tick.advancedCount,1);
+  assert.equal(tick.completedCount,0);
+  assert.deepEqual(worker.yielded,[["space-a","job:space-a","scheduler-token",7]]);
+});
 
 test("saved-error repair does not claim unused visits or block healthy work after a failed start", async () => {
   const visit = harness({ savedError: true });

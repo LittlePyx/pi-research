@@ -209,3 +209,38 @@ test('Today scans once on entry, continues review and archives separate same-day
  expect(scans).toHaveLength(3);
  await page.unrouteAll({behavior:'wait'});
 });
+
+test('discovery resumes the same released checkpoint after an interrupted advance',async({page})=>{
+ const jobId='saved-abstract-enrichment';
+ const starts=[], advances=[];
+ const today=new Date().toISOString(),startedAt=new Date(Date.now()-48*60_000).toISOString();
+ let stage='enriching_abstracts';
+ const savedJob=()=>({id:jobId,status:stage==='complete'?'ready':'deep_reviewing',checkpoint:stage,
+  progress:stage==='complete'?100:76,currentSource:'正在为 8 篇高潜力论文补全摘要证据',startedAt,
+  discoveredCount:25,reviewedCount:25,candidateCount:25,deepCompletedCount:0});
+ await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
+  const body=await(await page.request.get('/api/monitor?spaceId=acceptance-library')).json();
+  const state={...body.monitor,status:savedJob().status,scanJob:savedJob(),leaseExpiresAt:null,lastRunAt:today,
+   qualityQueue:null,analysisBudget:{available:true,backgroundAvailable:true}};
+  if(route.request().method()==='GET')return route.fulfill({json:{monitor:state}});
+  const input=route.request().postDataJSON();
+  if(input.action==='start'){
+   starts.push(input);
+   return route.fulfill({json:{monitor:{...state,leaseOwner:true,leaseToken:'fixture-owner',leaseGeneration:starts.length}}});
+  }
+  if(input.action==='advance'){
+   advances.push(input);
+   if(advances.length===1)return route.fulfill({status:504,contentType:'text/html',body:'Gateway timeout'});
+   stage='complete';
+   return route.fulfill({json:{monitor:{...state,status:'ready',scanJob:savedJob()}}});
+  }
+  return route.abort();
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#today?space=acceptance-library&panel=discovery');
+ await expect.poll(()=>advances.length).toBe(2);
+ expect(starts).toEqual(Array.from({length:2},()=>({spaceId:'acceptance-library',trigger:'visit',action:'start',jobId})));
+ expect(advances.map(x=>[x.jobId,x.leaseGeneration])).toEqual([[jobId,1],[jobId,2]]);
+ await expect(page.locator('.v2-scan-progress')).toHaveCount(0);
+ await page.unrouteAll({behavior:'wait'});
+});

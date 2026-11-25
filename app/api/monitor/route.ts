@@ -6836,7 +6836,7 @@ export async function POST(request: Request) {
       ).bind(space.id, previous?.active_job_id || "").first<{ id: string; status: string; checkpoint: string; work_queue_json: string; retry_count: number; current_source: string }>();
       const now = new Date();
       const lockExpiry = previous?.lock_expires_at ? Date.parse(previous.lock_expires_at) : 0;
-      if(trigger==="visit"&&!dailyVisit&&activeJob?.id!==payload.jobId)return Response.json(await readState(database,space,{cached:true}));
+      if (payload.jobId && activeJob?.id !== payload.jobId) return Response.json(await readState(database,space,{cached:true}));
       if (activeJob && previous) {
         const durableCheckpoint = durableMonitorCheckpoint(activeJob.status, activeJob.checkpoint);
         if (durableCheckpoint !== activeJob.checkpoint) {
@@ -6845,11 +6845,11 @@ export async function POST(request: Request) {
           ).bind(durableCheckpoint, activeJob.id, activeJob.checkpoint).run();
           activeJob.checkpoint = durableCheckpoint;
         }
-        const quotaResponse = await enforceAnalysisBudget(minimumAnalysisCallsForCheckpoint(activeJob.checkpoint));
-        if (quotaResponse) return quotaResponse;
         if (previous.lock_token && lockExpiry > now.getTime()) {
           return Response.json(await readState(database, space, { cached: true, alreadyRunning: true, leaseOwner: false }), { status: 202 });
         }
+        const quotaResponse = await enforceAnalysisBudget(minimumAnalysisCallsForCheckpoint(activeJob.checkpoint));
+        if (quotaResponse) return quotaResponse;
         const resumedLock = crypto.randomUUID();
         const resumed = await database.prepare(MONITOR_RESUME_RUN_CLAIM_SQL)
           .bind(resumedLock, monitorLeaseExpiry(now.getTime()), activeJob.id, activeJob.id, space.id).run();

@@ -1700,7 +1700,7 @@ async function followMonitorPipeline(
     await new Promise((resolve) => window.setTimeout(resolve, 5000));
     if (isCancelled()||current.automation?.paused) break;
     try {
-      const response = await fetch("/api/monitor?spaceId=" + encodeURIComponent(spaceId), { cache: "no-store" });
+      const response = await fetch("/api/monitor?spaceId=" + encodeURIComponent(spaceId), { cache: "no-store", signal: AbortSignal.timeout(20_000) });
       const data = await response.json().catch(() => ({})) as { monitor?: MonitorState };
       if (response.ok && data.monitor) {
         current = data.monitor;
@@ -1709,7 +1709,7 @@ async function followMonitorPipeline(
     } catch {
       // The elected owner remains authoritative; a later read can catch up.
     }
-    if(current.automation?.paused)break;
+    if (current.automation?.paused || current.automationDeferred || !isMonitorScanning(current.status)) break;
     const now = Date.now();
     if (!isCancelled() && shouldReclaimMonitorLease(current, { now, lastAttemptAt: lastReclaimAttemptAt })) {
       lastReclaimAttemptAt = now;
@@ -1718,15 +1718,15 @@ async function followMonitorPipeline(
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ spaceId, trigger: "visit", action: "start", jobId: current.scanJob?.id }),
+          signal: AbortSignal.timeout(45_000),
         });
         const data = await response.json().catch(() => ({})) as { monitor?: MonitorState };
         if (data.monitor) {
           current = data.monitor;
           if (!isCancelled()) onUpdate(current);
         }
-        if (response.ok && data.monitor && !data.monitor.throttled
-          && data.monitor.leaseOwner !== false && !data.monitor.alreadyRunning
-          && !["ready", "error"].includes(data.monitor.status)) {
+        if (response.ok && data.monitor?.leaseOwner && !data.monitor.alreadyRunning
+          && !data.monitor.automationDeferred && !data.monitor.throttled && isMonitorScanning(data.monitor.status)) {
           return advanceMonitorPipeline(spaceId, data.monitor, onUpdate, isCancelled);
         }
       } catch {
@@ -1759,20 +1759,21 @@ async function advanceMonitorPipeline(
           leaseToken: current.leaseToken,
           leaseGeneration: current.leaseGeneration,
         }),
+        signal: AbortSignal.timeout(120_000),
       });
-      data = await response.json();
-    } catch (error) {
+      data = await response.json().catch(() => ({}));
+    } catch {
       if (isCancelled()) return current;
       // A disconnected response does not tell us whether the stage persisted.
       // Read the authoritative job and use the existing lease-reclaim cadence.
-      if (error instanceof TypeError || (error instanceof Error && error.name === "AbortError")) {
-        return followMonitorPipeline(spaceId, current, onUpdate, isCancelled);
-      }
-      throw error;
+      return followMonitorPipeline(spaceId, current, onUpdate, isCancelled);
     }
     if (data.monitor) {
       current = data.monitor;
       if (!isCancelled()) onUpdate(current);
+    }
+    if (!data.monitor && (response.ok || response.status === 408 || response.status === 429 || response.status >= 500)) {
+      return followMonitorPipeline(spaceId, current, onUpdate, isCancelled);
     }
     if (!response.ok || !data.monitor) throw new Error(data.error || data.monitor?.error || data.monitor?.scanJob?.error || "scan stage unavailable");
     // Another tab or scheduler owns this checkpoint. Stop issuing POSTs and let
@@ -2498,6 +2499,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const todayDiscoveryState=scanIsActive?"running":monitor?.status==="error"?"error":"idle";
   const effectiveScanStatus: MonitorStatus = monitoring && !isMonitorScanning(monitor?.status) ? "scanning" : monitor?.status || "idle";
   const activeScanJob = monitor?.scanJob && !["ready", "error"].includes(monitor.scanJob.status) ? monitor.scanJob : null;
+  const scanNeedsResume = Boolean(!monitoring && activeScanJob && shouldReclaimMonitorLease(monitor));
+  const canResumeActiveScan = Boolean(scanNeedsResume && monitor?.analysisBudget?.available !== false);
   const verificationInProgress = Boolean(scanIsActive && activeScanJob?.checkpoint === "verifying_recommendations");
   const analysisBudgetBlocked = monitor?.analysisBudget?.available === false;
   const manualCooldownBlocked = shouldBlockManualMonitorStart(monitor);
@@ -2513,6 +2516,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const scanProgressLabel = verificationInProgress ? (locale === "zh" ? "核对中" : "Checking") : `${scanProgress}%`;
   const baseScanPhase = verificationInProgress
     ? (locale === "zh" ? "正在核对推荐依据" : "Checking recommendation evidence")
+    : scanNeedsResume ? (locale === "zh" ? "已保存进度，等待接续" : "Progress saved, waiting to resume")
+    : activeScanJob?.checkpoint === "enriching_abstracts" ? (locale === "zh" ? "补全摘要证据" : "Gathering abstract evidence")
     : monitoring && resumeAvailable ? (locale === "zh" ? "正在检查模型并恢复已保存断点" : "Checking the model and restoring the saved checkpoint")
       : monitorPhaseLabel(scanIsActive ? effectiveScanStatus : monitor?.status, locale);
   const scanPhase = scanIsActive && activeScanJob?.currentSource ? `${baseScanPhase} · ${activeScanJob.currentSource}` : baseScanPhase;
@@ -3825,9 +3830,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     }
   };
 
-  const runManualMonitor = async (reviewPending = false, dailyVisit = false) => {
+  const runManualMonitor = async (reviewPending = false, dailyVisit = false, resumeJobId?: string) => {
     const spaceId = activeSpace.id;
-    if (demo || monitoring || monitorActionRef.current.has(spaceId) || (!dailyVisit && !reviewPending && manualCooldownBlocked)) return;
+    if (demo || monitoring || monitorActionRef.current.has(spaceId) || (!dailyVisit && !reviewPending && !resumeJobId && manualCooldownBlocked)) return;
     if (activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) {
       setToast(locale === "zh" ? "研究空间尚未连接，请刷新页面后再试" : "The research space is not connected yet. Refresh the page and try again.");
       return;
@@ -3852,8 +3857,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       const response = await fetch("/api/monitor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(dailyVisit ? { spaceId, trigger: "visit", action: "start", dailyVisit: true }
-          : { spaceId, force: true, trigger: "manual", action: "start", ...(reviewPending ? { reviewPending: true } : {}) }),
+        body: JSON.stringify(dailyVisit ? { spaceId, trigger: "visit", action: "start", ...(resumeJobId ? { jobId: resumeJobId } : { dailyVisit: true }) }
+          : { spaceId, force: true, trigger: "manual", action: "start", ...(resumeJobId ? { jobId: resumeJobId } : {}), ...(reviewPending ? { reviewPending: true } : {}) }),
         signal: AbortSignal.timeout(45_000),
       });
       const data = await response.json().catch(() => ({})) as { monitor?: MonitorState; error?: string };
@@ -3887,12 +3892,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     const due = todayMonitorWakeAt(monitor, now);
     if (due === null || due > now || (last?.spaceId === activeSpace.id && now - last.time < 15_000)) return;
     lastTodayScanCheck.current = {spaceId:activeSpace.id, time:now};
-    void runManualMonitor(false, true);
+    void runManualMonitor(false, true, activeScanJob?.id);
   });
 
   useEffect(() => {
     if (demo || view !== "today" || todaySurface === "settings" || todayEdition || navigationIssue || monitorLoadFailed
-      || !workspaceReady || workspaceLoadFailed || modelConnectionState !== "connected" || monitoring || !monitor) return;
+      || !workspaceReady || workspaceLoadFailed || (modelConnectionState !== "connected" && !(activeScanJob?.id && (modelConnectionState === "checking" || modelConnectionState === "unavailable"))) || monitoring || !monitor) return;
     let timer: number;
     const schedule = () => {
       window.clearTimeout(timer);
@@ -3911,7 +3916,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     schedule();
     document.addEventListener("visibilitychange", schedule);
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", schedule); };
-  }, [activeSpace.id, demo, view, todaySurface, todayEdition, navigationIssue, workspaceReady, workspaceLoadFailed, monitorLoadFailed, modelConnectionState, monitoring, monitor]);
+  }, [activeSpace.id, activeScanJob?.id, demo, view, todaySurface, todayEdition, navigationIssue, workspaceReady, workspaceLoadFailed, monitorLoadFailed, modelConnectionState, monitoring, monitor]);
 
   const openSourceSettings = () => {
     setSourceSection("suggested");
@@ -5416,9 +5421,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
             {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&<section className="pi-today-archive" aria-label={locale==="zh"?"扫描与快报期次":"Scanning and brief editions"}>
               <div className="pi-today-scan">
-                <button type="button" className="pi-today-scan-button" onClick={()=>{if(todayEdition)navigate("today",undefined,{panel:"home",todayEdition:undefined});void runManualMonitor()}} disabled={!monitor||scanIsActive||monitoring||analysisBudgetBlocked||manualCooldownBlocked} aria-describedby="today-scan-policy">
+                <button type="button" className="pi-today-scan-button" onClick={()=>{if(todayEdition)navigate("today",undefined,{panel:"home",todayEdition:undefined});void runManualMonitor(false,false,canResumeActiveScan?activeScanJob?.id:undefined)}} disabled={!monitor||monitoring||analysisBudgetBlocked||(!canResumeActiveScan&&(scanIsActive||manualCooldownBlocked))} aria-describedby="today-scan-policy">
                   <InterfaceIcon name="refresh" />
-                  {scanIsActive?(activeScanJob?.scanMode==="quality_queue"?(locale==="zh"?"继续评审中…":"Reviewing saved candidates…"):(locale==="zh"?"扫描进行中…":"Scan in progress…")):resumeAvailable?(locale==="zh"?"继续上次扫描":"Resume scan"):(locale==="zh"?"扫描新文献":"Scan for papers")}
+                  {canResumeActiveScan?(locale==="zh"?"从断点继续":"Resume saved scan"):scanIsActive?(activeScanJob?.scanMode==="quality_queue"?(locale==="zh"?"继续评审中…":"Reviewing saved candidates…"):(locale==="zh"?"扫描进行中…":"Scan in progress…")):resumeAvailable?(locale==="zh"?"继续上次扫描":"Resume scan"):(locale==="zh"?"扫描新文献":"Scan for papers")}
                 </button>
                 <span id="today-scan-policy">{manualCooldownBlocked
                   ? (locale==="zh"?`约 ${monitor?.retryAfterMinutes} 分钟后可再扫描`:`Scan again in about ${monitor?.retryAfterMinutes} min`)
@@ -5507,7 +5512,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 <div className="v2-monitor-actions">
                   <span className={"v2-monitor-status " + (scanIsActive ? "scanning" : monitor?.status || "idle")}><i />{!monitor ? (locale === "zh" ? "正在读取已有内容" : "Loading saved content") : scanIsActive ? scanPhase : monitor?.status === "error" ? t.scanError : monitor?.status === "ready" ? monitorReadyLabel : t.neverScanned}</span>
                   <button className="secondary" type="button" onClick={openSourceSettings} disabled={!monitor?.preferences || scanIsActive}>{t.editSources}</button>
-<button type="button" onClick={() => void runManualMonitor()} title={demo ? "演示不执行扫描" : undefined} disabled={demo || !monitor || scanIsActive || analysisBudgetBlocked || manualCooldownBlocked}>{scanIsActive ? `${t.scanningButton} ${scanProgressLabel}` : analysisBudgetBlocked ? (locale === "zh" ? "明日额度刷新后继续" : "Resume after tomorrow's reset") : manualCooldownBlocked ? (locale === "zh" ? `约 ${monitor?.retryAfterMinutes || 1} 分钟后可再扫描` : `Scan again in about ${monitor?.retryAfterMinutes || 1} min`) : resumeAvailable ? (locale === "zh" ? "从断点继续" : "Resume") : compactScanAvailable ? (locale === "zh" ? "扫描近 14 天" : "Scan latest 14 days") : monitor?.scanJob?.needsRefresh ? (locale === "zh" ? "用新版重新扫描" : "Rescan with new method") : t.scanNow}</button>
+<button type="button" onClick={() => void runManualMonitor(false,false,canResumeActiveScan?activeScanJob?.id:undefined)} title={demo ? "演示不执行扫描" : undefined} disabled={demo || !monitor || monitoring || analysisBudgetBlocked || (!canResumeActiveScan && (scanIsActive || manualCooldownBlocked))}>{canResumeActiveScan ? (locale === "zh" ? "从断点继续" : "Resume saved scan") : scanIsActive ? `${t.scanningButton} ${scanProgressLabel}` : analysisBudgetBlocked ? (locale === "zh" ? "明日额度刷新后继续" : "Resume after tomorrow's reset") : manualCooldownBlocked ? (locale === "zh" ? `约 ${monitor?.retryAfterMinutes || 1} 分钟后可再扫描` : `Scan again in about ${monitor?.retryAfterMinutes || 1} min`) : resumeAvailable ? (locale === "zh" ? "从断点继续" : "Resume") : compactScanAvailable ? (locale === "zh" ? "扫描近 14 天" : "Scan latest 14 days") : monitor?.scanJob?.needsRefresh ? (locale === "zh" ? "用新版重新扫描" : "Rescan with new method") : t.scanNow}</button>
                 </div>
               </div>
               {analysisBudgetBlocked && !scanIsActive && <div className="v2-scan-budget-note"><InterfaceIcon name="clock" /><p>{locale === "zh" ? "今天的完整扫描额度已用完；Pi 会在刷新后继续，现有论文、偏好与断点均已保留。" : "Today's full-scan budget is exhausted. Pi will continue after the reset; papers, preferences, and checkpoints are preserved."}</p></div>}
