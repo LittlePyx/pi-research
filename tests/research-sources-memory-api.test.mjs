@@ -76,6 +76,31 @@ test('source and notebook APIs isolate owners, paginate raw notes, expose real s
     assert.equal(rows[0].results[0].analysis_model,'preserved-model');assert.equal(rows[1].results[0].next_run_at,'2026-09-17T00:00:00Z');
     const customized=await request('/api/monitor?spaceId=mine');assert.deepEqual(customized.monitor.preferences.priorityVenues,['Optics Letters']);
     const reset=await request('/api/monitor',{spaceId:'mine',reset:true},200,'memory-fixture-owner-00001','PATCH');assert.deepEqual(reset.monitor.preferences.trackedAuthors,['Preserved Author']);assert.equal(reset.monitor.preferences.explorationMode,'focused');
+
+    const quantum={owner_user_id:'anonymous:memory-fixture-owner-00001',name:'量子物理实验',member_name:'QA',description:'量子网络、量子存储、节点互联、纠缠分发与时钟同步'};
+    await sql([insert('research_spaces',{...quantum,id:'quantum-new'}),
+      insert('research_spaces',{...quantum,id:'quantum-old',name:'量子物理实验（已有空间）'}),
+      insert('monitor_preferences',{id:'quantum-pref',space_id:'quantum-old',profile_key:'physics',priority_venues:'["Nature Physics","Nature Communications","Science Advances","Optica","Physical Review Letters"]',tracked_authors:'["Existing Author"]',user_modified:0})]);
+    const quantumPlan=(await request('/api/research-sources?spaceId=quantum-new')).plan;
+    assert.ok(quantumPlan.defaultVenues.includes('Optica Quantum'));
+    for(const spaceId of ['quantum-new','quantum-old']){
+      const prefs=(await request('/api/monitor?spaceId='+spaceId)).monitor.preferences;
+      assert.deepEqual(prefs.priorityVenues,quantumPlan.defaultVenues);
+      assert.equal(prefs.userModified,false);
+    }
+    const authorsOnly=(await request('/api/monitor',{spaceId:'quantum-old',trackedAuthors:['Existing Author','New Author']},200,'memory-fixture-owner-00001','PATCH')).monitor.preferences;
+    assert.deepEqual(authorsOnly.priorityVenues,quantumPlan.defaultVenues);
+    assert.equal(authorsOnly.userModified,false);
+    const sameList=(await request('/api/monitor',{spaceId:'quantum-old',priorityVenues:quantumPlan.defaultVenues},200,'memory-fixture-owner-00001','PATCH')).monitor.preferences;
+    assert.equal(sameList.userModified,false);
+    await request('/api/monitor',{spaceId:'quantum-old',priorityVenues:['Optica']},200,'memory-fixture-owner-00001','PATCH');
+    const userSelected=(await request('/api/monitor?spaceId=quantum-old')).monitor.preferences;
+    assert.deepEqual(userSelected.priorityVenues,['Optica']);
+    assert.equal(userSelected.userModified,true);
+    assert.deepEqual(userSelected.trackedAuthors,['Existing Author','New Author']);
+    const automaticAgain=(await request('/api/monitor',{spaceId:'quantum-old',reset:true},200,'memory-fixture-owner-00001','PATCH')).monitor.preferences;
+    assert.deepEqual(automaticAgain.priorityVenues,quantumPlan.defaultVenues);
+    assert.equal(automaticAgain.userModified,false);
     const counts=await sql([{sql:'SELECT COUNT(*) n FROM paper_feedback'},{sql:'SELECT COUNT(*) n FROM monitor_scan_jobs'}]);assert.deepEqual(counts.map(r=>r.results[0].n),[0,0]);
     assert.equal(externalCalls,0);
     await request('/api/research-sources?spaceId=other',null,404,'memory-fixture-owner-00001','POST',true);

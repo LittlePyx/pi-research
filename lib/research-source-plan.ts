@@ -95,7 +95,7 @@ export function researchSourcePlan(name: string, description: string) {
   const combined = new Map<string, SourceSuggestion>();
   const quantumNetwork = matches.some(({rule}) => rule.key === "quantum_network" || rule.key === "quantum_memory");
   const namedTiming = match?.rule.key === "quantum_timing" && match.terms.some(term => name.toLowerCase().includes(term));
-  for (const item of quantumNetwork ? quantumCore : []) combined.set(item.title, item);
+  for (const item of quantumNetwork && !namedTiming ? quantumCore : []) combined.set(item.title, item);
   for (const {rule} of matches) {
     for (const source of rule.sources) {
       const prior = combined.get(source.title);
@@ -110,7 +110,7 @@ export function researchSourcePlan(name: string, description: string) {
     directionEn: quantumNetwork && !namedTiming ? "Quantum networking and interconnect experiments" : match?.rule.en || profile.nameEn,
     specificity: match ? "focused" as const : "broad" as const,
     matchedTerms: [...new Set(matches.flatMap(item => item.terms))], suggestions,
-    defaultVenues: (namedTiming ? match.rule.sources : quantumNetwork ? quantumCore : suggestions).map(item => item.title), reviewedOn: "2026-11-25" };
+    defaultVenues: mergeSourceTitles([], suggestions.map(item => item.title)).slice(0, 30), reviewedOn: "2026-11-25" };
 }
 export type ResearchSourcePlan = ReturnType<typeof researchSourcePlan>;
 

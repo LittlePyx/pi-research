@@ -27,8 +27,9 @@ test('information theory and optimal transport retain field supplements and disc
 
 test('a quantum experimental space combines network, memory and timing rather than dropping core journals', () => {
   const plan=researchSourcePlan('量子物理实验','关注量子网络、量子通信、量子存储、时钟同步、量子纠缠和量子互联');
-  assert.deepEqual(plan.defaultVenues,['Nature Physics','Nature Communications','Science Advances','Optica','Physical Review Letters']);
-  assert.ok(['PRX Quantum','Optica Quantum','Nature Photonics','Metrologia','Quantum Science and Technology'].every(title=>plan.suggestions.some(source=>source.title===title)));
+  assert.deepEqual(plan.defaultVenues.slice(0,5),['Nature Physics','Nature Communications','Science Advances','Optica','Physical Review Letters']);
+  assert.ok(['PRX Quantum','Optica Quantum','Nature Photonics','Metrologia','Quantum Science and Technology'].every(title=>plan.defaultVenues.includes(title)));
+  assert.deepEqual(plan.defaultVenues,plan.suggestions.map(source=>source.title));
   assert.equal(sourcePlanIssn('Optica'),'2334-2536');
   assert.equal(sourcePlanIssn('Optica Quantum'),'2837-6714');
   assert.deepEqual(mergeSourceTitles(['Custom Journal','PRL'],['Physical Review Letters','Optica','Optica Quantum']),['Custom Journal','Physical Review Letters','Optica','Optica Quantum']);

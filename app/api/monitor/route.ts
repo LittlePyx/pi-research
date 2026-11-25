@@ -2016,27 +2016,20 @@ async function ownedSpace(request: Request, spaceId: string) {
 }
 
 async function ensurePreference(database: D1Database, space: SpaceRow) {
-  let row = await database.prepare("SELECT profile_key, priority_venues, tracked_authors, exploration_mode, user_modified FROM monitor_preferences WHERE space_id = ? LIMIT 1")
-    .bind(space.id).first<PreferenceRow>();
-  if (!row) {
-    const profile = inferDomainProfile(space.name, space.description);
-    await database.prepare("INSERT OR IGNORE INTO monitor_preferences (id, space_id, profile_key, priority_venues) VALUES (?, ?, ?, ?)")
-      .bind(crypto.randomUUID(), space.id, profile.key, JSON.stringify(researchSourcePlan(space.name, space.description).defaultVenues)).run();
-    row = await database.prepare("SELECT profile_key, priority_venues, tracked_authors, exploration_mode, user_modified FROM monitor_preferences WHERE space_id = ? LIMIT 1")
-      .bind(space.id).first<PreferenceRow>();
-  }
-  if (row && !row.user_modified) {
-    const inferred = inferDomainProfile(space.name, space.description);
-    const defaultVenues = researchSourcePlan(space.name, space.description).defaultVenues;
-    const currentVenues = parseVenues(row.priority_venues);
-    const defaultsChanged = row.profile_key !== inferred.key
-      || currentVenues.length !== defaultVenues.length
-      || currentVenues.some((venue, index) => venue !== defaultVenues[index]);
-    if (defaultsChanged) {
-      await database.prepare(
+  const readPreference = database.prepare("SELECT profile_key, priority_venues, tracked_authors, exploration_mode, user_modified FROM monitor_preferences WHERE space_id = ? LIMIT 1").bind(space.id);
+  let row = await readPreference.first<PreferenceRow>();
+  if (!row || !row.user_modified) {
+    const { profileKey, defaultVenues } = researchSourcePlan(space.name, space.description);
+    const venues = JSON.stringify(defaultVenues);
+    if (!row) {
+      await database.prepare("INSERT OR IGNORE INTO monitor_preferences (id, space_id, profile_key, priority_venues) VALUES (?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), space.id, profileKey, venues).run();
+      row = await readPreference.first<PreferenceRow>();
+    } else if (row.profile_key !== profileKey || JSON.stringify(parseVenues(row.priority_venues)) !== venues) {
+      const updated = await database.prepare(
         "UPDATE monitor_preferences SET profile_key = ?, priority_venues = ?, updated_at = CURRENT_TIMESTAMP WHERE space_id = ? AND user_modified = 0",
-      ).bind(inferred.key, JSON.stringify(defaultVenues), space.id).run();
-      row = { ...row, profile_key: inferred.key, priority_venues: JSON.stringify(defaultVenues) };
+      ).bind(profileKey, venues, space.id).run();
+      row = updated.meta.changes ? { ...row, profile_key: profileKey, priority_venues: venues } : await readPreference.first<PreferenceRow>();
     }
   }
   const profile = getDomainProfile(row?.profile_key || "general_research");
@@ -5900,19 +5893,20 @@ export async function PATCH(request: Request) {
       await database.prepare("UPDATE monitor_preferences SET user_modified=0 WHERE space_id = ?").bind(space.id).run();
       await ensurePreference(database, space);
     } else {
-      const venues = mergeSourceTitles([], (payload.priorityVenues || []).map((venue) => cleanText(venue).slice(0, 120))).slice(0, 30);
-      const trackedAuthors = Array.from(new Set((payload.trackedAuthors || []).map((author) => cleanText(author).slice(0, 120)).filter(Boolean))).slice(0, 20);
-      if (!venues.length) return Response.json({ error: "At least one priority venue is required" }, { status: 400 });
       const current = await ensurePreference(database, space);
+      const venues = payload.priorityVenues && mergeSourceTitles([], payload.priorityVenues.map(venue => cleanText(venue).slice(0, 120))).slice(0, 30);
+      if (venues && !venues.length) return Response.json({ error: "At least one priority venue is required" }, { status: 400 });
+      const customVenues = venues && JSON.stringify(venues) !== JSON.stringify(mergeSourceTitles([], current.priorityVenues));
+      const trackedAuthors = payload.trackedAuthors
+        ? Array.from(new Set(payload.trackedAuthors.map(author => cleanText(author).slice(0, 120)).filter(Boolean))).slice(0, 20)
+        : current.trackedAuthors;
       const explorationMode: ExplorationMode = ["focused", "balanced", "open"].includes(payload.explorationMode || "")
         ? payload.explorationMode as ExplorationMode : current.explorationMode;
       await database.prepare(
-        `INSERT INTO monitor_preferences (id, space_id, profile_key, priority_venues, tracked_authors, exploration_mode, user_modified)
-         VALUES (?, ?, ?, ?, ?, ?, 1)
-         ON CONFLICT(space_id) DO UPDATE SET priority_venues = excluded.priority_venues,
-         tracked_authors = excluded.tracked_authors, exploration_mode = excluded.exploration_mode,
-         user_modified = 1, updated_at = CURRENT_TIMESTAMP`,
-      ).bind(crypto.randomUUID(), space.id, current.profileKey, JSON.stringify(venues), JSON.stringify(trackedAuthors), explorationMode).run();
+        `UPDATE monitor_preferences SET priority_venues = CASE WHEN ? THEN ? ELSE priority_venues END,
+         tracked_authors = ?, exploration_mode = ?, user_modified = CASE WHEN ? THEN 1 ELSE user_modified END,
+         updated_at = CURRENT_TIMESTAMP WHERE space_id = ?`,
+      ).bind(customVenues ? 1 : 0, JSON.stringify(venues || []), JSON.stringify(trackedAuthors), explorationMode, customVenues ? 1 : 0, space.id).run();
     }
     // Saving a source choice changes future discovery, not the existing review ledger.
     await database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = date('now')").bind(space.id).run();

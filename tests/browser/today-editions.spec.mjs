@@ -9,6 +9,7 @@ const editionOption=(page,id)=>editionList(page).locator(`button[data-edition-id
 test('followed journals retain drafts and scan history when model suggestions are added',async({page})=>{
  const plan=researchSourcePlan('量子物理实验','研究量子网络、量子存储、纠缠分发和时钟同步');
  const initial=['My journal','Optica'];
+ let automatic=true;
  const scans=[{key:'optica',lastScannedAt:'2026-11-25 08:03:00',lastSuccessfulScanAt:null}];
  let refreshes=0,saved,latestMonitor;
  await page.route(url=>url.pathname==='/api/research-sources',route=>{
@@ -27,7 +28,7 @@ test('followed journals retain drafts and scan history when model suggestions ar
   if(route.request().method()!=='GET')return route.abort();
   const response=await route.fetch(),body=await response.json();
   latestMonitor={...body.monitor,status:'ready',scanJob:null,qualityQueue:null,lastRunAt:new Date().toISOString(),
-   preferences:{...body.monitor.preferences,priorityVenues:initial,trackedAuthors:['Kept Author']}};
+   preferences:{...body.monitor.preferences,priorityVenues:automatic?plan.defaultVenues:initial,userModified:!automatic,trackedAuthors:['Kept Author']}};
   return route.fulfill({response,json:{...body,monitor:latestMonitor}});
  });
  await page.goto('/__acceptance/start');
@@ -36,19 +37,27 @@ test('followed journals retain drafts and scan history when model suggestions ar
  const modal=page.getByRole('dialog');
  const followed=modal.getByRole('region',{name:'已关注',exact:true});
  const additions=modal.getByRole('region',{name:'建议补充',exact:true});
+ await expect(modal.getByText(/已按研究方向自动启用/)).toBeVisible();
+ await expect(followed.getByRole('checkbox',{name:'Nature Physics',exact:true})).toBeChecked();
+ await expect(followed.getByRole('checkbox',{name:'Optica Quantum',exact:true})).toBeChecked();
+ expect(saved).toBeUndefined();
+ automatic=false;
+ await page.reload();
+ await page.getByRole('button',{name:'设置重点来源',exact:true}).click();
+ await expect(modal.getByText(/使用你保存的关注名单/)).toBeVisible();
  await expect(followed.getByRole('checkbox',{name:'My journal',exact:true})).toBeChecked();
  await expect(followed.getByText(/上次检索.*本次未成功/)).toBeVisible();
  await expect(additions.getByRole('checkbox',{name:'Optica Quantum',exact:true})).not.toBeChecked();
  expect(refreshes).toBe(0);
  await modal.getByRole('button',{name:'更新建议',exact:true}).click();
  await expect(additions.getByText('优先查存储与中继的实验设计。',{exact:true})).toBeVisible();
- await additions.getByRole('button',{name:'添加 5 本建议',exact:true}).click();
+ await additions.getByRole('button',{name:/^添加 \d+ 本建议$/}).click();
  await expect(followed.getByRole('checkbox',{name:'My journal',exact:true})).toBeChecked();
  await expect(additions.getByRole('checkbox',{name:'PRX Quantum',exact:true})).toBeChecked();
  expect(saved).toBeUndefined();
  await modal.getByRole('button',{name:/^保存关注来源/}).click();
  await expect(modal).toHaveCount(0);
- expect(saved.priorityVenues).toEqual([...initial,...plan.defaultVenues.filter(title=>!initial.includes(title)),'PRX Quantum']);
+ expect(saved.priorityVenues).toEqual([...initial,...plan.defaultVenues.filter(title=>!initial.includes(title))]);
  expect(saved.trackedAuthors).toEqual(['Kept Author']);
  expect(refreshes).toBe(1);
 });

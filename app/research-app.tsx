@@ -2289,6 +2289,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [sourceSection, setSourceSection] = useState("suggested");
   const [spaceSection, setSpaceSection] = useState("existing");
   const [venueDraft, setVenueDraft] = useState("");
+  const openedVenueDraft = useRef("");
   const [authorDraft, setAuthorDraft] = useState("");
   const [explorationDraft, setExplorationDraft] = useState<"focused" | "balanced" | "open">("balanced");
   const [savingPreferences, setSavingPreferences] = useState(false);
@@ -3923,7 +3924,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
   const openSourceSettings = () => {
     setSourceSection("suggested");
-    setVenueDraft((monitor?.preferences?.priorityVenues || []).join("\n"));
+    openedVenueDraft.current = (monitor?.preferences?.priorityVenues || []).join("\n");
+    setVenueDraft(openedVenueDraft.current);
     setAuthorDraft((monitor?.preferences?.trackedAuthors || []).join("\n"));
     setExplorationDraft(monitor?.preferences?.explorationMode || "balanced");
     setSourceSettingsOpen(true);
@@ -3940,7 +3942,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       const response = await fetch("/api/monitor", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spaceId: activeSpace.id, priorityVenues, trackedAuthors, explorationMode: explorationDraft, reset, rescan }),
+        body: JSON.stringify({ spaceId: activeSpace.id, priorityVenues: venueDraft !== openedVenueDraft.current ? priorityVenues : undefined, trackedAuthors, explorationMode: explorationDraft, reset, rescan }),
       });
       const data = await response.json() as { monitor?: MonitorState };
       if (!response.ok || !data.monitor) throw new Error("preference update failed");
@@ -6141,7 +6143,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         <div className="v2-modal pi-dialog-workspace" data-pi-dialog="sources" tabIndex={-1} role="dialog" aria-modal="true" aria-label={t.sourceSettingsTitle}>
           <button className="v2-modal-backdrop" type="button" aria-label={t.close} onClick={() => setSourceSettingsOpen(false)} />
           <div className="v2-source-settings">
-            <div className="v2-modal-head"><div><p className="v2-kicker">{t.prioritySources}</p><h2>{locale === "zh" ? "关注来源" : "Followed sources"}</h2><p>{defaultSpaceName(activeSpace.name, locale)} · {locale === "zh" ? "保存后用于后续检索" : "Saved choices apply to future discovery"}</p></div><button type="button" aria-label={t.close} onClick={() => setSourceSettingsOpen(false)}>×</button></div>
+            <div className="v2-modal-head"><div><p className="v2-kicker">{t.prioritySources}</p><h2>{locale === "zh" ? "关注来源" : "Followed sources"}</h2><p>{defaultSpaceName(activeSpace.name, locale)} · {monitor.preferences.userModified ? (locale === "zh" ? "使用你保存的关注名单" : "Using your saved selection") : (locale === "zh" ? "已按研究方向自动启用" : "Applied automatically for your research direction")}</p></div><button type="button" aria-label={t.close} onClick={() => setSourceSettingsOpen(false)}>×</button></div>
             <form onSubmit={(event) => { event.preventDefault(); void saveSourceSettings(false); }}>
               <nav className="pi-dialog-nav" aria-label={locale === "zh" ? "来源设置" : "Source settings"}>{[["suggested", "建议来源", "Suggestions"], ["manual", "来源与作者", "Sources & authors"], ["range", "探索范围", "Exploration"]].map(([id, zh, en]) => <button type="button" key={id} aria-pressed={sourceSection === id} onClick={() => setSourceSection(id)}>{locale === "zh" ? zh : en}</button>)}</nav>
               <div hidden={sourceSection !== "suggested"}>
