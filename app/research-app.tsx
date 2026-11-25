@@ -864,7 +864,7 @@ const copy = {
     saveSources: "保存并重新扫描",
     resetSources: "恢复 Pi 默认",
     savingSources: "正在保存",
-    sourcesSaved: "重点来源已保存，Pi 正在按新规则重新扫描",
+    sourcesSaved: "关注来源已保存",
     introLabel: "论文介绍",
     whySuitable: "为什么适合读",
     priorityVenueLabel: "重点来源",
@@ -1080,7 +1080,7 @@ const copy = {
     saveSources: "Save and rescan",
     resetSources: "Restore Pi defaults",
     savingSources: "Saving",
-    sourcesSaved: "Priority sources saved; Pi is rescanning with the new rules",
+    sourcesSaved: "Followed sources saved",
     introLabel: "Paper introduction",
     whySuitable: "Why it is worth reading",
     priorityVenueLabel: "Priority venue",
@@ -2271,7 +2271,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [answerModel, setAnswerModel] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [saved, setSaved] = useState<Record<string, boolean>>({});
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState<string | { tone: "success"; message: string }>("");
   const [mobileNav, setMobileNav] = useState(false);
   const [monitor, setMonitor] = useState<MonitorState | null>(null);
   const [monitorRequest, setMonitorRequest] = useState<"reading" | "automatic" | "manual" | null>(null);
@@ -3950,7 +3950,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       setVenueDraft((data.monitor.preferences?.priorityVenues || []).join("\n"));
       setAuthorDraft((data.monitor.preferences?.trackedAuthors || []).join("\n"));
       setSourceSettingsOpen(false);
-      setToast(rescan ? t.sourcesSaved : (locale === "zh" ? "关注来源已保存，将用于后续扫描" : "Sources saved for future discovery"));
+      setToast({ tone: "success", message: reset ? (locale === "zh" ? "已恢复默认关注来源" : "Default sources restored") : t.sourcesSaved });
       if (!rescan) return;
       setMonitorRequest("manual");
       stopPolling = startMonitorPolling(activeSpace.id, setMonitor);
@@ -6246,7 +6246,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
       {mobileNav && <button className="v2-mobile-backdrop" type="button" aria-label={t.close} onClick={() => setMobileNav(false)} />}
       {feedbackReceipt?.spaceId === activeSpace.id && <aside className="pi-feedback-receipt" role="status"><button className="pi-receipt-close" aria-label={locale === "zh" ? "关闭反馈回执" : "Close feedback receipt"} onClick={() => setFeedbackReceipt(null)}>×</button><strong>{locale === "zh" ? "反馈已记录" : "Feedback saved"}</strong><p><MathText>{feedbackReceipt.title}</MathText></p><small>{feedbackReceipt.effect}</small>{feedbackReceipt.error && <p role="alert">{feedbackReceipt.error}</p>}<div className="pi-receipt-actions">{nextReadingId && nextReadingId !== feedbackReceipt.paper.id && <button type="button" onClick={() => {setFeedbackReceipt(null);void openRoutePaper(nextReadingId,"today");}}>{locale === "zh" ? "继续下一篇推荐" : "Next recommended paper"} →</button>}<button disabled={feedbackBusy} onClick={() => saveFeedback(feedbackReceipt.paper, feedbackReceipt.kind, undefined, "", false)}>{feedbackBusy ? (locale === "zh" ? "保存中…" : "Saving…") : (locale === "zh" ? (feedbackReceipt.kind === "save" ? "撤销收藏" : "撤回判断") : "Withdraw feedback")}</button><button onClick={() => void openRecommendationMemory()}>{locale === "zh" ? "查看研究偏向" : "View research interests"} →</button></div></aside>}
-      {toast && !feedbackReceipt && <div className="v2-toast"><span>✓</span>{toast}</div>}
+      {toast && !feedbackReceipt && (typeof toast === "string"
+        ? <div className="v2-toast"><span>✓</span>{toast}</div>
+        : <div className="v2-toast" data-tone={toast.tone} role="status"><InterfaceIcon name="check" />{toast.message}</div>)}
     </div>
   );
 }

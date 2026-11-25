@@ -1844,6 +1844,36 @@ main { min-width: 0; }
   animation: toast-in .2s ease-out;
 }
 .v2-toast span { width: 16px; height: 16px; border-radius: 50%; background: #66806e; display: grid; place-items: center; font-size: 7px; }
+.v2-toast[data-tone="success"] {
+  inset: auto max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) auto;
+  inline-size: max-content;
+  max-inline-size: calc(100% - 32px);
+  padding: 8px 13px 8px 10px;
+  border-color: #dce5e0;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 3px 16px #172b4114;
+  color: #25352f;
+  font: 550 14px/1.45 var(--font-geist-sans, Arial), sans-serif;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.v2-toast[data-tone="success"] > .pi-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  background: #eaf5ee;
+  color: #2f6d4b;
+}
+@media (max-width: 600px) {
+  .v2-toast[data-tone="success"] { inset-inline: 16px; margin-inline: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v2-toast[data-tone="success"] { animation: none; }
+}
 
 @media (max-width: 1120px) {
   .v2-topbar { grid-template-columns: minmax(120px,.7fr) minmax(280px,1.3fr) auto; gap: 15px; }
