@@ -143,5 +143,87 @@ export const verifiedPublisherFigureSets: Record<string, PaperFigure[]> = {
       "version": "published",
       "license": "by/4.0"
     }
+  ],
+  "10.1103/prxquantum.3.020341": [
+    {
+      "url": "/brief-demo/fitzke-star-qkd-figure-1.png",
+      "label": "1",
+      "sourceUrl": "https://journals.aps.org/prxquantum/abstract/10.1103/PRXQuantum.3.020341#f1",
+      "caption": "基于时隙纠缠的 BBM92 密钥分发原理。",
+      "captionEn": "Principle of BBM92 quantum key distribution using time-bin entanglement.",
+      "version": "published",
+      "license": "by/4.0",
+      "credit": "Erik Fitzke et al."
+    },
+    {
+      "url": "/brief-demo/fitzke-star-qkd-figure-2.png",
+      "label": "2",
+      "sourceUrl": "https://journals.aps.org/prxquantum/abstract/10.1103/PRXQuantum.3.020341#f2",
+      "caption": "四用户星形网络的实验装置，展示光子对产生、波分解复用和各节点的接收模块。",
+      "captionEn": "Four-user star-network setup showing photon-pair generation, wavelength demultiplexing and the receiving modules.",
+      "version": "published",
+      "license": "by/4.0",
+      "credit": "Erik Fitzke et al."
+    },
+    {
+      "url": "/brief-demo/fitzke-star-qkd-figure-3.png",
+      "label": "3",
+      "sourceUrl": "https://journals.aps.org/prxquantum/abstract/10.1103/PRXQuantum.3.020341#f3",
+      "caption": "光子经 10.5 公里光纤后的到达时间直方图。",
+      "captionEn": "Photon arrival-time histogram after transmission through 10.5 km of fiber.",
+      "version": "published",
+      "license": "by/4.0",
+      "credit": "Erik Fitzke et al."
+    },
+    {
+      "url": "/brief-demo/fitzke-star-qkd-figure-4.png",
+      "label": "4",
+      "sourceUrl": "https://journals.aps.org/prxquantum/abstract/10.1103/PRXQuantum.3.020341#f4",
+      "caption": "两组用户同时交换密钥时的误码率和密钥率。",
+      "captionEn": "Error rates and key rates for two simultaneous user pairs.",
+      "version": "published",
+      "license": "by/4.0",
+      "credit": "Erik Fitzke et al."
+    },
+    {
+      "url": "/brief-demo/fitzke-star-qkd-figure-5.png",
+      "label": "5",
+      "sourceUrl": "https://journals.aps.org/prxquantum/abstract/10.1103/PRXQuantum.3.020341#f5",
+      "caption": "经光纤盘同时分发密钥时的长期稳定性。",
+      "captionEn": "Long-term stability of simultaneous key distribution over fiber spools.",
+      "version": "published",
+      "license": "by/4.0",
+      "credit": "Erik Fitzke et al."
+    },
+    {
+      "url": "/brief-demo/fitzke-star-qkd-figure-6.png",
+      "label": "6",
+      "sourceUrl": "https://journals.aps.org/prxquantum/abstract/10.1103/PRXQuantum.3.020341#f6",
+      "caption": "不同波分信道对在 60.5 公里光纤上的表现。",
+      "captionEn": "Performance of different wavelength channel pairs over 60.5 km of fiber.",
+      "version": "published",
+      "license": "by/4.0",
+      "credit": "Erik Fitzke et al."
+    },
+    {
+      "url": "/brief-demo/fitzke-star-qkd-figure-7.png",
+      "label": "7",
+      "sourceUrl": "https://journals.aps.org/prxquantum/abstract/10.1103/PRXQuantum.3.020341#f7",
+      "caption": "四个用户的各个配对在不同链路长度下的误码率和筛选后密钥率。",
+      "captionEn": "Error rates and sifted key rates for each pair of four users at different link lengths.",
+      "version": "published",
+      "license": "by/4.0",
+      "credit": "Erik Fitzke et al."
+    },
+    {
+      "url": "/brief-demo/fitzke-star-qkd-figure-9.png",
+      "label": "9",
+      "sourceUrl": "https://journals.aps.org/prxquantum/abstract/10.1103/PRXQuantum.3.020341#f9",
+      "caption": "部署光纤现场测试的误码率与安全密钥率。",
+      "captionEn": "Error and secret key rates from the deployed-fiber field trial.",
+      "version": "published",
+      "license": "by/4.0",
+      "credit": "Erik Fitzke et al."
+    }
   ]
 };

@@ -11,12 +11,17 @@ const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const clean=(value:string)=>value.replace(/<annotation\b[^>]*>[\s\S]*?<\/annotation>/gi,' ')
   .replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 
+function prxQuantumArticleUrl(doi:string) {
+  const match=doi.match(/^10\.1103\/prxquantum(\.\d+\.\d+)$/i);
+  return match?'https://'+hostname+'/prxquantum/abstract/10.1103/PRXQuantum'+match[1]:'';
+}
+
 function apsArticleUrl(value:string,doi:string){
   try{
     const url=new URL(value);
     const match=url.pathname.match(/^\/([a-z][a-z0-9]{1,20})\/(abstract|article)\/(10\.1103\/[a-z0-9.-]+)\/?$/i);
     if(url.protocol==='https:'&&url.hostname===hostname&&!url.username&&!url.password&&!url.port&&match?.[3].toLowerCase()===doi)
-      return 'https://'+hostname+'/'+match[1].toLowerCase()+'/abstract/'+match[3];
+      return prxQuantumArticleUrl(doi)||'https://'+hostname+'/'+match[1].toLowerCase()+'/abstract/'+match[3];
   }catch{ /* Use the publisher's DOI resolver when the stored link is not an APS article URL. */ }
   return '';
 }
@@ -71,7 +76,7 @@ export function parseApsPaperFigures(html:string,articleUrl:string,doi:string):P
 
 export async function apsPaperFigures(doi:string,paperUrl:string,fetchSource:(url:string)=>Promise<Response>):Promise<PaperFigureResult>{
   if(!apsDoi.test(doi))return unavailable;
-  let link=apsArticleUrl(paperUrl,doi);
+  let link=prxQuantumArticleUrl(doi)||apsArticleUrl(paperUrl,doi);
   if(!link){
     const redirect=await fetchSource('https://link.aps.org/doi/'+doi);
     if(redirect.status<300||redirect.status>=400)return unavailable;

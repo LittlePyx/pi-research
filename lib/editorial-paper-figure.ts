@@ -24,6 +24,23 @@ export function isMetropolitanFibrePaper(doi?:string|null,sourceUrl?:string){
 }
 
 export function verifiedPreprintFigures(doi:string|null):PaperFigureResult|null {
+  if(doi==="10.1364/opticaq.592786"){
+    // arXiv v2 lists the journal DOI, which is also registered by DataCite.
+    const preprint="https://arxiv.org/html/2602.00253v2";
+    const [figure,...moreFigures]=[
+      {label:"1",anchor:"S2.F1",file:"exp_concept_fig_final.png",zh:"24.4 公里现网光纤连接埃文斯顿和芝加哥。量子光子与经典通信、同步信号共用一根光纤。",en:"A 24.4 km deployed fiber carries quantum, classical communications, and synchronization signals between Evanston and Chicago."},
+      {label:"2",anchor:"S2.F2",file:"osa_figure.svg",zh:"经典通信链路与同步信号的实测光谱。",en:"Measured optical spectra of the classical communications link and synchronization signal."},
+      {label:"3",anchor:"S2.F3",file:"new_sprs_figure.svg",zh:"经典光信号在量子信道波段产生的自发拉曼散射。",en:"Spontaneous Raman scattering from the classical light in the quantum-channel band."},
+      {label:"4",anchor:"S2.F4",file:"new_jitter_figure.png",zh:"比较本地与远端同步条件下的到达时间偏差。",en:"Arrival-time differences under local and remote synchronization."},
+      {label:"5",anchor:"S2.F5",file:"exp_detail_fig_final.png",zh:"实验装置图，展示纠缠光源、波分复用和两端探测。",en:"Experimental setup showing the entangled-photon source, wavelength multiplexing and detection at both ends."},
+      {label:"6",anchor:"S3.F6",file:"tpi_figure.png",zh:"对比空载光纤与经典通信共存时的双光子干涉。",en:"Two-photon interference with dark fiber and with co-propagating classical communications."},
+      {label:"7",anchor:"S3.F7",file:"fid_figure.png",zh:"两种链路条件下重建的纠缠态密度矩阵。",en:"Reconstructed entangled-state density matrices under both link conditions."},
+    ].map(({label,anchor,file,zh,en}):PaperFigure=>({
+      url:preprint+"/"+file,label,sourceUrl:preprint+"#"+anchor,
+      caption:zh,captionEn:en,version:"preprint",credit:"Gina M. Talcott et al.",
+    }));
+    return {status:"available",figure,moreFigures};
+  }
   if(doi==="10.1088/2058-9565/aec62d"){
     // Same title and all three authors in Crossref and the pinned arXiv version.
     const preprint="https://arxiv.org/html/2606.09805v1";
@@ -100,11 +117,18 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const normalizedDoi=figureDoi(doi,sourceUrl);
   const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s41586-[\w-]+)(?:[/?#]|$)/i)?.[1]?.toLowerCase();
   const arxivId=preprintIdentity(normalizedDoi,sourceUrl);
-  const checkedPublisher=normalizedDoi?verifiedPublisherFigureSets[normalizedDoi]:undefined;
+  const fitzkePaper=normalizedDoi==="10.1103/prxquantum.3.020341"||arxivId==="2110.13795";
+  const publisherDoi=fitzkePaper?"10.1103/prxquantum.3.020341":normalizedDoi;
+  const checkedPublisher=publisherDoi?verifiedPublisherFigureSets[publisherDoi]:undefined;
   if(checkedPublisher?.length){
     const [figure,...moreFigures]=checkedPublisher;
-    return {status:"available",figure,moreFigures};
+    return {status:"available",figure,moreFigures,...(fitzkePaper?{linkedFigures:[{
+      label:"8",sourceUrl:"https://journals.aps.org/prxquantum/abstract/10.1103/PRXQuantum.3.020341#f8",
+      caption:"现场测试的部署光纤线路",captionEn:"Deployed fiber route used in the field trial",
+    }]}:{})};
   }
+  if(normalizedDoi==="10.1364/opticaq.592786"||arxivId==="2602.00253")
+    return verifiedPreprintFigures("10.1364/opticaq.592786");
   if(normalizedDoi==="10.1088/2058-9565/aec62d"||arxivId==="2606.09805")
     return verifiedPreprintFigures("10.1088/2058-9565/aec62d");
   const optics=verifiedOpticsPreprints.find(item=>item.doi===normalizedDoi||item.arxivId===arxivId);

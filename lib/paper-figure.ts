@@ -31,7 +31,7 @@ export function hasThirdPartyFigureCredit(caption:string) {
 
 function figurePriority(figure:PaperFigure) {
  const opening=figure.caption.replace(numberedFigure,'').replace(/^\s*[:.—–-]?\s*/,'').split(/[.:;!?](?:\s|$)/,1)[0];
- const methods=/\b(?:schematic|illustration|concept(?:ual)? diagram|flow\s*chart|work\s*flow|protocol|architecture|apparatus|set[ -]?up|(?:chip|device|system) layout|network topology|(?:families|family) of [\w -]*codes|code tilings?)\b/i;
+ const methods=/\b(?:schematic|illustration|concept(?:ual)? diagram|flow\s*chart|work\s*flow|scheme (?:for|of)|protocol|architecture|apparatus|set[ -]?up|(?:chip|device|system) layout|network topology|(?:families|family) of [\w -]*codes|code tilings?)\b/i;
  const result=/\b(?:results?|measurements?|performance|data|distributions?|histograms?|curves?|autocorrelation)\b/i;
  const firstMethod=opening.search(methods),firstResult=opening.search(result);
  const describesMethod=firstMethod>=0&&(firstResult<0||firstMethod<firstResult);
@@ -70,9 +70,11 @@ function sameFigureTitle(left:string,right:string){
  return hyphenPattern(left).test(b)||hyphenPattern(right).test(a);
 }
 
-export function dataCiteFigureSearch(title:string) {
+export function dataCiteFigureSearch(title:string,doi?:string|null) {
  const url=new URL('https://api.datacite.org/dois');
- url.searchParams.set('query','titles.title:"'+title.trim().slice(0,300).replace(/["\\]/g,' ')+'" AND prefix:10.48550');
+ const titleQuery='titles.title:"'+title.trim().slice(0,300).replace(/["\\]/g,' ')+'"';
+ const doiQuery=doi&&/^10\.\d{4,9}\/[a-z\d._;():/+-]+$/i.test(doi)?'relatedIdentifiers.relatedIdentifier:"'+doi+'"':'';
+ url.searchParams.set('query',(doiQuery?'('+doiQuery+' OR '+titleQuery+')':titleQuery)+' AND prefix:10.48550');
  url.searchParams.set('page[size]','5');
  return url.href;
 }
@@ -98,12 +100,15 @@ export function dataCiteFigurePreprint(payload:unknown,doi:string,title:string,f
  const matches=new Map<string,boolean>();
  for(const record of parseDataCiteArxivRecords(payload)){
   const id=figureArxivId('',record.dataCiteDoi);
-  if(!id||!sameFigureTitle(record.title,title)||record.publishedDoi&&record.publishedDoi!==doi)continue;
+  const confirmed=record.publishedDoi===doi;
+  if(!id||record.publishedDoi&&!confirmed||!confirmed&&!sameFigureTitle(record.title,title))continue;
   if(!sameFigureAuthor(record.authors[0]||'',firstAuthor))continue;
-  matches.set(id,record.publishedDoi===doi);
+  matches.set(id,confirmed);
  }
- if(matches.size!==1)return null;
- const [id,confirmed]=matches.entries().next().value!;
+ const exact=[...matches].filter(([,confirmed])=>confirmed);
+ const candidates=exact.length?exact:[...matches];
+ if(candidates.length!==1)return null;
+ const [id,confirmed]=candidates[0];
  return {id,confirmed};
 }
 

@@ -17,11 +17,22 @@ const originalFigureCases=[
   {title:'High-fidelity parallel entangling gates on a neutral-atom quantum computer',doi:'10.1038/s41586-023-06481-y',width:1400,figures:2,version:'期刊正式版'},
   {title:'Long-distance coherent quantum communications in deployed telecom networks',doi:'10.1038/s41586-025-08801-w',width:1465,figures:2,version:'作者接受稿'},
  ]],
+ ['the Talcott paper',[
+  {title:'Quantum entanglement distribution coexisting with high-rate, broadband classical optical communications over a real-world fiber connecting remote, synchronized nodes',doi:'10.1364/opticaq.592786',width:480,figures:7,version:'预印本图版',arxiv:'2602.00253v2',setup:'5',setupCaption:'实验装置图，展示纠缠光源'},
+ ]],
+ ['the Fitzke paper',[
+  {title:'Scalable Network for Simultaneous Pairwise Quantum Key Distribution via Entanglement-Based Time-Bin Coding',doi:'10.1103/prxquantum.3.020341',width:800,figures:8,version:'期刊正式版',setup:'2',setupCaption:'四用户星形网络的实验装置'},
+ ]],
 ];
 
 for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Today and in the reader',async({page})=>{
  const sources=cases.map((source,index)=>({...sample.sources[index],...source,url:'https://doi.org/'+source.doi}));
  const today='/#today?space=acceptance-library';
+ for(const source of sources.filter(item=>item.setup)){
+  if(source.arxiv)await page.route('https://arxiv.org/html/'+source.arxiv+'/**',route=>route.fulfill({contentType:'image/svg+xml',body:svg}));
+  await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===source.id,
+   route=>route.fulfill({status:503,json:{status:'unavailable'}}));
+ }
  await page.route(url=>url.pathname==='/api/monitor',async route=>{
   if(route.request().method()!=='GET')return route.abort();
   const response=await route.fetch(),body=await response.json();
@@ -32,7 +43,7 @@ for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Tod
  await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>route.fulfill({json:{
   brief:{snapshotId:'optics-figure-fixture',capturedAt:'2026-11-25T03:00:00Z',job:{trigger:'manual'},scope:{problemId:null},
    summary:{briefDate:'2026-11-25'},records:sources.map(p=>({paperId:p.id,selected:true,title:p.title,doi:p.doi,url:p.url,signalZh:'核对装置。',queries:[]})),currentStates:[],
-   coverage:{bounded:false,capturedCount:2,candidateCount:2,reviewCount:2}},
+   coverage:{bounded:false,capturedCount:sources.length,candidateCount:sources.length,reviewCount:sources.length}},
   archive:{editions:[],currentId:'optics-figure-fixture',changes:null},
  }}));
  await page.goto('/__acceptance/start');
@@ -47,6 +58,12 @@ for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Tod
   await expect(gallery.getByRole('button',{name:'图 1',exact:true})).toHaveAttribute('aria-current','true');
   await expect.poll(()=>gallery.locator('.pi-figure-slide').first().getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
   await expect(gallery.locator('.pi-figure-slide').first().locator('figcaption')).toContainText(source.version);
+  if(source.setup){
+   const setup=gallery.getByRole('button',{name:'图 '+source.setup,exact:true});
+   await setup.click();
+   await expect(setup).toHaveAttribute('aria-current','true');
+   await expect(gallery.getByRole('img',{name:new RegExp(source.setupCaption)})).toBeInViewport();
+  }
   await page.goBack();
   await expect(page).toHaveURL(/#today/);
  }

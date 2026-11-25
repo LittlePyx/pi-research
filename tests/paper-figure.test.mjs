@@ -47,10 +47,46 @@ test('the transatlantic paper displays the original configurations and the relay
  assert.equal(result.moreFigures[0].sourceUrl,'https://arxiv.org/html/2606.09805v1#S2.F4');
 });
 
+test('the Talcott paper uses the same original gallery for the journal DOI and arXiv',()=>{
+ const result=editorialPaperFigure('10.1364/OPTICAQ.592786');
+ assert.deepEqual(result,editorialPaperFigure(null,'https://arxiv.org/abs/2602.00253v2'));
+ const [lead,...rest]=[result.figure,...result.moreFigures];
+ assert.equal(lead.url,'https://arxiv.org/html/2602.00253v2/exp_concept_fig_final.png');
+ assert.equal(lead.sourceUrl,'https://arxiv.org/html/2602.00253v2#S2.F1');
+ assert.deepEqual(rest.map(item=>item.label),['2','3','4','5','6','7']);
+ assert.equal(rest.find(item=>item.label==='5').sourceUrl,'https://arxiv.org/html/2602.00253v2#S2.F5');
+ assert.equal(result.figure.version,'preprint');
+});
+
+test('the Fitzke gallery leads with published Figure 1 and preserves the source for Figure 8',()=>{
+ const result=editorialPaperFigure('10.1103/PRXQuantum.3.020341');
+ assert.deepEqual(result,editorialPaperFigure(null,'https://arxiv.org/abs/2110.13795v3'));
+ assert.equal(result.figure.label,'1');
+ assert.deepEqual(result.moreFigures.map(item=>item.label),['2','3','4','5','6','7','9']);
+ assert.match(result.linkedFigures[0].sourceUrl,/PRXQuantum[.]3[.]020341#f8$/);
+ for(const image of [result.figure,...result.moreFigures]){
+  assert.equal(image.license,'by/4.0');
+  assert.equal(image.version,'published');
+  assert.match(image.sourceUrl,new RegExp('PRXQuantum[.]3[.]020341#f'+image.label+'$'));
+  const png=readFileSync(new URL('../public'+image.url,import.meta.url));
+  assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  assert.equal(png.readUInt32BE(16),800);
+ }
+});
+
 test('the DataCite search chooses a unique arXiv record using the exact title and first author',()=>{
  const resolve=(...records)=>dataCiteFigurePreprint(dataCiteResponse(...records),transatlanticDoi,transatlanticTitle,'Kimia Mohammadi');
  assert.equal(new URL(dataCiteFigureSearch(transatlanticTitle)).hostname,'api.datacite.org');
  assert.match(new URL(dataCiteFigureSearch(transatlanticTitle)).searchParams.get('query'),/ AND prefix:10.48550$/);
+ const linked=(title)=>dataCiteMatch({titles:[{title}],relatedIdentifiers:[
+  {relationType:'IsVersionOf',relatedIdentifierType:'DOI',relatedIdentifier:transatlanticDoi}
+ ]});
+ assert.match(new URL(dataCiteFigureSearch(transatlanticTitle,transatlanticDoi)).searchParams.get('query'),
+  /relatedIdentifiers[.]relatedIdentifier:"10[.]1088\/2058-9565\/journal-metadata-fixture"/);
+ const result=resolve(linked('Earlier preprint title'),{...dataCiteMatch(),id:'10.48550/arxiv.2606.09806'});
+ assert.equal(result.id,'2606.09805');
+ assert.equal(result.confirmed,true);
+ assert.equal(resolve(linked('Earlier title'),{...linked('Another version'),id:'10.48550/arxiv.2606.09806'}),null);
  assert.equal(resolve(dataCiteMatch()).id,'2606.09805');
  assert.equal(resolve(dataCiteMatch({creators:[{name:'K. Mohammadi'}]})).id,'2606.09805');
  assert.equal(resolve(dataCiteMatch({creators:[{name:'R. Mohammadi'}]})),null);
@@ -343,6 +379,19 @@ test('APS resolves the article, prefers full-size official artwork, and checks r
  assert.equal(called[1],apsUrl);
  const badRedirect=await apsPaperFigures(apsDoi,'',async()=>new Response(null,{status:302,headers:{Location:'https://outside.test/'}}));
  assert.equal(badRedirect.status,'unavailable');
+ const prxDoi='10.1103/prxquantum.3.020341';
+ const canonical='https://journals.aps.org/prxquantum/abstract/10.1103/PRXQuantum.3.020341';
+ const fromCatalog=await apsPaperFigures(prxDoi,'https://doi.org/'+prxDoi,async url=>{
+  assert.equal(url,canonical);
+  return new Response(apsFixture().replaceAll(apsDoi,prxDoi),{headers:{'Content-Type':'text/html'}});
+ });
+ assert.equal(fromCatalog.figure.sourceUrl,canonical+'#f1');
+ assert.match(fromCatalog.figure.url,/PRXQuantum[.]3[.]020341\/deliverable\//);
+ const concepts=selectPaperFigures([
+  {label:'2',url:'https://example.test/2.png',caption:'Setup for four participants'},
+  {label:'1',url:'https://example.test/1.png',caption:'The scheme for key distribution.'},
+ ]);
+ assert.equal(concepts.figure.label,'1');
 });
 test('oversized and non-HTML responses cannot become a figure document',async()=>{
  assert.equal(await boundedFigureHtml(new Response('x'.repeat(2_000_001),{headers:{'content-type':'text/html'}})),'');

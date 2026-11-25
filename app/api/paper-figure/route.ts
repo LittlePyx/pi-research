@@ -35,7 +35,7 @@ async function relatedPreprint(db:FigureDatabase,doi:string,title:string,authors
  const name=publisherAuthor?.given&&publisherAuthor.family?publisherAuthor.given+' '+publisherAuthor.family:firstFigureAuthor(authors);
  const indexedPreprint=await openAlexPreprint(db,doi,signal).catch(()=>null);
  if(indexedPreprint||!name.trim())return indexedPreprint;
- const datacite=await fetchExternalSource(dataCiteFigureSearch(title),
+ const datacite=await fetchExternalSource(dataCiteFigureSearch(title,doi),
   {redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(2500)]),headers:{Accept:'application/vnd.api+json'}},
   {database:db,sourceKey:'datacite-figure-match',maxRetries:0,maxInlineWaitMs:500});
  return dataCiteFigurePreprint(JSON.parse(await boundedFigureHtml(datacite,'json')||'{}'),doi,title,name);
