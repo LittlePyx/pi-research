@@ -47,6 +47,14 @@ test('Today groups all remaining selections and unread recommendations with orig
  const remainder=recommendations.getByRole('region',{name:'本期其他入选',exact:true});
  const unread=recommendations.getByRole('region',{name:'其他未读推荐',exact:true});
  await expect(feature.getByRole('article')).toHaveCount(3);
+ const main=page.locator('main.pi-today-home');
+ const header=main.locator('.pi-home-heading');
+ await expect(header.getByRole('heading',{name:'今日快报',level:1})).toBeVisible();
+ await expect(header.locator('time')).toHaveAttribute('datetime',issue.capturedAt);
+ await expect(header.getByRole('combobox',{name:'快报期次',exact:true})).toBeVisible();
+ await expect(main.getByRole('heading',{name:'Pi 研究快报',exact:true})).toHaveCount(0);
+ await expect(header.getByRole('link',{name:/更多推荐/})).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+ expect((await feature.boundingBox()).y-(await header.boundingBox()).y).toBeLessThan(230);
  const story=feature.getByRole('article').first();
  const evidence=story.getByRole('button',{name:'摘要依据',exact:true});
  await expect(evidence).toHaveAttribute('aria-expanded','false');
@@ -266,7 +274,7 @@ test('Today keeps the saved view stable during repeated automatic checks that st
   await page.goto('/__acceptance/start');
   await page.goto('/#today?space=acceptance-library');
   await expect.poll(()=>checks).toBe(1);
-  const toolbar=page.getByRole('region',{name:'扫描与快报期次',exact:true});
+  const toolbar=page.getByRole('region',{name:'文献扫描',exact:true});
   const scan=toolbar.getByRole('button',{name:'扫描新文献',exact:true});
   await expect(scan).toBeVisible();
   await expect(scan).toBeDisabled();
@@ -295,7 +303,7 @@ test('Today shows one compact progress line for automatic review of saved candid
  });
  await page.goto('/__acceptance/start');
  await page.goto('/#today?space=acceptance-library');
- const toolbar=page.getByRole('region',{name:'扫描与快报期次',exact:true});
+ const toolbar=page.getByRole('region',{name:'文献扫描',exact:true});
  const progress=toolbar.getByRole('status');
  await expect(progress).toHaveCount(1);
  await expect(progress).toHaveText('正在核对推荐依据 · 自动接续已有候选');

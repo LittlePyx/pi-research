@@ -34,14 +34,14 @@ function checkedResult(value:unknown, requireGoal=false):Result {
  if(data.papers.some(p=>!p||typeof p.id!=='string'||typeof p.title!=='string'))throw Error('Invalid reading response');
  return data;
 }
-export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],briefDate,onLibrary,overview,taskBrief,taskBriefError,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations}: {
+export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations}: {
  spaceId:string;spaceName?:string;fieldDescription?:string;locale:'zh'|'en';demo:boolean;refreshKey:string;scanStatus:string;blocked:string;
  onDiscover:()=>void;onRead:(id:string,task?:{trackId:string;question:string})=>void;onRoute:(id:string)=>void;onSaved:()=>void;onReadingList:(ids:string[])=>void;
  resume:{id:string;title:string;readingNote:string}|null;onProgress:()=>void;
  excludedReadingIds?:string[];
  bibliography?:{id:string;venue:string;authors:string;publishedAt:string|null;recommendedAt?:string|null;url?:string;doi?:string|null}[];
  searchPapers?:{id:string;researchProblemId?:string}[];
- taskBrief?:TaskBriefView|null;taskBriefError?:boolean;overview?:DigestOverviewData|null;briefDate?:string;onLibrary?:()=>void;discoveryNoticeVisible?:boolean;
+ taskBrief?:TaskBriefView|null;taskBriefError?:boolean;overview?:DigestOverviewData|null;onLibrary?:()=>void;discoveryNoticeVisible?:boolean;
  mode?:"home"|"reading"|"discovery";fallbackPapers?:Reading[];onFeaturedReadings?:(ids:string[])=>void;
  published?:boolean;archived?:boolean;briefLoading?:boolean;unreadRecommendations?:ReactNode;
 }) {
@@ -216,8 +216,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
   {mode!=='home'&&(editing||!goal)&&continuation}
   {(mode==='home'||goal)&&!editing&&(mode==="home"?<>
    <section className="pi-research-digest" aria-label={zh?'阅读与发现简报':'Reading and discovery brief'}>
-    <ResearchBulletin locale={locale} date={currentBrief?.summary.briefDate||(currentOverview&&!currentOverview.historical?briefDate:undefined)}
-      edition={published?(currentBrief?(archived?(zh?'往期快报':'Earlier edition'):(zh?'已发布快报':'Published edition')):undefined):demo?(zh?'演示样刊':'Sample issue'):goal?(zh?'当前研究问题':'Current research question'):undefined}
+    <ResearchBulletin locale={locale} compact
       field={fieldEdition&&!archived?{scope:fieldDescription?.trim()||spaceName,action:<button ref={addButton} type="button" onClick={startDraft}>
         {zh?'提出研究问题':'Add a research question'}
       </button>}:undefined}

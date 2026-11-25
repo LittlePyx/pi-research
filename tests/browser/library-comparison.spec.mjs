@@ -116,11 +116,11 @@ test('Today distinguishes discarding a draft, keeping a question and stopping tr
   await expect(card.getByText('已取消跟踪。论文和笔记可继续阅读。')).toBeVisible();
   await expect(card.getByText(savedQuestion,{exact:true})).toHaveCount(0);
   expect(deletes).toHaveLength(1);
-  await expect(page.getByRole('heading',{name:'Pi 研究快报',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'今日快报',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:sample.sources[0].title,exact:true})).toBeVisible();
   await page.screenshot({path:info.outputPath('today-reading-after-stop.png')});
   await page.goto('/#today?space='+spaceId+'&panel=reading');
-  await expect(page.getByRole('heading',{name:'今日',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'今日快报',exact:true})).toBeVisible();
   await expect(input).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('region',{name:'领域精选',exact:true}).getByRole('button',{name:'提出研究问题',exact:true})).toBeVisible();

@@ -25,6 +25,22 @@
   min-height: 38px; padding: 6px 12px; border: 1px solid #c7d6ea; border-radius: 7px;
   background: #fff; color: var(--bulletin-accent); font-size: 13px; font-weight: 620;
 }
+.pi-bulletin-compact .pi-bulletin-field {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center;
+  gap:0 12px; margin:0 0 10px; padding:0; border:0; border-radius:0; background:transparent;
+}
+.pi-bulletin-compact .pi-bulletin-field > div { display:contents; }
+.pi-bulletin-compact .pi-bulletin-field h3 { grid-column:1; font-size:13px; font-weight:650; }
+.pi-bulletin-compact .pi-bulletin-field p { grid-column:2; margin:0; font-size:13px; }
+.pi-bulletin-compact .pi-bulletin-field button {
+  grid-column:3; min-height:44px; padding:0; border:0; background:none; font-weight:550; white-space:nowrap;
+}
+.pi-bulletin-compact .pi-bulletin-field button:hover { text-decoration:underline; text-underline-offset:3px; }
+@container (max-width:540px) {
+  .pi-bulletin-compact .pi-bulletin-field { grid-template-columns:minmax(0,1fr) auto; }
+  .pi-bulletin-compact .pi-bulletin-field button { grid-column:2; grid-row:1; }
+  .pi-bulletin-compact .pi-bulletin-field p { grid-column:1/-1; grid-row:2; }
+}
 .pi-bulletin-feature { border: 1px solid var(--bulletin-border); border-radius: 12px; background: var(--bulletin-paper); }
 .pi-bulletin-lead { padding: clamp(20px, 4.5cqw, 44px); border-radius: 11px 11px 0 0; background: var(--bulletin-tint); }
 .pi-bulletin .pi-bulletin-lead h3 {

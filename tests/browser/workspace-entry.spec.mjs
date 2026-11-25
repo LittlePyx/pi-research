@@ -97,7 +97,7 @@ test('legacy search and Today links reach the consolidated screens',async({page}
   await expect(page.getByRole('textbox',{name:/搜索标题、作者/})).toHaveValue('erasure');
   await expect(page.getByRole('combobox',{name:'比较所属路线',exact:true})).toHaveValue('acceptance-quantum');
   await page.goto('/demo#today?space=demo-mathematics&panel=reading');
-  await expect(page.getByRole('heading',{name:'今日',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'今日快报',exact:true})).toBeVisible();
   await expect(page.locator('#today-more-reading').getByRole('link',{name:'阅读记录'})).toBeVisible();
   const utilities=page.getByRole('navigation',{name:'今日工具'});
   await expect(utilities.getByRole('link',{name:'全部阅读'})).toHaveCount(0);
@@ -207,7 +207,7 @@ test('route materials show the exact pending papers and keep old search links us
 
 test('Today groups papers around one question and preserves the reading links',async({page})=>{
   await page.goto('/demo#today?space=demo-mathematics');
-  await expect(page.getByRole('heading',{name:'Pi 研究快报'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'今日快报'})).toBeVisible();
   const feature=page.getByRole('region',{name:'本期主推'});
   await expect(feature).toHaveAttribute('data-edition','topic');
   await expect(feature.getByRole('article')).toHaveCount(2);

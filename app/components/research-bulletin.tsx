@@ -9,18 +9,18 @@ export type BulletinPaper = {
   figure?:ReactNode; evidenceUrl?:string; abstractEvidence?:ReactNode;
 };
 
-export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,onRead,onEvidence}:{
+export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,compact=false,onRead,onEvidence}:{
   locale:'zh'|'en'; papers:BulletinPaper[]; topic?:string; deck?:string; date?:string; edition?:string;
-  field?:{scope?:string; action:ReactNode};
+  field?:{scope?:string; action:ReactNode}; compact?:boolean;
   onRead?:(id:string)=>void; onEvidence?:(id:string)=>void;
 }) {
   const zh=locale==='zh';
   const PaperHeading=topic?'h4':'h3';
-  return <div className="pi-bulletin">
-    <header className="pi-bulletin-masthead">
+  return <div className={compact?"pi-bulletin pi-bulletin-compact":"pi-bulletin"}>
+    {!compact&&<header className="pi-bulletin-masthead">
       <h2>{zh?'Pi 研究快报':'Pi Research Briefing'}</h2>
       <div>{edition&&<span>{edition}</span>}{date&&<time dateTime={date}>{date}</time>}</div>
-    </header>
+    </header>}
     {field&&<section className="pi-bulletin-field" aria-label={zh?'领域精选':'Field picks'}>
       <div>
         <h3>{zh?'领域精选':'Field picks'}</h3>
