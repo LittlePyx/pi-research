@@ -8,17 +8,29 @@ test('source and notebook APIs isolate owners, paginate raw notes, expose real s
   const root=fileURLToPath(new URL('../dist/server/',import.meta.url)),modules=[];
   for await(const path of glob('**/*.js',{cwd:root}))modules.push({type:'ESModule',path:root+path});
   let externalCalls=0;
+  let modelContext;
   const mf=new Miniflare({cf:false,d1Databases:['DB'],compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat'],modulesRoot:root,
     modules:[{type:'ESModule',path:root+'memory-fixture.js',contents:`import app from './index.js';export default{async fetch(r,e,c){if(new URL(r.url).pathname==='/fixture')return Response.json(await e.DB.batch((await r.json()).map(x=>e.DB.prepare(x.sql).bind(...(x.values||[])))));return app.fetch(r,e,c)}}`},...modules],
-    outboundService:async()=>{externalCalls++;return new Response('No external calls allowed',{status:503});}});
-  const request=async(path,body,status=200,owner='memory-fixture-owner-00001',method=body?'POST':'GET')=>{const r=await mf.dispatchFetch('http://localhost'+path,{method,headers:{cookie:`pi_anonymous_workspace=${owner}`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const raw=await r.text();assert.equal(r.status,status,raw.slice(0,1000));return JSON.parse(raw);};
+    outboundService:async request=>{
+      externalCalls++;
+      if(new URL(request.url).hostname==='api.deepseek.com'){
+        modelContext=JSON.parse((await request.json()).messages[1].content);
+        const journal=modelContext.candidates.find(source=>source.title==='Optics Letters');
+        return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({sources:[
+          {id:journal.id,reasonZh:'关注时钟同步的装置与测量。',reasonEn:'Follow synchronization instruments and measurements.',paperId:journal.papers[0].id},
+        ]})}}]});
+      }
+      return new Response('No external calls allowed',{status:503});
+    }});
+  const request=async(path,body,status=200,owner='memory-fixture-owner-00001',method=body?'POST':'GET',model=false)=>{const r=await mf.dispatchFetch('http://localhost'+path,{method,headers:{cookie:`pi_anonymous_workspace=${owner}${model?'; pi_deepseek_api_key=sk-local-fixture-no-provider-access':''}`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const raw=await r.text();assert.equal(r.status,status,raw.slice(0,1000));return JSON.parse(raw);};
   const sql=rows=>request('/fixture',rows);const insert=(table,v)=>({sql:`INSERT INTO ${table} (${Object.keys(v).join(',')}) VALUES (${Object.keys(v).map(()=>'?').join(',')})`,values:Object.values(v)});
   try{
     await request('/api/research-memory?spaceId=mine',null,404);
     await sql([insert('research_spaces',{id:'mine',owner_user_id:'anonymous:memory-fixture-owner-00001',name:'量子时钟同步',member_name:'QA',description:'quantum clock synchronization'}),
       insert('research_spaces',{id:'other',owner_user_id:'anonymous:another-owner-fixture-00002',name:'Other',member_name:'QA'}),
       insert('monitor_runs',{id:'run',space_id:'mine',status:'ready',last_run_at:'2026-09-16T00:00:00Z',next_run_at:'2026-09-17T00:00:00Z'}),
-      insert('monitor_preferences',{id:'pref',space_id:'mine',profile_key:'physics',priority_venues:'["Journal of High Energy Physics"]',tracked_authors:'["Preserved Author"]',exploration_mode:'focused',user_modified:0})]);
+      insert('monitor_preferences',{id:'pref',space_id:'mine',profile_key:'physics',priority_venues:'["Journal of High Energy Physics"]',tracked_authors:'["Preserved Author"]',exploration_mode:'focused',user_modified:0}),
+      insert('monitor_discovery_coverage',{id:'journal-coverage',space_id:'mine',horizon:'days',source_key:'crossref:journal:opticsletters',channel:'journal',query_key:'fixture',query_text:'Journal: Opt. Lett.',last_scanned_at:'2026-11-25 00:30:00'})]);
     const statements=[];
     for(let n=0;n<26;n++){
       statements.push(insert('monitored_papers',{id:`p${n}`,space_id:'mine',canonical_id:`fixture:${n}`,title:`Fixture note ${n}`,venue:'Optics Letters',horizon:'days'}));
@@ -55,6 +67,7 @@ test('source and notebook APIs isolate owners, paginate raw notes, expose real s
     await request(comparisons,null,404,'another-owner-fixture-00002');
     const sources=await request('/api/research-sources?spaceId=mine');assert.equal(sources.plan.directionKey,'quantum_timing');
     const ol=sources.activity.find(a=>a.venue==='Optics Letters');assert.equal(ol.discovered,26);assert.equal(ol.recommended,1);assert.equal(ol.papers.length,2);
+    assert.deepEqual(sources.scans.map(s=>[s.key,s.lastScannedAt,s.lastSuccessfulScanAt]),[['opticsletters','2026-11-25 00:30:00','2026-11-25 00:30:00']]);
     // The normal reader refreshes untouched automatic defaults; manual choices survive.
     const state=await request('/api/monitor?spaceId=mine');assert.ok(state.monitor.preferences.priorityVenues.includes('Metrologia'));
     const payload={spaceId:'mine',priorityVenues:['Optics Letters'],trackedAuthors:['Preserved Author'],explorationMode:'focused'};
@@ -65,5 +78,13 @@ test('source and notebook APIs isolate owners, paginate raw notes, expose real s
     const reset=await request('/api/monitor',{spaceId:'mine',reset:true},200,'memory-fixture-owner-00001','PATCH');assert.deepEqual(reset.monitor.preferences.trackedAuthors,['Preserved Author']);assert.equal(reset.monitor.preferences.explorationMode,'focused');
     const counts=await sql([{sql:'SELECT COUNT(*) n FROM paper_feedback'},{sql:'SELECT COUNT(*) n FROM monitor_scan_jobs'}]);assert.deepEqual(counts.map(r=>r.results[0].n),[0,0]);
     assert.equal(externalCalls,0);
+    await request('/api/research-sources?spaceId=other',null,404,'memory-fixture-owner-00001','POST',true);
+    const noModel=await request('/api/research-sources?spaceId=mine',null,503,'memory-fixture-owner-00001','POST');
+    assert.equal(noModel.code,'model_unconfigured');
+    const ranked=await request('/api/research-sources?spaceId=mine',null,200,'memory-fixture-owner-00001','POST',true);
+    assert.equal(externalCalls,1);
+    assert.equal(ranked.ranked[0].title,'Optics Letters');
+    assert.ok(ranked.ranked[0].paperId.startsWith('p'));
+    assert.ok(!JSON.stringify(modelContext).includes('unique100%'));
   }finally{await mf.dispose();}
 });

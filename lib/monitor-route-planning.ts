@@ -290,6 +290,8 @@ export function selectPrioritizedDiscoveryPlans<T extends PrioritizableDiscovery
   // minimum durable route budget in every exploration mode.
   for (const plan of takeDistinctRoutes(corePlans.filter((item) => isRoutePlan(item) && !isRouteGapPlan(item)), 2)) add(plan);
   add(corePlans.find((item) => isRoutePlan(item) && isRouteGapPlan(item)));
+  // Keep the first journal in the rotating window from being crowded out by stronger branches.
+  add(plans.find(plan => plan.key === "priority-journal"));
 
   // Balanced/open modes keep their adjacent budget, and one adjacent route is
   // protected inside that budget when such a route exists.

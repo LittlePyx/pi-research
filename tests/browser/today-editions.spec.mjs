@@ -1,9 +1,57 @@
 import {test,expect} from '@playwright/test';
 import sample from '../fixtures/library-comparison.json' with {type:'json'};
+import {researchSourcePlan} from '../../lib/research-source-plan.ts';
 
 const editionTrigger=page=>page.getByRole('button',{name:/^快报期次 ·/});
 const editionList=page=>page.getByRole('list',{name:'快报期次',exact:true});
 const editionOption=(page,id)=>editionList(page).locator(`button[data-edition-id="${id}"]`);
+
+test('followed journals retain drafts and scan history when model suggestions are added',async({page})=>{
+ const plan=researchSourcePlan('量子物理实验','研究量子网络、量子存储、纠缠分发和时钟同步');
+ const initial=['My journal','Optica'];
+ const scans=[{key:'optica',lastScannedAt:'2026-11-25 08:03:00',lastSuccessfulScanAt:null}];
+ let refreshes=0,saved,latestMonitor;
+ await page.route(url=>url.pathname==='/api/research-sources',route=>{
+  if(route.request().method()==='POST'){
+   refreshes++;
+   const support=plan.suggestions.find(source=>source.title==='PRX Quantum');
+   return route.fulfill({json:{ranked:[{...support,modelReason:{zh:'优先查存储与中继的实验设计。',en:'Review memory and repeater experiments.'}}]}});
+  }
+  return route.fulfill({json:{plan,activity:[],scans}});
+ });
+ await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
+  if(route.request().method()==='PATCH'){
+   saved=route.request().postDataJSON();
+   return route.fulfill({json:{monitor:{...latestMonitor,preferences:{...latestMonitor.preferences,priorityVenues:saved.priorityVenues}}}});
+  }
+  if(route.request().method()!=='GET')return route.abort();
+  const response=await route.fetch(),body=await response.json();
+  latestMonitor={...body.monitor,status:'ready',scanJob:null,qualityQueue:null,lastRunAt:new Date().toISOString(),
+   preferences:{...body.monitor.preferences,priorityVenues:initial,trackedAuthors:['Kept Author']}};
+  return route.fulfill({response,json:{...body,monitor:latestMonitor}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#today?space=acceptance-library&panel=discovery');
+ await page.getByRole('button',{name:'设置重点来源',exact:true}).click();
+ const modal=page.getByRole('dialog');
+ const followed=modal.getByRole('region',{name:'已关注',exact:true});
+ const additions=modal.getByRole('region',{name:'建议补充',exact:true});
+ await expect(followed.getByRole('checkbox',{name:'My journal',exact:true})).toBeChecked();
+ await expect(followed.getByText(/上次检索.*本次未成功/)).toBeVisible();
+ await expect(additions.getByRole('checkbox',{name:'Optica Quantum',exact:true})).not.toBeChecked();
+ expect(refreshes).toBe(0);
+ await modal.getByRole('button',{name:'更新建议',exact:true}).click();
+ await expect(additions.getByText('优先查存储与中继的实验设计。',{exact:true})).toBeVisible();
+ await additions.getByRole('button',{name:'添加 5 本建议',exact:true}).click();
+ await expect(followed.getByRole('checkbox',{name:'My journal',exact:true})).toBeChecked();
+ await expect(additions.getByRole('checkbox',{name:'PRX Quantum',exact:true})).toBeChecked();
+ expect(saved).toBeUndefined();
+ await modal.getByRole('button',{name:/^保存关注来源/}).click();
+ await expect(modal).toHaveCount(0);
+ expect(saved.priorityVenues).toEqual([...initial,...plan.defaultVenues.filter(title=>!initial.includes(title)),'PRX Quantum']);
+ expect(saved.trackedAuthors).toEqual(['Kept Author']);
+ expect(refreshes).toBe(1);
+});
 
 test('Today groups all remaining selections and unread recommendations with original figure thumbnails',async({page})=>{
  const [first,last]=sample.sources;

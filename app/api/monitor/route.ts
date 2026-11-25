@@ -7,7 +7,7 @@ import { currentReadingMemories } from "../../../lib/current-reading-memories";
 import { PROBLEM_QUERY_POLICY, parseProblemQueries, protectProblemQueries, problemSourceKey, type ProblemQueries } from "../../../lib/problem-query-plan";
 import { ABSTRACT_SCOPE_RULE } from "../../../lib/abstract-integrity";
 import { buildPreferenceGuidance, feedbackExampleContext, FEEDBACK_POLICY_VERSION, PREFERENCE_GUIDANCE_RULES } from "../../../lib/feedback-policy.mjs";
-import { researchSourcePlan, sourcePlanIssn, normalizeSourceTitle } from "../../../lib/research-source-plan";
+import { catalogSource, mergeSourceTitles, normalizeSourceTitle, priorityJournalWindow, researchSourcePlan, sourcePlanIssn } from "../../../lib/research-source-plan";
 import { readDailyReviewProgress, needsDailyReviewTopup, dailyReviewTopupDue, DAILY_TOPUP_INTERVAL_MS } from "../../../lib/daily-review-target";
 import { CITATION_SCAN_SEEDS_SQL, citationDiscoveryDescription } from "../../../lib/citation-scan-seeds";
 import { pendingQualityCandidateCondition, qualityQueueCountsSql, qualityAbstractDetailsSql } from "../../../lib/monitor-quality-status-sql.mjs";
@@ -926,6 +926,7 @@ function isPriorityVenue(venue: string, priorityVenues: string[]) {
   const normalized = normalizeVenue(venue);
   if (!normalized) return false;
   return priorityVenues.some((priority) => {
+    if (catalogSource(priority)) return normalizeSourceTitle(venue) === normalizeSourceTitle(priority);
     const target = normalizeVenue(priority);
     return target.length > 5 && (normalized.includes(target) || target.includes(normalized));
   });
@@ -1094,7 +1095,7 @@ function discoveryQueries(space: SpaceRow, horizon: typeof HORIZONS[number], pro
   const memoryTerms = `${space.memoryContext || ""}; ${space.positiveExamples || ""}`.split(";").map(cleanText).filter((term) => term.length >= 4 && asciiOnly(term));
   const profileWindow = rotatedSlice(profileTerms, round, 3);
   const memoryWindow = rotatedSlice(memoryTerms, round, 3);
-  const venueWindow = rotatedSlice(priorityVenues.filter(asciiOnly), round, horizon.key === "days" ? 4 : horizon.key === "months" ? 3 : 2);
+  const venueWindow = priorityJournalWindow(priorityVenues, round, horizon.key === "days" ? 4 : horizon.key === "months" ? 3 : 2);
   const authorWindow = rotatedSlice(trackedAuthors.filter(asciiOnly), round, horizon.key === "years" ? 2 : 3);
   const queries: DiscoveryQuery[] = [
     { key: "topic-anchor", sourceKey: "crossref:topic", query: description, sort: horizon.key === "days" ? "published" : horizon.sort, rotating: false, channel: "topic" },
@@ -5899,7 +5900,7 @@ export async function PATCH(request: Request) {
       await database.prepare("UPDATE monitor_preferences SET user_modified=0 WHERE space_id = ?").bind(space.id).run();
       await ensurePreference(database, space);
     } else {
-      const venues = Array.from(new Set((payload.priorityVenues || []).map((venue) => cleanText(venue).slice(0, 120)).filter(Boolean))).slice(0, 30);
+      const venues = mergeSourceTitles([], (payload.priorityVenues || []).map((venue) => cleanText(venue).slice(0, 120))).slice(0, 30);
       const trackedAuthors = Array.from(new Set((payload.trackedAuthors || []).map((author) => cleanText(author).slice(0, 120)).filter(Boolean))).slice(0, 20);
       if (!venues.length) return Response.json({ error: "At least one priority venue is required" }, { status: 400 });
       const current = await ensurePreference(database, space);
