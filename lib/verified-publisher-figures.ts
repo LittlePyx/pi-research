@@ -2,6 +2,22 @@ import type {PaperFigure} from "./paper-figure.ts";
 
 // Publisher artwork matched by DOI and verified against the CC BY 4.0 version of record.
 export const verifiedPublisherFigureSets: Record<string, PaperFigure[]> = {
+  "10.1038/s41586-022-04986-6": [
+    {url:"/brief-demo/silicon-spin-error-correction-figure-1.png",label:"1",
+      caption:"三量子比特相位翻转纠错电路与硅量子点装置。",captionEn:"Three-qubit phase-flip correction and the silicon quantum-dot device.",
+      sourceUrl:"https://www.nature.com/articles/s41586-022-04986-6/figures/1",credit:"Kenta Takeda et al.",version:"published",license:"by/4.0"},
+    {url:"/brief-demo/silicon-spin-error-correction-figure-2.png",label:"2",
+      caption:"三量子比特 GHZ 态的编码和共振驱动 iToffoli 门。",captionEn:"Three-qubit GHZ-state encoding and the resonantly driven iToffoli gate.",
+      sourceUrl:"https://www.nature.com/articles/s41586-022-04986-6/figures/2",credit:"Kenta Takeda et al.",version:"published",license:"by/4.0"},
+  ],
+  "10.1038/s41534-021-00510-2": [
+    {url:"/brief-demo/long-lived-transmon-figure-1.png",label:"1",
+      caption:"三只 transmon 的弛豫时间测量与拟合。",captionEn:"Measured relaxation times and fits for three transmon qubits.",
+      sourceUrl:"https://www.nature.com/articles/s41534-021-00510-2/figures/1",credit:"Chenlu Wang et al.",version:"published",license:"by/4.0"},
+    {url:"/brief-demo/long-lived-transmon-figure-4.png",label:"4",
+      caption:"封装钽薄膜 transmon 芯片的显微图，标出量子比特、谐振器和测试结构。",captionEn:"Micrograph of the packaged tantalum-film transmon chip with qubits, resonators and test structures.",
+      sourceUrl:"https://www.nature.com/articles/s41534-021-00510-2/figures/4",credit:"Chenlu Wang et al.",version:"published",license:"by/4.0"},
+  ],
   "10.1088/1361-6382/ae5b1b": [
     {
       "url": "https://content.cld.iop.org/journals/0264-9381/43/22/225023/revision3/cqgae5b1bf1_lr.jpg",

@@ -433,6 +433,20 @@ test('the APL time-bin network preview credits the source figure and links to th
  assert.ok(readFileSync('public/brief-demo/thumbs/time-bin-wdm-entanglement-figure-1.webp').length>1_000);
 });
 
+test('verified Nature artwork and previews remain available when the publisher request is down',()=>{
+ for(const [id,expected] of [['2201.08581',['1','2']],['2105.09890',['1','4']]]){
+  const result=editorialPaperFigure(null,'https://arxiv.org/abs/'+id);
+  const figures=[result.figure,...result.moreFigures];
+  assert.deepEqual(figures.map(figure=>figure.label),expected);
+  for(const figure of figures){
+   assert.equal(figure.license,'by/4.0');
+   assert.equal(figure.version,'published');
+   assert.ok(readFileSync('public'+figure.url).length>10_000);
+   assert.ok(readFileSync('public'+figure.url.replace('/brief-demo/','/brief-demo/thumbs/').replace(/\.png$/,'.webp')).length>1_000);
+  }
+ }
+});
+
 test('owned paper lookup gates external fetching, caches known images, and blocks foreign redirects',async()=>{
  const sqlite=new DatabaseSync(':memory:');sqlite.exec(`CREATE TABLE research_spaces(id TEXT PRIMARY KEY,owner_user_id TEXT);CREATE TABLE monitored_papers(id TEXT PRIMARY KEY,space_id TEXT,title TEXT,url TEXT,doi TEXT);INSERT INTO research_spaces VALUES('s','owner');INSERT INTO monitored_papers VALUES('p','s','A real paper','https://arxiv.org/abs/2401.12345v2',NULL);INSERT INTO monitored_papers VALUES('p2','s','A real paper','https://arxiv.org/abs/2401.54321',NULL);`);
  const editorial=quantumPapers[0];

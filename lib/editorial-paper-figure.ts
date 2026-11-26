@@ -124,7 +124,9 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s41586-[\w-]+)(?:[/?#]|$)/i)?.[1]?.toLowerCase();
   const arxivId=preprintIdentity(normalizedDoi,sourceUrl);
   const fitzkePaper=normalizedDoi==="10.1103/prxquantum.3.020341"||arxivId==="2110.13795";
-  const publisherDoi=fitzkePaper?"10.1103/prxquantum.3.020341":normalizedDoi;
+  const publisherDoi=fitzkePaper?"10.1103/prxquantum.3.020341":
+    arxivId==="2201.08581"?"10.1038/s41586-022-04986-6":
+    arxivId==="2105.09890"?"10.1038/s41534-021-00510-2":normalizedDoi;
   const checkedPublisher=publisherDoi?verifiedPublisherFigureSets[publisherDoi]:undefined;
   if(checkedPublisher?.length){
     const [figure,...moreFigures]=checkedPublisher;
