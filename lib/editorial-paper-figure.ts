@@ -7,6 +7,12 @@ const metropolitanFibrePreprint = "https://arxiv.org/html/2611.24411v1";
 const metropolitanFibreId = "2611.24411";
 const hierarchicalMemoryDoi = "10.22331/q-2025-05-05-1728";
 const hierarchicalMemoryPdf = "https://preskill.caltech.edu/pubs/preskill-2025-hierarchical.pdf";
+const timeLensPdf = "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=932718";
+
+const pinnedArxivCovers = {
+  "2606.25314": ["2606.25314v2","S2.F1","Sections/FIGURES/FIG301.png","Ryosuke Shiina et al.","全光量子中继的方案架构，展示整条链路、中继站和光学存储单元。","Proposed all-photonic quantum repeater architecture, including the communication chain, repeater stations and optical memory."],
+  "2607.02258": ["2607.02258v1","S0.F1","figures/fig1.png","I. M. Morris et al.","金刚石中的镍空位量子器件，以及电稳定与光学控制的方式。","Diamond nickel-vacancy device with electrical stabilization and optical control."],
+} as const;
 
 export function figureDoi(doi?:string|null,sourceUrl?:string){
   const quantumArticle=sourceUrl?.match(/^https:\/\/quantum-journal\.org\/papers\/(q-\d{4}-\d{2}-\d{2}-\d+)(?:[/?#]|$)/i)?.[1];
@@ -131,6 +137,21 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
     return verifiedPreprintFigures("10.1364/opticaq.592786");
   if(normalizedDoi==="10.1088/2058-9565/aec62d"||arxivId==="2606.09805")
     return verifiedPreprintFigures("10.1088/2058-9565/aec62d");
+  const pinned=pinnedArxivCovers[arxivId as keyof typeof pinnedArxivCovers];
+  if(pinned){
+    const [id,anchor,file,credit,caption,captionEn]=pinned;
+    const html="https://arxiv.org/html/"+id;
+    return {status:"available",sourceUrl:html,figure:{
+      url:html+"/"+file,sourceUrl:html+"#"+anchor,label:"1",credit,caption,captionEn,version:"preprint",
+    }};
+  }
+  if(normalizedDoi==="10.1364/optica.439827")return {
+    status:"source_only",sourceNote:"public_pdf",sourceUrl:timeLensPdf,figure:null,
+    linkedFigures:[
+      {label:"1",sourceUrl:timeLensPdf+"#page=2",caption:"时间透镜与时域模式分选原理",captionEn:"Time lens and temporal mode sorting"},
+      {label:"3",sourceUrl:timeLensPdf+"#page=4",caption:"四波混频时间放大实验装置",captionEn:"Four-wave mixing setup for temporal magnification"},
+    ],
+  };
   const optics=verifiedOpticsPreprints.find(item=>item.doi===normalizedDoi||item.arxivId===arxivId);
   if(optics){
     const preprint=`https://arxiv.org/html/${optics.arxivId}v${optics.version}`;
@@ -220,6 +241,17 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
     ].map(([label,page,caption,captionEn])=>({
       label:String(label),sourceUrl:chipHomFullText+"#page="+page,caption:String(caption),captionEn:String(captionEn),
     })),
+  };
+  if(normalizedDoi==="10.1063/5.0073040")return {
+    status:"available",
+    figure:{url:"/brief-demo/time-bin-wdm-entanglement-figure-1.jpg",label:"1",
+      caption:"原文图 1 的分发与三用户接收部分，由 AIP 发布。",captionEn:"Distribution and the three receiving stations, excerpted from Figure 1 by AIP.",
+      sourceUrl:"https://www.aip.org/scilights/a-functional-quantum-communication-network-using-time-bin-entanglement",
+      credit:"Jin-Hun Kim et al. · APL Photonics 7, 016106 (2022) · 10.1063/5.0073040",version:"published",license:"by/4.0"},
+    linkedFigures:[{
+      label:"1",sourceUrl:"https://www.researchgate.net/figure/Scheme-for-the-multi-party-quantum-network-in-which-every-member-shares-entangled_fig1_357470444",
+      caption:"完整实验装置和网络结构",captionEn:"Complete experimental setup and network diagram",
+    }],
   };
   const editorial = quantumEditorial(normalizedDoi);
   if (!editorial) return null;

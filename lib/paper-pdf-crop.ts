@@ -4,6 +4,13 @@ import {workspaceFetch} from './workspace-request';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 const recoveredFigures=new Map<string,PaperFigure>();
+const figureCacheName='pi-original-pdf-figures-v1';
+
+async function openFigureCache(key:string){
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key));
+  const hex=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+  return {cache:await caches.open(figureCacheName),url:new URL('/__saved-paper-figure/'+hex,location.origin).href};
+}
 const wordTokens=(value:string)=>value.normalize('NFKC').toLowerCase().match(/[a-z0-9]{3,}/g)||[];
 function matchesCaption(title:string,caption:string){
   const expected=wordTokens(caption.replace(/^fig(?:ure)?\.?\s+\d+\s*[:.]?\s*/i,'')).slice(0,5);
@@ -64,9 +71,16 @@ function artworkBounds(context:CanvasRenderingContext2D,strip:Strip){
 
 export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:AbortSignal):Promise<PaperFigure|null>{
   signal.throwIfAborted();
-  const cacheKey=JSON.stringify([source.url,source.sourceUrl,source.credit,source.version,source.figures]);
+  const cacheKey=JSON.stringify([endpoint,source.url,source.sourceUrl,source.credit,source.version,source.figures]);
   const cached=recoveredFigures.get(cacheKey);
   if(cached)return cached;
+  const persistent=await openFigureCache(cacheKey).catch(()=>null);
+  if(persistent){
+    const response=await persistent.cache.match(persistent.url).catch(()=>undefined);
+    const saved=await response?.json().catch(()=>null) as PaperFigure|undefined;
+    signal.throwIfAborted();
+    if(saved?.method==='pdf_crop'&&saved.url?.startsWith('data:image/png;base64,')&&saved.url.length<=1_000_000)return saved;
+  }
   const response=await workspaceFetch(endpoint,{signal});
   if(response.status===408||response.status===425||response.status===429||response.status>=500)throw new Error('PDF source temporarily unavailable');
   if(!response.ok||!response.headers.get('content-type')?.startsWith('application/pdf'))return null;
@@ -130,6 +144,13 @@ export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:
         if(url.length<=1_000_000){
           if(recoveredFigures.size>=8)recoveredFigures.delete(recoveredFigures.keys().next().value!);
           recoveredFigures.set(cacheKey,figure);
+          if(persistent){
+            await (async()=>{
+              await persistent.cache.put(persistent.url,Response.json(figure));
+              const entries=await persistent.cache.keys();
+              await Promise.all(entries.slice(0,Math.max(0,entries.length-24)).map(entry=>persistent.cache.delete(entry)));
+            })().catch(()=>undefined);
+          }
         }
         return figure;
       }

@@ -44,7 +44,7 @@ export async function preparePaperThumbnail(
     const bytes = await image.arrayBuffer();
     const magic = new TextDecoder().decode(bytes.slice(0,12));
     if (!image.ok || bytes.byteLength > 48_000 || !magic.startsWith("RIFF") || !magic.endsWith("WEBP")) return;
-    const metadata = thumbnailMetadata(figure, "");
+    const metadata = { ...thumbnailMetadata(figure, ""), originalUrl: source, caption: figure.caption, captionEn: figure.captionEn };
     saved = Boolean((await db.prepare(`UPDATE paper_thumbnails SET state='ready', image=?, metadata_json=?,
       updated_at=CURRENT_TIMESTAMP WHERE paper_key=? AND next_attempt_at=?`)
       .bind(bytes, JSON.stringify(metadata), key, lease).run()).meta.changes);

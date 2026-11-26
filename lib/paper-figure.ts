@@ -1,7 +1,7 @@
 import {normalizeWorkTitle} from './discovery/arxiv.ts';
 import {parseDataCiteArxivRecords} from './discovery/datacite.ts';
 import {publicationText} from './publication-text.ts';
-export type PaperFigure={url:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'by-nc-nd/4.0';method?:'pdf_crop'};
+export type PaperFigure={url:string;originalUrl?:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'by-nc-nd/4.0';method?:'pdf_crop'};
 export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
 export type PaperFigurePdf={url:string;sourceUrl?:string;version:'published'|'preprint';credit:string;figures:{label:string;caption:string}[]};
 export type PaperFigureResult={
@@ -85,13 +85,15 @@ function figureAuthorTokens(author:string) {
 }
 
 function sameFigureAuthor(candidate:string,expected:string) {
- const author=figureAuthorTokens(expected);
  const [family,given]=candidate.includes(',')?candidate.split(',',2).map(figureAuthorTokens):
   [figureAuthorTokens(candidate).slice(-1),figureAuthorTokens(candidate).slice(0,-1)];
  const familyName=family.join(' ');
  const givenName=given[0]||'';
- return author.length>=2&&familyName&&givenName&&author.join(' ').endsWith(' '+familyName)&&
-  (givenName===author[0]||Math.min(givenName.length,author[0].length)===1&&givenName[0]===author[0][0]);
+ if(!familyName||!givenName)return false;
+ const [first,second]=expected.split(/[,;]|\bet al\./i,2).map(figureAuthorTokens);
+ const sameGiven=(value?:string)=>Boolean(value&&(givenName===value||Math.min(givenName.length,value.length)===1&&givenName[0]===value[0]));
+ return (first.length>=2&&first.join(' ').endsWith(' '+familyName)&&sameGiven(first[0]))
+  || (first.join(' ')===familyName&&sameGiven(second?.[0]));
 }
 
 export function dataCiteFigurePreprint(payload:unknown,doi:string,title:string,firstAuthor:string) {

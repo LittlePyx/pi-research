@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from '../lib/editorial-paper-figure.ts';
+import {naturePaperFigures} from '../lib/nature-paper-figure.ts';
 import {quantumEditorial,quantumPapers} from '../lib/quantum-experiment-preview.mjs';
 import {quantumCommunicationPapers,quantumMemoryPapers,quantumTimingPapers} from '../lib/quantum-experiment-additions.mjs';
 const built=await build({entryPoints:['lib/paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
@@ -165,6 +166,8 @@ test('a renamed arXiv paper keeps its figures when the stored identifier and aut
  const find=(markup,id,author)=>arxivFigureResult(markup,id,'A real paper',false,author);
  assert.equal(find(source,'2401.12345','Maria Cole').figure.credit,'Maria Cole et al.');
  assert.equal(find(source,'2401.12345','M. Cole').figure.label,'1');
+ assert.equal(find(source,'2401.12345','Cole, Maria, Smith, Jane').figure.label,'1');
+ assert.equal(find(source,'2401.12345','Cole, Maya, Smith, Jane').status,'unavailable');
  assert.equal(find(source,'2401.12345','Maya Cole').status,'unavailable');
  assert.equal(find(source,'2401.12346','Maria Cole').status,'unavailable');
  assert.equal(find(source.replace('watermark-tr','unknown'),'2401.12345','Maria Cole').status,'unavailable');
@@ -404,6 +407,32 @@ test('oversized and non-HTML responses cannot become a figure document',async()=
  assert.equal(await boundedFigureHtml(new Response(html,{headers:{'content-type':'application/json'}})),'');
  assert.equal(await boundedFigureHtml(new Response(html,{headers:{'content-type':'text/html'}})),html);
 });
+test('Nature figure lookup requires the article DOI, figure rights and a matching image path',async()=>{
+ const doi='10.1038/s41586-022-04986-6';
+ const markup=`<meta name="citation_doi" content="${doi}"><meta name="dc.creator" content="Takeda, Kenta">
+  <section data-title="Rights and permissions"><a href="https://creativecommons.org/licenses/by/4.0/">CC BY</a></section>
+  <figure><figcaption>Fig. 1: Three-qubit device schematic.</figcaption>
+  <img src="//media.springernature.com/lw685/springer-static/image/art%3A10.1038%2Fs41586-022-04986-6/MediaObjects/41586_2022_4986_Fig1_HTML.png"></figure>`;
+ const find=(value)=>naturePaperFigures(doi,async()=>new Response(value,{headers:{'Content-Type':'text/html'}}));
+ const found=await find(markup);
+ assert.equal(found.figure.sourceUrl,'https://www.nature.com/articles/s41586-022-04986-6/figures/1');
+ assert.match(found.figure.url,/\/lw1200\//);
+ assert.equal((await find(markup.replace('/by/4.0','/by-nc/4.0'))).figure,null);
+ assert.equal((await find(markup.replace('</figure>','<p>Adapted from a separate work.</p></figure>'))).figure,null);
+ assert.equal((await find(markup.replace('_Fig1_HTML','_Fig2_HTML'))).figure,null);
+});
+
+test('the APL time-bin network preview credits the source figure and links to the full diagram',()=>{
+ const result=editorialPaperFigure('10.1063/5.0073040');
+ assert.equal(result.figure.label,'1');
+ assert.equal(result.figure.license,'by/4.0');
+ assert.match(result.figure.caption,/部分/);
+ assert.equal(result.linkedFigures[0].label,'1');
+ assert.match(result.linkedFigures[0].sourceUrl,/fig1_357470444$/);
+ assert.ok(readFileSync('public'+result.figure.url).length>10_000);
+ assert.ok(readFileSync('public/brief-demo/thumbs/time-bin-wdm-entanglement-figure-1.webp').length>1_000);
+});
+
 test('owned paper lookup gates external fetching, caches known images, and blocks foreign redirects',async()=>{
  const sqlite=new DatabaseSync(':memory:');sqlite.exec(`CREATE TABLE research_spaces(id TEXT PRIMARY KEY,owner_user_id TEXT);CREATE TABLE monitored_papers(id TEXT PRIMARY KEY,space_id TEXT,title TEXT,url TEXT,doi TEXT);INSERT INTO research_spaces VALUES('s','owner');INSERT INTO monitored_papers VALUES('p','s','A real paper','https://arxiv.org/abs/2401.12345v2',NULL);INSERT INTO monitored_papers VALUES('p2','s','A real paper','https://arxiv.org/abs/2401.54321',NULL);`);
  const editorial=quantumPapers[0];
@@ -452,10 +481,17 @@ test('owned paper lookup gates external fetching, caches known images, and block
  sqlite.prepare("INSERT INTO monitored_papers (id,space_id,title,url,doi,authors) VALUES ('transatlantic','s',?,?,?,?)").run(
   transatlanticTitle,'https://doi.org/'+transatlanticDoi,transatlanticDoi,'Kimia Mohammadi, Paul J. Godin, Thomas Jennewein',
  );
- const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {async first(){return statement.get(...args)||null}}}}}};
+ sqlite.exec(`CREATE TABLE paper_figure_resolutions(lookup_key TEXT PRIMARY KEY,result_json TEXT,expires_at INTEGER);
+   CREATE TABLE paper_thumbnails(paper_key TEXT PRIMARY KEY,state TEXT,metadata_json TEXT);
+   INSERT INTO paper_thumbnails VALUES ('arxiv:2401.12345','ready','{"sourceUrl":"https://arxiv.org/html/2401.12345v2#F1","label":"1","credit":"Test author","license":"by/4.0"}');`);
+ const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {
+  async first(){return statement.get(...args)||null},
+  async all(){return {results:statement.all(...args)}},
+  async run(){return {meta:statement.run(...args)}},
+ }}}}};
  let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0,opticaLookups=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export class ExternalSourceCooldownError extends Error {}; export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
- const ctx={module:{exports:{}},exports:{},testDb,URL,Response,AbortSignal,TextDecoder,Uint8Array,testFetch:async (url,init,options)=>{
+ const ctx={module:{exports:{}},exports:{},testDb,URL,URLSearchParams,Response,AbortSignal,TextDecoder,TextEncoder,crypto,Uint8Array,testFetch:async (url,init,options)=>{
   calls++;
   assert.ok(options.maxInlineWaitMs>=400,'figure requests can wait for normal provider spacing');
   assert.equal(init.redirect,'manual','the deployed Worker supports manual redirect validation');
@@ -560,6 +596,16 @@ test('owned paper lookup gates external fetching, caches known images, and block
  }
  assert.equal(calls,0);
  assert.ok((await (await get(request('owner'))).json()).figure);await get(request('owner'));assert.equal(calls,1);
+ const freshWorker={...ctx,module:{exports:{}},exports:{}};
+ vm.runInNewContext(result.outputFiles[0].text,freshWorker);
+ const coldGet=freshWorker.module.exports.GET;
+ assert.ok((await (await coldGet(request('owner'))).json()).figure);
+ assert.equal(calls,1,'a new Worker reads the verified persisted resolution before calling a provider');
+ const thumbnailRequest=request('owner');
+ const thumbnailUrl=new URL(thumbnailRequest.url);thumbnailUrl.searchParams.set('thumbnail','1');
+ const thumbnail=await (await coldGet(new Request(thumbnailUrl,thumbnailRequest))).json();
+ assert.equal(thumbnail.figure.url,'/api/library-thumbnail?spaceId=s&paperId=p');
+ assert.equal(calls,1,'today previews prefer saved bytes without opening the source again');
  assert.equal((await (await get(request('owner','s','p2'))).json()).status,'unavailable');assert.equal(calls,2);
  const read=async gallery=>(await get(request('owner','s','recover-gallery',gallery))).json();
  assert.equal((await read(false)).status,'unavailable');

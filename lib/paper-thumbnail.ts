@@ -3,6 +3,7 @@ import { figureArxivId, type PaperFigure } from "./paper-figure";
 
 type PaperIdentity = { id: string; canonicalId?: string; doi?: string | null; url?: string };
 export type PaperThumbnail = Pick<PaperFigure, "label" | "sourceUrl" | "credit" | "version" | "license" | "method"> & { url: string };
+type StoredThumbnailMetadata = Omit<PaperThumbnail, "url"> & Partial<Pick<PaperFigure, "caption" | "captionEn" | "originalUrl">>;
 
 const imageHosts = new Set(["journals.aps.org", "content.cld.iop.org", "media.springernature.com", "cdn.ncbi.nlm.nih.gov", "pmc-oa-opendata.s3.amazonaws.com", "arxiv.org"]);
 const staticFigurePath = /^\/brief-demo\/[\w.-]+\.(?:png|jpe?g|webp)$/i;
@@ -37,16 +38,20 @@ export function curatedPaperThumbnail(paper: PaperIdentity): PaperThumbnail | nu
 
 export async function readPaperThumbnailMetadata(db: D1Database, spaceId: string, papers: PaperIdentity[]) {
   const keys = [...new Set(papers.map(paper => paperThumbnailKey(spaceId, paper)))];
-  if (!keys.length) return new Map<string, Omit<PaperThumbnail, "url">>();
+  if (!keys.length) return new Map<string, StoredThumbnailMetadata>();
   const { results } = await db.prepare(`SELECT paper_key,metadata_json FROM paper_thumbnails
     WHERE state='ready' AND json_valid(metadata_json) AND paper_key IN (${keys.map(() => "?").join(",")})`)
     .bind(...keys).all<{ paper_key: string; metadata_json: string }>();
-  const metadata = new Map<string, Omit<PaperThumbnail, "url">>();
+  const metadata = new Map<string, StoredThumbnailMetadata>();
   for (const row of results) {
-    const image = JSON.parse(row.metadata_json) as Omit<PaperThumbnail, "url"> | null;
+    const image = JSON.parse(row.metadata_json) as StoredThumbnailMetadata | null;
     if (typeof image?.sourceUrl === "string") metadata.set(row.paper_key, image);
   }
   return metadata;
+}
+
+export function libraryThumbnailUrl(spaceId: string, paperId: string) {
+  return "/api/library-thumbnail?" + new URLSearchParams({ spaceId, paperId });
 }
 
 export async function attachPaperThumbnails<T extends PaperIdentity>(db: D1Database, spaceId: string, papers: T[]) {
@@ -54,7 +59,7 @@ export async function attachPaperThumbnails<T extends PaperIdentity>(db: D1Datab
   return papers.map(paper => {
     const metadata = stored.get(paperThumbnailKey(spaceId, paper));
     const thumbnail = curatedPaperThumbnail(paper) || (metadata && {
-      ...metadata, url: "/api/library-thumbnail?" + new URLSearchParams({ spaceId, paperId: paper.id }),
+      ...metadata, url: libraryThumbnailUrl(spaceId, paper.id),
     });
     return thumbnail ? { ...paper, thumbnail } : paper;
   });

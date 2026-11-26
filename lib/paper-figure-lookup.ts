@@ -3,6 +3,7 @@ import {ExternalSourceCooldownError,fetchExternalSource} from './external-source
 import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from './editorial-paper-figure';
 import {publisherPaperFigure} from './paper-publisher-figure';
 import {apsPaperFigures} from './aps-paper-figure';
+import {natureArticleUrl,naturePaperFigures} from './nature-paper-figure';
 
 export function paperFigureIdentity(paper:{doi:string|null;url:string;canonicalId?:string}) {
  const canonical=(paper.canonicalId||'').toLowerCase();
@@ -22,7 +23,6 @@ const inFlight=new Map<string,{result:Promise<PaperFigureResult>;gallery:boolean
 export const unavailableFigure:PaperFigureResult={status:'unavailable',figure:null};
 type FigureDatabase=D1Database;
 type FigurePreprint={id:string;confirmed:boolean};
-const firstFigureAuthor=(authors:string)=>authors.split(/[,;]|\bet al\./i,1)[0];
 
 function lookupFailure(error:unknown):PaperFigureResult {
  if(error instanceof ExternalSourceCooldownError)return {...unavailableFigure,retryAfterMs:error.retryAfterSeconds*1000};
@@ -45,7 +45,7 @@ async function relatedPreprint(db:FigureDatabase,doi:string,title:string,authors
  const ids=Array.isArray(relations)?[...new Set(relations.filter(item=>item?.['id-type']==='doi'&&typeof item.id==='string').map(item=>figureArxivId('',item.id!)).filter(Boolean))]:[];
  if(ids.length===1)return {id:ids[0],confirmed:Boolean(relations?.some(row=>row?.['asserted-by']==='subject'&&row.id&&figureArxivId('',row.id)===ids[0]))};
  const publisherAuthor=data.message?.DOI?.toLowerCase()===doi?data.message.author?.[0]:undefined;
- const name=publisherAuthor?.given&&publisherAuthor.family?publisherAuthor.given+' '+publisherAuthor.family:firstFigureAuthor(authors);
+ const name=publisherAuthor?.given&&publisherAuthor.family?publisherAuthor.given+' '+publisherAuthor.family:authors;
  const indexedPreprint=await openAlexPreprint(db,doi,signal).catch(()=>null);
  if(indexedPreprint||!name.trim())return indexedPreprint;
  const datacite=await fetchExternalSource(dataCiteFigureSearch(title,doi),
@@ -74,17 +74,26 @@ async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:Figur
   url=>fetchExternalSource(url,{redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(2000)])},
    {database:db,sourceKey:'aps-figure-'+(url.startsWith('https://link.')?'doi':'article'),maxRetries:0,maxInlineWaitMs:500})).catch(lookupFailure):unavailableFigure;
  if(directAps.figure&&!open)return directAps;
- const openPublisher=journalDoi
-  ? publisherPaperFigure(journalDoi,url=>fetchExternalSource(url,{redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(3500)])},
+ const openPublisher=(async()=>{
+  if(!journalDoi)return unavailableFigure;
+  let natureRetry=0;
+  if(natureArticleUrl(journalDoi)){
+   const nature=await naturePaperFigures(journalDoi,url=>fetchExternalSource(url,
+    {redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])},
+    {database:db,sourceKey:'nature-article-figures',maxRetries:0,maxInlineWaitMs:500})).catch(lookupFailure);
+   if(nature.figure)return nature;
+   natureRetry=nature.retryAfterMs||0;
+  }
+  const publisher=await publisherPaperFigure(journalDoi,url=>fetchExternalSource(url,{redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(3500)])},
     {database:db,sourceKey:url.startsWith('https://pmc-oa-opendata.s3.amazonaws.com/')?'pmc-figure-open-archive':
-     url.includes('fullTextXML')?'europe-pmc-figure-fulltext':'europe-pmc-figure-search',maxRetries:0,maxInlineWaitMs:500}))
-    .catch(lookupFailure)
-  : unavailableFigure;
+     url.includes('fullTextXML')?'europe-pmc-figure-fulltext':'europe-pmc-figure-search',maxRetries:0,maxInlineWaitMs:500})).catch(lookupFailure);
+  return natureRetry&&!publisher.figure?{...publisher,retryAfterMs:Math.max(natureRetry,publisher.retryAfterMs||0)}:publisher;
+ })();
  const openPreprint=(async()=>{
   const verified=verifiedPreprintFigures(journalDoi);
   if(verified)return verified;
   const related=knownPreprint||(journalDoi?await relatedPreprint(db,journalDoi,title,authors,signal):null);
-  return related?findPreprint(db,related.id,title,signal,related.confirmed,firstFigureAuthor(authors)):unavailableFigure;
+  return related?findPreprint(db,related.id,title,signal,related.confirmed,authors):unavailableFigure;
  })().catch(lookupFailure);
  const [published,preprint]=await Promise.all([openPublisher,openPreprint]);
  if(published.figure&&(!open||published.figure.url.startsWith('https://cdn.ncbi.nlm.nih.gov/')))return published;
@@ -118,8 +127,31 @@ async function findPreprint(db:FigureDatabase,id:string,title:string,signal:Abor
  return {...result,retryAfterMs:Math.max(result.retryAfterMs||0,abstractDelay)||undefined};
 }
 
+async function durableFigureLookup(db:FigureDatabase,key:string,retry:boolean,load:()=>Promise<PaperFigureResult>){
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('paper-figure-v1:'+key));
+ const lookupKey=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+ if(!retry){
+  try{
+   const stored=await db.prepare("SELECT result_json FROM paper_figure_resolutions WHERE lookup_key=? AND expires_at>?")
+    .bind(lookupKey,Date.now()).first<{result_json:string}>();
+   if(stored)return JSON.parse(stored.result_json) as PaperFigureResult;
+  }catch{ /* A database read error must not hide original figures. */ }
+ }
+ const result=await load();
+ if(result.figure){
+  const json=JSON.stringify(result);
+  if(json.length<=48_000){
+   try{
+    await db.prepare("INSERT INTO paper_figure_resolutions (lookup_key,result_json,expires_at) VALUES (?,?,?) ON CONFLICT(lookup_key) DO UPDATE SET result_json=excluded.result_json,expires_at=excluded.expires_at")
+     .bind(lookupKey,json,Date.now()+7*24*3600_000).run();
+   }catch{ /* The resolved figure is still available to this request. */ }
+  }
+ }
+ return result;
+}
+
 export function lookupFigures(db:FigureDatabase,doi:string|null,knownPreprint:FigurePreprint|null,title:string,authors:string,paperUrl:string,gallery:boolean,retry:boolean,open:boolean) {
- const key=JSON.stringify([doi,knownPreprint,title,authors,open]);
+ const key=JSON.stringify([doi,knownPreprint,title,authors,doi?.startsWith('10.1103/')?paperUrl:null,open]);
  const entry=figures.get(key);
  const cached=entry&&entry.until>Date.now()?entry:undefined;
  const pending=inFlight.get(key);
@@ -128,7 +160,7 @@ export function lookupFigures(db:FigureDatabase,doi:string|null,knownPreprint:Fi
  // Give the gallery and a deliberate retry one chance each during a short failure cooldown.
  const retryable=cached&&(cached.result.status==='unavailable'||cached.result.status==='source_only'&&!cached.result.pdf);
  if(cached&&(!retryable||(!canRetry&&(!gallery||cached.gallery))))return cached.result;
- const lookup={gallery,result:findFigures(db,doi,knownPreprint,title,authors,paperUrl,open)};
+ const lookup={gallery,result:durableFigureLookup(db,key,retry,()=>findFigures(db,doi,knownPreprint,title,authors,paperUrl,open))};
  lookup.result=lookup.result.then(result=>{
   if(figures.size>=128)figures.delete(figures.keys().next().value!);
   const ttl=result.retryAfterMs||(result.figure||result.pdf||result.status==='no_figure'?3_600_000:20_000);

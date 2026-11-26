@@ -7,7 +7,8 @@ import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,type PaperFigure as Figure,ty
 
 const https=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\//i.test(value);
 const inlineFigure=(url:string)=>url.startsWith(INLINE_FIGURE_PREFIX)&&url.length<=MAX_INLINE_FIGURE_URL;
-const asset=(url:unknown)=>https(url)||(typeof url==='string'&&(inlineFigure(url)||/^\/brief-demo\/[\w.-]+\.(?:png|svg)$/.test(url)));
+const storedThumbnail=(url:string)=>url.startsWith('/api/library-thumbnail?');
+const asset=(url:unknown)=>https(url)||(typeof url==='string'&&(inlineFigure(url)||storedThumbnail(url)||/^\/brief-demo\/[\w.-]+\.(?:png|jpe?g|webp|svg)$/.test(url)));
 const figureKey=(figure:Figure)=>[figure.sourceUrl,figure.label,figure.version,inlineFigure(figure.url)?'inline':figure.url].join(':');
 
 function readFigureResult(value:unknown):PaperFigureResult {
@@ -51,12 +52,15 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
  const unavailable=failed.length===images.length;
  useEffect(()=>{if(unavailable)onUnavailable?.()},[unavailable,onUnavailable]);
  const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
-  {images.map((url,index)=>failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
+  {images.map((preview,index)=>{
+   const url=inDialog&&index===0&&https(figure.originalUrl)?figure.originalUrl:preview;
+   return failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
    {zh?'分图未加载':'Panel unavailable'} · {index+1}
   </span>:<img key={index+':'+retry} src={retry&&!url.startsWith('data:')?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
    alt={images.length===1?plainMathText(caption):(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
    loading={!inDialog&&lazy?'lazy':undefined}
-   onError={inDialog?undefined:()=>setFailed(current=>current.includes(index)?current:[...current,index])}/>)}
+   onError={inDialog?undefined:()=>setFailed(current=>current.includes(index)?current:[...current,index])}/>;
+  })}
  </div>;
  if(unavailable)return thumbnail?null:<div className="pi-paper-figure-state" role="status" data-status="unavailable">
   <strong>{title}</strong><p>{zh?'图像暂时未加载。':'The image could not be loaded.'}</p>
@@ -213,7 +217,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   const abort=new AbortController();
   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
   let recovery:ReturnType<typeof setTimeout>|undefined;
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'9',...(openFallback?{tier:'open'}:{}),...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'10',...(thumbnail?{thumbnail:'1'}:{}),...(openFallback?{tier:'open'}:{}),...(detail?{gallery:'1'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
    .then(async response=>response.ok?response.json():null)
    .then(data=>{
     if(abort.signal.aborted)return;
@@ -228,11 +232,12 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
     else if(!complete)setLoaded({status:'unavailable',figure:null});
    });
   return()=>{abort.abort();clearTimeout(recovery)};
- },[spaceId,paperId,demo,known,retry,detail,lookupReady,complete,openFallback]);
+ },[spaceId,paperId,demo,known,retry,detail,thumbnail,lookupReady,complete,openFallback]);
 
  const zh=locale==='zh';
  const tryOpen=!known&&!demo&&!openFallback&&result?.figure?.version==='published'?()=>setOpenFallback(true):undefined;
- const recoverImage=tryOpen||(openFallback&&!openChecked?undefined:result?.pdf?()=>setCropFallback(true):undefined);
+ const recoverImage=result?.figure&&storedThumbnail(result.figure.url)?()=>{if(!retry)setRetry(1)}:
+  tryOpen||(openFallback&&!openChecked?undefined:result?.pdf?()=>setCropFallback(true):undefined);
  if((!thumbnail||lookupReady)&&result?.pdf&&(!result.figure||cropFallback))return <PdfRecoveredFigure pdf={result.pdf} locale={locale} detail={detail} thumbnail={thumbnail}
   endpoint={'/api/paper-figure?'+new URLSearchParams({spaceId,paperId,pdf:'1',...(openFallback?{tier:'open'}:{})})}/>;
  if(result?.figure){
@@ -262,7 +267,12 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   ?(zh?'期刊全文需要机构订阅。':'Full text requires an institutional subscription.')
   :(zh?'已找到原文图，当前版本仅提供原图链接。':'Figures are available at the source.');
  if(!lookupReady&&!demo&&!known)return <span ref={placeholder} className="pi-paper-figure-observer" aria-hidden="true"/>;
- if(thumbnail)return null;
+ if(thumbnail){
+  const guide=publicPdf&&result?.linkedFigures?.[0];
+  return guide?<a className="pi-figure-source-link" href={guide.sourceUrl} target="_blank" rel="noreferrer">
+   {zh?`原文图 ${guide.label} ↗`:`Original figure ${guide.label} ↗`}
+  </a>:null;
+ }
  if(!detail&&(loading||noFigure||!source))return null;
  if(publicPdf&&source){
   const guides=detail?result.linkedFigures:result.linkedFigures?.slice(0,1);

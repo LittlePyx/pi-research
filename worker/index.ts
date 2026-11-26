@@ -1048,8 +1048,13 @@ const worker = {
     }
     return handler.fetch(request, env, ctx);
   },
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runScheduledMonitorSweep(env, ctx, "cloudflare_cron"));
+    if (env.DB && new Date(controller.scheduledTime).getUTCMinutes() === 0) {
+      ctx.waitUntil(env.DB.prepare(`DELETE FROM paper_figure_resolutions WHERE lookup_key IN
+        (SELECT lookup_key FROM paper_figure_resolutions WHERE expires_at<=? ORDER BY expires_at LIMIT 200)`)
+        .bind(controller.scheduledTime).run().catch(()=>console.error("Figure cache cleanup deferred")));
+    }
   },
 };
 

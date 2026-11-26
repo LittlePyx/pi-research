@@ -340,6 +340,10 @@ test('a temporary PDF download failure recovers with the bundled PDF renderer',a
  await expect(page.getByRole('link',{name:'查看 PDF 原页'})).toHaveAttribute('href',url+'#page=1');
  expect(downloads).toBe(2);
  expect(new URL((await worker).url()).origin).toBe(new URL(page.url()).origin);
+ await page.reload();
+ await expect(image).toBeVisible();
+ await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBeGreaterThan(150);
+ expect(downloads).toBe(2);
 });
 
 test('a publisher PDF link remains available while an alternate figure can be retried',async({page})=>{

@@ -2,6 +2,7 @@ import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
 import {fetchExternalSource} from '../../../lib/external-source-throttle';
 import {figureArxivId,selectPaperFigures} from '../../../lib/paper-figure';
 import {lookupFigures,paperFigureIdentity,unavailableFigure} from '../../../lib/paper-figure-lookup';
+import {libraryThumbnailUrl,paperThumbnailKey,readPaperThumbnailMetadata} from '../../../lib/paper-thumbnail';
 
 async function serveFigurePdf(db:D1Database,url:string) {
  const source=new URL(url);
@@ -40,8 +41,15 @@ export async function GET(request:Request) {
  const db=getDatabase();await ensureSchema(db);
  const paper=await db.prepare('SELECT p.url,p.doi,p.title,p.authors,p.canonical_id FROM monitored_papers p JOIN research_spaces s ON s.id=p.space_id WHERE p.id=? AND p.space_id=? AND s.owner_user_id=?').bind(paperId,spaceId,user.userId).first<{url:string;doi:string|null;title:string;authors:string;canonical_id:string}>();
  if(!paper)return Response.json({error:'Paper not found'},{status:404});
- const {doi,knownPreprint,editorial}=paperFigureIdentity({...paper,canonicalId:paper.canonical_id});
+ const identity={...paper,id:paperId,canonicalId:paper.canonical_id};
+ const {doi,knownPreprint,editorial}=paperFigureIdentity(identity);
  const gallery=params.has('gallery'),open=params.get('tier')==='open',pdfRequest=params.get('pdf')==='1';
+ if(params.has('thumbnail')&&!gallery&&!open&&!pdfRequest&&!params.has('retry')&&!editorial?.figure){
+  const stored=await readPaperThumbnailMetadata(db,spaceId,[identity]).catch(()=>null);
+  const figure=stored?.get(paperThumbnailKey(spaceId,identity));
+  if(figure)return Response.json({status:'available',figure:{...figure,caption:figure.caption||'',url:libraryThumbnailUrl(spaceId,paperId)}},
+   {headers:{'Cache-Control':'private, max-age=300'}});
+ }
  const editorialCrop=editorial?.figure?.method==='pdf_crop'&&!editorial.moreFigures?.length;
  if(!pdfRequest&&!open&&editorial?.figure&&!editorialCrop&&(!gallery||editorial.moreFigures?.length))
   return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});
