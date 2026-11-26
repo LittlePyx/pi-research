@@ -24,7 +24,7 @@ import ShareSnapshotDialog, { type SnapshotDraft } from "./components/share-snap
 import "./components/share-snapshot-dialog.css";
 import { RecommendationMemoryLink } from "./components/recommendation-memory-link";
 import { ResearchPreferencesPanel } from "./components/research-preferences-panel";
-import {readSavedJson,SavedReadError} from '../lib/saved-read';
+import {readSavedJson,SavedReadError,savedReadFailure} from '../lib/saved-read';
 import { MemoryResume } from "./components/memory-resume";
 import { workspaceFetch as fetch } from "../lib/workspace-request";
 
@@ -2483,7 +2483,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         || timeValue(first.firstShownAt) - timeValue(second.firstShownAt);
     });
   }, [historyPapers, inboxFilter, libraryFilter, librarySearch, librarySort, libraryStageFilter,libraryTag]);
-  const taskBriefState=useTaskBrief(activeSpace.id,view==='today'&&(todaySurface==='home'||todaySurface==='discovery'&&!demo)&&navigationIssue!=='space'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),monitor?.lastRunAt||'',demo?undefined:todayEdition);
+  const taskBriefState=useTaskBrief(activeSpace.id,workspaceReady&&view==='today'&&(todaySurface==='home'||todaySurface==='discovery'&&!demo)&&navigationIssue!=='space'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),monitor?.lastRunAt||'',demo?undefined:todayEdition);
   const discoveryBrief=todaySurface==="discovery"&&taskBriefState.brief?.job?.trigger!=="legacy"?taskBriefState.brief:null;
   const discoveryBriefOverview=locale==="zh"?discoveryBrief?.summary.overviewZh:discoveryBrief?.summary.overviewEn;
   const editionPublishedAt=taskBriefState.archive?.editions.find(edition=>edition.id===taskBriefState.brief?.snapshotId)?.publishedAt||taskBriefState.brief?.capturedAt;
@@ -2526,7 +2526,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     : analysisBudgetBlocked ? (locale === "zh" ? "今日扫描额度已用完" : "Today's scan allowance is used")
       : modelConnectionState !== "connected" && modelConnectionState !== "checking"
         ? (locale === "zh" ? "连接模型后启用每日扫描" : "Connect a model to enable daily scans") : "";
-  const reloadSavedMonitor = async () => {
+  const reloadSavedMonitor = useCallback(async () => {
     const spaceId = activeSpace.id;
     if(savedMonitorReadRef.current?.spaceId===spaceId&&!savedMonitorReadRef.current.controller.signal.aborted)return;
     savedMonitorReadRef.current?.controller.abort();
@@ -2536,16 +2536,37 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       const data = await readSavedJson('/api/monitor?spaceId=' + encodeURIComponent(spaceId),value=>{
         if(!value||typeof value!=='object'||!('monitor' in value)||!value.monitor||typeof value.monitor!=='object')throw new SavedReadError('invalid');
         return (value as {monitor:MonitorState}).monitor;
-      },controller.signal);
+      },controller.signal,true);
       if (savedMonitorReadRef.current!==request||controller.signal.aborted||paperNetworkSpaceRef.current !== spaceId) return;
       setMonitor(data); setMonitorLoadFailed(false);
-    } catch {
-      if (savedMonitorReadRef.current===request&&!controller.signal.aborted&&paperNetworkSpaceRef.current === spaceId) setMonitorLoadFailed(true);
+      return data;
+    } catch(error) {
+      if (savedMonitorReadRef.current===request&&!controller.signal.aborted&&paperNetworkSpaceRef.current === spaceId) {
+        const failure=savedReadFailure(error);
+        if(failure==='access'||failure==='missing')setMonitor(null);
+        setMonitorLoadFailed(true);
+      }
     } finally {
       if (savedMonitorReadRef.current===request){savedMonitorReadRef.current=null;setReloadingMonitor(false)}
     }
+  }, [activeSpace.id]);
+  const todayBriefVisible = todaySurface==="home" && Boolean(taskBriefState.brief);
+  const retryTodayRead = () => {
+    if(!monitor || monitorLoadFailed) void reloadSavedMonitor();
+    if(taskBriefState.error) taskBriefState.reload();
   };
-  const monitorReadNotice = workspaceLoadFailed ? <section className="pi-content-loading" role="alert"><strong>{locale === "zh" ? "研究空间暂时未能载入" : "Workspace could not be loaded"}</strong><button type="button" onClick={() => window.location.reload()}>{locale === "zh" ? "重新载入" : "Retry loading"}</button></section> : monitorLoadFailed ? <section className="pi-content-loading" role="alert"><strong>{locale === "zh" ? "论文暂时未能载入" : "Papers could not be loaded"}</strong><p>{locale === "zh" ? "这不代表空间为空。重新载入只读取已有内容。" : "This does not mean the workspace is empty. Reloading only retrieves saved content."}</p><button type="button" disabled={reloadingMonitor} onClick={() => void reloadSavedMonitor()}>{reloadingMonitor ? (locale === "zh" ? "正在载入…" : "Loading…") : (locale === "zh" ? "重新载入" : "Retry loading")}</button></section> : !monitor ? <section className="pi-content-loading" role="status"><strong>{locale === "zh" ? "正在读取已保存的论文…" : "Loading saved papers…"}</strong><p>{locale === "zh" ? "已有内容载入后即可阅读，无需等待后台扫描完成。" : "You can read saved content while discovery continues in the background."}</p></section> : null;
+  const monitorReadNotice = workspaceLoadFailed
+    ? <section className="pi-content-loading" role="alert"><strong>{locale === "zh" ? "研究空间暂时未能载入" : "Workspace could not be loaded"}</strong><button type="button" onClick={() => window.location.reload()}>{locale === "zh" ? "重新载入" : "Retry loading"}</button></section>
+    : monitorLoadFailed
+      ? <section className="pi-content-loading" role={todayBriefVisible||monitor||reloadingMonitor?"status":"alert"}>
+        <strong>{locale === "zh"
+          ? reloadingMonitor?"正在重新载入…":todayBriefVisible||monitor?"论文列表暂未更新":"论文暂时未能载入"
+          : reloadingMonitor?"Reconnecting…":todayBriefVisible||monitor?"The paper list could not refresh":"Papers could not be loaded"}</strong>
+        <button type="button" disabled={reloadingMonitor} onClick={retryTodayRead}>{locale === "zh" ? "重新载入" : "Retry loading"}</button>
+      </section>
+      : !monitor && !todayBriefVisible
+        ? <section className="pi-content-loading" role="status"><strong>{locale === "zh" ? "正在读取已保存的论文…" : "Loading saved papers…"}</strong></section>
+        : null;
   const currentRunHasDiscovery = Boolean(activeScanJob && (activeScanJob.discoveredCount > 0
     || activeScanJob.horizonStats?.some((item) => item.candidates !== null)));
   const healthyCoverageCount = !scanIsActive || currentRunHasDiscovery
@@ -3146,30 +3167,33 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   useEffect(() => {
     if (activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
     let cancelled = false;
-    const abort = new AbortController();
     let stopPolling: () => void = () => undefined;
+    const read = async () => {
+      const data = await reloadSavedMonitor();
+      if (cancelled || !data) return;
+      stopPolling();
+      if(isMonitorScanning(data.status))stopPolling=startMonitorPolling(activeSpace.id,next=>{
+        if(!cancelled)setMonitor(next);
+        if(!isMonitorScanning(next.status))stopPolling();
+      },false);
+    };
     const timer = window.setTimeout(() => {
       if (monitorSpaceRef.current !== activeSpace.id) setMonitor(null);
       monitorSpaceRef.current = activeSpace.id;
       setMonitorRequest(current=>current??"reading");
       setMonitorLoadFailed(false);
       // Load saved data first. Only the latest Today view can request a daily start.
-      fetch("/api/monitor?spaceId=" + encodeURIComponent(activeSpace.id), { cache: "no-store", signal: AbortSignal.any([abort.signal,AbortSignal.timeout(20_000)]) })
-        .then(async (response) => {
-          const data = await response.json() as { monitor?: MonitorState; error?: string };
-          if (!response.ok || !data.monitor) throw new Error(data.error || "monitor unavailable");
-          if(cancelled)return;
-          setMonitor(data.monitor);
-          if(isMonitorScanning(data.monitor.status))stopPolling=startMonitorPolling(activeSpace.id,next=>{
-            if(!cancelled)setMonitor(next);
-            if(!isMonitorScanning(next.status))stopPolling();
-          },false);
-        })
-        .catch(() => {if(!cancelled)setMonitorLoadFailed(true);})
-        .finally(() => {if(!cancelled)setMonitorRequest(current=>current==="reading"?null:current);});
+      void read().finally(() => {if(!cancelled)setMonitorRequest(current=>current==="reading"?null:current);});
     }, 0);
-    return () => { cancelled = true; abort.abort(); stopPolling(); window.clearTimeout(timer); };
-  }, [activeSpace.id, learningMonitorWake]);
+    window.addEventListener("online",read);
+    return () => {
+      cancelled = true;
+      savedMonitorReadRef.current?.controller.abort();
+      stopPolling();
+      window.clearTimeout(timer);
+      window.removeEventListener("online",read);
+    };
+  }, [activeSpace.id, learningMonitorWake, reloadSavedMonitor]);
 
   useEffect(() => {
     if (!toast) return;
@@ -5432,8 +5456,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             </section>
 
             {todaySurface==="home"&&monitorReadNotice}
-            {!workspaceLoadFailed && (todaySurface==="home"||todaySurface==="discovery"&&activeSpaceSupportsLearning) && <DeferredWorkspacePanel locale={locale}><ResearchEntry unreadRecommendations={unreadRecommendations} published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={todaySurface==="home"&&taskBriefState.loading} discoveryNoticeVisible={showTodayDiscoveryStatus} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={todaySurface==="home"?taskBriefState.brief:null} taskBriefError={todaySurface==="home"&&taskBriefState.error} overview={monitorLoadFailed?null:todaySurface==="home"&&taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={monitorLoadFailed?[]:historyPapers} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.status}:${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
-            {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&!resumePaper&&<TodayContinuation key={`${user.userId}:${activeSpace.id}`} userId={user.userId} spaceId={activeSpace.id} locale={locale} onResume={hash=>{navigationScroll.current.set(window.location.hash,window.scrollY);window.location.hash=hash;setMobileNav(false);}}/>}
+            {!workspaceLoadFailed && (todaySurface==="home"||todaySurface==="discovery"&&activeSpaceSupportsLearning) && <DeferredWorkspacePanel locale={locale}><ResearchEntry unreadRecommendations={unreadRecommendations} published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={todaySurface==="home"&&taskBriefState.loading} discoveryNoticeVisible={showTodayDiscoveryStatus} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={todaySurface==="home"?taskBriefState.brief:null} taskBriefError={todaySurface==="home"&&taskBriefState.error} retryTaskBrief={monitorLoadFailed?undefined:taskBriefState.reload} overview={todaySurface==="home"&&taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={historyPapers} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.status}:${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
+            {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&!resumePaper&&<TodayContinuation key={`${user.userId}:${activeSpace.id}`} userId={user.userId} spaceId={activeSpace.id} locale={locale} showUnavailable={!monitorLoadFailed&&!taskBriefState.error} onResume={hash=>{navigationScroll.current.set(window.location.hash,window.scrollY);window.location.hash=hash;setMobileNav(false);}}/>}
 
             {todaySurface==="home"&&!todayEdition&&!workspaceLoadFailed&&!taskBriefState.loading&&!hasPublishedTodayBrief&&monitor?.dailyBrief&&remainingBrief.length>0&&
                 <section className="pi-today-legacy-brief" aria-labelledby="today-legacy-brief-title">

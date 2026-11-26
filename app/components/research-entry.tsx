@@ -34,14 +34,14 @@ function checkedResult(value:unknown, requireGoal=false):Result {
  if(data.papers.some(p=>!p||typeof p.id!=='string'||typeof p.title!=='string'))throw Error('Invalid reading response');
  return data;
 }
-export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations}: {
+export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations}: {
  spaceId:string;spaceName?:string;fieldDescription?:string;locale:'zh'|'en';demo:boolean;refreshKey:string;scanStatus:string;blocked:string;
  onDiscover:()=>void;onRead:(id:string,task?:{trackId:string;question:string})=>void;onRoute:(id:string)=>void;onSaved:()=>void;onReadingList:(ids:string[])=>void;
  resume:{id:string;title:string;readingNote:string}|null;onProgress:()=>void;
  excludedReadingIds?:string[];
  bibliography?:{id:string;venue:string;authors:string;publishedAt:string|null;recommendedAt?:string|null;url?:string;doi?:string|null}[];
  searchPapers?:{id:string;researchProblemId?:string}[];
- taskBrief?:TaskBriefView|null;taskBriefError?:boolean;overview?:DigestOverviewData|null;onLibrary?:()=>void;discoveryNoticeVisible?:boolean;
+ taskBrief?:TaskBriefView|null;taskBriefError?:boolean;retryTaskBrief?:()=>void;overview?:DigestOverviewData|null;onLibrary?:()=>void;discoveryNoticeVisible?:boolean;
  mode?:"home"|"reading"|"discovery";fallbackPapers?:Reading[];onFeaturedReadings?:(ids:string[])=>void;
  published?:boolean;archived?:boolean;briefLoading?:boolean;unreadRecommendations?:ReactNode;
 }) {
@@ -259,7 +259,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
    {!archived&&resume&&<button className="pi-field-resume" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续上次阅读：':'Continue reading: '}<MathText inline>{resume.title}</MathText>{resume.readingNote&&<small><MathText inline>{resume.readingNote}</MathText></small>}<span className="pi-resume-action">{zh?'继续阅读与笔记':'Continue reading & notes'} →</span></button>}
    {!published&&showNextAction&&<section className="pi-home-next-action" aria-label={zh?'下一步':'Next step'}><div><h3>{viewProgress?(zh?'先查看当前任务与恢复进度':'Check the current task and recovery'):goal?(zh?'围绕当前问题查找可读材料':'Find reading for your research question'):(zh?'从论文库开始浏览':'Explore papers in the library')}</h3></div><button type="button" disabled={busy} onClick={()=>{if(viewProgress)onProgress();else if(goal)onDiscover();else (onLibrary||onProgress)()}}>{viewProgress?(zh?'查看进度与恢复':'View progress & recovery'):goal?(zh?'查找相关文献':'Find related papers'):(zh?'浏览论文库':'Browse paper library')} →</button></section>}
    {inactive&&<p className="pi-question-status">{zh?'此问题已暂停或结束':'This problem is paused or resolved'}</p>}
-    {taskBriefError&&<p role="status" className="pi-digest-caption">{zh?'任务简报暂未更新，已有内容保留。':'Task brief could not refresh; saved content is preserved.'}</p>}
+    {taskBriefError&&retryTaskBrief&&<p role="status" className="pi-digest-caption">{currentBrief?(zh?'快报暂未更新，当前显示上次载入的内容。':'Showing the last loaded edition.'):(zh?'快报暂时未能载入。':'The edition could not be loaded.')} <button type="button" onClick={retryTaskBrief}>{zh?'重试':'Retry'}</button></p>}
     {!published&&currentOverview&&<details className="pi-today-overview"><summary>{zh?'查看检索综述':'View discovery overview'}</summary>
       <DigestOverview data={currentOverview} locale={locale} demo={demo} onRead={readPaper} onEvidence={currentBrief?showEvidence:undefined}/></details>}
     {evidencePaperId&&!spotlightIds.has(evidencePaperId)&&evidenceFor(evidencePaperId)}

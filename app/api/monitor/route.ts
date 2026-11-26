@@ -1,3 +1,4 @@
+import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import {comparisonEligibility} from '../../../lib/comparison-eligibility';
 import {readSavedPaperCovers} from '../../../lib/paper-thumbnail';
 import {isMetropolitanFibrePaper} from '../../../lib/editorial-paper-figure';
@@ -5884,12 +5885,18 @@ export async function GET(request: Request) {
   try {
     const context = await ownedSpace(request, spaceId);
     if ("error" in context) return context.error;
-    await recordMonitorVisitActivity(context.database, context.space.id);
+    try {
+      await recordMonitorVisitActivity(context.database, context.space.id);
+    } catch (error) {
+      // Visit tracking is ancillary to opening saved papers.
+      console.warn("Pi monitor activity update failed", error);
+    }
     const resolved=focusPaperId?await context.database.prepare(`SELECT p.id FROM monitored_papers p WHERE p.space_id=? AND (p.id=? OR EXISTS(SELECT 1 FROM research_track_papers t WHERE t.space_id=p.space_id AND t.id=? AND lower(t.canonical_id)=lower(p.canonical_id))) ORDER BY CASE WHEN p.id=? THEN 0 ELSE 1 END LIMIT 1`).bind(context.space.id,focusPaperId,focusPaperId,focusPaperId).first<{id:string}>():null;
     if(focusPaperId&&!resolved)return Response.json({error:'Paper not found in this space'},{status:404});
     return Response.json(await readState(context.database, context.space, resolved?{resolvedPaperId:resolved.id}:{}, resolved?.id||null));
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : "Unable to load monitoring state" }, { status: 500 });
+    console.error("Pi monitor saved-state read failed", error);
+    return workspaceOverloadResponse(error) ?? Response.json({ error: error instanceof Error ? error.message : "Unable to load monitoring state" }, { status: 500 });
   }
 }
 

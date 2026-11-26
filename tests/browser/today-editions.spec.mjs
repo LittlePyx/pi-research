@@ -6,6 +6,58 @@ const editionTrigger=page=>page.getByRole('button',{name:/^快报期次 ·/});
 const editionList=page=>page.getByRole('list',{name:'快报期次',exact:true});
 const editionOption=(page,id)=>editionList(page).locator(`button[data-edition-id="${id}"]`);
 
+test('Today recovers saved reads and keeps the last edition visible across a failed refresh',async({page})=>{
+ const paper=sample.sources[0],title='Saved edition recovery paper';
+ const issue={snapshotId:'recovery-edition',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},
+  scope:{problemId:null},summary:{briefDate:'2026-10-21'},records:[{paperId:paper.id,title,selected:true,url:paper.url,
+   signalZh:'已保存的论文',queries:[]}],currentStates:[],coverage:{bounded:false,capturedCount:1,candidateCount:1,reviewCount:1}};
+ const archive={currentId:issue.snapshotId,changes:null,editions:[{id:issue.snapshotId,publishedAt:issue.capturedAt,trigger:'manual'}]};
+ let offline=false,denied=false,scans=0;
+ const reads=new Map();
+ await page.route(url=>url.pathname==='/api/spaces',async route=>{
+  const response=await route.fetch(),body=await response.json();
+  return route.fulfill({response,json:{...body,modelConfigured:false}});
+ });
+ const dataRoutes=['/api/monitor','/api/task-brief','/api/workspace-continuation'];
+ await page.route(url=>dataRoutes.includes(url.pathname)&&!url.searchParams.has('paperId'),async route=>{
+  const request=route.request(),path=new URL(request.url()).pathname;
+  if(request.method()!=='GET'){if(path==='/api/monitor')scans++;return route.continue()}
+  const count=(reads.get(path)||0)+1;reads.set(path,count);
+  if(denied&&path==='/api/task-brief')return route.fulfill({status:403});
+  if(offline||count===1)return route.fulfill({status:503,contentType:'text/html',body:'Service unavailable'});
+  if(path==='/api/task-brief')return route.fulfill({json:{brief:issue,archive}});
+  if(path==='/api/workspace-continuation')return route.fulfill({json:{continuation:null}});
+  return route.continue();
+ });
+ await page.route('**/api/paper-figure?*',route=>route.fulfill({json:{status:'no_figure',figure:null}}));
+ await page.goto('/__acceptance/start');
+ await page.goto('/#today?space=acceptance-library');
+ const feature=page.getByRole('region',{name:'本期主推',exact:true});
+ const paperTitle=feature.getByText(title,{exact:true});
+ await expect(paperTitle).toBeVisible();
+ for(const path of dataRoutes)await expect.poll(()=>reads.get(path)).toBeGreaterThanOrEqual(2);
+ await expect(page.getByText(/暂时未能载入|暂未更新|上次比较暂未载入/)).toHaveCount(0);
+
+ offline=true;
+ await page.reload();
+ await expect(paperTitle).toBeVisible();
+ await expect(page.getByText('论文列表暂未更新',{exact:true})).toBeVisible();
+ await expect(paperTitle).toBeVisible();
+ await expect(page.getByText(/论文暂时未能载入|上次比较暂未载入/)).toHaveCount(0);
+
+ offline=false;
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(page.getByText('论文列表暂未更新',{exact:true})).toHaveCount(0);
+ await expect(paperTitle).toBeVisible();
+ expect(scans).toBe(0);
+
+ denied=true;
+ await page.reload();
+ await expect(page.getByText('快报暂时未能载入。',{exact:false})).toBeVisible();
+ await expect(paperTitle).toHaveCount(0);
+ expect(await page.evaluate(()=>sessionStorage.getItem('pi-latest-today-edition-v1'))).toBeNull();
+});
+
 test('followed journals retain drafts and scan history when model suggestions are added',async({page})=>{
  const plan=researchSourcePlan('量子物理实验','研究量子网络、量子存储、纠缠分发和时钟同步');
  const initial=['My journal','Optica'];

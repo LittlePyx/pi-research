@@ -2,10 +2,16 @@ import {workspaceFetch} from './workspace-request';
 
 export type SavedReadFailure = 'timeout' | 'unavailable' | 'access' | 'missing' | 'invalid' | 'cancelled';
 export class SavedReadError extends Error {
-  constructor(public kind:SavedReadFailure){super(kind);this.name='SavedReadError'}
+  constructor(public kind:SavedReadFailure,public retryAfterMs?:number){super(kind);this.name='SavedReadError'}
 }
-/** Saved-data reads have a deadline even when a transport ignores AbortSignal. */
-export async function readSavedJson<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal):Promise<T>{
+function retryDelay(response:Response) {
+  const value=response.headers?.get('Retry-After');
+  if(!value)return undefined;
+  const ms=/^\d+$/.test(value)?Number(value)*1000:Date.parse(value)-Date.now();
+  return Number.isFinite(ms)?Math.max(0,ms):undefined;
+}
+
+async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal):Promise<T>{
   if(signal.aborted)throw new SavedReadError('cancelled');
   const controller=new AbortController();let timer:ReturnType<typeof setTimeout> | undefined;
   let cancel=()=>{};
@@ -16,12 +22,36 @@ export async function readSavedJson<T>(url:string,decode:(value:unknown)=>T,sign
   });
   try{
     const work=(async()=>{
-      const response=await workspaceFetch(url,{method:'GET',cache:'no-store',signal:controller.signal});
-      if(!response.ok)throw new SavedReadError([401,403].includes(response.status)?'access':[404,410].includes(response.status)?'missing':'unavailable');
+      let response:Response;
+      try{response=await workspaceFetch(url,{method:'GET',cache:'no-store',signal:controller.signal})}
+      catch{throw new SavedReadError('unavailable')}
+      if(!response.ok){
+        const status=response.status;
+        if(status===408||status===429||status>=500)throw new SavedReadError('unavailable',retryDelay(response));
+        throw new SavedReadError([401,403].includes(status)?'access':[404,410].includes(status)?'missing':'invalid');
+      }
       let value:unknown;try{value=await response.json()}catch{throw new SavedReadError('invalid')}
       return decode(value);
     })();
     return await Promise.race([work,stopped]);
   }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
+}
+/** Saved GETs have a deadline even when fetch ignores cancellation. */
+export async function readSavedJson<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,retryTransient=false):Promise<T>{
+  const delays=retryTransient?[500,1500]:[];
+  for(let attempt=0;;attempt++){
+    try{return await readAttempt(url,decode,signal)}
+    catch(error){
+      if(signal.aborted||attempt>=delays.length||!(error instanceof SavedReadError)
+        ||(error.kind!=='unavailable'&&error.kind!=='timeout')||(error.kind==='timeout'&&attempt>0))throw error;
+      const delay=Math.max(delays[attempt],error.retryAfterMs||0);
+      if(delay>10000)throw error;
+      await new Promise<void>((resolve,reject)=>{
+        const cancel=()=>{clearTimeout(timer);reject(new SavedReadError('cancelled'))};
+        const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve()},delay);
+        signal.addEventListener('abort',cancel,{once:true});
+      });
+    }
+  }
 }
 export function savedReadFailure(error:unknown):SavedReadFailure{return error instanceof SavedReadError?error.kind:'unavailable'}
