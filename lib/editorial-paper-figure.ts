@@ -108,6 +108,10 @@ const verifiedNatureSources = [
 
 // Original arXiv images under CC BY 4.0, with an independently checked journal identity.
 const verifiedOpticsPreprints = [
+  {doi:"10.48550/arxiv.2308.14385",arxivId:"2308.14385",version:3,credit:"Chunfeng Huang et al.",figures:[
+    {label:"1",anchor:"S2.F1",files:["qubit-access-network-figure-1a.png","qubit-access-network-figure-1b.png"],zh:"比较专用同步硬件和基于量子比特同步的两种接入网架构。",en:"Access-network layouts with separate synchronization hardware and with qubit-based synchronization."},
+    {label:"3",anchor:"S3.F3",files:["qubit-access-network-figure-3.png"],zh:"上行量子接入网的实验装置，展示发射端、光纤链路与共享接收端。",en:"Experimental layout of the upstream network, with transmitters, fiber links and a shared receiver."},
+  ],links:[{label:"2",anchor:"S2.F2",caption:"量子比特同步流程",captionEn:"Qubit-based synchronization procedure"}]},
   {doi:"10.1103/594z-74r2",arxivId:"2604.26791",version:1,credit:"Damien Roux et al.",figures:[
     {label:"1",anchor:"S2.F1",files:["chip-entanglement-1.png"],zh:"芯片到芯片的量子态分发概念图，展示发射芯片、双芯光纤和接收芯片。",en:"Conceptual schematic of quantum state distribution between the transmitter and receiver chips over dual-core fiber."},
     {label:"2",anchor:"S2.F2",files:["chip-entanglement-2.png"],zh:"硅光芯片和实验装置，显示光子对产生、链路稳相和接收端测量。",en:"Experimental setup and integrated silicon photonic chips for photon-pair generation, phase stabilization, and receiver measurements."},
@@ -125,6 +129,7 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const arxivId=preprintIdentity(normalizedDoi,sourceUrl);
   const fitzkePaper=normalizedDoi==="10.1103/prxquantum.3.020341"||arxivId==="2110.13795";
   const publisherDoi=fitzkePaper?"10.1103/prxquantum.3.020341":
+    arxivId==="2610.03351"?"10.1103/68f1-cjfk":
     arxivId==="2201.08581"?"10.1038/s41586-022-04986-6":
     arxivId==="2105.09890"?"10.1038/s41534-021-00510-2":normalizedDoi;
   const checkedPublisher=publisherDoi?verifiedPublisherFigureSets[publisherDoi]:undefined;

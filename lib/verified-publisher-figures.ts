@@ -2,6 +2,30 @@ import type {PaperFigure} from "./paper-figure.ts";
 
 // Publisher artwork matched by DOI and verified against the CC BY 4.0 version of record.
 export const verifiedPublisherFigureSets: Record<string, PaperFigure[]> = {
+  "10.1364/optica.606247": [
+    {url:"/brief-demo/dual-band-twin-field-figure-s2.png",label:"S2",
+      caption:"Optica 补充材料。薄膜铌酸锂芯片显微图，显示电光频梳、编码器、波导交叉和光栅耦合器。",
+      captionEn:"Optica supplement. Micrographs show the electro-optic comb, encoder, waveguide crossing and grating coupler.",
+      sourceUrl:"https://ndownloader.figshare.com/files/71530456#page=4",
+      credit:"Huihong Yuan et al. · Optica 13, 2430–2435 (2026) · Supplement 1",version:"published",license:"by/4.0",method:"pdf_crop"},
+    {url:"/brief-demo/dual-band-twin-field-figure-s6.png",label:"S6",
+      caption:"Optica 补充材料。偏振反馈与时间同步装置。",
+      captionEn:"Optica supplement. Polarization feedback and time synchronization setup.",
+      sourceUrl:"https://ndownloader.figshare.com/files/71530456#page=8",
+      credit:"Huihong Yuan et al. · Optica 13, 2430–2435 (2026) · Supplement 1",version:"published",license:"by/4.0",method:"pdf_crop"},
+  ],
+  "10.1103/68f1-cjfk": [
+    {url:"/brief-demo/swapped-photon-qkd-figure-1.png",label:"1",
+      caption:"单个量子发射器产生两对纠缠光子，经贝尔态测量完成交换，供 Alice 和 Bob 进行密钥分发。",
+      captionEn:"A single emitter provides two entangled pairs. A Bell-state measurement swaps entanglement for key distribution between Alice and Bob.",
+      sourceUrl:"https://publikationen.bibliothek.kit.edu/1000199020/196100782#page=2",
+      credit:"Michele B. Rota et al. · Phys. Rev. Research 8, 043096 (2026) · 10.1103/68f1-cjfk",version:"published",license:"by/4.0",method:"pdf_crop"},
+    {url:"/brief-demo/swapped-photon-qkd-figure-3.png",label:"3",
+      caption:"纠缠光子源、贝尔态测量和两端偏振测量的实验装置。",
+      captionEn:"Experimental setup for the entangled photon source, Bell-state measurement and polarization measurements at both terminals.",
+      sourceUrl:"https://publikationen.bibliothek.kit.edu/1000199020/196100782#page=4",
+      credit:"Michele B. Rota et al. · Phys. Rev. Research 8, 043096 (2026) · 10.1103/68f1-cjfk",version:"published",license:"by/4.0",method:"pdf_crop"},
+  ],
   "10.1038/s41586-022-04986-6": [
     {url:"/brief-demo/silicon-spin-error-correction-figure-1.png",label:"1",
       caption:"三量子比特相位翻转纠错电路与硅量子点装置。",captionEn:"Three-qubit phase-flip correction and the silicon quantum-dot device.",

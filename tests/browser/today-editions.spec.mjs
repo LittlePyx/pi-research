@@ -89,8 +89,16 @@ test('Today groups all remaining selections and unread recommendations with orig
  });
  const priorTitle='之前保存的未读推荐';
  const noImageTitle='没有配图的未读推荐';
+ const savedCover='/api/library-thumbnail?spaceId=acceptance-library&paperId='+first.id;
+ await page.route(url=>url.pathname==='/api/library-thumbnail'&&url.searchParams.get('paperId')===first.id,route=>
+  route.fulfill({path:'public/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',contentType:'image/webp'}));
  await page.route(url=>url.pathname==='/api/paper-figure',route=>{
-  const id=new URL(route.request().url()).searchParams.get('paperId');
+  const query=new URL(route.request().url()).searchParams;
+  const id=query.get('paperId');
+  if(id===first.id&&query.has('thumbnail'))return route.fulfill({json:{
+   status:'available',figure:{url:savedCover,label:'1',caption:'已保存的快报主图',credit:'Fixture author',
+    sourceUrl:'https://example.test/figure/1',version:'published'},
+  }});
   const figure=id==='earlier-unread'?{url:'/brief-demo/prj-601824-figure-1.png',label:'1',caption:'芯片与实验装置',
    credit:'Wang et al.',sourceUrl:'https://doi.org/10.1364/PRJ.601824',version:'published'}:null;
   return route.fulfill({json:{status:figure?'available':'source_only',figure,sourceUrl:'https://doi.org/10.1364/PRJ.601824'}});
@@ -125,6 +133,9 @@ test('Today groups all remaining selections and unread recommendations with orig
  await expect(header.getByRole('link',{name:/更多推荐/})).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
  expect((await feature.boundingBox()).y-(await header.boundingBox()).y).toBeLessThan(230);
  const story=feature.getByRole('article').first();
+ const cover=story.getByRole('img',{name:'已保存的快报主图'});
+ await expect(cover).toHaveAttribute('src',savedCover);
+ await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
  const evidence=story.getByRole('button',{name:'摘要依据',exact:true});
  await expect(evidence).toHaveAttribute('aria-expanded','false');
  await evidence.click();
@@ -213,6 +224,9 @@ test('Today groups all remaining selections and unread recommendations with orig
  await page.getByRole('link',{name:'返回今日',exact:true}).click();
  await expect(page).toHaveURL(/edition=earlier-reading-list/);
  await expect(main.getByText('本期选文依据',{exact:true})).toHaveCount(0);
+ await page.reload();
+ await expect(cover).toHaveAttribute('src',savedCover);
+ await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
 });
 
 test('two browsers reconcile the latest issue on focus and keep a pinned issue unchanged',async({browser,baseURL})=>{

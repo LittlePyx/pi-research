@@ -447,6 +447,28 @@ test('verified Nature artwork and previews remain available when the publisher r
  }
 });
 
+test('all three featured papers have saved originals tied to the correct figure or supplement',()=>{
+ const papers=[
+  [editorialPaperFigure('10.1364/OPTICA.606247'),['S2','S6'],'published'],
+  [editorialPaperFigure(null,'https://arxiv.org/abs/2308.14385'),['1','3'],'preprint'],
+  [editorialPaperFigure(null,'https://arxiv.org/abs/2610.03351'),['1','3'],'published'],
+ ];
+ for(const [result,labels,version] of papers){
+  const figures=[result.figure,...result.moreFigures];
+  assert.deepEqual(figures.map(figure=>figure.label),labels);
+  for(const figure of figures){
+   assert.equal(figure.version,version);
+   assert.equal(figure.license,'by/4.0');
+   for(const url of [figure.url,...figure.additionalUrls||[]]){
+    assert.equal(readFileSync('public'+url).toString('hex',0,8),'89504e470d0a1a0a');
+    assert.ok(readFileSync('public'+url.replace('/brief-demo/','/brief-demo/thumbs/').replace(/\.png$/,'.webp')).length>1_000);
+   }
+  }
+ }
+ assert.match(papers[0][0].figure.sourceUrl,/71530456#page=4$/);
+ assert.equal(papers[1][0].figure.additionalUrls.length,1);
+});
+
 test('owned paper lookup gates external fetching, caches known images, and blocks foreign redirects',async()=>{
  const sqlite=new DatabaseSync(':memory:');sqlite.exec(`CREATE TABLE research_spaces(id TEXT PRIMARY KEY,owner_user_id TEXT);CREATE TABLE monitored_papers(id TEXT PRIMARY KEY,space_id TEXT,title TEXT,url TEXT,doi TEXT);INSERT INTO research_spaces VALUES('s','owner');INSERT INTO monitored_papers VALUES('p','s','A real paper','https://arxiv.org/abs/2401.12345v2',NULL);INSERT INTO monitored_papers VALUES('p2','s','A real paper','https://arxiv.org/abs/2401.54321',NULL);`);
  const editorial=quantumPapers[0];
