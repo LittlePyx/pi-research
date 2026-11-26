@@ -82,11 +82,11 @@ test("library and paper detail keep reading primary while management and audit s
 
   assert.match(library, /<LibraryExport /);
   assert.match(app, /<PrimaryLibrary/);
-  assert.match(await readFile(new URL("../app/components/library-export.tsx",import.meta.url),"utf8"), /<details className="v2-library-export">/);
+  assert.match(await readFile(new URL("../app/components/library-export.tsx",import.meta.url),"utf8"), /<details className="v2-library-export"(?=[\s>])/);
   assert.match(library, /className="pi-library-manage-button" aria-expanded=\{managing\} aria-controls=\{managementId\}/);
   assert.match(library, /className="pi-library-management" id=\{managementId\} hidden=\{!managing\}/);
   assert.match(toolbar, /PaperPanelNavigation[\s\S]*v2-paper-primary-actions/);
-  assert.match(toolbar, /<details className="v2-paper-more-actions">/);
+  assert.match(toolbar, /<details className="v2-paper-more-actions"(?=[\s>])/);
   assert.doesNotMatch(paperHead, /askAboutMonitorPaper/);
   assert.match(paperDetail, /论文速览[\s\S]*pi-reading-brief[\s\S]*阅读要点[\s\S]*适用边界[\s\S]*PaperReadingContent/);
   assert.doesNotMatch(paperDetail, /pi-reading-source-note|v2-paper-analysis|为什么值得读/);

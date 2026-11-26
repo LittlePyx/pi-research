@@ -5237,9 +5237,13 @@ button:disabled { cursor: not-allowed; }
 
 /* Frontend cleanup — phase 4: compact library and focused paper detail */
 .v2-library-export { position: relative; }
-.v2-library-export > summary { min-height: 36px; padding: 0 11px; border: 1px solid #ccd6cf; border-radius: 6px; background: rgba(255,255,255,.68); color: #536a5b; cursor: pointer; list-style: none; display: flex; align-items: center; font-size: 11px; font-weight: 760; }
+.v2-library-export > summary { min-height:44px; padding:0 12px; border:1px solid var(--pi-line); border-radius:8px; background:var(--pi-surface); color:var(--pi-ink); cursor:pointer; list-style:none; display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:14px; font-weight:550; }
+.v2-library-export > summary::after { content:""; width:7px; height:7px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:translateY(-2px) rotate(45deg); }
+.v2-library-export[open] > summary::after { transform:translateY(2px) rotate(225deg); }
+.v2-library-export > summary:hover,.v2-library-export[open] > summary { background:var(--pi-accent-soft); }
 .v2-library-export > summary::-webkit-details-marker { display: none; }
-.v2-library-export > div { position: absolute; z-index: 12; top: calc(100% + 6px); right: 0; min-width: 150px; padding: 7px; border: 1px solid #ccd6cf; border-radius: 8px; background: #fff; box-shadow: 0 10px 26px rgba(42,57,48,.12); display: grid; }
+.v2-library-export > .pi-action-list { inset-block-start:calc(100% + 4px); inset-inline-end:0; width:min(17rem, calc(100vw - 32px)); display:grid; }
+.v2-library-export > .pi-action-list p { padding:8px 10px; }
 .v2-library-head-actions a { justify-content: flex-start; border: 0; background: transparent; }
 .v2-library-paper { grid-template-columns: minmax(0,1fr) 112px; }
 .v2-library-paper-main { padding: 17px 20px 15px 23px; }
@@ -5253,8 +5257,6 @@ button:disabled { cursor: not-allowed; }
 .v2-paper-more-actions { position: relative; }
 .v2-paper-more-actions > summary { min-height: 36px; padding: 0 11px; border: 1px solid #d2d9d4; border-radius: 5px; background: #fff; color: #657169; cursor: pointer; list-style: none; display: flex; align-items: center; font-size: 10px; font-weight: 720; }
 .v2-paper-more-actions > summary::-webkit-details-marker { display: none; }
-.v2-paper-more-actions > div { position: absolute; z-index: 12; top: calc(100% + 6px); left: 0; min-width: 160px; padding: 7px; border: 1px solid #ccd6cf; border-radius: 8px; background: #fff; box-shadow: 0 10px 26px rgba(42,57,48,.13); display: grid; gap: 5px; }
-.v2-paper-more-actions > div button { min-height: 33px; margin: 0 !important; text-align: left; }
 
 .v2-paper-fit-summary > h2 { margin: 7px 0 0; color: #785941; font: 22px/1.48 Georgia,serif; }
 .v2-paper-fit-summary > .v2-route-impact-note { margin-top: 18px; padding: 13px 15px; border-left: 2px solid #668874; background: #f3f7f3; }
@@ -5280,7 +5282,6 @@ button:disabled { cursor: not-allowed; }
   .v2-paper-top { align-items: flex-start; flex-wrap: wrap; }
   .v2-paper-top span + span { padding-left: 0; border-left: 0; }
   .v2-paper-top > span { max-width: 100%; }
-  .v2-paper-more-actions > div { right: 0; left: auto; }
 }
 
 /* Frontend cleanup — phase 5: layered memory with details on demand */

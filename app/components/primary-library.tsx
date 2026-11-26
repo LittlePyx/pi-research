@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { archiveQualityStagePresentation, isRecommendationQualityStage } from "../../lib/discovery-archive-semantics.mjs";
 import { LibraryExport } from "./library-export";
+import { InterfaceIcon } from "./interface-icon";
 import { MathText } from "./math-text";
 import type {RouteSelection} from './use-route-selection';
 import {comparisonEligibilityText,type ComparisonEligibility} from '../../lib/comparison-eligibility';
@@ -139,6 +140,14 @@ function LibraryThumbnail({thumbnail,locale,onOpen,onUnavailable}:{thumbnail:Pap
 
 export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibraryProps<Paper>) {
   const { locale, labels, page } = props;
+  const searchInput=useRef<HTMLInputElement>(null);
+  const zh=locale==="zh",total=props.total,offset=props.demo?page.offset:page.data?.offset??page.offset;
+  const start=offset+1,end=Math.min(offset+props.papers.length,total??0);
+  const resultCount=total===undefined
+    ? page.error?(zh?"全库查询暂未成功":"Library search unavailable"):(zh?"正在查询全库…":"Searching the library…")
+    : total===0?(zh?"0 篇论文":"0 papers")
+    : !props.papers.length?(zh?`本页无论文 · 共 ${total} 篇`:`No papers on this page · ${total} total`)
+    : zh?`第 ${start}–${end} 篇 / 共 ${total} 篇`:`${start}–${end} of ${total} papers`;
   const [openManagement, setOpenManagement] = useState('');
   const figureRows=JSON.stringify(props.papers.map(paper=>[paper.id,Boolean(paper.thumbnail)]));
   const {list,thumbnails,recover}=useLibraryThumbnails(props.spaceId,props.visible&&!props.demo,figureRows);
@@ -158,14 +167,18 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
       <button className={props.allFilterActive ? "active" : ""} aria-pressed={props.allFilterActive} type="button" onClick={() => props.onFilter("all")}>{locale === "zh" ? "全部发现" : "All discoveries"}<span>{props.counts?.total ?? "—"}</span></button>
     </div>
     <div className="v2-library-toolbar">
-      <label><span aria-hidden="true">⌕</span><input maxLength={240} value={props.search} onChange={(event) => props.onSearch(event.target.value, "replace")} placeholder={locale === "zh" ? "搜索题名、作者、DOI、摘要或笔记" : "Search title, author, DOI, abstract or notes"} aria-label={labels.historySearch} /></label>
-      {props.search && <button className="pi-clear-search" type="button" onClick={() => props.onSearch("", "push")}>{locale === "zh" ? "清除搜索" : "Clear search"}</button>}
+      <div className="pi-library-search">
+        <label><InterfaceIcon name="search"/><input ref={searchInput} enterKeyHint="search" maxLength={240} value={props.search} onChange={(event) => props.onSearch(event.target.value, "replace")} placeholder={zh ? "题名、作者、DOI、摘要或笔记" : "Title, author, DOI, abstract or notes"} aria-label={labels.historySearch} /></label>
+        {props.search && <button className="pi-clear-search" type="button" onClick={() => {props.onSearch("", "push");searchInput.current?.focus({preventScroll:true});}}>{zh ? "清除搜索" : "Clear search"}</button>}
+      </div>
+      <div className="pi-library-filters">
       <select value={props.sort} onChange={(event) => props.onSort(event.target.value as LibrarySort)} aria-label={locale === "zh" ? "历史记录排序" : "Sort history"}><option value="priority">{labels.sortPriority}</option><option value="newest">{labels.sortNewest}</option><option value="quality">{labels.sortQuality}</option></select>
       <select value={props.tag} onChange={(event) => props.onTag(event.target.value as LibraryTag)} aria-label={locale === "zh" ? "资料筛选" : "Filter records"}><option value="all">{locale === "zh" ? "所有资料" : "All records"}</option><option value="saved">{locale === "zh" ? "仅收藏" : "Saved"}</option><option value="notes">{locale === "zh" ? "有笔记" : "With notes"}</option></select>
+      </div>
     </div>
     {props.comparisonControls}
-    <p className="pi-library-result-count" role="status">{props.total === 0 ? (locale === "zh" ? "0 篇论文" : "0 papers") : props.total === undefined ? (page.error ? (locale === "zh" ? "全库查询未完成" : "Library query incomplete") : (locale === "zh" ? "正在查询全库…" : "Searching the library…")) : (locale === "zh" ? `第 ${page.offset+1}–${Math.min(page.offset+props.papers.length,props.total)} 篇 / 共 ${props.total} 篇` : `${page.offset+1}–${Math.min(page.offset+props.papers.length,props.total)} of ${props.total} papers`)}{!props.demo && page.busy && (locale === "zh" ? " · 正在更新" : " · Updating")}</p>
-    {!props.demo && page.error && <p role="alert">{locale === "zh" ? "全库查询暂未成功，已显示的内容保留。" : "Library search failed; displayed results are preserved."}<button type="button" onClick={page.retry}>{locale === "zh" ? "重试" : "Retry"}</button></p>}
+    <p className="pi-library-result-count" role="status">{resultCount}{!props.demo&&total!==undefined&&page.busy&&(zh?" · 正在更新":" · Updating")}</p>
+    {!props.demo&&page.error&&<div className="pi-library-query-error" role="alert">{total!==undefined&&(zh?"查询暂未更新，当前显示上次的结果。":"Showing results from the last successful query.")}<button type="button" onClick={page.retry}>{zh?"重试查询":"Retry search"}</button></div>}
     <div className="v2-library-list" ref={list}>
       {props.papers.map((paper) => {
         const managementId = `library-management-${props.spaceId}-${paper.id}`;
@@ -222,6 +235,6 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
       {props.demo && props.remainingDemoCount > 0 && <button className="v2-library-load-more" type="button" onClick={props.onLoadMore}>{locale === "zh" ? `继续显示（剩余 ${props.remainingDemoCount} 篇）` : `Show more (${props.remainingDemoCount} remaining)`}</button>}
       {(props.demo || page.data && !page.busy && !page.error) && props.total === 0 && <p className="v2-monitor-empty">{locale === "zh" ? "当前筛选没有匹配论文。可清除搜索并查看全部发现。" : "No papers match these filters. Clear the search and view all discoveries."}<button type="button" onClick={props.onClearAll}>{locale === "zh" ? "查看全部发现" : "View all discoveries"} →</button></p>}
     </div>
-    {!props.demo && page.data && page.data.total > 0 && <nav className="pi-library-pagination" aria-label={locale === "zh" ? "文献分页" : "Library pagination"}><button type="button" disabled={page.busy || page.offset === 0} onClick={() => page.setOffset(Math.max(0, page.offset - 60))}>{locale === "zh" ? "上一页" : "Previous"}</button><span>{locale === "zh" ? `第 ${Math.floor(page.data.offset / 60) + 1} 页 · 每页 60 篇` : `Page ${Math.floor(page.data.offset / 60) + 1} · 60 per page`}</span><button type="button" disabled={page.busy || page.data.nextOffset === null} onClick={() => page.setOffset(page.data!.nextOffset!)}>{locale === "zh" ? "下一页" : "Next"}</button></nav>}
+    {!props.demo && page.data && page.data.total > 0 && <nav className="pi-library-pagination" aria-label={locale === "zh" ? "文献分页" : "Library pagination"}><button type="button" disabled={page.busy || page.data.offset === 0} onClick={() => page.setOffset(Math.max(0, page.data!.offset - 60))}>{locale === "zh" ? "上一页" : "Previous"}</button><span>{locale === "zh" ? `第 ${Math.floor(page.data.offset / 60) + 1} 页 · 每页 60 篇` : `Page ${Math.floor(page.data.offset / 60) + 1} · 60 per page`}</span><button type="button" disabled={page.busy || page.data.nextOffset === null} onClick={() => page.setOffset(page.data!.nextOffset!)}>{locale === "zh" ? "下一页" : "Next"}</button></nav>}
   </main>;
 }

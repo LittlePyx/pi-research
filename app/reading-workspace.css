@@ -55,9 +55,17 @@
 .v2-app.pi-workspace .pi-library-workspace .v2-library-tabs button.active { color:#202124; border-bottom-color:#202124; font-weight:650; }
 .v2-app.pi-workspace .pi-library-workspace .v2-library-tabs button span { background:transparent; color:#62666d; padding:0; margin-left:8px; font-size:12px; }
 .v2-app.pi-workspace .pi-library-workspace .v2-library-toolbar { padding:12px 0 4px; margin:0; gap:8px; border:0; }
-.v2-app.pi-workspace .pi-library-workspace .v2-library-toolbar > label { max-width:560px; background:#fff; border:1px solid #d9dce1; border-radius:8px; padding:0 14px; min-height:44px; }
-.v2-app.pi-workspace .pi-library-workspace .v2-library-toolbar input { min-height:44px; font-size:16px; border:0; background:transparent; padding:8px; }
-.v2-app.pi-workspace .pi-library-workspace .v2-library-toolbar select { margin-left:auto; border:1px solid #d9dce1; border-radius:6px; background:transparent; color:#43474d; min-height:44px; font-size:14px; }
+.v2-app.pi-workspace .pi-library-workspace .v2-library-toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto; }
+.pi-library-search,.pi-library-filters { display:flex; gap:8px; min-width:0; }
+.v2-app.pi-workspace .pi-library-workspace .pi-library-search > label { flex:1; min-width:0; display:flex; align-items:center; gap:8px; background:#fff; border:1px solid #d9dce1; border-radius:8px; padding:0 12px; min-height:44px; }
+.pi-library-search .pi-icon { flex:none; width:17px; height:17px; color:var(--pi-muted); }
+.v2-app.pi-workspace .pi-library-workspace .pi-library-search input { min-width:0; min-height:42px; font-size:16px!important; border:0; background:transparent; padding:0; }
+.v2-app.pi-workspace .pi-library-workspace .pi-library-search > label:focus-within { outline:2px solid var(--pi-accent); outline-offset:1px; }
+.v2-app.pi-workspace .pi-library-workspace .pi-library-search input:focus-visible { outline:none; }
+.v2-app.pi-workspace .pi-library-workspace .v2-library-toolbar select { min-height:44px; min-width:0; font-size:14px; }
+.v2-app.pi-workspace .pi-library-workspace .pi-clear-search { flex:none; min-height:44px; padding-inline:10px; white-space:nowrap; }
+.pi-library-query-error { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; margin-bottom:12px; color:var(--pi-muted); font-size:14px; }
+.v2-app.pi-workspace .pi-library-query-error button { min-height:44px; color:var(--pi-accent); text-decoration:underline; text-underline-offset:3px; }
 .v2-app.pi-workspace .pi-library-result-count { font-size:13px; color:#62666d; margin:6px 0 8px; }
 .v2-app.pi-workspace .pi-library-workspace .v2-library-list { display:block; background:#fff; border:0; border-top:1px solid #e0e2e6; border-radius:0; padding:0; }
 .v2-app.pi-workspace .pi-library-workspace .v2-library-paper { display:grid; grid-template-columns:minmax(0,1fr) 96px; align-items:start; gap:0 16px; padding:12px 0; margin:0; border:0; border-bottom:1px solid #e8eaed; border-radius:0; background:transparent; }
@@ -98,7 +106,9 @@
  .v2-app.pi-workspace .pi-library-row-actions > .pi-library-thumbnail { height:46px; }
  .v2-app.pi-workspace .pi-library-management :is(select,button) { min-height:44px; }
  .v2-app.pi-workspace .pi-library-management select { width:100%; }
- .v2-app.pi-workspace .pi-library-workspace .v2-library-toolbar > label { min-width:0; flex-basis:100%; }
+ .v2-app.pi-workspace .pi-library-workspace .v2-library-toolbar { display:grid; grid-template-columns:minmax(0,1fr); }
+ .pi-library-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .pi-library-filters select { width:100%; }
 }
 /* Title buttons must retain heading typography over the legacy button scale. */
 .v2-app.pi-workspace .pi-editorial-today .pi-reading-list h3 > button { font-size:16px !important; }
@@ -171,4 +181,11 @@
  .v2-app.pi-workspace .pi-today-entry h2 { font-size:20px; }
  .v2-app.pi-workspace .pi-entry-actions { flex-direction:column; }
  .v2-app.pi-workspace .pi-entry-actions button { width:100%; }
+}
+
+@media(max-width:360px) {
+ .v2-app.pi-workspace .pi-library-workspace .v2-library-tabs {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 10px;
+ }
+ .v2-app.pi-workspace .pi-library-workspace .v2-library-tabs button { min-height:44px; }
 }

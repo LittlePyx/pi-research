@@ -21,9 +21,10 @@
 .v2-app.pi-workspace .pi-paper-workspace .v2-paper-more-actions{position:relative;border:0;padding:0;background:none}
 .v2-app.pi-workspace .pi-paper-workspace .v2-paper-more-actions>summary{list-style:none}
 .v2-app.pi-workspace .pi-paper-workspace .v2-paper-more-actions>summary::-webkit-details-marker{display:none}
-.v2-app.pi-workspace .pi-paper-workspace .v2-paper-more-actions>div{position:absolute;left:auto;right:0;top:52px;z-index:15;display:grid;gap:4px;width:228px;padding:8px;border:1px solid #e0e6ee;border-radius:8px;background:#fff;box-shadow:0 12px 32px #273b5512}
+.v2-app.pi-workspace .pi-paper-workspace .v2-paper-more-actions>div{left:auto;right:0;top:calc(100% + 4px);display:grid;width:min(228px,calc(100vw - 32px));}
 .v2-app.pi-workspace .pi-paper-workspace .v2-paper-more-actions>div>button{justify-content:flex-start;text-align:left;min-height:44px;border:0;background:none;padding:10px 12px}
-.v2-app.pi-workspace .pi-paper-workspace .v2-paper-more-actions>div>button:hover{background:#f4f7fb}
+.v2-app.pi-workspace .pi-paper-workspace .v2-paper-more-actions:is([open],:hover)>summary{background:var(--pi-accent-soft)}
+.v2-app.pi-workspace .pi-paper-workspace .v2-paper-more-actions>div>button:is(:enabled:hover,:focus-visible){background:#eef3f9}
 .v2-app.pi-workspace .pi-paper-workspace .pi-paper-panel-navigation{display:flex;align-self:stretch;align-items:stretch;gap:28px;margin:0 0 -1px;padding:0;border:0;border-radius:0;background:transparent;min-width:0}
 .v2-app.pi-workspace .pi-paper-workspace .pi-paper-panel-navigation>button{min-width:44px;min-height:54px;padding:12px 2px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:#718096;font-size:14px!important;line-height:1.5;cursor:pointer;white-space:nowrap}
 .v2-app.pi-workspace .pi-paper-workspace .pi-paper-panel-navigation>button:hover{color:#2f547e}

@@ -1,7 +1,9 @@
 'use client';
 import {useState} from 'react';
+import {useActionDisclosure} from './use-action-disclosure';
 import {workspaceFetch} from '../../lib/workspace-request';
 export function LibraryExport({spaceId,locale,figureAudit=false}:{spaceId:string;locale:'zh'|'en';figureAudit?:boolean}) {
+ const disclosure=useActionDisclosure();
  const [busy,setBusy]=useState(false),[error,setError]=useState(false);
  const download=async(format:string,scope:string)=>{
   if(busy)return;setBusy(true);setError(false);
@@ -11,7 +13,7 @@ export function LibraryExport({spaceId,locale,figureAudit=false}:{spaceId:string
    link.href=url;link.download=format==='figure-audit'?'PiResearch-figure-audit.json':`PiResearch.${format==='bibtex'?'bib':format}`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch{setError(true)}finally{setBusy(false)}
  };
- return <details className="v2-library-export"><summary>{locale==='zh'?'导出资料':'Export records'}</summary><div className="v2-library-head-actions">
+ return <details className="v2-library-export" {...disclosure.details}><summary>{locale==='zh'?'导出资料':'Export records'}</summary><div className="pi-action-list">
   <button type="button" disabled={busy} onClick={()=>void download('json','all')}>{locale==='zh'?'全库文献与笔记 · JSON':'All papers & notes · JSON'}</button>
   {figureAudit&&<button type="button" disabled={busy} onClick={()=>void download('figure-audit','all')}>{locale==='zh'?'全库配图检查 · JSON':'Library figure audit · JSON'}</button>}
   <button type="button" disabled={busy} onClick={()=>void download('bibtex','all')}>{locale==='zh'?'全部文献 · BibTeX':'All papers · BibTeX'}</button>

@@ -76,7 +76,7 @@ export function TodayEditionPicker({ editions, value, locale, compact = false, d
       aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => open ? close() : setOpen(true)}>
       <span className="pi-edition-label">{visibleLabel}</span><span className="pi-edition-chevron" aria-hidden="true" />
     </button>
-    {open && <ul className="pi-edition-list" id={panelId} ref={panel} aria-label={label}>
+    {open && <ul className="pi-edition-list pi-action-list" id={panelId} ref={panel} aria-label={label}>
       {choices.map(choice => <li key={choice.id}>
         <button type="button" aria-current={choice.id === value ? "true" : undefined}
           data-edition-id={choice.id} onClick={() => { close(); onChange(choice.id); }}>

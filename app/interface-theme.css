@@ -108,7 +108,7 @@
   color: var(--pi-ink);
   border-color: var(--pi-muted);
 }
-.v2-app :is(button, a, input, textarea, select):focus-visible {
+.v2-app :is(button, a, input, textarea, select, summary):focus-visible {
   outline: 2px solid var(--pi-accent);
   outline-offset: 3px;
 }
@@ -121,6 +121,36 @@
   color: var(--pi-accent);
   box-shadow: inset 0 -2px var(--pi-accent);
 }
+
+/* Anchored actions use the same surface and interactive row treatment. */
+.pi-action-list {
+  position:absolute;
+  z-index:20;
+  padding:5px;
+  border:1px solid #dce4ed;
+  border-radius:9px;
+  background:var(--pi-surface);
+  box-shadow:0 8px 24px #172b4124;
+}
+.v2-app.pi-workspace .pi-action-list button {
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  width:100%;
+  min-height:44px;
+  padding:8px 10px;
+  border:0;
+  border-radius:5px;
+  background:transparent;
+  color:#243b54;
+  text-align:start;
+}
+.v2-app.pi-workspace .pi-action-list button:is(:enabled:hover,:focus-visible,[aria-current]) {
+  background:#eef3f9;
+  text-decoration:none;
+}
+.v2-app.pi-workspace .pi-action-list button:focus-visible { outline-offset:-2px; }
+.pi-action-list button:disabled { opacity:.6; cursor:default; }
 
 /* Main work surfaces share one paper-like neutral treatment. */
 .v2-app :is(.v2-ai-daily-brief, .v2-daily-brief-lead, .v2-daily-paper-queue,

@@ -574,8 +574,9 @@ test('compact library and paper position survive reading refresh, draft recovery
   await expect(page.locator('.pi-library-result-count')).toContainText('第 1–60 篇 / 共 63 篇');
   const paper=page.getByRole('button').filter({has:page.getByRole('heading',{name:sample.sources[0].title,exact:true})});
   await paper.scrollIntoViewIfNeeded();
-  const paperId=await paper.locator('..').getAttribute('data-library-paper');
-  const position=await paper.locator('..').evaluate(e=>e.getBoundingClientRect().top);
+  const row=paper.locator('xpath=ancestor::article[1]');
+  const paperId=await row.getAttribute('data-library-paper');
+  const position=await row.evaluate(e=>e.getBoundingClientRect().top);
   await paper.click();
   const guide=page.locator('.pi-paper-reading-guide');
   await expect(guide.getByRole('heading',{name:'阅读要点'})).toBeVisible();
@@ -595,10 +596,10 @@ test('compact library and paper position survive reading refresh, draft recovery
   await page.getByRole('button',{name:'← 论文库',exact:true}).click();
   const returned=page.locator('[data-library-paper="'+paperId+'"] .v2-library-paper-main');
   await expect(returned).toBeFocused();
-  await expect.poll(async()=>Math.abs(await returned.locator('..').evaluate(e=>e.getBoundingClientRect().top)-position)).toBeLessThan(8);
+  await expect.poll(async()=>Math.abs(await returned.locator('xpath=ancestor::article[1]').evaluate(e=>e.getBoundingClientRect().top)-position)).toBeLessThan(8);
   await page.reload();
   await expect(returned).toBeFocused();
-  await expect.poll(async()=>Math.abs(await returned.locator('..').evaluate(e=>e.getBoundingClientRect().top)-position)).toBeLessThan(8);
+  await expect.poll(async()=>Math.abs(await returned.locator('xpath=ancestor::article[1]').evaluate(e=>e.getBoundingClientRect().top)-position)).toBeLessThan(8);
   await page.screenshot({path:info.outputPath('restored-library-position.png'),fullPage:false});
 });
 
