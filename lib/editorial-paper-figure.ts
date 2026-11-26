@@ -188,13 +188,23 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
       captionEn:"Site B optical time-transfer system. The clock comb transmits pulses and the tracking comb measures arrival times for two-way synchronization.",
     },linkedFigures:[{label:"1",sourceUrl,caption:"完整图 1（实验链路与装置）",captionEn:"Full Figure 1 (test link and optical setup)"}]};
   }
-  if(normalizedDoi==="10.1364/jocn.518226"){
-    const sourceUrl="https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=957266";
-    const linkedFigures=[
-      {label:"1",sourceUrl:sourceUrl+"#page=2",caption:"纠缠分发原理",captionEn:"Principle of entanglement distribution"},
-      {label:"2",sourceUrl:sourceUrl+"#page=3",caption:"同纤传输实验装置",captionEn:"Experimental setup for coexistence in one fiber"},
-    ];
-    return {status:"source_only",figure:null,sourceNote:"reuse",sourceUrl,linkedFigures};
+  if(normalizedDoi==="10.1364/jocn.518226"||arxivId==="2402.00617"){
+    const sourceUrl="https://arxiv.org/pdf/2402.00617v2";
+    const credit="Anouar Rahmouni et al. · arXiv:2402.00617v2";
+    const figure:PaperFigure={
+      url:"/brief-demo/rahmouni-fiber-coexistence-figure-1.png",label:"1",sourceUrl:sourceUrl+"#page=2",
+      caption:"纠缠源位于 Charlie 节点，光子分别发往 Alice 和 Bob，White Rabbit 同步信号与量子信号沿同一根光纤传输。",
+      captionEn:"Charlie distributes entangled photons to Alice and Bob over fibers that also carry White Rabbit synchronization signals.",
+      credit:credit+" · White Rabbit logo: Alexandra Lewis / CERN, CC BY-SA 4.0",
+      license:"by/4.0",version:"preprint",method:"pdf_crop",
+    };
+    const setup:PaperFigure={
+      url:"/brief-demo/rahmouni-fiber-coexistence-figure-2.png",label:"2",sourceUrl:sourceUrl+"#page=3",
+      caption:"NIST 园区光纤路径与三节点实验装置。Charlie 产生纠缠光子，两端配置接收器和光纤盘，分别处理量子信号与同步信号。",
+      captionEn:"The NIST campus fiber route and the three-node setup. Charlie generates the photon pairs; the end nodes house the receivers and fiber spools.",
+      credit,license:"by/4.0",version:"preprint",method:"pdf_crop",
+    };
+    return {status:"available",figure,moreFigures:[setup],sourceUrl};
   }
   if(normalizedDoi==="10.1038/s41586-025-08801-w"){
     // The accepted manuscript in the Cambridge repository is CC BY 4.0.

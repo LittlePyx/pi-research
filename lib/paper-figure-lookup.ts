@@ -121,7 +121,7 @@ async function findPreprint(db:FigureDatabase,id:string,title:string,signal:Abor
   arxivFigureResult(await boundedFigureHtml(response),resolvedId,title,confirmed,firstAuthor)):response;
  if(result.pdf||result.status==='no_figure'||result.figure)return result;
  const abstract=await fetchPage('abs',resolvedId);
- const pdf=abstract instanceof Response?arxivPdfSource(await boundedFigureHtml(abstract),resolvedId,title):undefined;
+ const pdf=abstract instanceof Response?arxivPdfSource(await boundedFigureHtml(abstract),resolvedId,title,confirmed,firstAuthor):undefined;
  if(pdf)return {...result,status:'source_only',pdf,sourceUrl:pdf.url,sourceNote:'public_pdf'};
  const abstractDelay=abstract instanceof Response?(temporaryFigureStatus(abstract.status)?3000:0):abstract.retryAfterMs||0;
  return {...result,retryAfterMs:Math.max(result.retryAfterMs||0,abstractDelay)||undefined};

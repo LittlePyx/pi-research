@@ -142,6 +142,9 @@ test('PDF-only arXiv fallback pins the licensed version and requires matching wo
  assert.equal(pdf.figures.length,0);
  assert.equal(arxivPdfSource(pdfOnlyAbstract,'2401.54328v1','A real paper'),undefined);
  assert.equal(arxivPdfSource(pdfOnlyAbstract,'2401.54328','Different work'),undefined);
+ assert.equal(arxivPdfSource(pdfOnlyAbstract,'2401.54328','Changed journal title',true,'F. Author, J. Jones')?.url,pdf.url);
+ assert.equal(arxivPdfSource(pdfOnlyAbstract,'2401.54328','Changed journal title',false,'F. Author, J. Jones'),undefined);
+ assert.equal(arxivPdfSource(pdfOnlyAbstract,'2401.54328','Changed journal title',true,'J. Other'),undefined);
  assert.equal(arxivPdfSource(pdfOnlyAbstract.replace('/by/','/by-nc-nd/'),'2401.54328','A real paper'),undefined);
  assert.equal(arxivPdfSource(pdfOnlyAbstract.replace('class="abs-license"','class="footer"'),'2401.54328','A real paper'),undefined);
 });

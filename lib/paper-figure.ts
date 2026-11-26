@@ -120,7 +120,7 @@ export function dataCiteFigurePreprint(payload:unknown,doi:string,title:string,f
  return {id,confirmed};
 }
 
-export function arxivPdfSource(html:string,id:string,title:string):PaperFigurePdf|undefined {
+export function arxivPdfSource(html:string,id:string,title:string,confirmedRelation=false,firstAuthor=''):PaperFigurePdf|undefined {
  const metadata=html.match(/<meta\b[^>]*>/gi)||[];
  const content=(key:string,name:string)=>attribute(metadata.find(tag=>attribute(tag,key)===name)||'','content');
  const canonical=content('property','og:url');
@@ -128,7 +128,9 @@ export function arxivPdfSource(html:string,id:string,title:string):PaperFigurePd
  const base=id.replace(/v\d+$/,'');
  const license=html.match(/<div\b[^>]*class=["'][^"']*\babs-license\b[^"']*["'][^>]*>\s*(<a\b[^>]*>)/i)?.[1]||'';
  const credit=plain(content('name','citation_author'));
- if(!sameFigureTitle(plain(content('name','citation_title')),title)||!credit||
+ const samePaper=sameFigureTitle(plain(content('name','citation_title')),title)||
+  confirmedRelation&&sameFigureAuthor(credit,firstAuthor);
+ if(!samePaper||!credit||
    content('name','citation_arxiv_id')!==base||!canonical.startsWith('https://arxiv.org/abs/')||
    !/v\d+$/.test(version)||version.replace(/v\d+$/,'')!==base||(/v\d+$/.test(id)&&version!==id)||
    !/^https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?$/i.test(attribute(license,'href')))return undefined;

@@ -72,6 +72,9 @@ const originalFigureCases=[
  ['the Fitzke paper',[
   {title:'Scalable Network for Simultaneous Pairwise Quantum Key Distribution via Entanglement-Based Time-Bin Coding',doi:'10.1103/prxquantum.3.020341',width:800,figures:8,version:'期刊正式版',setup:'2',setupCaption:'四用户星形网络的实验装置'},
  ]],
+ ['the Rahmouni paper',[
+  {title:'100-km entanglement distribution with coexisting quantum and classical signals in a single fiber',doi:'10.1364/jocn.518226',width:1020,figures:2,version:'预印本图版',setup:'2',setupCaption:'NIST 园区光纤路径与三节点实验装置',verifyReload:true},
+ ]],
 ];
 
 for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Today and in the reader',async({page})=>{
@@ -122,6 +125,11 @@ for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Tod
    await setup.click();
    await expect(setup).toHaveAttribute('aria-current','true');
    await expect(gallery.getByRole('img',{name:new RegExp(source.setupCaption)})).toBeInViewport();
+  }
+  if(source.verifyReload){
+   await page.reload();
+   await expect(gallery.locator('.pi-figure-slide').first().getByRole('img')).toHaveAttribute('src',/^\/brief-demo\/rahmouni-fiber-coexistence-figure-1\.png$/);
+   await expect.poll(()=>gallery.locator('.pi-figure-slide').first().getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
   }
   await page.goBack();
   await expect(page).toHaveURL(/#today/);
