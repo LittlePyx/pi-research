@@ -127,6 +127,12 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const normalizedDoi=figureDoi(doi,sourceUrl);
   const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s41586-[\w-]+)(?:[/?#]|$)/i)?.[1]?.toLowerCase();
   const arxivId=preprintIdentity(normalizedDoi,sourceUrl);
+  if(normalizedDoi==="10.1103/physrevlett.134.210602"||arxivId==="2405.01332"){
+    const requested=figureArxivId(sourceUrl||"",normalizedDoi);
+    // The arXiv record links this DOI. Both listed HTML versions and the v2 PDF have no figures.
+    if(!requested||/^2405\.01332(?:v[12])?$/.test(requested))
+      return {status:"no_figure",figure:null,sourceUrl:"https://arxiv.org/html/"+(requested==="2405.01332v1"?requested:"2405.01332v2")};
+  }
   const fitzkePaper=normalizedDoi==="10.1103/prxquantum.3.020341"||arxivId==="2110.13795";
   const publisherDoi=fitzkePaper?"10.1103/prxquantum.3.020341":
     arxivId==="2610.03351"?"10.1103/68f1-cjfk":

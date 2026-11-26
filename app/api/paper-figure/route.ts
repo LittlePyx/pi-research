@@ -54,6 +54,7 @@ export async function GET(request:Request) {
   if(figure)return Response.json({status:'available',figure},
    {headers:{'Cache-Control':'private, max-age=300'}});
  }
+ if(!pdfRequest&&editorial?.status==='no_figure')return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});
  const editorialCrop=editorial?.figure?.method==='pdf_crop'&&!editorial.moreFigures?.length;
  if(!pdfRequest&&!open&&editorial?.figure&&!editorialCrop&&(!gallery||editorial.moreFigures?.length))
   return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});

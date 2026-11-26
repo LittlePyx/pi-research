@@ -8,6 +8,25 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rec
 const figure=(label,caption)=>({label,caption,url:images+label+'.svg',sourceUrl:paper.url+'#figure-'+label});
 const galleryResult={status:'available',figure:figure('2','Experimental setup'),moreFigures:[figure('1','Main result'),figure('S1','Instrument workflow')]};
 
+test('a checked theory paper displays the verified no-figure state even when figure lookup is offline',async({page})=>{
+ const title='How Much Entanglement Is Needed for Quantum Error Correction?';
+ const doi='10.1103/PhysRevLett.134.210602';
+ let lookups=0;
+ await page.route(url=>url.pathname==='/api/monitor'&&url.searchParams.get('paperId')===paper.id,async route=>{
+  const response=await route.fetch(),body=await response.json();
+  const update=item=>item.id===paper.id?{...item,title,doi,url:'https://doi.org/'+doi}:item;
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,
+   papers:body.monitor.papers?.map(update),historyPapers:body.monitor.historyPapers?.map(update)}}});
+ });
+ await page.route(url=>url.pathname==='/api/paper-figure',route=>{lookups++;return route.fulfill({status:503})});
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=today');
+ const state=page.locator('.pi-paper-figure-state[data-status="no_figure"]');
+ await expect(state).toContainText('已核对的全文版本无配图。');
+ await expect(state.getByRole('link',{name:'查看已核对的全文'})).toHaveAttribute('href','https://arxiv.org/html/2405.01332v2');
+ expect(lookups).toBe(0);
+});
+
 test('the library retries a temporary failure and replaces a dead image with an open figure',async({page,request})=>{
  const calls=[];
  let useSavedPreview=false;

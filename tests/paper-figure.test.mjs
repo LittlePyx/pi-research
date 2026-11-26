@@ -275,9 +275,21 @@ test('a missing asset is distinct from a verified full text without figures',()=
  const find=html=>arxivFigureResult(html,'2401.12345v2','A real paper').status;
  const article='<article class="ltx_document"><h1>A real paper</h1><section class="ltx_section">Text only.</section></article>';
  assert.equal(find(article),'no_figure');
+ assert.equal(arxivFigureResult(article,'2401.12345v2','A real paper').sourceUrl,'https://arxiv.org/html/2401.12345v2');
  assert.equal(find(article.replace('Text only.','<img src="unidentified.png">')),'unavailable');
  assert.equal(find(article.replace('Text only.','<figure><figcaption>Figure 1</figcaption></figure>')),'unavailable');
  assert.equal(find('<h1>A real paper</h1>'),'unavailable');
+});
+
+const theoryTitle='How Much Entanglement Is Needed for Quantum Error Correction?';
+const theoryDoi='10.1103/PhysRevLett.134.210602';
+const theorySource='https://arxiv.org/html/2405.01332v2';
+test('checked absence of figures is tied to the published DOI and verified preprint versions',()=>{
+ const absence={status:'no_figure',figure:null,sourceUrl:theorySource};
+ assert.deepEqual(editorialPaperFigure(theoryDoi),absence);
+ assert.deepEqual(editorialPaperFigure(null,'https://arxiv.org/abs/2405.01332'),absence);
+ assert.equal(editorialPaperFigure(null,'https://arxiv.org/abs/2405.01332v1').sourceUrl,'https://arxiv.org/html/2405.01332v1');
+ assert.equal(editorialPaperFigure(null,'https://arxiv.org/abs/2405.01332v3'),null);
 });
 test('the quantum experiment additions preserve original assets or a direct source link',()=>{
  for(const paper of [...quantumCommunicationPapers,...quantumMemoryPapers,...quantumTimingPapers]){
@@ -483,6 +495,8 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const opticaTitle='High-dimensional Hong–Ou–Mandel interference of twisted photons in a photonic chip';
  const opticaDoi='10.1364/prj.601824';
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('curated','s',?,?,?)").run(editorial.title,'https://doi.org/'+editorial.doi,editorial.doi);
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('theory','s',?,?,?)").run(theoryTitle,'https://doi.org/'+theoryDoi,theoryDoi);
+ sqlite.prepare("INSERT INTO monitored_papers VALUES ('text-only','s','A real paper','https://doi.org/10.1103/text-only-test','10.1103/text-only-test')").run();
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('public-pdf','s',?,?,?)").run(
   opticaTitle,'https://doi.org/'+opticaDoi,opticaDoi,
  );
@@ -535,10 +549,16 @@ test('owned paper lookup gates external fetching, caches known images, and block
  }}}},async batch(statements){return Promise.all(statements.map(statement=>statement.run()))}};
  let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0,opticaLookups=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export class ExternalSourceCooldownError extends Error {}; export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
- const ctx={module:{exports:{}},exports:{},testDb,URL,URLSearchParams,Response,AbortSignal,TextDecoder,TextEncoder,crypto,Uint8Array,testFetch:async (url,init,options)=>{
+ const ctx={module:{exports:{}},exports:{},testDb,URL,URLSearchParams,Response,AbortSignal,TextDecoder,TextEncoder,TypeError,crypto,Uint8Array,testFetch:async (url,init,options)=>{
   calls++;
   assert.ok(options.maxInlineWaitMs>=400,'figure requests can wait for normal provider spacing');
   assert.equal(init.redirect,'manual','the deployed Worker supports manual redirect validation');
+  if(url==='https://link.aps.org/doi/10.1103/text-only-test')throw new TypeError('Publisher unavailable');
+  if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).endsWith('10.1103/text-only-test'))
+   return Response.json({message:{DOI:'10.1103/text-only-test',relation:{'has-preprint':[{'id-type':'doi',id:'10.48550/arxiv.2401.54330'}]}}});
+  if(url==='https://arxiv.org/html/2401.54330')return new Response(
+   '<div id="watermark-tr">arXiv:2401.54330v1</div><article class="ltx_document"><h1>A real paper</h1><section class="ltx_section">Text only.</section></article>',
+   {headers:{'Content-Type':'text/html'}});
   if(url===apsUrl)return new Response(apsFixture(),{headers:{'Content-Type':'text/html'}});
   if(url==='https://harvest.aps.org/v2/journals/articles/'+apsDoi)return new Response('%PDF-1.7 fixture',{headers:{'Content-Type':'application/pdf'}});
   if(url==='https://arxiv.org/html/2309.00221v1')return new Response(
@@ -595,6 +615,8 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const request=(user,space='s',paper='p',gallery=false,retry=false)=>new Request('https://site/api/paper-figure?spaceId='+space+'&paperId='+paper+(gallery?'&gallery=1':'')+(retry?'&retry=1':''),{headers:user?{'x-user':user}:{}});
  const get=ctx.module.exports.GET;
  assert.equal((await get(request(null))).status,401);assert.equal((await get(request('other'))).status,404);assert.equal((await get(request('owner','other'))).status,404);assert.equal(calls,0);
+ assert.deepEqual(await (await get(request('owner','s','theory',true,true))).json(),{status:'no_figure',figure:null,sourceUrl:theorySource});
+ assert.equal(calls,0,'verified figure absence needs no source lookup');
  assert.equal((await get(request('other','s','curated'))).status,404);
  const curated=(await (await get(request('owner','s','curated'))).json()).figure;
  assert.equal(curated.url,'/brief-demo/'+editorial.image.file);
@@ -687,6 +709,10 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const aps=(await detail('aps'));
  assert.equal(aps.figure.version,'published');
  assert.equal(calls,beforeAps+1,'a usable official source does not query preprint metadata');
+ const checked=await detail('text-only');
+ assert.equal(checked.status,'no_figure');
+ assert.equal(checked.sourceUrl,'https://arxiv.org/html/2401.54330v1');
+ assert.equal(checked.retryAfterMs,3000);
  const pdfRequest=user=>new Request('https://site/api/paper-figure?spaceId=s&paperId=aps&pdf=1',{headers:{'x-user':user}});
  assert.equal((await get(pdfRequest('other'))).status,404);
  const pdf=await get(pdfRequest('owner'));

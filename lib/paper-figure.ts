@@ -238,7 +238,8 @@ export function arxivFigureResult(html:string,id:string,title:string,confirmedRe
   return {...result,pdf,...(linkedFigures.length?{linkedFigures:linkedFigures.slice(0,MAX_PAPER_FIGURES)}:{})};
  }
  if(linkedFigures.length)return {status:'source_only',figure:null,sourceNote:'reuse',sourceUrl:linkedFigures[0].sourceUrl,linkedFigures:linkedFigures.slice(0,MAX_PAPER_FIGURES),pdf};
- if(article&&/\bltx_section\b/.test(article)&&!/\bltx_figure\b|<(?:figure|img|svg|picture|object|canvas)\b/i.test(article))return {status:'no_figure',figure:null};
+ if(article&&/\bltx_section\b/.test(article)&&!/\bltx_figure\b|<(?:figure|img|svg|picture|object|canvas)\b/i.test(article))
+  return {status:'no_figure',figure:null,sourceUrl};
  return unavailable;
 }
 export async function boundedFigureHtml(response:Response,contentType='text/html') {

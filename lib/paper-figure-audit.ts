@@ -46,8 +46,10 @@ export async function readPaperFigureAuditPage(db:D1Database,spaceId:string,afte
   if(pdf)return {...entry,outcome:'pdf_to_crop',sourceUrl:pdf.pdf_url||entry.sourceUrl};
   if(source)return {...entry,outcome:source.source_note==='subscription'?'subscription_link':source.source_note==='reuse'?'reuse_link':'source_link',
    sourceUrl:source.source_url||entry.sourceUrl};
+  const checked=observed.find(row=>row.status==='no_figure');
+  if(editorial?.status==='no_figure'||checked)
+   return {...entry,outcome:'no_figures_in_checked_text',sourceUrl:editorial?.sourceUrl||checked?.source_url||entry.sourceUrl};
   if(observed.some(row=>row.retry_after))return {...entry,outcome:'temporary_failure'};
-  if(observed.some(row=>row.status==='no_figure'))return {...entry,outcome:'no_figures_in_checked_text'};
   if(keys[index].some(key=>files.get(key)?.state==='ready'))return {...entry,outcome:'saved_metadata_without_image'};
   if(observed.length||files.get(thumbKey)?.state==='unavailable')return {...entry,outcome:'unresolved'};
   return {...entry,outcome:lookups[index].length?'unchecked':'missing_identifier'};

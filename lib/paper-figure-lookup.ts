@@ -103,7 +103,7 @@ async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:Figur
  const retryAfterMs=Math.max(directAps.retryAfterMs||0,published.retryAfterMs||0,preprint.retryAfterMs||0)||undefined;
  const fallback=preprint.status==='source_only'?preprint:directAps.status==='source_only'?directAps:
   preprint.status==='unavailable'||published.status==='source_only'?published:preprint;
- return {...(retryAfterMs&&fallback.status==='no_figure'?unavailableFigure:fallback),retryAfterMs};
+ return {...fallback,retryAfterMs};
 }
 
 async function findPreprint(db:FigureDatabase,id:string,title:string,signal:AbortSignal,confirmed=false,firstAuthor=''):Promise<PaperFigureResult> {
