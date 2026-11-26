@@ -2,6 +2,16 @@ import type {PaperFigure} from "./paper-figure.ts";
 
 // Publisher artwork matched by DOI and verified against the CC BY 4.0 version of record.
 export const verifiedPublisherFigureSets: Record<string, PaperFigure[]> = {
+  "10.1103/ftkb-pkvp": [
+    ["1","实验装置、能级结构、经典存储效率和实验时序。","Experimental setup, energy levels, classical storage efficiency, and pulse sequence."],
+    ["2","存储前后的光子相关性测量及回波信号。","Photon correlations and echo measurements before and after storage."],
+    ["3","使用 XY4 序列保存预报单光子后，交叉关联随存储时间的变化。","Cross-correlation across heralded single-photon storage times using the XY4 sequence."],
+  ].map(([label,caption,captionEn])=>({
+    url:"/brief-demo/spin-rephased-memory-figure-"+label+".png",label,caption,captionEn,
+    sourceUrl:"https://journals.aps.org/prl/abstract/10.1103/ftkb-pkvp#f"+label,
+    credit:"Alberto E. Rodríguez-Moldes et al. · Phys. Rev. Lett. 137, 120803 (2026) · 10.1103/ftkb-pkvp",
+    version:"published",license:"by/4.0",
+  })),
   "10.1364/optica.606247": [
     {url:"/brief-demo/dual-band-twin-field-figure-s2.png",label:"S2",
       caption:"Optica 补充材料。薄膜铌酸锂芯片显微图，显示电光频梳、编码器、波导交叉和光栅耦合器。",

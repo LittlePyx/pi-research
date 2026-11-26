@@ -370,13 +370,28 @@ test('research memory finds an older saved comparison after a new draft and retu
   await expect(record).toHaveCount(0);
   await filter.selectOption('acceptance-quantum');await expect(record).toBeVisible();
 });
-test('library thumbnails use saved artwork and leave unillustrated rows aligned',async({page})=>{
+test('library reuses saved thumbnails and automatically finds covers near the viewport',async({page})=>{
  const requests=[];
- page.on('request',request=>{if(new URL(request.url()).pathname==='/api/paper-figure')requests.push(request.url());});
+ let savedId='',missingId='',active=0,maxActive=0;
+ await page.route(url=>url.pathname==='/api/paper-figure',async route=>{
+  const query=new URL(route.request().url()).searchParams;
+  if(!query.has('thumbnail'))return route.fulfill({json:{status:'unavailable',figure:null}});
+  const paperId=query.get('paperId');
+  requests.push(paperId);
+  maxActive=Math.max(maxActive,++active);
+  try{
+   await new Promise(resolve=>setTimeout(resolve,100));
+   const figure=paperId===missingId?{url:'/brief-demo/fitzke-star-qkd-figure-1.png',
+    label:'1',sourceUrl:'https://doi.org/10.1103/PRXQuantum.3.020341',version:'published'}:null;
+   await route.fulfill({json:{status:figure?'available':'no_figure',figure}});
+  }finally{active--}
+ });
  await page.route(url=>url.pathname==='/api/library/search',async route=>{
   const response=await route.fetch();
   const data=await response.json();
   if(data.papers?.length){
+   savedId=data.papers[0].id;
+   missingId=data.papers[1]?.id;
    data.papers[0].thumbnail={url:'/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',label:'1',
     sourceUrl:'https://doi.org/10.1103/PRXQuantum.3.020341',version:'published'};
   }
@@ -385,20 +400,27 @@ test('library thumbnails use saved artwork and leave unillustrated rows aligned'
  await page.goto('/__acceptance/start');
  await page.goto('/#library?space=acceptance-library');
  const rows=page.locator('[data-library-paper]');
- const first=rows.first(),second=rows.nth(1);
+ const first=rows.first(),second=rows.nth(1),third=rows.nth(2);
  const thumbnail=first.getByRole('button',{name:'查看原文图 1',exact:true});
  await expect(thumbnail).toBeVisible();
  await expect.poll(()=>thumbnail.locator('img').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
- await expect(second.locator('.pi-library-thumbnail')).toHaveCount(0);
+ const recovered=second.getByRole('button',{name:'查看原文图 1',exact:true});
+ await second.scrollIntoViewIfNeeded();
+ await expect.poll(()=>recovered.locator('img').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+ await expect(third.locator('.pi-library-thumbnail')).toHaveCount(0);
  const title=row=>row.getByRole('heading',{level:2}).boundingBox();
- expect((await title(first)).x).toBeCloseTo((await title(second)).x);
+ expect((await title(first)).x).toBeCloseTo((await title(third)).x);
+ expect(requests).toContain(missingId);
+ expect(requests).not.toContain(savedId);
+ expect(requests).not.toContain(await rows.last().getAttribute('data-library-paper'));
+ expect(maxActive).toBeLessThanOrEqual(2);
  await page.reload();
  await expect(thumbnail).toBeVisible();
- expect(requests).toEqual([]);
  await thumbnail.click();
  await expect(page).toHaveURL(/#paper\//);
  await page.goBack();
  await expect(thumbnail).toBeVisible();
+ await page.unrouteAll({behavior:'wait'});
 });
 
 test('library management expands inside the paper card and every action is reachable',async({page})=>{

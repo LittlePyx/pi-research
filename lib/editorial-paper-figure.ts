@@ -130,6 +130,7 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const fitzkePaper=normalizedDoi==="10.1103/prxquantum.3.020341"||arxivId==="2110.13795";
   const publisherDoi=fitzkePaper?"10.1103/prxquantum.3.020341":
     arxivId==="2610.03351"?"10.1103/68f1-cjfk":
+    arxivId==="2609.02579"?"10.1103/ftkb-pkvp":
     arxivId==="2201.08581"?"10.1038/s41586-022-04986-6":
     arxivId==="2105.09890"?"10.1038/s41534-021-00510-2":normalizedDoi;
   const checkedPublisher=publisherDoi?verifiedPublisherFigureSets[publisherDoi]:undefined;
@@ -144,6 +145,15 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
     return verifiedPreprintFigures("10.1364/opticaq.592786");
   if(normalizedDoi==="10.1088/2058-9565/aec62d"||arxivId==="2606.09805")
     return verifiedPreprintFigures("10.1088/2058-9565/aec62d");
+  if(arxivId==="2610.27854"){
+    const sourceUrl="https://arxiv.org/html/2610.27854v1";
+    return {status:"available",sourceUrl,figure:{
+      url:"/brief-demo/innsbruck-repeater-figure-1.png",label:"1",
+      caption:"量子中继节点的概念与操作顺序。两个离子先后与光子纠缠，再通过贝尔态测量完成纠缠交换。",
+      captionEn:"Quantum repeater node concept and sequence. The ions entangle with photons in turn before a Bell-state measurement swaps the entanglement.",
+      sourceUrl:sourceUrl+"#S0.F1",version:"preprint",license:"by/4.0",credit:"K. Fabitha et al. · arXiv:2610.27854v1",
+    }};
+  }
   const pinned=pinnedArxivCovers[arxivId as keyof typeof pinnedArxivCovers];
   if(pinned){
     const [id,anchor,file,credit,caption,captionEn]=pinned;

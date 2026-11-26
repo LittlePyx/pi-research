@@ -8,6 +8,7 @@ import type {RouteSelection} from './use-route-selection';
 import {comparisonEligibilityText,type ComparisonEligibility} from '../../lib/comparison-eligibility';
 import {curatedPaperThumbnail,type PaperThumbnail} from "../../lib/paper-thumbnail";
 import {useLibraryReturn} from './use-library-return';
+import {useLibraryThumbnails} from './use-library-thumbnails';
 
 type Locale = "zh" | "en";
 type LibraryFilter = "inbox" | "accepted" | "all" | "dismissed";
@@ -139,6 +140,8 @@ function LibraryThumbnail({thumbnail,locale,onOpen}:{thumbnail:PaperThumbnail;lo
 export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibraryProps<Paper>) {
   const { locale, labels, page } = props;
   const [openManagement, setOpenManagement] = useState('');
+  const figureRows=JSON.stringify(props.papers.map(paper=>[paper.id,Boolean(paper.thumbnail)]));
+  const {list,thumbnails}=useLibraryThumbnails(props.spaceId,props.visible&&!props.demo,figureRows);
   const rememberReading=useLibraryReturn(props.userId,props.spaceId,props.visible,!page.busy&&!page.error&&Boolean(page.data&&page.data.offset===page.offset),JSON.stringify([props.search,props.filter,props.sort,props.tag,page.offset,props.papers.map(p=>p.id)]));
   return <main hidden={!props.visible} className="v2-page v2-library-page pi-library-workspace">
     {props.monitorReadNotice}
@@ -163,11 +166,11 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
     {props.comparisonControls}
     <p className="pi-library-result-count" role="status">{props.total === 0 ? (locale === "zh" ? "0 篇论文" : "0 papers") : props.total === undefined ? (page.error ? (locale === "zh" ? "全库查询未完成" : "Library query incomplete") : (locale === "zh" ? "正在查询全库…" : "Searching the library…")) : (locale === "zh" ? `第 ${page.offset+1}–${Math.min(page.offset+props.papers.length,props.total)} 篇 / 共 ${props.total} 篇` : `${page.offset+1}–${Math.min(page.offset+props.papers.length,props.total)} of ${props.total} papers`)}{!props.demo && page.busy && (locale === "zh" ? " · 正在更新" : " · Updating")}</p>
     {!props.demo && page.error && <p role="alert">{locale === "zh" ? "全库查询暂未成功，已显示的内容保留。" : "Library search failed; displayed results are preserved."}<button type="button" onClick={page.retry}>{locale === "zh" ? "重试" : "Retry"}</button></p>}
-    <div className="v2-library-list">
+    <div className="v2-library-list" ref={list}>
       {props.papers.map((paper) => {
         const managementId = `library-management-${props.spaceId}-${paper.id}`;
         const managing = openManagement === managementId;
-        const thumbnail = paper.thumbnail || curatedPaperThumbnail(paper);
+        const thumbnail = paper.thumbnail || curatedPaperThumbnail(paper) || thumbnails?.get(paper.id);
         const selectedForComparison = props.comparisonSelection?.value.papers.some(selected =>
           selected.canonicalId.toLowerCase() === paper.canonicalId?.toLowerCase()) || false;
         const canCompare = Boolean(props.comparisonTrackId && paper.canonicalId &&
@@ -176,7 +179,8 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
           ? (locale === "zh" ? "先选择比较所属路线" : "Choose a comparison route first")
           : comparisonEligibilityText(paper.comparisonEligibility, locale === "zh");
         const openPaper = () => { rememberReading(paper.id); props.onOpen(paper); };
-        return <article className={`v2-library-paper ${paper.userState}`} key={paper.id} data-library-paper={paper.id}>
+        return <article className={`v2-library-paper ${paper.userState}`} key={paper.id} data-library-paper={paper.id}
+          data-find-thumbnail={!thumbnail&&(paper.url||paper.doi||paper.canonicalId)?'':undefined}>
           <div className="pi-library-paper-content" data-comparison={Boolean(props.comparisonSelection)}>
             {props.comparisonSelection&&<label className="pi-library-compare-toggle" title={compareHint}>
               <input type="checkbox" aria-label={`${locale==="zh"?"选择比较":"Select for comparison"} ${paper.title}`}
@@ -186,8 +190,8 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
             <button className="v2-library-paper-main" type="button" onClick={openPaper}><h2><MathText inline>{paper.title}</MathText></h2><p className="v2-library-paper-meta">{paper.authors} · {paper.venue} · {formatPaperDate(paper.publishedAt, locale)}</p><div className="v2-library-paper-flags"><span className={`v2-history-state ${paper.userState}`}>{paper.userState === "unseen" ? labels.unseen : paper.userState === "accepted" ? labels.accepted : paper.userState === "dismissed" ? labels.ignored : paper.userState === "snoozed" ? labels.snoozed : labels.seenPending}</span><span className={`v2-tier-badge ${paper.qualityStage === "recommended" ? paper.recommendationTier || "browse" : paper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{paper.qualityStage === "recommended" ? recommendationTierLabel(paper.recommendationTier || "browse", locale) : paper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(paper, locale) : archiveQualityStagePresentation(paper.qualityStage, locale).label}</span><span>{readingStatusLabel(paper.readingStatus || "unread", locale)}</span></div></button>
           </div>
           <div className="pi-library-row-actions">
-            {thumbnail&&<LibraryThumbnail key={thumbnail.url} thumbnail={thumbnail} locale={locale} onOpen={openPaper}/>}
             <button type="button" className="pi-library-manage-button" aria-expanded={managing} aria-controls={managementId} onClick={() => setOpenManagement(managing ? '' : managementId)}>{locale === "zh" ? "管理" : "Manage"} <span aria-hidden="true">{managing ? '−' : '+'}</span></button>
+            {thumbnail&&<LibraryThumbnail key={thumbnail.url} thumbnail={thumbnail} locale={locale} onOpen={openPaper}/>}
           </div>
           {props.collection&&<div className="pi-library-management" role="group" aria-label={locale==='zh'?'路线收录':'Route collection'}>
             <select aria-label={locale==='zh'?'归类并加入文献集合':'Classify and add to collection'} disabled={Boolean(props.collection.pending)} value={paper.routeMembership?.status==='included'?paper.routeMembership.category:''}
