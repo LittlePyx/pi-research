@@ -45,7 +45,7 @@ export async function readPaperThumbnailMetadata(db: D1Database, spaceId: string
   const keys = [...new Set(papers.flatMap(paper => [paperThumbnailKey(spaceId, paper), pdfCropKey(spaceId, paper)]))];
   if (!keys.length) return new Map<string, StoredThumbnailMetadata>();
   const { results } = await db.prepare(`SELECT paper_key,metadata_json FROM paper_thumbnails
-    WHERE state='ready' AND json_valid(metadata_json) AND paper_key IN (SELECT value FROM json_each(?))`)
+    WHERE state='ready' AND length(image)>0 AND json_valid(metadata_json) AND paper_key IN (SELECT value FROM json_each(?))`)
     .bind(JSON.stringify(keys)).all<{ paper_key: string; metadata_json: string }>();
   const metadata = new Map<string, StoredThumbnailMetadata>();
   for (const row of results) {

@@ -120,7 +120,8 @@ export function dataCiteFigurePreprint(payload:unknown,doi:string,title:string,f
  return {id,confirmed};
 }
 
-export function arxivPdfSource(html:string,id:string,title:string,confirmedRelation=false,firstAuthor=''):PaperFigurePdf|undefined {
+export function arxivPdfReference(html:string,id:string,title:string,confirmedRelation=false,firstAuthor=''):
+ {pdf:PaperFigurePdf;reusable:boolean}|undefined {
  const metadata=html.match(/<meta\b[^>]*>/gi)||[];
  const content=(key:string,name:string)=>attribute(metadata.find(tag=>attribute(tag,key)===name)||'','content');
  const canonical=content('property','og:url');
@@ -132,9 +133,14 @@ export function arxivPdfSource(html:string,id:string,title:string,confirmedRelat
   confirmedRelation&&sameFigureAuthor(credit,firstAuthor);
  if(!samePaper||!credit||
    content('name','citation_arxiv_id')!==base||!canonical.startsWith('https://arxiv.org/abs/')||
-   !/v\d+$/.test(version)||version.replace(/v\d+$/,'')!==base||(/v\d+$/.test(id)&&version!==id)||
-   !/^https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?$/i.test(attribute(license,'href')))return undefined;
- return {url:'https://arxiv.org/pdf/'+version,version:'preprint',credit:credit+' et al.',figures:[]};
+   !/v\d+$/.test(version)||version.replace(/v\d+$/,'')!==base||(/v\d+$/.test(id)&&version!==id))return undefined;
+ return {pdf:{url:'https://arxiv.org/pdf/'+version,version:'preprint',credit:credit+' et al.',figures:[]},
+  reusable:/^https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?$/i.test(attribute(license,'href'))};
+}
+
+export function arxivPdfSource(html:string,id:string,title:string,confirmedRelation=false,firstAuthor=''):PaperFigurePdf|undefined {
+ const reference=arxivPdfReference(html,id,title,confirmedRelation,firstAuthor);
+ return reference?.reusable?reference.pdf:undefined;
 }
 function* figureBlocks(html:string) {
  let depth=0,start=0;

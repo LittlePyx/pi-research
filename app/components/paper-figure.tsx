@@ -242,19 +242,23 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   const abort=new AbortController();
   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
   let recovery:ReturnType<typeof setTimeout>|undefined;
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'11',...(detail?{gallery:'1'}:{thumbnail:'1'}),...(openFallback?{tier:'open'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
-   .then(async response=>response.ok?response.json():null)
+  const tryAgain=(delay:number)=>{
+   if(!retry)recovery=setTimeout(()=>setRetry(value=>value+1),delay);
+  };
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'12',...(detail?{gallery:'1'}:{thumbnail:'1'}),...(openFallback?{tier:'open'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
+   .then(async response=>response.ok?response.json():[408,425,429].includes(response.status)||response.status>=500?{retryAfterMs:1500}:null)
    .then(data=>{
     if(abort.signal.aborted)return;
     const next=readFigureResult(data);
     if(next.figure||next.pdf||!complete&&!openFallback)setLoaded(next);
     if(openFallback)setOpenChecked(true);
-    if(!retry&&!next.figure&&!next.pdf&&next.retryAfterMs)recovery=setTimeout(()=>setRetry(value=>value+1),next.retryAfterMs);
+    if(!next.figure&&!next.pdf&&next.retryAfterMs)tryAgain(next.retryAfterMs);
    })
    .catch(()=>{
     if(abort.signal.aborted)return;
     if(openFallback)setOpenChecked(true);
     else if(!complete)setLoaded({status:'unavailable',figure:null});
+    tryAgain(1500);
    });
   return()=>{abort.abort();clearTimeout(recovery)};
  },[spaceId,paperId,demo,known,retry,detail,lookupReady,complete,openFallback]);

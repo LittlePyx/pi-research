@@ -15,8 +15,9 @@ export async function preparePaperThumbnail(
   const lease = new Date(now.getTime() + 30_000).toISOString();
   const claim = await db.prepare(`INSERT INTO paper_thumbnails(paper_key,state,next_attempt_at)
     VALUES(?,'pending',?) ON CONFLICT(paper_key) DO UPDATE SET state='pending', next_attempt_at=excluded.next_attempt_at
-    WHERE paper_thumbnails.state!='ready' AND (paper_thumbnails.next_attempt_at<=?
-      OR (? AND paper_thumbnails.state='unavailable'))`).bind(key, lease, now.toISOString(), knownFigure ? 1 : 0).run();
+    WHERE (paper_thumbnails.state!='ready' OR COALESCE(length(paper_thumbnails.image),0)=0)
+      AND (paper_thumbnails.next_attempt_at<=? OR (? AND paper_thumbnails.state IN ('unavailable','ready')))`)
+    .bind(key, lease, now.toISOString(), knownFigure ? 1 : 0).run();
   if (!claim.meta.changes) return;
   let saved = false;
   let outcome = "deferred";

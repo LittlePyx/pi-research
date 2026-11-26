@@ -127,13 +127,13 @@ function PaperDiscoverySourceBadge({ paper, locale }: { paper: LibraryPaper; loc
   return <span className="v2-paper-discovery-source" title={labels.join(" · ")} aria-label={labels.join(" · ")}><i />{primary}{labels.length > 1 ? ` +${labels.length - 1}` : ""}</span>;
 }
 
-function LibraryThumbnail({thumbnail,locale,onOpen}:{thumbnail:PaperThumbnail;locale:Locale;onOpen:()=>void}) {
+function LibraryThumbnail({thumbnail,locale,onOpen,onUnavailable}:{thumbnail:PaperThumbnail;locale:Locale;onOpen:()=>void;onUnavailable:()=>void}) {
   const [failed,setFailed]=useState(false);
   if(failed)return null;
   const label=thumbnail.label?(locale==="zh"?`查看原文图 ${thumbnail.label}`:`Read original figure ${thumbnail.label}`)
     :(locale==="zh"?"查看论文配图":"Read the paper figure");
   return <button type="button" className="pi-library-thumbnail" aria-label={label} title={[label,thumbnail.credit].filter(Boolean).join(" · ")} onClick={onOpen}>
-    <img src={thumbnail.url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
+    <img src={thumbnail.url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={()=>{setFailed(true);onUnavailable()}}/>
   </button>;
 }
 
@@ -141,11 +141,11 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
   const { locale, labels, page } = props;
   const [openManagement, setOpenManagement] = useState('');
   const figureRows=JSON.stringify(props.papers.map(paper=>[paper.id,Boolean(paper.thumbnail)]));
-  const {list,thumbnails}=useLibraryThumbnails(props.spaceId,props.visible&&!props.demo,figureRows);
+  const {list,thumbnails,recover}=useLibraryThumbnails(props.spaceId,props.visible&&!props.demo,figureRows);
   const rememberReading=useLibraryReturn(props.userId,props.spaceId,props.visible,!page.busy&&!page.error&&Boolean(page.data&&page.data.offset===page.offset),JSON.stringify([props.search,props.filter,props.sort,props.tag,page.offset,props.papers.map(p=>p.id)]));
   return <main hidden={!props.visible} className="v2-page v2-library-page pi-library-workspace">
     {props.monitorReadNotice}
-    <section className="v2-page-head"><div><p className="v2-kicker">{props.spaceName}</p><h1>{locale === "zh" ? "论文库" : "Library"}</h1></div><LibraryExport spaceId={props.spaceId} locale={locale}/></section>
+    <section className="v2-page-head"><div><p className="v2-kicker">{props.spaceName}</p><h1>{locale === "zh" ? "论文库" : "Library"}</h1></div><LibraryExport spaceId={props.spaceId} locale={locale} figureAudit={!props.demo}/></section>
     {props.collection&&<section className="pi-content-loading" aria-label={locale==='zh'?'补充路线材料':'Add route materials'}>
       <strong>{locale==='zh'?'从论文库补充路线材料':'Add material from the library'}</strong>
       {props.collection.onBack&&<button type="button" onClick={props.collection.onBack}>{locale==='zh'?'返回路线材料':'Back to route materials'}</button>}
@@ -170,7 +170,10 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
       {props.papers.map((paper) => {
         const managementId = `library-management-${props.spaceId}-${paper.id}`;
         const managing = openManagement === managementId;
-        const thumbnail = paper.thumbnail || curatedPaperThumbnail(paper) || thumbnails?.get(paper.id);
+        const savedThumbnail = paper.thumbnail || curatedPaperThumbnail(paper);
+        const foundThumbnail = thumbnails?.get(paper.id);
+        const thumbnail = !savedThumbnail || foundThumbnail?.replaces === savedThumbnail.url
+          ? foundThumbnail?.thumbnail || savedThumbnail : savedThumbnail;
         const selectedForComparison = props.comparisonSelection?.value.papers.some(selected =>
           selected.canonicalId.toLowerCase() === paper.canonicalId?.toLowerCase()) || false;
         const canCompare = Boolean(props.comparisonTrackId && paper.canonicalId &&
@@ -191,7 +194,8 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
           </div>
           <div className="pi-library-row-actions">
             <button type="button" className="pi-library-manage-button" aria-expanded={managing} aria-controls={managementId} onClick={() => setOpenManagement(managing ? '' : managementId)}>{locale === "zh" ? "管理" : "Manage"} <span aria-hidden="true">{managing ? '−' : '+'}</span></button>
-            {thumbnail&&<LibraryThumbnail key={thumbnail.url} thumbnail={thumbnail} locale={locale} onOpen={openPaper}/>}
+            {thumbnail&&<LibraryThumbnail key={thumbnail.url} thumbnail={thumbnail} locale={locale} onOpen={openPaper}
+              onUnavailable={()=>recover(paper.id,thumbnail.url)}/>}
           </div>
           {props.collection&&<div className="pi-library-management" role="group" aria-label={locale==='zh'?'路线收录':'Route collection'}>
             <select aria-label={locale==='zh'?'归类并加入文献集合':'Classify and add to collection'} disabled={Boolean(props.collection.pending)} value={paper.routeMembership?.status==='included'?paper.routeMembership.category:''}

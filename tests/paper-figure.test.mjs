@@ -11,7 +11,7 @@ import {quantumCommunicationPapers,quantumMemoryPapers,quantumTimingPapers} from
 const built=await build({entryPoints:['lib/paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
 const context={module:{exports:{}},exports:{},URL,TextDecoder,Uint8Array};
 vm.runInNewContext(built.outputFiles[0].text,context);
-const {dataCiteFigurePreprint,dataCiteFigureSearch,figureArxivId,arxivFigureResult,arxivPdfSource,boundedFigureHtml,selectPaperFigures,MAX_PAPER_FIGURES}=context.module.exports;
+const {dataCiteFigurePreprint,dataCiteFigureSearch,figureArxivId,arxivFigureResult,arxivPdfReference,arxivPdfSource,boundedFigureHtml,selectPaperFigures,MAX_PAPER_FIGURES}=context.module.exports;
 const html='<meta name="citation_title" content="A real paper"><figure id="S1.F1"><img src="x1.png"><figcaption><span>Figure 1:</span> Source coding model.</figcaption></figure>';
 const erasureDoi='10.1126/science.adn2618';
 const erasureTitle='Erasure cooling, control, and hyperentanglement of motion in optical tweezers.';
@@ -147,6 +147,11 @@ test('PDF-only arXiv fallback pins the licensed version and requires matching wo
  assert.equal(arxivPdfSource(pdfOnlyAbstract,'2401.54328','Changed journal title',true,'J. Other'),undefined);
  assert.equal(arxivPdfSource(pdfOnlyAbstract.replace('/by/','/by-nc-nd/'),'2401.54328','A real paper'),undefined);
  assert.equal(arxivPdfSource(pdfOnlyAbstract.replace('class="abs-license"','class="footer"'),'2401.54328','A real paper'),undefined);
+ const restricted=pdfOnlyAbstract.replace('/by/','/by-nc-nd/');
+ const reference=arxivPdfReference(restricted,'2401.54328','A real paper');
+ assert.equal(reference.pdf.url,pdf.url);
+ assert.equal(reference.reusable,false);
+ assert.equal(arxivPdfReference(restricted,'2401.54328','Different work'),undefined);
 });
 test('figure lookup accepts hyphenation changes and keeps the cited arXiv version',()=>{
  const figures=arxivFigureResult(erasurePreprint,'2311.15580',erasureTitle);
@@ -521,8 +526,8 @@ test('owned paper lookup gates external fetching, caches known images, and block
   transatlanticTitle,'https://doi.org/'+transatlanticDoi,transatlanticDoi,'Kimia Mohammadi, Paul J. Godin, Thomas Jennewein',
  );
  sqlite.exec(`CREATE TABLE paper_figure_resolutions(lookup_key TEXT PRIMARY KEY,result_json TEXT,expires_at INTEGER);
-   CREATE TABLE paper_thumbnails(paper_key TEXT PRIMARY KEY,state TEXT,metadata_json TEXT,image BLOB);
-   INSERT INTO paper_thumbnails(paper_key,state,metadata_json) VALUES ('arxiv:2401.12345','ready','{"sourceUrl":"https://arxiv.org/html/2401.12345v2#F1","label":"1","credit":"Test author","license":"by/4.0"}');`);
+   CREATE TABLE paper_thumbnails(paper_key TEXT PRIMARY KEY,state TEXT,metadata_json TEXT,image BLOB,updated_at TEXT);
+   INSERT INTO paper_thumbnails(paper_key,state,metadata_json,image) VALUES ('arxiv:2401.12345','ready','{"sourceUrl":"https://arxiv.org/html/2401.12345v2#F1","label":"1","credit":"Test author","license":"by/4.0"}',X'01');`);
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {
   async first(){return statement.get(...args)||null},
   async all(){return {results:statement.all(...args)}},
@@ -716,6 +721,8 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(pdfOnly.pdf.url,'https://arxiv.org/pdf/2401.54328v2');
  const preview=readFileSync(new URL('../public/brief-demo/thumbs/caldwell-time-transfer-figure-1b.webp',import.meta.url));
  const original=readFileSync(new URL('../public/brief-demo/caldwell-time-transfer-figure-1b.png',import.meta.url));
+ sqlite.prepare("INSERT INTO paper_thumbnails(paper_key,state,metadata_json) VALUES(?,'ready','{}')")
+  .run(JSON.stringify(['pdf-thumbnail','s','arxiv:2401.54328']));
  const writeCrop=(user,pdfSource=pdfOnly.pdf.url)=>ctx.module.exports.POST(new Request(
   'https://site/api/paper-figure?'+new URLSearchParams({spaceId:'s',paperId:'pdf-only',label:'1',page:'1',thumbBytes:String(preview.length),pdfSource}),
   {method:'POST',headers:{'x-user':user,Origin:'https://site','Content-Type':'application/octet-stream'},body:Buffer.concat([preview,original])},

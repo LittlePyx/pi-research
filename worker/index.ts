@@ -143,7 +143,7 @@ async function warmPaperThumbnails(env: Env, ctx: ExecutionContext, spaceId: str
   if (!eligible.length) return;
   const keys=eligible.map(paper=>paperThumbnailKey(spaceId,paper));
   const cache=await env.DB.prepare(`SELECT paper_key FROM paper_thumbnails
-    WHERE (state='ready' OR next_attempt_at>?) AND paper_key IN (${keys.map(()=>"?").join(",")})`)
+    WHERE ((state='ready' AND length(image)>0) OR next_attempt_at>?) AND paper_key IN (${keys.map(()=>"?").join(",")})`)
     .bind(new Date().toISOString(),...keys).all<{paper_key:string}>();
   const excluded=new Set(cache.results.map(row=>row.paper_key));
   for(const paper of eligible.filter(paper=>!excluded.has(paperThumbnailKey(spaceId,paper))).slice(0,2)){

@@ -8,6 +8,54 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rec
 const figure=(label,caption)=>({label,caption,url:images+label+'.svg',sourceUrl:paper.url+'#figure-'+label});
 const galleryResult={status:'available',figure:figure('2','Experimental setup'),moreFigures:[figure('1','Main result'),figure('S1','Instrument workflow')]};
 
+test('the library retries a temporary failure and replaces a dead image with an open figure',async({page,request})=>{
+ const calls=[];
+ let useSavedPreview=false;
+ await page.route(url=>url.pathname==='/api/library/search',async route=>{
+  if(!useSavedPreview)return route.continue();
+  const response=await route.fetch(),body=await response.json();
+  const thumbnail={...figure('1','Stored publisher image'),url:images+'missing.svg'};
+  return route.fulfill({response,json:{...body,papers:body.papers.map(item=>item.id===paper.id?{...item,thumbnail}:item)}});
+ });
+ await page.route(images+'**',route=>route.request().url().endsWith('/missing.svg')
+  ?route.fulfill({status:404}):route.fulfill({contentType:'image/svg+xml',body:svg}));
+ await page.route(url=>url.pathname==='/api/paper-figure',route=>{
+  const query=new URL(route.request().url()).searchParams;
+  if(!query.has('thumbnail')||query.get('paperId')!==paper.id)return route.fulfill({json:{status:'unavailable',figure:null}});
+  const phase=query.has('tier')?'alternate':query.has('retry')?'retry':'initial';
+  calls.push(phase);
+  if(phase==='initial')return route.fulfill({status:503});
+  const candidate=phase==='retry'?{...figure('1','Unavailable publisher image'),url:images+'missing.svg'}:figure('2','Verified alternative');
+  return route.fulfill({json:{status:'available',figure:candidate}});
+ });
+ await page.goto('/__acceptance/start');
+ const row=page.locator('[data-library-paper="'+paper.id+'"]');
+ await row.scrollIntoViewIfNeeded();
+ const image=row.locator('.pi-library-thumbnail img');
+ await expect(image).toHaveAttribute('src',images+'2.svg');
+ await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBe(480);
+ expect(calls).toEqual(['initial','retry','alternate']);
+ useSavedPreview=true;
+ calls.length=0;
+ await page.reload();
+ await row.scrollIntoViewIfNeeded();
+ await expect(image).toHaveAttribute('src',images+'2.svg');
+ await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBe(480);
+ expect(calls).toEqual(['alternate']);
+
+ const auditUrl='/api/library?format=figure-audit&spaceId=acceptance-library';
+ expect((await request.get(auditUrl)).status()).toBe(404);
+ const response=await page.request.get(auditUrl);
+ expect(response.ok()).toBeTruthy();
+ const audit=await response.json();
+ expect(audit.papers).toHaveLength(audit.total);
+ expect(audit.total).toBeGreaterThan(0);
+ expect(Object.values(audit.outcomes).reduce((sum,count)=>sum+count,0)).toBe(audit.total);
+ const rowResult=audit.papers.find(item=>item.paperId===paper.id);
+ expect(['unchecked','temporary_failure']).toContain(rowResult.outcome);
+ expect(rowResult).not.toHaveProperty('readingNote');
+});
+
 test('Today and the paper reader display the same mathematical figure caption once',async({page})=>{
  const title=String.raw`Mathematical paper on the limits of correcting repeated measurements with the metacheck $m_{1} = f_{1}+f_{2}+f_{3}$`;
  const caption='<p>Metacheck <math alttext="m_{1}"><semantics><msub><mi>m</mi><mn>1</mn></msub><annotation encoding="application/x-tex">m_{1}</annotation></semantics></math>. The original diagram shows the relation between the measurement steps. This final sentence is part of the full figure caption.</p>';

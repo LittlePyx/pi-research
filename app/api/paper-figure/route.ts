@@ -87,7 +87,9 @@ export async function POST(request:Request) {
  const paper=await ownedPaper(db,spaceId,paperId,user.userId);
  if(!paper)return new Response(null,{status:404});
  const originalKey=pdfCropKey(spaceId,paper,true), thumbKey=pdfCropKey(spaceId,paper);
- if(await db.prepare("SELECT 1 FROM paper_thumbnails WHERE paper_key=? AND state='ready'").bind(originalKey).first())
+ const saved=await db.prepare("SELECT COUNT(*) AS count FROM paper_thumbnails WHERE paper_key IN (?,?) AND state='ready' AND length(image)>0")
+  .bind(originalKey,thumbKey).first<{count:number}>();
+ if(saved?.count===2)
   return new Response(null,{status:204});
  const reader=request.body?.getReader();
  if(!reader||request.headers.get('content-type')!=='application/octet-stream')return new Response(null,{status:415});
@@ -117,7 +119,9 @@ export async function POST(request:Request) {
  if(!pdf||pdf.url!==params.get('pdfSource')||!caption&&(pdf.figures.length||label!=='1'))return new Response(null,{status:409});
  const metadata=JSON.stringify({label,caption:caption||'',credit:pdf.credit,version:pdf.version,method:'pdf_crop',license:'by/4.0',
   sourceUrl:(pdf.sourceUrl||pdf.url)+'#page='+page});
- const insert=(key:string,image:Uint8Array)=>db.prepare("INSERT OR IGNORE INTO paper_thumbnails(paper_key,state,metadata_json,image) VALUES(?,'ready',?,?)")
+ const insert=(key:string,image:Uint8Array)=>db.prepare(`INSERT INTO paper_thumbnails(paper_key,state,metadata_json,image) VALUES(?,'ready',?,?)
+  ON CONFLICT(paper_key) DO UPDATE SET state='ready',metadata_json=excluded.metadata_json,image=excluded.image,updated_at=CURRENT_TIMESTAMP
+  WHERE state<>'ready' OR COALESCE(length(image),0)=0`)
   .bind(key,metadata,image);
  await db.batch([insert(originalKey,original),insert(thumbKey,thumb)]);
  return new Response(null,{status:204});
