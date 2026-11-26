@@ -2,7 +2,12 @@ import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
 import {fetchExternalSource} from '../../../lib/external-source-throttle';
 import {figureArxivId,selectPaperFigures} from '../../../lib/paper-figure';
 import {lookupFigures,paperFigureIdentity,unavailableFigure} from '../../../lib/paper-figure-lookup';
-import {libraryThumbnailUrl,paperThumbnailKey,readPaperThumbnailMetadata} from '../../../lib/paper-thumbnail';
+import {PDF_CROP_BYTES,PDF_THUMBNAIL_BYTES,pdfCropKey,readPaperThumbnailMetadata,savedPaperCover} from '../../../lib/paper-thumbnail';
+
+function ownedPaper(db:D1Database,spaceId:string,paperId:string,userId:string) {
+ return db.prepare('SELECT p.id,p.url,p.doi,p.title,p.authors,p.canonical_id AS canonicalId FROM monitored_papers p JOIN research_spaces s ON s.id=p.space_id WHERE p.id=? AND p.space_id=? AND s.owner_user_id=?')
+  .bind(paperId,spaceId,userId).first<{id:string;url:string;doi:string|null;title:string;authors:string;canonicalId:string}>();
+}
 
 async function serveFigurePdf(db:D1Database,url:string) {
  const source=new URL(url);
@@ -39,15 +44,14 @@ export async function GET(request:Request) {
  const params=new URL(request.url).searchParams,spaceId=params.get('spaceId'),paperId=params.get('paperId');
  if(!spaceId||!paperId)return Response.json({error:'Missing paper identity'},{status:400});
  const db=getDatabase();await ensureSchema(db);
- const paper=await db.prepare('SELECT p.url,p.doi,p.title,p.authors,p.canonical_id FROM monitored_papers p JOIN research_spaces s ON s.id=p.space_id WHERE p.id=? AND p.space_id=? AND s.owner_user_id=?').bind(paperId,spaceId,user.userId).first<{url:string;doi:string|null;title:string;authors:string;canonical_id:string}>();
+ const paper=await ownedPaper(db,spaceId,paperId,user.userId);
  if(!paper)return Response.json({error:'Paper not found'},{status:404});
- const identity={...paper,id:paperId,canonicalId:paper.canonical_id};
- const {doi,knownPreprint,editorial}=paperFigureIdentity(identity);
+ const {doi,knownPreprint,editorial}=paperFigureIdentity(paper);
  const gallery=params.has('gallery'),open=params.get('tier')==='open',pdfRequest=params.get('pdf')==='1';
- if(params.has('thumbnail')&&!gallery&&!open&&!pdfRequest&&!params.has('retry')&&!editorial?.figure){
-  const stored=await readPaperThumbnailMetadata(db,spaceId,[identity]).catch(()=>null);
-  const figure=stored?.get(paperThumbnailKey(spaceId,identity));
-  if(figure)return Response.json({status:'available',figure:{...figure,caption:figure.caption||'',url:libraryThumbnailUrl(spaceId,paperId)}},
+ if(!open&&!pdfRequest&&!params.has('retry')&&!editorial?.figure){
+  const stored=await readPaperThumbnailMetadata(db,spaceId,[paper]).catch(()=>null);
+  const figure=stored&&savedPaperCover(stored,spaceId,paper,gallery||!params.has('thumbnail'));
+  if(figure)return Response.json({status:'available',figure},
    {headers:{'Cache-Control':'private, max-age=300'}});
  }
  const editorialCrop=editorial?.figure?.method==='pdf_crop'&&!editorial.moreFigures?.length;
@@ -67,4 +71,54 @@ export async function GET(request:Request) {
  }
  return Response.json({...result,...(editorial?.sourceUrl?{sourceUrl:editorial.sourceUrl}:{})},
   {headers:{'Cache-Control':result.retryAfterMs||!(result.figure||result.pdf||result.status==='no_figure')?'private, no-cache':'private, max-age=300'}});
+}
+
+export async function POST(request:Request) {
+ const user=getApiUser(request);
+ if(!user)return new Response(null,{status:401});
+ const url=new URL(request.url), params=url.searchParams, origin=request.headers.get('origin');
+ if(origin&&origin!==url.origin)return new Response(null,{status:403});
+ const spaceId=params.get('spaceId'),paperId=params.get('paperId'),label=params.get('label')||'';
+ const page=Number(params.get('page')),thumbLength=Number(params.get('thumbBytes'));
+ if(!spaceId||!paperId||!/^\d{1,2}$/.test(label)||!Number.isInteger(page)||page<1||page>14||
+  !Number.isInteger(thumbLength)||thumbLength<13||thumbLength>PDF_THUMBNAIL_BYTES)
+  return new Response(null,{status:400});
+ const db=getDatabase();await ensureSchema(db);
+ const paper=await ownedPaper(db,spaceId,paperId,user.userId);
+ if(!paper)return new Response(null,{status:404});
+ const originalKey=pdfCropKey(spaceId,paper,true), thumbKey=pdfCropKey(spaceId,paper);
+ if(await db.prepare("SELECT 1 FROM paper_thumbnails WHERE paper_key=? AND state='ready'").bind(originalKey).first())
+  return new Response(null,{status:204});
+ const reader=request.body?.getReader();
+ if(!reader||request.headers.get('content-type')!=='application/octet-stream')return new Response(null,{status:415});
+ const bytes=new Uint8Array(thumbLength+PDF_CROP_BYTES);
+ let length=0;
+ try{
+  while(true){
+   const {value,done}=await reader.read();
+   if(done)break;
+   if(length+value.length>bytes.length){await reader.cancel();return new Response(null,{status:413})}
+   bytes.set(value,length);
+   length+=value.length;
+  }
+ }finally{reader.releaseLock()}
+ const thumb=bytes.slice(0,thumbLength),original=bytes.slice(thumbLength,length);
+ const ascii=new TextDecoder();
+ if(ascii.decode(thumb.subarray(0,4))!=='RIFF'||ascii.decode(thumb.subarray(8,12))!=='WEBP'||
+  original.length<33||!original.subarray(0,8).every((value,index)=>value===[137,80,78,71,13,10,26,10][index])||
+  ascii.decode(original.subarray(12,16))!=='IHDR')return new Response(null,{status:415});
+ const header=new DataView(original.buffer);
+ const width=header.getUint32(16),height=header.getUint32(20);
+ if(!width||!height||width>1800||height>2300)return new Response(null,{status:415});
+ const {doi,knownPreprint}=paperFigureIdentity(paper);
+ const result=doi||knownPreprint?await lookupFigures(db,doi,knownPreprint,paper.title,paper.authors,paper.url,false,false,params.get('tier')==='open'):unavailableFigure;
+ const pdf=result.pdf;
+ const caption=pdf?.figures.find(item=>item.label===label)?.caption;
+ if(!pdf||pdf.url!==params.get('pdfSource')||!caption&&(pdf.figures.length||label!=='1'))return new Response(null,{status:409});
+ const metadata=JSON.stringify({label,caption:caption||'',credit:pdf.credit,version:pdf.version,method:'pdf_crop',license:'by/4.0',
+  sourceUrl:(pdf.sourceUrl||pdf.url)+'#page='+page});
+ const insert=(key:string,image:Uint8Array)=>db.prepare("INSERT OR IGNORE INTO paper_thumbnails(paper_key,state,metadata_json,image) VALUES(?,'ready',?,?)")
+  .bind(key,metadata,image);
+ await db.batch([insert(originalKey,original),insert(thumbKey,thumb)]);
+ return new Response(null,{status:204});
 }

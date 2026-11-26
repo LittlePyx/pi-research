@@ -334,10 +334,26 @@ test('a temporary PDF download failure recovers with the bundled PDF renderer',a
  const fixture=fileURLToPath(new URL('../fixtures/paper-figure-recovery.pdf',import.meta.url));
  const url='https://arxiv.org/pdf/2610.00440v2';
  let downloads=0;
+ let savedOriginal;
+ const originalUrl='/api/library-thumbnail?spaceId=acceptance-library&paperId='+paper.id+'&variant=pdf';
+ await page.route(target=>target.pathname==='/api/library-thumbnail'&&target.searchParams.get('variant')==='pdf',route=>
+  route.fulfill({body:savedOriginal,contentType:'image/png'}));
  await page.route('https://cdn.jsdelivr.net/**',route=>route.abort());
  await page.route(target=>target.pathname==='/api/paper-figure'&&target.searchParams.get('paperId')===paper.id,route=>{
   const query=new URL(route.request().url()).searchParams;
+  if(route.request().method()==='POST'){
+   const bytes=route.request().postDataBuffer(), split=Number(query.get('thumbBytes'));
+   expect(query.get('pdfSource')).toBe(url);
+   expect(query.get('label')).toBe('1');
+   expect(query.get('page')).toBe('1');
+   expect(bytes.subarray(8,12).toString()).toBe('WEBP');
+   savedOriginal=bytes.subarray(split);
+   expect(savedOriginal.subarray(0,8).toString('hex')).toBe('89504e470d0a1a0a');
+   return route.fulfill({status:204});
+  }
   if(query.has('pdf'))return ++downloads===1?route.fulfill({status:502}):route.fulfill({path:fixture,contentType:'application/pdf'});
+  if(savedOriginal&&query.has('gallery'))return route.fulfill({json:{status:'available',figure:{url:originalUrl,
+   label:'1',caption:'Circuit layout for robust verification.',sourceUrl:url+'#page=1',method:'pdf_crop',version:'preprint'}}});
   return route.fulfill({json:query.has('gallery')?{status:'source_only',figure:null,sourceUrl:url,sourceNote:'public_pdf',
    pdf:{url,version:'preprint',credit:'Test authors',figures:[]}}:{status:'unavailable',figure:null}});
  });
@@ -350,8 +366,11 @@ test('a temporary PDF download failure recovers with the bundled PDF renderer',a
  await expect(page.getByRole('link',{name:'查看 PDF 原页'})).toHaveAttribute('href',url+'#page=1');
  expect(downloads).toBe(2);
  expect(new URL((await worker).url()).origin).toBe(new URL(page.url()).origin);
+ await expect.poll(()=>savedOriginal?.length||0).toBeGreaterThan(0);
+ await page.evaluate(async()=>{for(const key of await caches.keys())await caches.delete(key)});
  await page.reload();
  await expect(image).toBeVisible();
+ await expect(image).toHaveAttribute('src',originalUrl);
  await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBeGreaterThan(150);
  expect(downloads).toBe(2);
 });

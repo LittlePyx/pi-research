@@ -55,7 +55,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
  useEffect(()=>{if(unavailable)onUnavailable?.()},[unavailable,onUnavailable]);
  const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
   {images.map((preview,index)=>{
-   const url=inDialog&&index===0&&https(figure.originalUrl)?figure.originalUrl:
+   const url=inDialog&&index===0&&figure.originalUrl&&asset(figure.originalUrl)?figure.originalUrl:
     !inDialog&&!previewFailed&&localPreview?localPreview:preview;
    return failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
    {zh?'分图未加载':'Panel unavailable'} · {index+1}
@@ -171,8 +171,12 @@ function PdfRecoveredFigure({pdf,endpoint,locale,detail,thumbnail}:{pdf:PaperFig
   let retryTimer:ReturnType<typeof setTimeout>|undefined;
   const recover=(allowRetry:boolean)=>{
    const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20_000)]);
-   import('../../lib/paper-pdf-crop').then(module=>module.cropPaperPdf(endpoint,pdf,signal))
-    .then(figure=>{if(!abort.signal.aborted)setRecovered(figure)})
+   import('../../lib/paper-pdf-crop').then(async module=>{
+    const figure=await module.cropPaperPdf(endpoint,pdf,signal);
+    if(abort.signal.aborted)return;
+    setRecovered(figure);
+    if(figure)void module.persistPaperPdfCrop(endpoint,pdf,figure,AbortSignal.timeout(12000)).catch(()=>undefined);
+   })
     .catch(()=>{
      if(abort.signal.aborted)return;
      if(allowRetry)retryTimer=setTimeout(()=>recover(false),1500);
@@ -272,7 +276,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  const retryLookup=detail&&loaded&&!noFigure&&!demo&&<button type="button" onClick={()=>{setLoaded(null);setRetry(value=>value+1)}}>{zh?'重新查找':'Retry lookup'}</button>;
  const sourceMessage=result?.sourceNote==='subscription'
   ?(zh?'期刊全文需要机构订阅。':'Full text requires an institutional subscription.')
-  :(zh?'已找到原文图，当前版本仅提供原图链接。':'Figures are available at the source.');
+  :(zh?'已定位原图，可在原文查看。':'The original figure is located in the source.');
  if(!lookupReady&&!demo&&!known)return <span ref={placeholder} className="pi-paper-figure-observer" aria-hidden="true"/>;
  if(thumbnail){
   const guide=publicPdf&&result?.linkedFigures?.[0];

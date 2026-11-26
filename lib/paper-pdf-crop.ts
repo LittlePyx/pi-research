@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import {hasThirdPartyFigureCredit,type PaperFigure,type PaperFigurePdf} from './paper-figure';
 import {workspaceFetch} from './workspace-request';
+import {PDF_CROP_BYTES,PDF_THUMBNAIL_BYTES} from './paper-thumbnail';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 const recoveredFigures=new Map<string,PaperFigure>();
@@ -160,4 +161,32 @@ export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:
     signal.removeEventListener('abort',abort);
     await task.destroy().catch(()=>undefined);
   }
+}
+
+export async function persistPaperPdfCrop(endpoint:string,source:PaperFigurePdf,figure:PaperFigure,signal:AbortSignal) {
+  const page=figure.sourceUrl.match(/#page=(\d+)$/)?.[1];
+  if(!page||!figure.label||!figure.url.startsWith('data:image/png;base64,')||figure.url.length>1_000_000)return false;
+  const original=await (await fetch(figure.url,{signal})).blob();
+  if(original.size>PDF_CROP_BYTES)return false;
+  const bitmap=await createImageBitmap(original);
+  const canvas=document.createElement('canvas');
+  const scale=Math.min(288/bitmap.width,216/bitmap.height,1);
+  canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+  canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+  const drawing=canvas.getContext('2d');
+  try{
+    if(!drawing)return false;
+    drawing.drawImage(bitmap,0,0,canvas.width,canvas.height);
+  }finally{bitmap.close()}
+  const thumbnail=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/webp',0.78));
+  if(thumbnail?.type!=='image/webp'||thumbnail.size>PDF_THUMBNAIL_BYTES)return false;
+  const url=new URL(endpoint,location.origin);
+  url.searchParams.delete('pdf');
+  url.searchParams.set('label',figure.label);
+  url.searchParams.set('page',page);
+  url.searchParams.set('pdfSource',source.url);
+  url.searchParams.set('thumbBytes',String(thumbnail.size));
+  const response=await workspaceFetch(url,{method:'POST',signal,headers:{'Content-Type':'application/octet-stream'},
+    body:new Blob([thumbnail,original],{type:'application/octet-stream'})});
+  return response.status===204;
 }

@@ -179,14 +179,20 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
     });
     return {status:"available",figure,moreFigures,linkedFigures:optics.links.map(({anchor,...item})=>({...item,sourceUrl:preprint+"#"+anchor}))};
   }
-  if(normalizedDoi==="10.1364/jocn.518226"||normalizedDoi==="10.1038/s41586-023-06032-5"){
-    const fiber=normalizedDoi==="10.1364/jocn.518226";
-    const sourceUrl=fiber?"https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=957266":"https://arxiv.org/pdf/2212.12541";
-    const linkedFigures=fiber?[
+  if(normalizedDoi==="10.1038/s41586-023-06032-5"||arxivId==="2212.12541"){
+    const sourceUrl="https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=935946#page=3";
+    return {status:"available",sourceUrl,figure:{
+      url:"/brief-demo/caldwell-time-transfer-figure-1b.png",sourceUrl,label:"1b",method:"pdf_crop",version:"accepted",
+      credit:"Emily D. Caldwell et al. · Nature 618, 721–726 (2023) · 10.1038/s41586-023-06032-5",
+      caption:"B 站光学授时装置。时钟频梳通过自由空间终端发送脉冲，跟踪频梳测出到达时刻，双向测量差用于同步。",
+      captionEn:"Site B optical time-transfer system. The clock comb transmits pulses and the tracking comb measures arrival times for two-way synchronization.",
+    },linkedFigures:[{label:"1",sourceUrl,caption:"完整图 1（实验链路与装置）",captionEn:"Full Figure 1 (test link and optical setup)"}]};
+  }
+  if(normalizedDoi==="10.1364/jocn.518226"){
+    const sourceUrl="https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=957266";
+    const linkedFigures=[
       {label:"1",sourceUrl:sourceUrl+"#page=2",caption:"纠缠分发原理",captionEn:"Principle of entanglement distribution"},
       {label:"2",sourceUrl:sourceUrl+"#page=3",caption:"同纤传输实验装置",captionEn:"Experimental setup for coexistence in one fiber"},
-    ]:[
-      {label:"1",sourceUrl:sourceUrl+"#page=3",caption:"光学授时装置和实验链路",captionEn:"Optical time transfer setup and test link"},
     ];
     return {status:"source_only",figure:null,sourceNote:"reuse",sourceUrl,linkedFigures};
   }

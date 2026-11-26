@@ -71,7 +71,7 @@ async function workspaceHandler(request:Request,env:Env,ctx:ExecutionContext){
      await warmPaperThumbnails(env,ctx,snapshot.spaceId,ids.flatMap(id => byId.get(id) || []),request.headers);
    })().catch(()=>console.error("Share thumbnail preparation deferred")));
  }
- if (env.IMAGES && response.ok && url.pathname === "/api/paper-figure" && !url.searchParams.has("pdf")) {
+ if (env.IMAGES && request.method === "GET" && response.ok && url.pathname === "/api/paper-figure" && !url.searchParams.has("pdf")) {
    const copy = response.clone();
    ctx.waitUntil((async () => {
      const result = await copy.json() as PaperFigureResult;

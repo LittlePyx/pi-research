@@ -518,13 +518,13 @@ test('owned paper lookup gates external fetching, caches known images, and block
   transatlanticTitle,'https://doi.org/'+transatlanticDoi,transatlanticDoi,'Kimia Mohammadi, Paul J. Godin, Thomas Jennewein',
  );
  sqlite.exec(`CREATE TABLE paper_figure_resolutions(lookup_key TEXT PRIMARY KEY,result_json TEXT,expires_at INTEGER);
-   CREATE TABLE paper_thumbnails(paper_key TEXT PRIMARY KEY,state TEXT,metadata_json TEXT);
-   INSERT INTO paper_thumbnails VALUES ('arxiv:2401.12345','ready','{"sourceUrl":"https://arxiv.org/html/2401.12345v2#F1","label":"1","credit":"Test author","license":"by/4.0"}');`);
+   CREATE TABLE paper_thumbnails(paper_key TEXT PRIMARY KEY,state TEXT,metadata_json TEXT,image BLOB);
+   INSERT INTO paper_thumbnails(paper_key,state,metadata_json) VALUES ('arxiv:2401.12345','ready','{"sourceUrl":"https://arxiv.org/html/2401.12345v2#F1","label":"1","credit":"Test author","license":"by/4.0"}');`);
  const testDb={prepare(sql){const statement=sqlite.prepare(sql);return {bind(...args){return {
   async first(){return statement.get(...args)||null},
   async all(){return {results:statement.all(...args)}},
   async run(){return {meta:statement.run(...args)}},
- }}}}};
+ }}}},async batch(statements){return Promise.all(statements.map(statement=>statement.run()))}};
  let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0,opticaLookups=0;
  const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export class ExternalSourceCooldownError extends Error {}; export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
  const ctx={module:{exports:{}},exports:{},testDb,URL,URLSearchParams,Response,AbortSignal,TextDecoder,TextEncoder,crypto,Uint8Array,testFetch:async (url,init,options)=>{
@@ -711,6 +711,25 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const pdfOnly=await detail('pdf-only');
  assert.equal(pdfOnly.sourceNote,'public_pdf');
  assert.equal(pdfOnly.pdf.url,'https://arxiv.org/pdf/2401.54328v2');
+ const preview=readFileSync(new URL('../public/brief-demo/thumbs/caldwell-time-transfer-figure-1b.webp',import.meta.url));
+ const original=readFileSync(new URL('../public/brief-demo/caldwell-time-transfer-figure-1b.png',import.meta.url));
+ const writeCrop=(user,pdfSource=pdfOnly.pdf.url)=>ctx.module.exports.POST(new Request(
+  'https://site/api/paper-figure?'+new URLSearchParams({spaceId:'s',paperId:'pdf-only',label:'1',page:'1',thumbBytes:String(preview.length),pdfSource}),
+  {method:'POST',headers:{'x-user':user,Origin:'https://site','Content-Type':'application/octet-stream'},body:Buffer.concat([preview,original])},
+ ));
+ assert.equal((await writeCrop('other')).status,404);
+ assert.equal((await writeCrop('owner','https://example.test/incorrect.pdf')).status,409);
+ assert.equal((await writeCrop('owner')).status,204);
+ assert.equal((await writeCrop('owner')).status,204,'revisiting a saved PDF is idempotent');
+ const beforeSavedRead=calls;
+ const saved=await (await coldGet(request('owner','s','pdf-only',true))).json();
+ assert.equal(saved.figure.url,'/api/library-thumbnail?spaceId=s&paperId=pdf-only&variant=pdf');
+ assert.equal(saved.figure.sourceUrl,pdfOnly.pdf.url+'#page=1');
+ const previewUrl=new URL(request('owner','s','pdf-only').url);previewUrl.searchParams.set('thumbnail','1');
+ const savedPreview=await (await coldGet(new Request(previewUrl,{headers:{'x-user':'owner'}}))).json();
+ assert.equal(savedPreview.figure.url,'/api/library-thumbnail?spaceId=s&paperId=pdf-only');
+ assert.equal(savedPreview.figure.originalUrl,saved.figure.url);
+ assert.equal(calls,beforeSavedRead,'another worker reuses the saved crop and preview without fetching the PDF');
  const pdfDuringOutage=await detail('pdf-during-outage');
  assert.equal(pdfDuringOutage.pdf.url,'https://arxiv.org/pdf/2401.54329v2');
  const downloaded=await get(new Request('https://site/api/paper-figure?spaceId=s&paperId=pdf-only&pdf=1',{headers:{'x-user':'owner'}}));

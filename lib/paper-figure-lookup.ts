@@ -138,7 +138,7 @@ async function durableFigureLookup(db:FigureDatabase,key:string,retry:boolean,lo
   }catch{ /* A database read error must not hide original figures. */ }
  }
  const result=await load();
- if(result.figure){
+ if(result.figure||result.pdf){
   const json=JSON.stringify(result);
   if(json.length<=48_000){
    try{

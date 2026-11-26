@@ -4,6 +4,8 @@ import { figureArxivId, localFigureThumbnailUrl, type PaperFigure } from "./pape
 type PaperIdentity = { id: string; canonicalId?: string; doi?: string | null; url?: string };
 export type PaperThumbnail = Pick<PaperFigure, "label" | "sourceUrl" | "credit" | "version" | "license" | "method"> & { url: string };
 type StoredThumbnailMetadata = Omit<PaperThumbnail, "url"> & Partial<Pick<PaperFigure, "caption" | "captionEn" | "originalUrl">>;
+export const PDF_CROP_BYTES = 740_000;
+export const PDF_THUMBNAIL_BYTES = 48_000;
 
 const imageHosts = new Set(["journals.aps.org", "content.cld.iop.org", "media.springernature.com", "cdn.ncbi.nlm.nih.gov", "pmc-oa-opendata.s3.amazonaws.com", "arxiv.org"]);
 
@@ -12,6 +14,10 @@ export function paperThumbnailKey(spaceId: string, paper: PaperIdentity) {
   if (doi && !doi.startsWith("10.48550/arxiv.")) return `doi:${doi.toLowerCase()}`;
   const arxiv = figureArxivId(paper.url || "", doi) || (paper.canonicalId?.startsWith("arxiv:") ? paper.canonicalId.slice(6) : "");
   return arxiv ? `arxiv:${arxiv.toLowerCase().replace(/v\d+$/, "")}` : `space:${spaceId}:${paper.id}`;
+}
+
+export function pdfCropKey(spaceId: string, paper: PaperIdentity, original = false) {
+  return JSON.stringify([original ? "pdf-original" : "pdf-thumbnail", spaceId, paperThumbnailKey(spaceId, paper)]);
 }
 
 export function reusableThumbnailUrl(figure: PaperFigure | null | undefined) {
@@ -36,11 +42,11 @@ export function curatedPaperThumbnail(paper: PaperIdentity): PaperThumbnail | nu
 }
 
 export async function readPaperThumbnailMetadata(db: D1Database, spaceId: string, papers: PaperIdentity[]) {
-  const keys = [...new Set(papers.map(paper => paperThumbnailKey(spaceId, paper)))];
+  const keys = [...new Set(papers.flatMap(paper => [paperThumbnailKey(spaceId, paper), pdfCropKey(spaceId, paper)]))];
   if (!keys.length) return new Map<string, StoredThumbnailMetadata>();
   const { results } = await db.prepare(`SELECT paper_key,metadata_json FROM paper_thumbnails
-    WHERE state='ready' AND json_valid(metadata_json) AND paper_key IN (${keys.map(() => "?").join(",")})`)
-    .bind(...keys).all<{ paper_key: string; metadata_json: string }>();
+    WHERE state='ready' AND json_valid(metadata_json) AND paper_key IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(keys)).all<{ paper_key: string; metadata_json: string }>();
   const metadata = new Map<string, StoredThumbnailMetadata>();
   for (const row of results) {
     const image = JSON.parse(row.metadata_json) as StoredThumbnailMetadata | null;
@@ -49,8 +55,20 @@ export async function readPaperThumbnailMetadata(db: D1Database, spaceId: string
   return metadata;
 }
 
-export function libraryThumbnailUrl(spaceId: string, paperId: string) {
-  return "/api/library-thumbnail?" + new URLSearchParams({ spaceId, paperId });
+export function libraryThumbnailUrl(spaceId: string, paperId: string, original = false) {
+  return "/api/library-thumbnail?" + new URLSearchParams({ spaceId, paperId, ...(original ? { variant: "pdf" } : {}) });
+}
+
+export function savedPaperCover(stored: Map<string, StoredThumbnailMetadata>, spaceId: string, paper: PaperIdentity, detail = false): PaperFigure | undefined {
+  const crop = stored.get(pdfCropKey(spaceId, paper));
+  const direct = stored.get(paperThumbnailKey(spaceId, paper));
+  const metadata = detail ? (direct ? undefined : crop) : direct || crop;
+  if (!metadata) return undefined;
+  const recovered = metadata === crop;
+  return {
+    ...metadata, caption: metadata.caption || "", url: libraryThumbnailUrl(spaceId, paper.id, detail),
+    originalUrl: recovered ? libraryThumbnailUrl(spaceId, paper.id, true) : metadata.originalUrl,
+  };
 }
 
 export async function readSavedPaperCovers(db: D1Database, spaceId: string, papers: PaperIdentity[]) {
@@ -58,8 +76,8 @@ export async function readSavedPaperCovers(db: D1Database, spaceId: string, pape
   const stored = await readPaperThumbnailMetadata(db, spaceId, candidates);
   const covers: Record<string, PaperFigure> = Object.create(null);
   for (const paper of candidates) {
-    const metadata = stored.get(paperThumbnailKey(spaceId, paper));
-    if (metadata) covers[paper.id] = { ...metadata, caption: metadata.caption || "", url: libraryThumbnailUrl(spaceId, paper.id) };
+    const figure = savedPaperCover(stored, spaceId, paper);
+    if (figure) covers[paper.id] = figure;
   }
   return covers;
 }
@@ -67,10 +85,7 @@ export async function readSavedPaperCovers(db: D1Database, spaceId: string, pape
 export async function attachPaperThumbnails<T extends PaperIdentity>(db: D1Database, spaceId: string, papers: T[]) {
   const stored = await readPaperThumbnailMetadata(db, spaceId, papers);
   return papers.map(paper => {
-    const metadata = stored.get(paperThumbnailKey(spaceId, paper));
-    const thumbnail = curatedPaperThumbnail(paper) || (metadata && {
-      ...metadata, url: libraryThumbnailUrl(spaceId, paper.id),
-    });
+    const thumbnail = curatedPaperThumbnail(paper) || savedPaperCover(stored, spaceId, paper);
     return thumbnail ? { ...paper, thumbnail } : paper;
   });
 }
