@@ -41,6 +41,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
  const zh=locale==='zh';
  const [failed,setFailed]=useState<number[]>([]),[retry,setRetry]=useState(0),[enlarged,setEnlarged]=useState(false);
  const [previewFailed,setPreviewFailed]=useState(false);
+ const [previewLoaded,setPreviewLoaded]=useState(false),[readyOriginal,setReadyOriginal]=useState<string>();
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
  const title=figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
  const caption=(!zh&&figure.captionEn)||figure.caption;
@@ -51,18 +52,32 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
  const sourceAlreadyLinked=links?.some(item=>item.sourceUrl===figure.sourceUrl);
  const images=[figure.url,...(figure.additionalUrls||[])];
  const localPreview=!detail&&images.length===1?localFigureThumbnailUrl(figure.url):undefined;
+ const previewUrl=!previewFailed&&localPreview?localPreview:figure.url;
+ const originalUrl=figure.originalUrl&&asset(figure.originalUrl)?figure.originalUrl:figure.url;
+ const upgradeUrl=!detail&&!thumbnail&&images.length===1&&originalUrl!==previewUrl?originalUrl:undefined;
+ const canPreload=!lazy||previewLoaded;
  const unavailable=failed.length===images.length;
  useEffect(()=>{if(unavailable)onUnavailable?.()},[unavailable,onUnavailable]);
+ useEffect(()=>{
+  if(!upgradeUrl||!canPreload)return;
+  const image=new Image();
+  image.referrerPolicy='no-referrer';
+  image.src=upgradeUrl;
+  let active=true;
+  void image.decode().then(()=>{if(active)setReadyOriginal(upgradeUrl)},()=>{});
+  return()=>{active=false};
+ },[upgradeUrl,canPreload]);
  const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
   {images.map((preview,index)=>{
-   const url=inDialog&&index===0&&figure.originalUrl&&asset(figure.originalUrl)?figure.originalUrl:
-    !inDialog&&!previewFailed&&localPreview?localPreview:preview;
+   const upgraded=!inDialog&&index===0&&upgradeUrl&&readyOriginal===upgradeUrl;
+   const url=index>0?preview:inDialog||upgraded?originalUrl:previewUrl;
    return failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
    {zh?'分图未加载':'Panel unavailable'} · {index+1}
   </span>:<img key={index+':'+retry} src={retry&&!url.startsWith('data:')?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
    alt={images.length===1?plainMathText(caption)||title:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
    loading={!inDialog&&lazy?'lazy':undefined} decoding="async"
-   onError={inDialog?undefined:()=>url===localPreview?setPreviewFailed(true):setFailed(current=>current.includes(index)?current:[...current,index])}/>;
+   onLoad={!inDialog&&lazy&&upgradeUrl&&!upgraded?()=>setPreviewLoaded(true):undefined}
+   onError={inDialog?undefined:()=>upgraded?setReadyOriginal(undefined):url===localPreview?setPreviewFailed(true):setFailed(current=>current.includes(index)?current:[...current,index])}/>;
   })}
  </div>;
  if(unavailable)return thumbnail?null:<div className="pi-paper-figure-state" role="status" data-status="unavailable">

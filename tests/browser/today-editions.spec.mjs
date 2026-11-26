@@ -72,7 +72,7 @@ test('followed journals retain drafts and scan history when model suggestions ar
 test('Today groups all remaining selections and unread recommendations with original figure thumbnails',async({page})=>{
  const [first,last]=sample.sources;
  const savedCover='/api/library-thumbnail?spaceId=acceptance-library&paperId='+first.id;
- const savedFigure={url:savedCover,label:'1',caption:'已保存的快报主图',credit:'Fixture author',
+ const savedFigure={url:savedCover,originalUrl:savedCover+'&variant=pdf',label:'1',caption:'已保存的快报主图',credit:'Fixture author',
   sourceUrl:'https://example.test/figure/1',version:'published'};
  const priorCover=savedCover.replace(first.id,'earlier-unread');
  const coverLookups=[];
@@ -95,7 +95,9 @@ test('Today groups all remaining selections and unread recommendations with orig
  const priorTitle='之前保存的未读推荐';
  const noImageTitle='没有配图的未读推荐';
  await page.route(url=>url.pathname==='/api/library-thumbnail',route=>
-  route.fulfill({path:'public/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',contentType:'image/webp'}));
+  new URL(route.request().url()).searchParams.has('variant')?
+   route.fulfill({path:'public/brief-demo/fitzke-star-qkd-figure-1.png',contentType:'image/png'}):
+   route.fulfill({path:'public/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',contentType:'image/webp'}));
  await page.route(url=>url.pathname==='/api/paper-figure',route=>{
   const query=new URL(route.request().url()).searchParams;
   const id=query.get('paperId');
@@ -117,7 +119,7 @@ test('Today groups all remaining selections and unread recommendations with orig
    headlineZh:'旧简报标题',overviewZh:'旧简报内容',signalsZh:[],signalsEn:[],readingPlanZh:[],readingPlanEn:[],
    paperIds:[first.id,prior.id],metrics:{}};
   return route.fulfill({response,json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt:new Date().toISOString(),qualityQueue:null,scanJob:null,
-   dailyBrief,todayCovers:{[prior.id]:{...savedFigure,url:priorCover}},historyPapers:[prior,withoutImage,...body.monitor.historyPapers],
+   dailyBrief,todayCovers:{[prior.id]:{...savedFigure,url:priorCover,originalUrl:priorCover+'&variant=pdf'}},historyPapers:[prior,withoutImage,...body.monitor.historyPapers],
    notifications:[{id:'alert-one',kind:'must_read',createdAt:'2026-10-21T08:00:00Z',titleZh:'一篇论文值得优先读',
     bodyZh:'这篇论文直接关联当前问题。',actionView:'today',readAt:null}]}}});
  });
@@ -138,8 +140,8 @@ test('Today groups all remaining selections and unread recommendations with orig
  expect((await feature.boundingBox()).y-(await header.boundingBox()).y).toBeLessThan(230);
  const story=feature.getByRole('article').first();
  const cover=story.getByRole('img',{name:'已保存的快报主图'});
- await expect(cover).toHaveAttribute('src',savedCover);
- await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+ await expect(cover).toHaveAttribute('src',savedFigure.originalUrl);
+ await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBe(800);
  const evidence=story.getByRole('button',{name:'摘要依据',exact:true});
  await expect(evidence).toHaveAttribute('aria-expanded','false');
  await evidence.click();
@@ -231,8 +233,8 @@ test('Today groups all remaining selections and unread recommendations with orig
  await expect(page).toHaveURL(/edition=earlier-reading-list/);
  await expect(main.getByText('本期选文依据',{exact:true})).toHaveCount(0);
  await page.reload();
- await expect(cover).toHaveAttribute('src',savedCover);
- await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+ await expect(cover).toHaveAttribute('src',savedFigure.originalUrl);
+ await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBe(800);
  expect(coverLookups).toEqual([]);
  await page.unrouteAll({behavior:'wait'});
 });
