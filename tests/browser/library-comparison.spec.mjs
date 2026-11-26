@@ -1,3 +1,4 @@
+import {expectCenteredDialog} from './assert-centered-dialog.mjs';
 import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 const sample=JSON.parse(await readFile(new URL('../fixtures/library-comparison.json',import.meta.url),'utf8'));
@@ -1012,6 +1013,7 @@ test('dimension cards and the wide table share exact notes, context and return a
  const origin=cells.first(),originId=await origin.getAttribute('data-evidence-id'),anchor=await origin.getAttribute('data-evidence-origin');
  const dimension=sample.content.dimensions.find(d=>d.cells.some(c=>`${d.id}:${c.paperId}`===originId)),source=sample.sources.find(s=>originId===`${dimension.id}:${s.id}`),other=sample.sources.find(s=>s.id!==source.id);
  await origin.click();const inspector=page.getByRole('dialog',{name:'证据与核查笔记',exact:true}),statement=inspector.getByRole('region',{name:'本项比较陈述',exact:true}),quotes=inspector.getByRole('region',{name:'对应摘要依据',exact:true}),note=inspector.getByRole('textbox',{name:'这一项的核查笔记',exact:true});
+ await expectCenteredDialog(inspector);
  const current=dimension.cells.find(c=>c.paperId===source.id);await expect(statement).toContainText(current.textZh);await expect(quotes).toContainText(current.quote);await expect(statement).toContainText(dimension.purposeZh);
  await note.fill('原论文、原维度的本地核查笔记。');
  const papers=inspector.getByRole('group',{name:'依据论文',exact:true}).getByRole('button');await papers.nth(1).click();await expect(statement).toContainText(dimension.cells.find(c=>c.paperId===other.id).textZh);await expect(note).toHaveValue('');await note.fill('另一篇论文的独立笔记。');

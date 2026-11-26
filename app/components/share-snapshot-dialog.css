@@ -1,5 +1,5 @@
 .pi-snapshot-dialog {
-  width:min(460px, calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto;
+  width:460px;
   padding:20px; border:1px solid #d6e0eb; border-radius:10px; background:white; color:#15243b;
   box-shadow:0 10px 40px #18263822; font-family:var(--font-geist-sans),sans-serif;
 }

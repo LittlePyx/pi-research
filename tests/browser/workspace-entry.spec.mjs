@@ -1,4 +1,38 @@
+import {expectCenteredDialog} from './assert-centered-dialog.mjs';
 import { test, expect } from '@playwright/test';
+
+test('workspace dialogs open centered and restore keyboard focus on dismissal',async({page})=>{
+ await page.route(url=>url.pathname==='/api/monitor',route=>route.request().method()==='POST'?route.abort():route.continue());
+ await page.goto('/__acceptance/start');
+ await page.goto('/#today?space=acceptance-library');
+ const openAndClose=async(trigger,id)=>{
+  await trigger.click();
+  const dialog=page.locator(`[data-pi-dialog="${id}"]`);
+  await expect(dialog).toHaveAttribute('aria-modal','true');
+  await expectCenteredDialog(dialog.locator(':scope > div'));
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+ };
+ const ask=page.getByRole('button',{name:'询问 Pi',exact:true});
+ await openAndClose(ask,'ask');
+ await expect(ask).toBeFocused();
+
+ const menu=page.getByRole('button',{name:'Menu',exact:true}),sidebar=page.locator('.v2-sidebar');
+ if(await menu.isVisible())await menu.click();
+ await openAndClose(sidebar.getByRole('button',{name:'打开 AI 模型设置',exact:true}),'model');
+ if(await menu.isVisible())await menu.click();
+ await openAndClose(sidebar.locator('.v2-space-switch'),'space');
+ if(await menu.isVisible())await menu.click();
+ await sidebar.getByRole('button',{name:'研究记忆',exact:true}).click();
+ await openAndClose(page.getByRole('button',{name:'补充资料',exact:true}),'import');
+ await openAndClose(page.getByRole('button',{name:'关注来源',exact:true}),'sources');
+
+ const paper=await (await page.request.get('/api/monitor?spaceId=acceptance-library')).json();
+ await page.goto('/#paper/'+paper.monitor.historyPapers[0].id+'?space=acceptance-library&from=library');
+ await page.getByLabel('更多操作',{exact:true}).click();
+ const feedback=page.getByRole('button',{name:'标记与我相关',exact:true});
+ await openAndClose(feedback,'feedback');
+});
 
 test('an owned deep link takes priority over the browser default and a foreign link offers recovery',async({page})=>{
   const own='acceptance-second-space',other='acceptance-unavailable-space';

@@ -372,6 +372,18 @@
 }
 
 * { box-sizing: border-box; }
+
+/* Tailwind resets the margins that normally center a native modal dialog. */
+dialog:modal {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  max-width: calc(100% - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 html { background: var(--paper); scroll-behavior: smooth; }
 body { margin: 0; min-height: 100%; background: var(--paper); color: var(--ink); font-family: var(--font-geist-sans), Arial, sans-serif; }
 button, input, textarea { font: inherit; color: inherit; }
@@ -1727,13 +1739,12 @@ main { min-width: 0; }
 .v2-real-detail-aside { height: fit-content; margin-top: 33px; padding: 20px; border: 1px solid #cfdae0; border-radius: 7px; background: var(--v2-blue-soft); }
 .v2-real-detail-aside .v2-original-link.wide, .v2-real-detail-aside > button { width: 100%; margin-top: 12px; }
 .v2-real-detail-aside > button { min-height: 36px; border: 1px solid #a9becb; border-radius: 4px; background: rgba(255,255,255,.5); color: var(--v2-blue); font-size: 12px; font-weight: 800; }
-.v2-modal { position: fixed; inset: 0; z-index: 180; display: grid; place-items: center; padding: 24px; }
+.v2-modal { position: fixed; inset: 0; z-index: 180; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 24px; }
+.v2-modal > div { position: relative; max-height: 100%; overflow: auto; overscroll-behavior: contain; }
 .v2-modal-backdrop { position: absolute; inset: 0; width: 100%; border: 0; background: rgba(28,32,28,.45); backdrop-filter: blur(4px); cursor: default; }
 .v2-space-modal, .v2-ask-panel {
   position: relative;
   width: min(700px, 100%);
-  max-height: calc(100vh - 48px);
-  overflow: auto;
   border: 1px solid #cbd0c8;
   border-radius: 10px;
   background: var(--v2-canvas);
@@ -1788,7 +1799,6 @@ main { min-width: 0; }
 .v2-form-actions button { min-height: 32px; padding: 0 12px; border: 1px solid #d4d7d0; border-radius: 4px; background: white; color: #697069; font-size: 7px; }
 .v2-form-actions button:last-child { border-color: #294f6e; background: #294f6e; color: white; font-weight: 750; }
 .v2-form-actions button:disabled { opacity: .45; cursor: not-allowed; }
-.v2-ask-modal { place-items: start center; padding-top: min(12vh, 100px); }
 .v2-ask-panel { width: min(690px, calc(100% - 30px)); }
 .v2-ask-panel > form { margin: 17px; border: 1px solid #cfd3cc; border-radius: 7px; background: white; overflow: hidden; box-shadow: 0 3px 12px rgba(30,33,29,.035); }
 .v2-ask-panel textarea { width: 100%; min-height: 100px; padding: 15px; border: 0; background: transparent; resize: vertical; color: #3f463f; font: 13px/1.5 Georgia, serif; }
@@ -1970,7 +1980,6 @@ main { min-width: 0; }
   .v2-new-space-form > div:nth-child(2) { grid-template-columns: 1fr; }
   .v2-space-modal { max-height: calc(100vh - 24px); }
   .v2-modal { padding: 12px; }
-  .v2-ask-modal { padding-top: 45px; }
   .v2-modal-head { padding: 19px; }
   .v2-modal-head h2 { font-size: 21px; }
   .v2-answer > div:first-child { grid-template-columns: 31px 1fr; }

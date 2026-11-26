@@ -1,3 +1,4 @@
+import {expectCenteredDialog} from './assert-centered-dialog.mjs';
 import {test,expect} from '@playwright/test';
 import {fileURLToPath} from 'node:url';
 import sample from '../fixtures/library-comparison.json' with {type:'json'};
@@ -120,6 +121,7 @@ test('Today and the paper reader display the same mathematical figure caption on
  await expect(reader.getByRole('heading',{level:1}).locator('.katex math')).toHaveCount(1);
  await expect(reader.locator('figcaption .katex math msub')).toHaveCount(1);
  await reader.getByRole('button',{name:'放大原文图 1'}).click();
+ await expectCenteredDialog(reader.getByRole('dialog'));
  await expect(reader.getByRole('dialog').locator('p .katex math msub')).toHaveCount(1);
  await expect(reader.getByRole('dialog')).toContainText('This final sentence is part of the full figure caption.');
 });

@@ -2256,13 +2256,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [modelApiKey, setModelApiKey] = useState("");
   const [modelSettingsError, setModelSettingsError] = useState("");
   const [askOpen, setAskOpen] = useState(false);
-  const [compactAsk, setCompactAsk] = useState(true);
-  useEffect(() => {
-    const media = window.matchMedia("(max-width: 1100px)");
-    const sync = () => setCompactAsk(media.matches);
-    sync(); media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
   const [askContext, setAskContext] = useState<{trackId?: string; routePaperId?: string; paperId?: string}>({});
   const [askError, setAskError] = useState("");
   const askRequest = useRef(0);
@@ -5303,15 +5296,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   };
 
   const askVisible = askOpen && !importOpen && !feedbackPrompt && !modelSettingsOpen && !sourceSettingsOpen && !spaceDialog && !mobileNav;
-  const activeDialogKind = askVisible && compactAsk ? "ask" : importOpen ? "import" : feedbackPrompt ? "feedback" : modelSettingsOpen ? "model" : sourceSettingsOpen ? "sources" : spaceDialog ? "space" : mobileNav ? "mobile" : null;
-  useEffect(() => {
-    if (!askVisible || compactAsk) return;
-    const trigger = document.activeElement as HTMLElement | null;
-    const frame = requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".v2-ask-panel textarea")?.focus());
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); setAskOpen(false); } };
-    window.addEventListener("keydown", escape);
-    return () => { cancelAnimationFrame(frame); window.removeEventListener("keydown", escape); if (trigger?.isConnected) trigger.focus({ preventScroll: true }); };
-  }, [askVisible, compactAsk]);
+  const activeDialogKind = askVisible ? "ask" : importOpen ? "import" : feedbackPrompt ? "feedback" : modelSettingsOpen ? "model" : sourceSettingsOpen ? "sources" : spaceDialog ? "space" : mobileNav ? "mobile" : null;
   const closeActiveDialogRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     closeActiveDialogRef.current = () => {
@@ -5328,7 +5313,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     if (!activeDialogKind) return;
     const dialog = document.querySelector<HTMLElement>(`[data-pi-dialog='${activeDialogKind}']`);
     if (!dialog) return;
-    return activateModalFocus(dialog, () => closeActiveDialogRef.current(), document.querySelector<HTMLElement>(".v2-mobile-menu"));
+    const restoreFocus = activateModalFocus(dialog, () => closeActiveDialogRef.current(), document.querySelector<HTMLElement>(".v2-mobile-menu"));
+    if (activeDialogKind === "ask" && window.matchMedia("(min-width: 1101px)").matches) {
+      dialog.querySelector("textarea")?.focus({ preventScroll: true });
+    }
+    return restoreFocus;
   }, [activeDialogKind]);
 
   if(!workspaceReady&&!workspaceLoadFailed)return <main className="pi-workspace-welcome"><header><div className="pi-welcome-brand"><span className="pi-welcome-mark" aria-hidden="true"/><strong>Pi Research</strong></div></header><section className="pi-welcome-layout" role="status"><div className="pi-welcome-heading"><h1>{locale==='zh'?'正在读取你的工作区':'Loading your workspace'}</h1><p>{locale==='zh'?'先核对访问身份与已有空间。':'Checking workspace access and saved spaces.'}</p></div></section></main>;
@@ -6254,8 +6243,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       )}
 
       {askVisible && (
-        <div className={`v2-modal v2-ask-modal ${compactAsk ? "pi-ask-compact" : "pi-ask-docked"}`} data-pi-dialog="ask" tabIndex={-1} role="dialog" aria-modal={compactAsk || undefined} aria-label={t.askTitle}>
-          {compactAsk && <button className="v2-modal-backdrop" type="button" aria-label={t.close} onClick={() => setAskOpen(false)} />}
+        <div className="v2-modal v2-ask-modal" data-pi-dialog="ask" tabIndex={-1} role="dialog" aria-modal="true" aria-label={t.askTitle}>
+          <button className="v2-modal-backdrop" type="button" aria-label={t.close} onClick={() => setAskOpen(false)} />
           <div className="v2-ask-panel">
             <div className="v2-modal-head"><div><p className="v2-kicker">{defaultSpaceName(activeSpace.name, locale)} · {t.privateSpace}</p><h2>{t.askTitle}</h2><p>{t.askScope}</p></div><button type="button" aria-label={t.close} onClick={() => setAskOpen(false)}>×</button></div>
             {demo && <p className="pi-demo-action-note">演示可试写问题和切换上下文；发送需返回正式工作区，演示不调用模型。</p>}

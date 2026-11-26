@@ -340,7 +340,7 @@
 /* Dialogs: a visible title and close control, a scrollable body, stable actions. */
 .v2-app.pi-workspace .v2-modal { padding:24px; }
 .v2-app.pi-workspace .v2-modal-backdrop { background:rgba(18,35,46,.46); backdrop-filter:blur(2px); }
-.v2-app.pi-workspace .v2-modal > div { max-width:920px; max-height:calc(100dvh - 48px); border:1px solid #cbd8e0; border-radius:12px; background:#fff; box-shadow:0 20px 70px #12232e30; }
+.v2-app.pi-workspace .v2-modal > div { max-width:920px; border:1px solid #cbd8e0; border-radius:12px; background:#fff; box-shadow:0 20px 70px #12232e30; }
 .v2-app.pi-workspace .v2-modal-head { position:sticky; top:0; z-index:3; padding:20px 24px; background:#fff; border-bottom:1px solid var(--pi-line); align-items:flex-start; }
 .v2-app.pi-workspace .v2-modal-head h2 { font:600 23px/1.4 var(--font-geist-sans, system-ui),sans-serif; }
 .v2-app.pi-workspace .v2-modal-head > div > p:last-child { font:13px/1.75 var(--font-geist-sans, system-ui),sans-serif; color:var(--pi-muted); }
@@ -386,7 +386,7 @@
  .v2-app.pi-workspace .v2-action-inbox-list article > button { grid-column:2; justify-self:start; }
  .v2-app.pi-workspace .pi-workbook { width:calc(100% - 32px); padding-top:24px; }
  .v2-app.pi-workspace .v2-modal { padding:10px; }
- .v2-app.pi-workspace .v2-modal > div { max-height:calc(100dvh - 20px); max-width:100%; border-radius:9px; }
+ .v2-app.pi-workspace .v2-modal > div { max-width:100%; border-radius:9px; }
  .v2-app.pi-workspace .v2-modal-head { padding:16px; }
  .v2-app.pi-workspace .v2-source-settings-actions button { flex:1 1 auto; }
  .v2-app.pi-workspace :is(.pi-study-session,.pi-memory-focus,.pi-memory-notebook,.v2-route-workspace-panel,.v2-research-synthesis,.v2-research-problem.pi-problem-reading,.v2-paper-detail-grid,.pi-graph-desk) { padding:18px; }

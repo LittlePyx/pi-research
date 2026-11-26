@@ -249,7 +249,6 @@
 .v2-app.pi-workspace.pi-product .v2-learn-page .pi-learning-session-entry { background: #f8f9fb; border: 1px solid #e5e9ee; border-radius: 12px; }
 .v2-app.pi-workspace.pi-product .v2-learn-page .pi-learning-session-entry > :is(button,a) { background: var(--ui-primary); border-radius: 8px; }
 .v2-app.pi-workspace.pi-product .v2-learn-page .pi-goal-planner { border-color: #e7eaee; border-radius: 12px; box-shadow: none; }
-.v2-app.pi-workspace.pi-product .v2-modal { border: 1px solid #e7eaee; border-radius: 16px; background: #fff; box-shadow: 0 24px 80px #18223026; }
 .v2-app.pi-workspace.pi-product .v2-modal > header { border-color: #edf0f3; }
 .v2-app.pi-workspace.pi-product .v2-route-management { border: 1px solid #e7eaee; border-radius: 10px; background: #fafbfc; }
 .v2-app.pi-workspace.pi-product .v2-route-management > summary { padding: 16px 20px; }

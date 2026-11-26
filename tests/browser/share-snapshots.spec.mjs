@@ -1,3 +1,4 @@
+import {expectCenteredDialog} from './assert-centered-dialog.mjs';
 import {test,expect} from '@playwright/test';
 
 test('shares a historical edition in order and opens it in a new visitor session',async({page,browser,baseURL})=>{
@@ -24,8 +25,14 @@ test('shares a historical edition in order and opens it in a new visitor session
   expect(await slots()).toEqual(latestSlots);
   await share.click();
   const dialog=page.getByRole('dialog',{name:'分享这期快报'});
+  await expectCenteredDialog(dialog);
   await expect(dialog.getByRole('listitem')).toHaveCount(7);
   await expect(dialog.getByRole('listitem').last()).toHaveText('快报论文 7');
+  const viewport=page.viewportSize();
+  await page.setViewportSize({...viewport,height:300});
+  await expectCenteredDialog(dialog);
+  await dialog.getByRole('button',{name:'生成公开链接'}).scrollIntoViewIfNeeded();
+  await page.setViewportSize(viewport);
   await page.keyboard.press('Escape');
   await expect(share).toBeFocused();
   await share.click();
@@ -43,6 +50,7 @@ test('shares a historical edition in order and opens it in a new visitor session
   const url=new URL('/share/'+token,baseURL).href;
   await expect(dialog.getByLabel('公开快照链接')).toHaveValue(url);
   await expect(dialog.getByLabel('公开快照链接')).toBeFocused();
+  await expectCenteredDialog(dialog);
   const preview=dialog.getByRole('link',{name:'打开访客预览'});
   await expect(preview).toHaveAttribute('href',url);
   await preview.click();
