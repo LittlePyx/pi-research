@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {glob} from 'node:fs/promises';
+import {glob,readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {Miniflare} from 'miniflare';
 test('full-library search and exports find oldest notes beyond display limits and enforce ownership',{timeout:120000},async()=>{
@@ -57,5 +57,79 @@ test('full-library search and exports find oldest notes beyond display limits an
   const ris=await (await call('/api/library?spaceId=s&format=ris&scope=all')).text();assert.equal((ris.match(/TY {2}- JOUR/g)||[]).length,2102);assert.match(ris,/Oldest Lossy Compression/);
   const bib=await (await call('/api/library?spaceId=s&format=bibtex&scope=accepted')).text();assert.equal((bib.match(/@article/g)||[]).length,1);assert.match(bib,/Oldest Lossy Compression/);
   assert.equal((await call('/api/library?spaceId=other&format=json')).status,404);
+ }finally{await mf.dispose()}
+});
+
+test('on-demand library figures survive a fresh request without querying their publishers again',{timeout:30000},async()=>{
+ const root=fileURLToPath(new URL('../dist/server/',import.meta.url)),modules=[];
+ for await(const p of glob('**/*.js',{cwd:root}))modules.push({type:'ESModule',path:root+p});
+ const image=await readFile(new URL('../public/brief-demo/spin-rephased-memory-figure-1.png',import.meta.url));
+ const citable={id:'licensed',arxiv:'2505.11111',title:'Reusable experiment artwork'};
+ const external={id:'external',arxiv:'2505.22222',title:'External-only experiment artwork'};
+ let sourceAvailable=true,metadataReads=0,imageReads=0;
+ const mf=new Miniflare({cf:false,d1Databases:['DB'],compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat'],
+  modulesRoot:root,modules:[{type:'ESModule',path:root+'index.js'},...modules.filter(module=>module.path!==root+'index.js')],
+  outboundService:request=>{
+   const url=new URL(request.url);
+   if(url.hostname!=='arxiv.org')return new Response(null,{status:503});
+   if(url.pathname.endsWith('/figure.png')){
+    imageReads++;
+    return sourceAvailable?new Response(image,{headers:{'Content-Type':'image/png'}}):new Response(null,{status:503});
+   }
+   metadataReads++;
+   const paper=[citable,external].find(item=>url.pathname==='/html/'+item.arxiv);
+   if(!sourceAvailable||!paper)return new Response(null,{status:503});
+   return new Response(`<meta name="citation_title" content="${paper.title}">
+    <div id="watermark-tr">arXiv:${paper.arxiv}</div>
+    ${paper===citable?'<a id="license-tr">License: CC BY 4.0</a>':''}
+    <article class="ltx_document"><span class="ltx_personname">Fixture Author</span>
+    <figure id="S1.F1"><img src="figure.png"><figcaption>Figure 1: Experiment layout.</figcaption></figure></article>`,
+   {headers:{'Content-Type':'text/html'}});
+  }});
+ const call=(path,owner='thumbnail-reuse-owner')=>mf.dispatchFetch('http://localhost'+path,{redirect:'manual',headers:{cookie:`pi_anonymous_workspace=${owner}`}});
+ const search=async paper=>{
+  const r=await call('/api/library/search?spaceId=s&q='+encodeURIComponent(paper.title));
+  assert.equal(r.status,200);
+  return (await r.json()).papers[0];
+ };
+ try{
+  await call('/api/library/search?spaceId=s');
+  const db=await mf.getD1Database('DB');
+  await db.prepare("INSERT INTO research_spaces(id,owner_user_id,name,member_name) VALUES('s','anonymous:thumbnail-reuse-owner','Fixture','Fixture')").run();
+  for(const paper of [citable,external]){
+   await db.prepare("INSERT INTO monitored_papers(id,space_id,canonical_id,title,authors,venue,url,horizon) VALUES(?,'s',?,?,'Fixture Author','arXiv',?,'years')")
+    .bind(paper.id,'arxiv:'+paper.arxiv,paper.title,'https://arxiv.org/abs/'+paper.arxiv).run();
+   const result=await call('/api/paper-figure?spaceId=s&thumbnail=1&paperId='+paper.id);
+   assert.equal((await result.json()).figure.url,'https://arxiv.org/html/'+paper.arxiv+'/figure.png');
+  }
+  assert.equal(metadataReads,2);
+  const savedUrl='/api/library-thumbnail?spaceId=s&paperId=licensed';
+  let saved;
+  for(let attempt=0;attempt<60;attempt++){
+   const candidate=await call(savedUrl);
+   if(candidate.ok){saved=candidate;break}
+   await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.equal(saved?.headers.get('content-type'),'image/png');
+  assert.deepEqual(Buffer.from(await saved.arrayBuffer()),image);
+
+  sourceAvailable=false;
+  assert.equal((await search(citable)).thumbnail.url,savedUrl);
+  assert.equal((await search(external)).thumbnail.url,'https://arxiv.org/html/'+external.arxiv+'/figure.png');
+  assert.deepEqual(Buffer.from(await (await call(savedUrl)).arrayBuffer()),image);
+  assert.equal(metadataReads,2,'stored files and stored links need no discovery request');
+  assert.equal(imageReads,1,'the image bytes are served from D1 after their first write');
+
+  await db.prepare("UPDATE paper_thumbnails SET state='deferred',image=NULL,next_attempt_at='2099-01-01' WHERE paper_key=?").bind('arxiv:'+citable.arxiv).run();
+  sourceAvailable=true;
+  const pending=(await search(citable)).thumbnail.url;
+  assert.match(pending,/variant=cached-source/);
+  assert.equal((await call(pending,'other-thumbnail-reuse-owner')).status,404);
+  const repaired=await call(pending);
+  assert.equal(repaired.status,200);
+  assert.deepEqual(Buffer.from(await repaired.arrayBuffer()),image);
+  assert.equal((await search(citable)).thumbnail.url,savedUrl);
+  assert.equal(metadataReads,2,'a legacy reference can be backfilled without rediscovery');
+  assert.equal(imageReads,2);
  }finally{await mf.dispose()}
 });

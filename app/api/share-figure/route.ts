@@ -1,6 +1,6 @@
 import { getDatabase } from "../../../db/repository";
 import { getShareSnapshot } from "../../../db/share-snapshots";
-import { paperThumbnailKey } from "../../../lib/paper-thumbnail";
+import { paperThumbnailKey, rasterImageContentType } from "../../../lib/paper-thumbnail";
 import { resolveSharePaperFigure } from "../../../lib/share-paper-figures";
 
 export async function GET(request: Request) {
@@ -19,7 +19,9 @@ export async function GET(request: Request) {
     .bind(paperThumbnailKey(snapshot.spaceId, paper)).first<{ image: ArrayBuffer | number[] }>();
   if (!row?.image) return new Response(null, { status: 404 });
   const bytes = row.image instanceof ArrayBuffer ? new Uint8Array(row.image) : Uint8Array.from(row.image);
+  const type=rasterImageContentType(bytes);
+  if(!type)return new Response(null,{status:404});
   return new Response(bytes, { headers: {
-    "Content-Type": "image/webp", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+    "Content-Type": type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
   } });
 }

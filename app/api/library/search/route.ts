@@ -1,7 +1,8 @@
 import {ensureSchema,getApiUser,getDatabase} from '../../../../db/repository';
 import {readLibraryPage} from '../../monitor/route';
 import {librarySearchOptions} from '../../../../lib/library-search.mjs';
-import {attachPaperThumbnails} from '../../../../lib/paper-thumbnail';
+import {attachPaperThumbnails,libraryThumbnailUrl,reusableThumbnailUrl,thumbnailMetadata} from '../../../../lib/paper-thumbnail';
+import {readCachedPaperFigureReferences} from '../../../../lib/paper-figure-lookup';
 export async function GET(request:Request) {
  const user=getApiUser(request);if(!user)return Response.json({error:'Authentication required'},{status:401});
  const params=new URL(request.url).searchParams,spaceId=params.get('spaceId')||'';
@@ -9,7 +10,14 @@ export async function GET(request:Request) {
  const db=getDatabase();await ensureSchema(db);
  if(!await db.prepare('SELECT id FROM research_spaces WHERE id=? AND owner_user_id=?').bind(spaceId,user.userId).first())return Response.json({error:'Space not found'},{status:404});
  const loaded=await readLibraryPage(db,spaceId,options);
- const papers=await attachPaperThumbnails(db,spaceId,loaded.papers).catch(()=>loaded.papers);
+ const saved=await attachPaperThumbnails(db,spaceId,loaded.papers).catch(()=>loaded.papers);
+ const references=await readCachedPaperFigureReferences(db,saved.filter(paper=>!('thumbnail' in paper))).catch(()=>null);
+ const papers=saved.map(paper=>{
+  const reference=references?.get(paper.id);
+  if(!reference)return paper;
+  const url=reusableThumbnailUrl(reference)?libraryThumbnailUrl(spaceId,paper.id,"cached-source"):reference.url;
+  return {...paper,thumbnail:thumbnailMetadata(reference,url)};
+ });
  const page={...loaded,papers};
  const trackId=params.get('collection')||'';
  if(!trackId||!page.papers.length)return Response.json(page,{headers:{'Cache-Control':'private, no-store'}});

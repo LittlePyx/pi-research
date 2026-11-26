@@ -71,7 +71,7 @@ async function workspaceHandler(request:Request,env:Env,ctx:ExecutionContext){
      await warmPaperThumbnails(env,ctx,snapshot.spaceId,ids.flatMap(id => byId.get(id) || []),request.headers);
    })().catch(()=>console.error("Share thumbnail preparation deferred")));
  }
- if (env.IMAGES && request.method === "GET" && response.ok && url.pathname === "/api/paper-figure" && !url.searchParams.has("pdf")) {
+ if (request.method === "GET" && response.ok && url.pathname === "/api/paper-figure" && !url.searchParams.has("pdf")) {
    const copy = response.clone();
    ctx.waitUntil((async () => {
      const result = await copy.json() as PaperFigureResult;
@@ -79,7 +79,7 @@ async function workspaceHandler(request:Request,env:Env,ctx:ExecutionContext){
      const spaceId = url.searchParams.get("spaceId") || "";
      const paper = await env.DB.prepare("SELECT id,doi,url,canonical_id AS canonicalId FROM monitored_papers WHERE space_id=? AND id=?")
        .bind(spaceId,url.searchParams.get("paperId")||"").first<ThumbnailPaper>();
-     if (paper) await preparePaperThumbnail(env.DB,spaceId,paper,async()=>result,stream=>resizeThumbnail(env,stream),true);
+     if (paper) await preparePaperThumbnail(env.DB,spaceId,paper,async()=>result,env.IMAGES,true);
    })().catch(()=>console.error("Paper thumbnail preparation deferred")));
  }
  return response;
@@ -96,13 +96,7 @@ interface Env {
   PI_DEVELOPMENT_UNBOUNDED?: string;
   MONITOR_SCHEDULER_SECRET?: string;
   MONITOR_INDEPENDENT_SCHEDULER_SECRET?: string;
-  IMAGES: {
-    input(stream: ReadableStream): {
-      transform(options: Record<string, unknown>): {
-        output(options: { format: string; quality: number }): Promise<{ response(): Response }>;
-      };
-    };
-  };
+  IMAGES?: ImagesBinding;
 }
 
 interface ExecutionContext {
@@ -121,11 +115,6 @@ const SCHEDULER_LEASE_MS = MONITOR_SCHEDULER_BUCKET_MS - 60_000;
 const VISIT_BACKSTOP_LEASE_MS = 35_000;
 const HARD_STALE_JOB_HOURS = 6;
 const VISIT_BACKSTOP_GAP_MS = 25 * 60 * 1000;
-
-async function resizeThumbnail(env: Env, stream: ReadableStream) {
-  return (await env.IMAGES.input(stream).transform({ width: 288, height: 216, fit: "scale-down" })
-    .output({ format: "image/webp", quality: 75 })).response();
-}
 
 async function warmLibraryThumbnails(env: Env, ctx: ExecutionContext, spaceId: string, headers: HeadersInit) {
   if (!env.IMAGES) return;
@@ -152,7 +141,7 @@ async function warmPaperThumbnails(env: Env, ctx: ExecutionContext, spaceId: str
         new URLSearchParams({spaceId,paperId:paper.id}),{headers}),env,ctx);
       if(!response.ok){await response.body?.cancel();return null;}
       return await response.json() as PaperFigureResult;
-    },stream=>resizeThumbnail(env,stream));
+    },env.IMAGES);
   }
 }
 
@@ -1011,12 +1000,14 @@ const worker = {
 
     if (url.pathname === "/_vinext/image") {
       const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
+      const images=env.IMAGES;
       return handleImageOptimization(request, {
         fetchAsset: (path) => env.ASSETS.fetch(new Request(new URL(path, request.url))),
-        transformImage: async (body, { width, format, quality }) => {
-          const result = await env.IMAGES.input(body).transform(width > 0 ? { width } : {}).output({ format, quality });
+        transformImage: images ? async (body, { width, format, quality }) => {
+          const result = await images.input(body).transform(width > 0 ? { width } : {})
+            .output({ format: format as ImageOutputOptions["format"], quality });
           return result.response();
-        },
+        } : undefined,
       }, allowedWidths);
     }
 

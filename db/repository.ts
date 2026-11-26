@@ -13,6 +13,7 @@ export type ApiUser = {
 
 type RuntimeEnv = {
   DB?: D1Database;
+  IMAGES?: ImagesBinding;
   DEEPSEEK_API_KEY?: string;
   DEEPSEEK_MODEL?: string;
   SEMANTIC_SCHOLAR_API_KEY?: string;

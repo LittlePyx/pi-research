@@ -9,6 +9,13 @@ export const PDF_THUMBNAIL_BYTES = 48_000;
 
 const imageHosts = new Set(["journals.aps.org", "content.cld.iop.org", "media.springernature.com", "cdn.ncbi.nlm.nih.gov", "pmc-oa-opendata.s3.amazonaws.com", "arxiv.org"]);
 
+export function rasterImageContentType(bytes: Uint8Array) {
+  if ([137,80,78,71,13,10,26,10].every((value,index)=>bytes[index]===value)) return "image/png";
+  if (bytes[0]===255&&bytes[1]===216&&bytes[2]===255) return "image/jpeg";
+  const header = new TextDecoder().decode(bytes.subarray(0,12));
+  if (bytes.length>=12&&header.startsWith("RIFF")&&header.endsWith("WEBP")) return "image/webp";
+}
+
 export function paperThumbnailKey(spaceId: string, paper: PaperIdentity) {
   const doi = figureDoi(paper.doi, paper.url) || (paper.canonicalId?.startsWith("doi:") ? paper.canonicalId.slice(4) : null);
   if (doi && !doi.startsWith("10.48550/arxiv.")) return `doi:${doi.toLowerCase()}`;
@@ -55,8 +62,8 @@ export async function readPaperThumbnailMetadata(db: D1Database, spaceId: string
   return metadata;
 }
 
-export function libraryThumbnailUrl(spaceId: string, paperId: string, original = false) {
-  return "/api/library-thumbnail?" + new URLSearchParams({ spaceId, paperId, ...(original ? { variant: "pdf" } : {}) });
+export function libraryThumbnailUrl(spaceId: string, paperId: string, variant?: "pdf"|"cached-source") {
+  return "/api/library-thumbnail?" + new URLSearchParams({ spaceId, paperId, ...(variant ? { variant } : {}) });
 }
 
 export function savedPaperCover(stored: Map<string, StoredThumbnailMetadata>, spaceId: string, paper: PaperIdentity, detail = false): PaperFigure | undefined {
@@ -66,8 +73,8 @@ export function savedPaperCover(stored: Map<string, StoredThumbnailMetadata>, sp
   if (!metadata) return undefined;
   const recovered = metadata === crop;
   return {
-    ...metadata, caption: metadata.caption || "", url: libraryThumbnailUrl(spaceId, paper.id, detail),
-    originalUrl: recovered ? libraryThumbnailUrl(spaceId, paper.id, true) : metadata.originalUrl,
+    ...metadata, caption: metadata.caption || "", url: libraryThumbnailUrl(spaceId, paper.id, detail?"pdf":undefined),
+    originalUrl: recovered ? libraryThumbnailUrl(spaceId, paper.id, "pdf") : metadata.originalUrl,
   };
 }
 

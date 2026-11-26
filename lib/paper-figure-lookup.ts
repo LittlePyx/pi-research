@@ -1,4 +1,4 @@
-import {arxivFigureResult,arxivPdfReference,boundedFigureHtml,dataCiteFigurePreprint,dataCiteFigureSearch,figureArxivId,type PaperFigureResult} from './paper-figure';
+import {arxivFigureResult,arxivPdfReference,boundedFigureHtml,dataCiteFigurePreprint,dataCiteFigureSearch,figureArxivId,INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,type PaperFigure,type PaperFigureResult} from './paper-figure';
 import {ExternalSourceCooldownError,fetchExternalSource} from './external-source-throttle';
 import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from './editorial-paper-figure';
 import {publisherPaperFigure} from './paper-publisher-figure';
@@ -140,10 +140,35 @@ async function resolutionKey(key:string){
  return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
 }
 
-export async function paperFigureResolutionKeys(paper:{doi:string|null;canonicalId:string;title:string;authors:string;url:string}){
+type FigurePaper = {doi:string|null;canonicalId?:string;title:string;authors:string;url:string};
+
+export async function paperFigureResolutionKeys(paper:FigurePaper){
  const {doi,knownPreprint}=paperFigureIdentity(paper);
  if(!doi&&!knownPreprint)return [];
  return Promise.all([false,true].map(open=>resolutionKey(resolutionIdentity(doi,knownPreprint,paper.title,paper.authors,paper.url,open))));
+}
+
+export async function readCachedPaperFigureReferences(db:FigureDatabase,papers:(FigurePaper&{id:string})[]){
+ const keys=await Promise.all(papers.map(paper=>paperFigureResolutionKeys(paper)));
+ const lookupKeys=[...new Set(keys.flat())];
+ const references=new Map<string,PaperFigure>();
+ if(!lookupKeys.length)return references;
+ const {results}=await db.prepare("SELECT lookup_key,json_extract(result_json,'$.figure') AS figure FROM paper_figure_resolutions WHERE lookup_key IN (SELECT value FROM json_each(?)) AND expires_at>? AND json_valid(result_json) ORDER BY expires_at DESC")
+  .bind(JSON.stringify(lookupKeys),Date.now()).all<{lookup_key:string;figure:string|null}>();
+ const byKey=new Map<string,PaperFigure>();
+ for(const row of results){
+  if(!row.figure)continue;
+  const figure=JSON.parse(row.figure) as PaperFigure;
+  if(typeof figure?.url!=='string'||typeof figure.sourceUrl!=='string'||!/^https:\/\//i.test(figure.sourceUrl))continue;
+  if(/^https:\/\//i.test(figure.url)||figure.url.startsWith(INLINE_FIGURE_PREFIX)&&figure.url.length<=MAX_INLINE_FIGURE_URL)
+   byKey.set(row.lookup_key,figure);
+ }
+ for(const [index,paper] of papers.entries()){
+  const recent=results.find(row=>keys[index].includes(row.lookup_key)&&byKey.has(row.lookup_key));
+  const figure=recent&&byKey.get(recent.lookup_key);
+  if(figure)references.set(paper.id,figure);
+ }
+ return references;
 }
 
 async function durableFigureLookup(db:FigureDatabase,key:string,retry:boolean,load:()=>Promise<PaperFigureResult>){
