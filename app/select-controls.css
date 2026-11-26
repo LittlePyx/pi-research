@@ -1,0 +1,120 @@
+/* Override the visual styles in individual workspaces while keeping their field layouts. */
+@layer pi-select-controls {
+  select:not([multiple], [size]:not([size="1"])) {
+    --select-border: #cad6e3;
+    --select-accent: #38679a;
+    --select-ink: #243b54;
+    --select-highlight: #eef3f9;
+
+    appearance: none !important;
+    box-sizing: border-box;
+    min-block-size: 2.5rem !important;
+    max-inline-size: 100%;
+    padding-inline-end: 2.25rem !important;
+    border: 1px solid var(--select-border) !important;
+    border-radius: 8px !important;
+    background:
+      linear-gradient(45deg, transparent 39%, #4a647e 41% 59%, transparent 61%) right 1.125rem center / 5px 5px no-repeat,
+      linear-gradient(135deg, transparent 39%, #4a647e 41% 59%, transparent 61%) right calc(1.125rem - 5px) center / 5px 5px no-repeat,
+      #fff !important;
+    color: var(--select-ink) !important;
+    font: inherit;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+
+  select:not([multiple], [size]:not([size="1"])):enabled:is(:hover, :open) {
+    border-color: #839bb4 !important;
+    background-color: var(--select-highlight) !important;
+  }
+
+  select:not([multiple], [size]:not([size="1"])):focus-visible {
+    outline: 2px solid var(--select-accent) !important;
+    outline-offset: 2px !important;
+  }
+
+  select:not([multiple], [size]:not([size="1"])):disabled {
+    opacity: .62;
+    cursor: default;
+  }
+
+  @media (pointer: coarse) {
+    select:not([multiple], [size]:not([size="1"])) {
+      min-block-size: 2.75rem !important;
+    }
+  }
+
+  @supports (appearance: base-select) and selector(select::picker(select)) {
+    select:not([multiple], [size]:not([size="1"])) {
+      appearance: base-select !important;
+      align-items: center;
+      gap: .625rem;
+      padding-inline-end: .875rem !important;
+      background-image: none !important;
+    }
+
+    select:not([multiple], [size]:not([size="1"]))::picker-icon {
+      content: "";
+      flex: none;
+      inline-size: 7px;
+      block-size: 7px;
+      border: solid #4a647e;
+      border-width: 0 1.5px 1.5px 0;
+      transform: translateY(-2px) rotate(45deg);
+    }
+
+    select:not([multiple], [size]:not([size="1"])):open::picker-icon {
+      transform: translateY(2px) rotate(225deg);
+    }
+
+    select:not([multiple], [size]:not([size="1"]))::picker(select) {
+      appearance: base-select;
+      box-sizing: border-box;
+      max-inline-size: calc(100vw - 1rem);
+      max-block-size: min(22rem, 56dvh);
+      margin-block: 4px;
+      padding: 5px;
+      overflow: auto;
+      overscroll-behavior: contain;
+      border: 1px solid var(--select-border);
+      border-radius: 9px;
+      background: #fff;
+      box-shadow: 0 8px 24px #172b4124;
+      color: var(--select-ink);
+      font: inherit;
+    }
+
+    select:not([multiple], [size]:not([size="1"])) option {
+      display: flex;
+      align-items: center;
+      gap: .625rem;
+      min-block-size: 2.75rem;
+      padding: .5rem .625rem;
+      border-radius: 5px;
+      line-height: 1.45;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    select:not([multiple], [size]:not([size="1"])) option:is(:checked, :enabled:hover, :focus-visible) {
+      background: var(--select-highlight);
+    }
+
+    select:not([multiple], [size]:not([size="1"])) option:enabled {
+      cursor: pointer;
+    }
+
+    select:not([multiple], [size]:not([size="1"])) option::checkmark {
+      order: 1;
+      margin-inline-start: auto;
+      color: var(--select-accent);
+    }
+  }
+
+  @media (forced-colors: active) {
+    select:not([multiple], [size]:not([size="1"])) {
+      appearance: auto !important;
+      background-image: none !important;
+    }
+  }
+}
