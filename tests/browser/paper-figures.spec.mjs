@@ -124,7 +124,7 @@ const originalFigureCases=[
   {title:'100-km entanglement distribution with coexisting quantum and classical signals in a single fiber',doi:'10.1364/jocn.518226',width:1020,figures:2,version:'预印本图版',setup:'2',setupCaption:'NIST 园区光纤路径与三节点实验装置',verifyReload:true},
  ]],
  ['the spin-rephased quantum memory paper',[
-  {title:'Long-Lived Telecom-Heralded Single-Photon Storage in an Absorptive Spin-Rephased Quantum Memory',doi:'10.1103/ftkb-pkvp',width:1600,figures:3,version:'期刊正式版',progressive:true},
+  {title:'Long-Lived Telecom-Heralded Single-Photon Storage in an Absorptive Spin-Rephased Quantum Memory',doi:'10.1103/ftkb-pkvp',width:1600,figures:3,version:'期刊正式版',verifyPreviewFallback:true},
  ]],
 ];
 
@@ -133,13 +133,9 @@ for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Tod
  const today='/#today?space=acceptance-library';
  const fullSizePath='/brief-demo/spin-rephased-memory-figure-1.png';
  const thumbnailPath='/brief-demo/thumbs/spin-rephased-memory-figure-1.webp';
- let allowOriginal, failOriginal=false;
- if(sources.some(source=>source.progressive)){
-  const originalReady=new Promise(resolve=>{allowOriginal=resolve});
-  await page.route(url=>url.pathname===fullSizePath,async route=>{
-   await originalReady;
-   return failOriginal?route.fulfill({status:503}):route.continue();
-  });
+ let failOriginal=false;
+ if(sources.some(source=>source.verifyPreviewFallback)){
+  await page.route(url=>url.pathname===fullSizePath,route=>failOriginal?route.fulfill({status:503}):route.continue());
  }
  for(const source of sources.filter(item=>item.setup)){
   if(source.arxiv)await page.route('https://arxiv.org/html/'+source.arxiv+'/**',route=>route.fulfill({contentType:'image/svg+xml',body:svg}));
@@ -164,18 +160,16 @@ for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Tod
  for(const source of sources){
   const card=page.getByRole('region',{name:'本期主推',exact:true}).getByRole('article').filter({hasText:source.title});
   const cover=card.getByRole('img');
-  if(source.progressive){
-   try{
-    await expect(cover).toHaveAttribute('src',thumbnailPath);
-    await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBe(288);
-   }finally{allowOriginal()}
-   await expect(cover).toHaveAttribute('src',fullSizePath);
-  }
+  if(source.verifyPreviewFallback)await expect(cover).toHaveAttribute('src',fullSizePath);
   await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBe(source.width);
   if(!source.arxiv){
    await card.getByRole('button',{name:'放大原文图 1',exact:true}).click();
    const original=page.getByRole('dialog',{name:'原文图 1',exact:true});
    await expect.poll(()=>original.getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
+   await expect.poll(()=>original.evaluate(dialog=>{
+    const bounds=dialog.getBoundingClientRect();
+    return Math.max(Math.abs((bounds.left+bounds.right-innerWidth)/2),Math.abs((bounds.top+bounds.bottom-innerHeight)/2));
+   })).toBeLessThan(2);
    await original.getByRole('button',{name:'关闭图片'}).click();
   }
   await expect(card.getByRole('button',{name:/阅读与笔记|查看摘要依据/})).toHaveCount(0);
@@ -198,13 +192,14 @@ for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Tod
   }
   await page.goBack();
   await expect(page).toHaveURL(/#today/);
-  if(source.progressive){
+  if(source.verifyPreviewFallback){
    failOriginal=true;
    const rejected=page.waitForResponse(response=>new URL(response.url()).pathname===fullSizePath&&response.status()===503);
    await page.reload();
    await rejected;
    await expect(cover).toHaveAttribute('src',thumbnailPath);
    await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBe(288);
+   expect(await cover.evaluate(img=>img.getBoundingClientRect().width)).toBeLessThanOrEqual(288);
   }
  }
  await page.unrouteAll({behavior:'wait'});

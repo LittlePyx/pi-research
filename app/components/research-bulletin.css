@@ -119,6 +119,9 @@
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere;
 }
 .pi-bulletin .pi-poster-figure > button > span { margin-top:7px; font-size:11px; }
+.pi-bulletin .pi-poster-figure > button .pi-figure-images[data-multiple="false"] > img {
+  width:auto; max-width:100%; justify-self:center;
+}
 .pi-bulletin-more { color:#202124; }
 .pi-bulletin-more > header { display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding:0 0 12px; }
 .pi-bulletin-more > header h3 { margin:0; font-size:16px; font-weight:650; }

@@ -59,7 +59,11 @@
 .pi-figure-images[data-multiple=true] { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .pi-poster-figure>button img { width:100%; height:auto; max-height:310px; object-fit:contain; display:block; }
 .pi-poster-figure>button>span { display:block; margin-top:16px; text-align:left; font-size:12px; }
-.pi-figure-dialog { padding:32px; width:min(900px,90vw); max-height:88vh; overflow:auto; border:1px solid #d3dce5; border-radius:8px; background:white; color:#263c50; }
+.pi-figure-dialog {
+  position:fixed; inset:0; margin:auto; width:min(900px,calc(100vw - 32px)); height:fit-content;
+  max-height:calc(100dvh - 32px); padding:clamp(14px,3vw,32px); overflow:auto;
+  border:1px solid #d3dce5; border-radius:8px; background:white; color:#263c50;
+}
 .pi-figure-dialog::backdrop { background:#132c35a6; }
 .pi-figure-dialog img { width:100%; max-height:65vh; object-fit:contain; }
 .pi-figure-dialog p { font-size:14px; line-height:1.7; }

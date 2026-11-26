@@ -77,7 +77,9 @@ test('Today groups all remaining selections and unread recommendations with orig
  const priorCover=savedCover.replace(first.id,'earlier-unread');
  const coverLookups=[];
  const papers=[first,...Array.from({length:5},(_,index)=>({id:'issue-extra-'+index,title:'入选论文 '+(index+2),url:first.url})),last];
- const issue={snapshotId:'reading-list-issue',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},scope:{problemId:null},covers:{[first.id]:savedFigure},
+ const secondCover=savedCover.replace(first.id,papers[1].id);
+ const secondFigure={...savedFigure,url:secondCover,originalUrl:secondCover+'&variant=pdf',caption:'第二张已保存的主推图'};
+ const issue={snapshotId:'reading-list-issue',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},scope:{problemId:null},covers:{[first.id]:savedFigure,[papers[1].id]:secondFigure},
   summary:{briefDate:'2026-10-21'},records:papers.map(paper=>({paperId:paper.id,title:paper.title,selected:true,
    signalZh:'比较不同设定下的误差界。',venue:'Fixture Journal',publishedAt:'2026-10-01',url:paper.url,
    doi:paper.id==='issue-extra-2'?'10.1364/PRJ.601824':undefined,queries:[]})),currentStates:[],
@@ -142,6 +144,11 @@ test('Today groups all remaining selections and unread recommendations with orig
  const cover=story.getByRole('img',{name:'已保存的快报主图'});
  await expect(cover).toHaveAttribute('src',savedFigure.originalUrl);
  await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBe(800);
+ const secondary=feature.getByRole('img',{name:secondFigure.caption,exact:true});
+ await expect(secondary).toHaveAttribute('loading','lazy');
+ await expect(secondary).toHaveAttribute('src',secondFigure.originalUrl);
+ await secondary.scrollIntoViewIfNeeded();
+ await expect.poll(()=>secondary.evaluate(img=>img.naturalWidth)).toBe(800);
  const evidence=story.getByRole('button',{name:'摘要依据',exact:true});
  await expect(evidence).toHaveAttribute('aria-expanded','false');
  await evidence.click();
