@@ -71,8 +71,13 @@ test('followed journals retain drafts and scan history when model suggestions ar
 
 test('Today groups all remaining selections and unread recommendations with original figure thumbnails',async({page})=>{
  const [first,last]=sample.sources;
+ const savedCover='/api/library-thumbnail?spaceId=acceptance-library&paperId='+first.id;
+ const savedFigure={url:savedCover,label:'1',caption:'已保存的快报主图',credit:'Fixture author',
+  sourceUrl:'https://example.test/figure/1',version:'published'};
+ const priorCover=savedCover.replace(first.id,'earlier-unread');
+ const coverLookups=[];
  const papers=[first,...Array.from({length:5},(_,index)=>({id:'issue-extra-'+index,title:'入选论文 '+(index+2),url:first.url})),last];
- const issue={snapshotId:'reading-list-issue',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},scope:{problemId:null},
+ const issue={snapshotId:'reading-list-issue',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},scope:{problemId:null},covers:{[first.id]:savedFigure},
   summary:{briefDate:'2026-10-21'},records:papers.map(paper=>({paperId:paper.id,title:paper.title,selected:true,
    signalZh:'比较不同设定下的误差界。',venue:'Fixture Journal',publishedAt:'2026-10-01',url:paper.url,
    doi:paper.id==='issue-extra-2'?'10.1364/PRJ.601824':undefined,queries:[]})),currentStates:[],
@@ -89,16 +94,15 @@ test('Today groups all remaining selections and unread recommendations with orig
  });
  const priorTitle='之前保存的未读推荐';
  const noImageTitle='没有配图的未读推荐';
- const savedCover='/api/library-thumbnail?spaceId=acceptance-library&paperId='+first.id;
- await page.route(url=>url.pathname==='/api/library-thumbnail'&&url.searchParams.get('paperId')===first.id,route=>
+ await page.route(url=>url.pathname==='/api/library-thumbnail',route=>
   route.fulfill({path:'public/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',contentType:'image/webp'}));
  await page.route(url=>url.pathname==='/api/paper-figure',route=>{
   const query=new URL(route.request().url()).searchParams;
   const id=query.get('paperId');
-  if(id===first.id&&query.has('thumbnail'))return route.fulfill({json:{
-   status:'available',figure:{url:savedCover,label:'1',caption:'已保存的快报主图',credit:'Fixture author',
-    sourceUrl:'https://example.test/figure/1',version:'published'},
-  }});
+  if(query.has('thumbnail')&&(id===first.id||id==='earlier-unread')){
+   coverLookups.push(id);
+   return route.abort();
+  }
   const figure=id==='earlier-unread'?{url:'/brief-demo/prj-601824-figure-1.png',label:'1',caption:'芯片与实验装置',
    credit:'Wang et al.',sourceUrl:'https://doi.org/10.1364/PRJ.601824',version:'published'}:null;
   return route.fulfill({json:{status:figure?'available':'source_only',figure,sourceUrl:'https://doi.org/10.1364/PRJ.601824'}});
@@ -113,7 +117,7 @@ test('Today groups all remaining selections and unread recommendations with orig
    headlineZh:'旧简报标题',overviewZh:'旧简报内容',signalsZh:[],signalsEn:[],readingPlanZh:[],readingPlanEn:[],
    paperIds:[first.id,prior.id],metrics:{}};
   return route.fulfill({response,json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt:new Date().toISOString(),qualityQueue:null,scanJob:null,
-   dailyBrief,historyPapers:[prior,withoutImage,...body.monitor.historyPapers],
+   dailyBrief,todayCovers:{[prior.id]:{...savedFigure,url:priorCover}},historyPapers:[prior,withoutImage,...body.monitor.historyPapers],
    notifications:[{id:'alert-one',kind:'must_read',createdAt:'2026-10-21T08:00:00Z',titleZh:'一篇论文值得优先读',
     bodyZh:'这篇论文直接关联当前问题。',actionView:'today',readAt:null}]}}});
  });
@@ -154,6 +158,8 @@ test('Today groups all remaining selections and unread recommendations with orig
  const thumbnail=(row)=>row.locator('.pi-figure-thumbnail > button');
  const selectedRow=remainder.getByRole('listitem').filter({hasText:'入选论文 4'});
  const unreadRow=unread.getByRole('article').filter({hasText:priorTitle});
+ await expect(unreadRow.locator('img')).toHaveAttribute('src',priorCover);
+ await expect(unreadRow.locator('img')).toHaveAttribute('loading','lazy');
  for(const row of [selectedRow,unreadRow]){
   await thumbnail(row).scrollIntoViewIfNeeded();
   const image=thumbnail(row).locator('img');
@@ -227,6 +233,8 @@ test('Today groups all remaining selections and unread recommendations with orig
  await page.reload();
  await expect(cover).toHaveAttribute('src',savedCover);
  await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+ expect(coverLookups).toEqual([]);
+ await page.unrouteAll({behavior:'wait'});
 });
 
 test('two browsers reconcile the latest issue on focus and keep a pinned issue unchanged',async({browser,baseURL})=>{

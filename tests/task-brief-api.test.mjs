@@ -23,6 +23,8 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
   const migration=await readFile(new URL('../drizzle/0070_task_brief_snapshots.sql',import.meta.url),'utf8');await sql(migration.split('--> statement-breakpoint').map(sql=>({sql})));
   await sql([insert('research_spaces',{id:'s',owner_user_id:'anonymous:task-brief-fixture-owner',name:'Fixture',member_name:'Fixture'}),insert('research_spaces',{id:'other',owner_user_id:'anonymous:other-owner',name:'Other',member_name:'Other'}),...['old','new'].map((id,i)=>insert('monitor_scan_jobs',{id,space_id:'s',started_at:`2026-10-13 0${i+1}:00:00`,work_queue_json:JSON.stringify({frozenQueryPlan:{queries:{days:['recent coding'],months:['source assumptions'],years:['foundations']},problemQueries:{problemId:'problem-frozen'}}})})),insert('monitored_papers',{id:'p',space_id:'s',canonical_id:candidate.canonicalId,title:candidate.title,authors:'Fixture',venue:'Fixture',url:candidate.url,horizon:'years'}),insert('paper_insights',{paper_id:'p',space_id:'s',abstract_text:candidate.abstractText,llm_recommended:1,analysis_source:'deepseek'}),insert('paper_reading_progress',{id:'note',space_id:'s',paper_id:'p',status:'reading',note:'User note stays untouched'})]);
   assert.equal((await call('/capture',input)).status,200);
+  await sql([{sql:"INSERT INTO paper_thumbnails(paper_key,state,metadata_json) VALUES('doi:10.fixture/p','ready',?)",
+   values:[JSON.stringify({label:'1',caption:'System diagram',sourceUrl:'https://example.test/p#fig1'})]}]);
   const original=await get('jobId=old&evidence=1');assert.equal(original.job.id,'old');assert.equal(original.scope.problemId,'problem-frozen');assert.deepEqual(original.plan.years,['foundations']);assert.equal(original.records[0].abstractHash,createHash('sha256').update(candidate.abstractText).digest('hex'));
   await call('/capture',input);assert.equal((await sql([{sql:'SELECT COUNT(*) n FROM monitor_task_briefs'}]))[0].results[0].n,1,'repeated capture is idempotent');
   await sql([{sql:"UPDATE paper_insights SET abstract_text='Later source text',llm_recommended=0 WHERE paper_id='p'"}]);
@@ -40,6 +42,9 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
   assert.deepEqual(latest.archive.changes,{added:0,removed:1});
   const earlier=await archive(original.snapshotId);
   assert.equal(earlier.brief.records[0].selected,true,'changed reading eligibility never removes a published paper');
+  assert.equal(earlier.brief.covers.p.url,'/api/library-thumbnail?spaceId=s&paperId=p');
+  assert.equal(earlier.brief.covers.p.caption,'System diagram');
+  assert.deepEqual(latest.brief.covers,{});
   assert.equal(earlier.brief.records[0].review.whyReadEn,'Original rationale');
   assert.equal(earlier.archive.editions.length,2,'same-day issues remain independent');
   assert.equal((await get('')).job.id,'new');assert.equal((await get('')).summary.metrics.recommended,0);assert.equal((await get('')).records[0].selected,false);

@@ -473,6 +473,7 @@ type ResearchNotification = {
 const ACTION_NOTIFICATION_KINDS = new Set(["must_read", "route_change", "weekly_review", "reading_reminder"]);
 type MonitorStatus = "idle" | "scanning" | "discovering_days" | "discovering_months" | "discovering_years" | "deduplicating" | "screening" | "deep_reviewing" | "reviewing" | "saving" | "briefing" | "ready" | "error";
 type MonitorState = {
+  todayCovers?:Record<string,import("../lib/paper-figure").PaperFigure>;
   status: MonitorStatus;
   lastRunAt: string | null;
   nextRunAt: string | null;
@@ -5137,7 +5138,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const paperFigureSource = editorialPaperFigure(selectedMonitorPaper?.doi, selectedMonitorPaper?.url);
   const todayPaperFigure = (paper:MonitorPaper,thumbnail=false) =>
     <PaperFigure key={activeSpace.id+":"+paper.id} spaceId={activeSpace.id} paperId={paper.id} demo={demo} locale={locale} defer thumbnail={thumbnail}
-      initial={editorialPaperFigure(paper.doi,paper.url)} originalUrl={/^https?:\/\//i.test(paper.url)?paper.url:undefined}/>;
+      savedCover={monitor?.todayCovers?.[paper.id]} initial={editorialPaperFigure(paper.doi,paper.url)} originalUrl={/^https?:\/\//i.test(paper.url)?paper.url:undefined}/>;
   const unreadRecommendations = todaySurface==="home"&&!todayEdition&&additionalTodayPapers.length>0 ? <section id="today-unread-reading" className="v2-today-more pi-unread-recommendations" aria-labelledby="today-unread-reading-title">
     <header className="pi-unread-heading"><h3 id="today-unread-reading-title">{locale === "zh" ? "其他未读推荐" : "Other unread recommendations"}</h3><span>{additionalTodayPapers.length} {locale === "zh" ? "篇" : "papers"}</span></header>
     <div className="pi-reading-list">{additionalTodayPapers.map((paper) => {

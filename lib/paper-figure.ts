@@ -18,6 +18,11 @@ export const MAX_PAPER_FIGURES=12;
 export const MAX_INLINE_FIGURE_URL=260_000;
 export const INLINE_FIGURE_PREFIX='data:image/svg+xml,';
 
+export function localFigureThumbnailUrl(url:string) {
+ return /^\/brief-demo\/[\w.-]+\.(?:png|jpe?g|webp)$/i.test(url)
+  ?url.replace('/brief-demo/','/brief-demo/thumbs/').replace(/\.[^.]+$/,'.webp'):undefined;
+}
+
 const numberedFigure=/^(?:(Supplementary|Extended Data)\s+)?Fig(?:ure)?\.?\s*((?:ED|S)?[1-9]\d*)\b/i;
 export function paperFigureLabel(text:string) {
  const match=text.match(numberedFigure);

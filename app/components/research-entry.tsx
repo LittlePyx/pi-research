@@ -160,7 +160,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const readingFigure=(id:string,defer=false,thumbnail=false)=>{
   const meta=metadataFor(id);
   return <PaperFigure key={spaceId+":"+id} spaceId={spaceId} paperId={id} demo={demo} locale={locale}
-   defer={defer} thumbnail={thumbnail} initial={editorialPaperFigure(meta?.doi,meta?.url)} originalUrl={meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined}/>;
+   defer={defer} thumbnail={thumbnail} savedCover={currentBrief?.covers?.[id]} initial={editorialPaperFigure(meta?.doi,meta?.url)} originalUrl={meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined}/>;
  };
  const showEditionRecommendations=(published||!readError)&&moreReadings.length>0;
  const spotlightIds=new Set(digestPapers.map(p=>p.id));

@@ -99,7 +99,17 @@ for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Tod
  await page.goto(today);
  for(const source of sources){
   const card=page.getByRole('region',{name:'本期主推',exact:true}).getByRole('article').filter({hasText:source.title});
-  await expect.poll(()=>card.getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
+  const cover=card.getByRole('img');
+  if(!source.arxiv){
+   await expect(cover).toHaveAttribute('src',/^\/brief-demo\/thumbs\/.*\.webp$/);
+   await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+   await card.getByRole('button',{name:'放大原文图 1',exact:true}).click();
+   const original=page.getByRole('dialog',{name:'原文图 1',exact:true});
+   await expect.poll(()=>original.getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
+   await original.getByRole('button',{name:'关闭图片'}).click();
+  }else{
+   await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBe(source.width);
+  }
   await expect(card.getByRole('button',{name:/阅读与笔记|查看摘要依据/})).toHaveCount(0);
   await card.getByRole('heading').getByRole('button').click();
   const gallery=page.getByRole('region',{name:'论文原图'});
