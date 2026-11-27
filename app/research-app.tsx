@@ -1427,24 +1427,32 @@ function ResearchGapDiscoveryStatus({ track, locale }: { track: ResearchTrack; l
   return <div className={`v2-gap-discovery-status ${status}`} role="status"><i /><span><strong>{title}</strong><small>{detail}</small></span></div>;
 }
 
-function RoutePortfolioOverview({ attentionKind, attentionTrack, locale, onAction }: {
+function RoutePortfolioOverview({ attentionKind, attentionTrack, locale, onAction, secondaryAction }: {
   attentionKind: ResearchRouteAttentionKind;
-  attentionTrack: ResearchTrack; locale: Locale; onAction: () => void;
+  attentionTrack: ResearchTrack; locale: Locale; onAction: () => void; secondaryAction?: ReactNode;
 }) {
   const zh = locale === "zh";
   const reading = attentionKind === "read_material";
   const recommended = attentionKind === "today" || attentionKind === "confirm_evidence";
-  const title = recommended ? (zh ? "看看新推荐，决定读哪篇" : "Choose your next paper")
-    : reading ? (zh ? "从现有材料继续研究" : "Continue with available materials")
-    : (zh ? "先明确这条路线要解决什么" : "Explore this route’s research question");
-  const body = recommended ? (zh ? "从推荐理由与摘要开始，再决定是否纳入自己的研究。" : "Start with the rationale and abstract, then decide what belongs in your research.")
-    : reading ? (zh ? `这条路线有 ${attentionTrack.papers.length} 篇材料，可以查看定位、比较方法并留下问题。` : `${attentionTrack.papers.length} papers are available to inspect, compare and annotate.`)
-    : (zh ? "打开路线查看研究范围，再选择要读的材料。" : "Open the route to review its scope and choose what to read.");
-  return <section className="pi-route-next" aria-label={zh ? "下一步研究" : "Next research action"}>
-    <div className="pi-route-next-content"><small>{zh ? "下一步" : "NEXT STEP"}</small><h2>{title}</h2>
-      <strong><MathText inline>{zh ? attentionTrack.titleZh : attentionTrack.titleEn}</MathText></strong><p>{body}</p></div>
-    <button type="button" onClick={onAction}>{recommended ? (zh ? "查看推荐" : "View recommendations") : reading ? (zh ? "查看路线材料" : "Explore materials") : (zh ? "了解路线" : "Explore route")} →</button>
+  const actionLabel = recommended ? (zh ? "查看推荐" : "View recommendations")
+    : reading ? (zh ? "查看路线材料" : "Explore materials")
+    : (zh ? "了解路线" : "Explore route");
+  const body = recommended ? (zh ? "从推荐理由和摘要开始，选一篇阅读。" : "Use the rationale and abstract to choose a paper.")
+    : reading ? (zh ? `已有 ${attentionTrack.papers.length} 篇材料，可对照方法和证据。` : `Compare methods and evidence across ${attentionTrack.papers.length} collected papers.`)
+    : (zh ? "查看研究范围与参考材料。" : "Review the research scope and reference material.");
 
+  return <section className="pi-route-next" aria-label={zh ? "下一步研究" : "Next research action"}>
+    <div className="pi-route-next-main">
+      <span className="pi-route-next-icon"><InterfaceIcon name={recommended || reading ? "reading" : "route"} /></span>
+      <div className="pi-route-next-content">
+        <h2><MathText inline>{zh ? attentionTrack.titleZh : attentionTrack.titleEn}</MathText></h2>
+        <p>{body}</p>
+      </div>
+    </div>
+    <div className="pi-route-next-controls">
+      <button type="button" className="pi-route-next-primary" onClick={onAction}>{actionLabel}<span aria-hidden="true">→</span></button>
+      {secondaryAction}
+    </div>
   </section>;
 }
 
@@ -5347,6 +5355,13 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     else openThread(routeAttentionTrack);
   };
 
+  const routeStructureAction = !demo && activeSpaceSupportsLearning && researchMap.needsStructure ? (
+    <button type="button" className="pi-route-structure-action" disabled={Boolean(mapAction)}
+      aria-busy={mapAction === "structure" || undefined} onClick={() => void organizeResearchRoutes("structure")}>
+      {mapAction === "structure" ? (locale === "zh" ? "正在整理…" : "Organizing…") : (locale === "zh" ? "整理路线关系" : "Organize route connections")}
+    </button>
+  ) : null;
+
   const askVisible = askOpen && !importOpen && !feedbackPrompt && !modelSettingsOpen && !sourceSettingsOpen && !spaceDialog && !mobileNav;
   const activeDialogKind = askVisible ? "ask" : importOpen ? "import" : feedbackPrompt ? "feedback" : modelSettingsOpen ? "model" : sourceSettingsOpen ? "sources" : spaceDialog ? "space" : mobileNav ? "mobile" : null;
   const closeActiveDialogRef = useRef<() => void>(() => undefined);
@@ -5698,13 +5713,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 {researchMapMode === "directions" ? <>
                   <DeferredWorkspacePanel locale={locale}><ResearchLeads tracks={researchMap.tracks} locale={locale} query={selectedRouteQuery} onQuery={changeRouteListFilter} onOpen={openThread} /></DeferredWorkspacePanel>
 
-                  {routeAttention && routeAttentionTrack && <RoutePortfolioOverview attentionKind={routeAttention.kind} attentionTrack={routeAttentionTrack} locale={locale} onAction={handleRouteAttention} />}
-
-                  {!demo && activeSpaceSupportsLearning && researchMap.needsStructure && (
-                    <button type="button" className="pi-route-structure-action" disabled={Boolean(mapAction)} onClick={() => void organizeResearchRoutes("structure")}>
-                      {mapAction === "structure" ? (locale === "zh" ? "正在整理…" : "Organizing…") : (locale === "zh" ? "整理路线关系" : "Organize route connections")}
-                    </button>
-                  )}
+                  {routeAttention && routeAttentionTrack
+                    ? <RoutePortfolioOverview attentionKind={routeAttention.kind} attentionTrack={routeAttentionTrack} locale={locale}
+                        onAction={handleRouteAttention} secondaryAction={routeStructureAction} />
+                    : routeStructureAction}
                 </> : routeBrowseTrack && <section className="pi-route-material-workbench">
                   {view==="threads"&&<RouteComparisonQuestion key={activeSpace.id+":"+routeBrowseTrack.id}
                     source={{spaceId:activeSpace.id,trackId:routeBrowseTrack.id}} locale={locale}

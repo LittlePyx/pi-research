@@ -49,5 +49,6 @@ test("the route list keeps its next action and only offers maintenance when need
   assert.equal(client.match(/monitorReadyLabel/g)?.length, 2);
   const routeList = client.slice(client.indexOf("<ResearchLeads tracks="),client.indexOf("routeBrowseTrack && <section"));
   assert.doesNotMatch(routeList, /更新记录|RouteUpdateRecords|评估队列/);
-  assert.match(routeList, /researchMap\.needsStructure && \([\s\S]*?organizeResearchRoutes\("structure"\)/);
+  assert.match(routeList, /secondaryAction=\{routeStructureAction\}/);
+  assert.match(client, /const routeStructureAction = !demo && activeSpaceSupportsLearning && researchMap\.needsStructure \? \([\s\S]*?organizeResearchRoutes\("structure"\)/);
 });

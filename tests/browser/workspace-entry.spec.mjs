@@ -187,6 +187,54 @@ test('the route workbench has two panels and restores a legacy task link after l
   await expect(reading).toBeInViewport();
 });
 
+test('the next research action is styled on first visit and keeps route maintenance secondary',async({page})=>{
+  const title='量子存储与量子互联';
+  let structureRequests=0,finishStructure,routeState;
+  const organizing=new Promise(resolve=>{finishStructure=resolve});
+  await page.route('**/api/research-map',async route=>{
+    const input=route.request().method()==='POST'?route.request().postDataJSON():null;
+    if(input?.action==='structure'){
+      expect(input.spaceId).toBe('acceptance-library');
+      structureRequests++;
+      await organizing;
+      return route.fulfill({json:{...routeState,needsStructure:false}});
+    }
+    const response=await route.fetch(),body=await response.json();
+    if(!response.ok()||!body.tracks)return route.fulfill({response});
+    routeState={...body,needsStructure:true,tracks:body.tracks.map(prepareTrack)};
+    return route.fulfill({response,json:routeState});
+  });
+  function prepareTrack(track){
+    return {...track,recommendedCandidateCount:track.id==='acceptance-quantum'?12:0,
+      ...(track.id==='acceptance-quantum'?{titleZh:title}:{}),automaticEvidencePendingCount:0};
+  }
+  await page.goto('/__acceptance/start');
+  await page.goto('/#threads?space=acceptance-library');
+  const next=page.getByRole('region',{name:'下一步研究',exact:true});
+  const heading=next.getByRole('heading',{name:title,exact:true});
+  const primary=next.getByRole('button',{name:'查看推荐',exact:true});
+  const secondary=next.getByRole('button',{name:'整理路线关系',exact:true});
+  await expect(heading).toBeVisible();
+  await expect(next).toHaveCSS('display','grid');
+  await expect(primary).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(secondary).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  const [card,label,action]=await Promise.all([next.boundingBox(),heading.boundingBox(),primary.boundingBox()]);
+  expect(action.x+action.width).toBeLessThanOrEqual(card.x+card.width);
+  if(page.viewportSize().width<=700){
+    expect(action.y).toBeGreaterThan(label.y+label.height);
+    expect(action.width).toBeGreaterThan(card.width-36);
+  }else{
+    expect(action.x).toBeGreaterThanOrEqual(label.x+label.width);
+  }
+  await secondary.press('Enter');
+  await expect(next.getByRole('button',{name:'正在整理…',exact:true})).toBeDisabled();
+  expect(structureRequests).toBe(1);
+  finishStructure();
+  await expect(secondary).toHaveCount(0);
+  await primary.press('Enter');
+  await expect(page).toHaveURL(/#today/);
+});
+
 test('opening Research starts a candidate review and refreshes the route counts',async({page})=>{
   let completed=false,runs=0;
   await page.route('**/api/research-map',async route=>{
