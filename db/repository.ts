@@ -3,6 +3,7 @@ import { readingCalendarBootstrapSql } from "../lib/reading-calendar";
 import { env } from "cloudflare:workers";
 import {accountCookie, platformUser, anonymousWorkspaceId} from '../lib/workspace-identity';
 import { schemaInitializer } from "../lib/schema-initialization";
+import { ensureRouteMaintenanceSchema } from "./research-maintenance-schema";
 import { researchWorkbookBootstrapSql, researchGapDiscoveryBootstrapSql, researchMapEvidenceProposalBootstrapSql, researchProblemBootstrapSql, researchRouteRevisionBootstrapSql, researchSynthesisBootstrapSql } from "./schema";
 
 export type ApiUser = {
@@ -239,6 +240,7 @@ const initializeSchema = schemaInitializer(bootstrapSchema);
 
 export async function ensureSchema(database = getDatabase()) {
   await initializeSchema(database);
+  await ensureRouteMaintenanceSchema(database);
 }
 
 async function bootstrapSchema(database: D1Database) {

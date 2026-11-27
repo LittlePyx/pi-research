@@ -86,6 +86,7 @@ function createFixture() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON");
   sqlite.exec(`
+    CREATE TABLE research_route_library (track_id TEXT, paper_id TEXT, status TEXT);
     CREATE TABLE research_spaces (
       id TEXT PRIMARY KEY NOT NULL
     );
@@ -350,7 +351,6 @@ test("background confirmation requires current, direct, grounded route evidence 
   try {
     sqlite.exec(`
       ALTER TABLE research_tracks ADD COLUMN monitoring_status TEXT NOT NULL DEFAULT 'active';
-      CREATE TABLE research_route_library (track_id TEXT, paper_id TEXT, status TEXT);
       CREATE TABLE research_route_library_reviews (
         space_id TEXT, track_id TEXT, paper_id TEXT, paper_title TEXT, abstract_text TEXT,
         route_title TEXT, relevance TEXT, assessment_json TEXT, retry_at INTEGER NOT NULL DEFAULT 0

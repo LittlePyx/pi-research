@@ -6,6 +6,7 @@ import ts from 'typescript';
 import {Miniflare} from 'miniflare';
 import {focusCitationRelations,graphIdentifier,mergeRouteCitations} from '../lib/library-graph.ts';
 import {nextDigestAt,shanghaiDate,escapeEmail} from '../lib/email-digest.ts';
+import {formalResearchMapEvidencePredicate} from '../lib/research-map-evidence.ts';
 
 test('citation focus separates direct, intermediate and disconnected links',()=>{const edges=[{sourcePaperId:'b',targetPaperId:'a'},{sourcePaperId:'c',targetPaperId:'b'},{sourcePaperId:'y',targetPaperId:'x'}];const s=focusCitationRelations(edges,'a');assert.deepEqual(s.direct,[edges[0]]);assert.deepEqual(s.indirect,[edges[1]]);assert.deepEqual(s.others,[edges[2]]);assert.equal(graphIdentifier({doi:null,canonical_id:'arxiv:2401.12345'}),'ARXIV:2401.12345');});
 test('digest uses Beijing 10am boundaries and escapes paper text',()=>{const now=Date.parse('2026-09-16T01:59:00Z');assert.equal(new Date(nextDigestAt('10:00',now)).toISOString(),'2026-09-16T02:00:00.000Z');assert.equal(new Date(nextDigestAt('10:00',now+60000)).toISOString(),'2026-09-17T02:00:00.000Z');assert.equal(shanghaiDate(Date.parse('2026-09-15T18:00:00Z')),'2026-09-16');assert.equal(escapeEmail('<script>"&'),'&lt;script&gt;&quot;&amp;');});
@@ -95,5 +96,37 @@ test('library, route collections, graph checks and opted-in email delivery isola
     const related=await call('/api/library-catalog?spaceId=mine&trackId=route&q=No%20keyword');assert.equal(related.total,1);assert.equal(related.items[0].relevance,'direct');assert.equal(JSON.parse(related.items[0].assessmentJson).quote,assessment.quote);
     await sql([{sql:"UPDATE paper_insights SET abstract_text='Changed evidence' WHERE paper_id='p25'"}]);
     assert.equal((await call('/api/library-catalog?spaceId=mine&trackId=route&q=No%20keyword')).total,0,'stale classification never appears as current relevance');
+    const proposal=(paper,confidence,track='route')=>ins('research_map_evidence_proposals',{
+      id:track+'-'+paper,space_id:'mine',track_id:track,paper_id:paper,confidence,
+    });
+    await sql([
+      ins('research_tracks',{id:'route-alt',space_id:'mine',title_en:'Another route',title_zh:'另一条路线'}),
+      proposal('p2',75),proposal('p3',80),proposal('p4',70),proposal('p5',98),proposal('p26',99),proposal('p2',85,'route-alt'),
+      ins('paper_insights',{paper_id:'p5',space_id:'mine',abstract_text:abstract,ever_recommended:1,verification_status:'verified',verification_coverage_score:95}),
+      ins('monitor_runs',{id:'route-run',space_id:'mine'}),
+    ]);
+    const materials=group=>call('/api/library-catalog?spaceId=mine&trackId=route&view=route-materials&group='+group);
+    const decide=(paperId,decision,status=200)=>call('/api/library-catalog',{spaceId:'mine',trackId:'route',paperId,decision},status);
+    const candidates=await materials('pending');
+    assert.deepEqual(candidates.items.map(p=>[p.id,p.automaticReviewPending]),[['p5',1],['p3',0],['p2',0],['p4',0]]);
+    const materialIds=async group=>(await materials(group)).items.map(p=>p.id).sort();
+    const [backboneBefore,supplementBefore]=await Promise.all([materialIds('backbone'),materialIds('supplement')]);
+    await decide('p2','backbone');
+    await decide('p3','supplement');
+    await decide('p4','exclude');
+    await decide('p2','backbone',409);
+    await decide('p3','exclude',409);
+    assert.deepEqual((await materials('pending')).items.map(p=>p.id),['p5']);
+    assert.deepEqual(await materialIds('backbone'),[...backboneBefore,'p2'].sort());
+    assert.deepEqual(await materialIds('supplement'),[...supplementBefore,'p3'].sort());
+    const map=await call('/api/research-map',{spaceId:'mine',action:'read'});
+    const route=map.tracks.find(t=>t.id==='route');
+    assert.equal(route.pendingEvidenceCount,1);
+    assert.equal(route.automaticEvidencePendingCount,1);
+    assert.equal(map.tracks.find(t=>t.id==='route-alt').pendingEvidenceCount,1);
+    const formal=await sql([{sql:`SELECT COUNT(*) AS n FROM research_map_changes c WHERE c.paper_id='p2' AND ${formalResearchMapEvidencePredicate('c')}`}]);
+    assert.equal(formal[0].results[0].n,0,'manual collection does not substitute for evidence verification');
+    const marks=await sql([{sql:"SELECT track_id, status FROM research_map_evidence_proposals WHERE paper_id='p2' ORDER BY track_id"}]);
+    assert.deepEqual(marks[0].results,[{track_id:'route',status:'confirmed'},{track_id:'route-alt',status:'pending'}]);
   }finally{await mf.dispose();}
 });

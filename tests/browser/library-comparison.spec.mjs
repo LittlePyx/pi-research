@@ -283,7 +283,8 @@ test('route paper list filters, reads and compares without choosing the route tw
   expect(layout).toEqual({stacked:true,searchInset:38,horizontalOverflow:false});
   await expect(list.getByRole('button',{name:'加入比较 Route-only source',exact:true})).toHaveCount(0);
   await list.getByRole('button',{name:'补充材料',exact:true}).click();
-  await expect(list.getByText('此分类暂无材料')).toBeVisible();
+  await expect(list.getByText('暂无已收录的补充材料')).toBeVisible();
+  await expect(list.getByRole('button',{name:'从论文库补充',exact:true})).toBeVisible();
   await search.fill('Erasure pagination fixture 59');
   const materials=page.getByRole('region',{name:'路线材料',exact:true});
   const addPapers=materials.getByRole('button',{name:'补充论文',exact:true});
@@ -310,7 +311,7 @@ test('route paper list filters, reads and compares without choosing the route tw
   await list.getByRole('button',{name:'补充材料',exact:true}).click();
   await expect(list.getByRole('heading',{name:'Erasure pagination fixture 59'})).toBeVisible();
   const exclusion=list.getByRole('button',{name:'从集合排除',exact:true});
-  if(!await exclusion.isVisible())await list.getByText('管理',{exact:true}).click();
+  await list.getByLabel('更多操作：Erasure pagination fixture 59',{exact:true}).click();
   await exclusion.click();
   await expect(list.getByText('没有匹配的论文')).toBeVisible();
   await search.clear();
@@ -321,7 +322,8 @@ test('route paper list filters, reads and compares without choosing the route tw
   await search.fill('universality');
   const result=list.getByRole('listitem').filter({has:page.getByRole('heading',{name:sample.sources[1].title,exact:true})});
   await expect(list.getByRole('listitem')).toHaveCount(1);
-  await result.getByRole('button',{name:'查看论文关系 →'}).click();
+  await result.getByLabel('更多操作：'+sample.sources[1].title,{exact:true}).click();
+  await result.getByRole('button',{name:'查看论文关系',exact:true}).click();
   await expect(page.getByRole('region',{name:'知识引用流工作台'})).toBeVisible();
   await page.reload();
   await page.getByRole('button',{name:'← 返回路线材料',exact:true}).click();

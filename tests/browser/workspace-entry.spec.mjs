@@ -272,15 +272,25 @@ test('route materials show the exact pending papers and keep old search links us
   await page.goto('/__acceptance/start');
   const route='/#thread/acceptance-quantum/';
   await page.goto(route+'evidence?space=acceptance-library');
-  const supplement=page.locator('.pi-materials-supplement');
+  const supplement=page.getByRole('button',{name:'补充论文',exact:true});
   const list=page.getByRole('region',{name:'路线论文列表'});
-  await expect(supplement).not.toHaveAttribute('open','');
+  await expect(supplement).toHaveAttribute('aria-expanded','false');
   await expect(list.getByRole('heading',{name:'Search intake fixture Alpha'})).toHaveCount(0);
-  await list.getByRole('button',{name:/^待确认\s*1$/}).click();
+  await list.getByRole('button',{name:/^候选论文\s*1$/}).click();
   await expect(page).toHaveURL(/materialGroup=pending/);
   const paper=list.getByRole('button',{name:'Search intake fixture Alpha'});
   await expect(paper).toBeVisible();
   await expect(list.getByText('核对擦除信道的反馈约束。')).toBeVisible();
+  await expect(list.getByText('可选参考',{exact:true})).toBeVisible();
+  const menu=list.getByLabel('更多操作：Search intake fixture Alpha',{exact:true});
+  await menu.click();
+  for(const label of ['纳入主干','收为补充','不纳入本路线']){
+    await expect(list.getByRole('button',{name:label,exact:true})).toBeVisible();
+  }
+  await expect(list.getByRole('button',{name:'不纳入本路线',exact:true})).toBeInViewport();
+  await menu.press('Escape');
+  await expect(list.getByRole('button',{name:'纳入主干',exact:true})).toBeHidden();
+  await expect(menu).toBeFocused();
   await expect(list.getByRole('heading',{name:'Search intake fixture Beta'})).toHaveCount(0);
   await list.getByRole('searchbox').fill('intake fixture');
   await paper.click();
@@ -288,7 +298,7 @@ test('route materials show the exact pending papers and keep old search links us
   await page.reload();
   await page.getByRole('button',{name:'← 返回原路线',exact:true}).click();
   await expect(list.getByRole('searchbox')).toHaveValue('intake fixture');
-  await expect(list.getByRole('button',{name:/^待确认\s*1$/})).toHaveAttribute('aria-pressed','true');
+  await expect(list.getByRole('button',{name:/^候选论文\s*1$/})).toHaveAttribute('aria-pressed','true');
   await expect(paper).toBeVisible();
   await expect(page).toHaveURL(/materialPaper=acceptance-intake-alpha/);
   const panels=page.getByRole('navigation',{name:'路线工作台'});
@@ -296,7 +306,7 @@ test('route materials show the exact pending papers and keep old search links us
   await page.reload();
   await panels.getByRole('button',{name:'材料',exact:true}).click();
   await expect(list.getByRole('searchbox')).toHaveValue('intake fixture');
-  await expect(list.getByRole('button',{name:/^待确认\s*1$/})).toHaveAttribute('aria-pressed','true');
+  await expect(list.getByRole('button',{name:/^候选论文\s*1$/})).toHaveAttribute('aria-pressed','true');
   await expect(paper).toBeInViewport();
 
   const back=page.getByRole('button',{name:'← 返回路线列表',exact:true});
@@ -319,9 +329,9 @@ test('route materials show the exact pending papers and keep old search links us
   await expect(list.getByRole('searchbox')).toHaveValue('intake fixture');
   await expect(paper).toBeInViewport();
   await page.goto(route+'gaps?space=acceptance-library');
-  await expect(supplement).toHaveAttribute('open','');
-  await supplement.locator(':scope > summary').click();
-  await expect(supplement).not.toHaveAttribute('open','');
+  await expect(supplement).toHaveAttribute('aria-expanded','true');
+  await supplement.click();
+  await expect(supplement).toHaveAttribute('aria-expanded','false');
   await expect(page).toHaveURL(/#thread\/acceptance-quantum\/evidence/);
 });
 

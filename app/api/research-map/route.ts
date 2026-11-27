@@ -15,7 +15,7 @@ import { readPreferenceSignals } from "../../../lib/preference-memory";
 import { isDatabaseVerifiedCitationEdge } from "../../../lib/paper-network";
 import { emptyResearchMapState, researchPaperCoverageHash, researchPaperSetRevision, selectResearchPaperCoverage, type ResearchDirectionIntelligence, type ResearchDirectionRole, type ResearchHeatLevel, type ResearchMapState, type ResearchPaperCoverageCandidate, type ResearchPaperEdge, type ResearchPaperEdgeKind, type ResearchRouteRevision, type ResearchTrack, type ResearchTrackEdge, type ResearchTrackPaper, type ResearchTrackRole } from "../../../lib/research-map";
 import { defensiveResearchTrackBuildStatus, RESEARCH_TRACK_CLASSIC_RESCUE_ATTEMPT, mergeResearchTrackSourceBatches, nextResearchTrackBuildAttemptCount, researchTrackRetryAt, researchTrackSourcePlan, researchTrackTitleTopicalFit, researchTrackTopicalFit, resolveResearchTrackBuildStatus, type ResearchTrackDiscoveryProvider, type ResearchTrackSourceReport } from "../../../lib/research-map-reliability";
-import { AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX, automaticRouteWorkSql, formalResearchMapEvidencePredicate, reconcileConfirmedResearchMapEvidence, researchEvidenceHorizon } from "../../../lib/research-map-evidence";
+import { AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX, automaticRouteWorkSql, formalResearchMapEvidencePredicate, openRouteCandidateSql, reconcileConfirmedResearchMapEvidence, researchEvidenceHorizon } from "../../../lib/research-map-evidence";
 import { curateResearchTrackPaper, ResearchTrackPaperCurationError, routePaperSelectionContradiction, type ResearchTrackPaperCurationReasonCode, type ResearchTrackPaperCurationStatus } from "../../../lib/research-map-curation";
 import { claimResearchTrackIntelligence, completeResearchTrackIntelligence, defensiveResearchTrackIntelligenceStatus, deferResearchTrackIntelligence, requestResearchTrackIntelligenceRefresh } from "../../../lib/research-map-intelligence";
 import { applyStoredResearchRoutePrecisionAudits, RESEARCH_ROUTE_PRECISION_GATE_VERSION, researchRoutePrecisionAuditProgress, routePrecisionAcceptedForActiveNode, routePrecisionAutoDeactivates, routePrecisionJudgmentIdentity, sanitizeResearchRoutePrecisionJudgments } from "../../../lib/research-map-precision";
@@ -2217,7 +2217,7 @@ async function readMap(database: D1Database, spaceId: string, extra: Record<stri
     database.prepare(
       `SELECT ep.track_id,
        SUM(CASE WHEN ep.status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed_count,
-       SUM(CASE WHEN ep.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+       SUM(CASE WHEN ${openRouteCandidateSql} THEN 1 ELSE 0 END) AS pending_count,
        SUM(CASE WHEN ${automaticRouteWorkSql} THEN 1 ELSE 0 END) AS automatic_pending_count,
        SUM(CASE WHEN ep.status = 'confirmed' AND ep.id LIKE '${AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX}%' THEN 1 ELSE 0 END) AS auto_confirmed_count
        FROM research_map_evidence_proposals ep
