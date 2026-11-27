@@ -7,6 +7,7 @@ const shapes = {
   reading: <><path d="M12 6v15M3 4h5a4 4 0 0 1 4 2 4 4 0 0 1 4-2h5v15h-5a5 5 0 0 0-4 2 5 5 0 0 0-4-2H3z" /></>,
   library: <><rect x="4" y="4" width="4" height="16" rx="1" /><path d="M11 4v16m4-15 4-1 4 15-4 1zM4 8h4" /></>,
   notes: <><path d="M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9M7 8h4m-4 5h2m-2 4h9m-3-6 1-4 5-5 3 3-5 5z" /></>,
+  lightbulb: <><path d="M9 18h6m-5 3h4M9 15c0-1.4-.8-2-1.6-2.9a6 6 0 1 1 9.2 0c-.8.9-1.6 1.5-1.6 2.9z" /></>,
   search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" /></>,
   synthesis: <><rect x="3" y="4" width="7" height="5" rx="1" /><rect x="14" y="4" width="7" height="5" rx="1" /><path d="M6.5 9v3h11V9M12 12v3" /><rect x="8" y="15" width="8" height="5" rx="1" /></>,
   question: <><path d="M9 8a3 3 0 1 1 5 2.3c-1.4.8-2 1.2-2 2.7m0 3h.01M5 3h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H9l-5 2v-3a2 2 0 0 1-1-1.7V5a2 2 0 0 1 2-2Z" /></>,

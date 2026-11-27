@@ -118,31 +118,19 @@ test('Today and the paper reader display the same mathematical figure caption on
  if(headingBox.width>600)expect(figureBox.x).toBeGreaterThan(findingBox.x+findingBox.width);
  else expect(figureBox.y).toBeGreaterThanOrEqual(findingBox.y+findingBox.height);
  const guide=card.getByRole('button',{name:'阅读提示',exact:true});
- const evidence=card.getByRole('button',{name:'摘要依据',exact:true});
- const textPosition=button=>button.evaluate(node=>{
-  const label=document.createRange();
-  label.selectNode(node.lastChild);
-  const {top,bottom}=label.getBoundingClientRect();
-  return {top,bottom,height:node.getBoundingClientRect().height};
- });
- const verifyAligned=async()=>{
-  const [notes,abstract]=await Promise.all([textPosition(guide),textPosition(evidence)]);
-  expect(notes.height).toBeGreaterThanOrEqual(44);
-  expect(notes.height).toBe(abstract.height);
-  expect(Math.abs(notes.top-abstract.top)).toBeLessThanOrEqual(1);
-  expect(Math.abs(notes.bottom-abstract.bottom)).toBeLessThanOrEqual(1);
- };
- await verifyAligned();
+ const evidence=card.locator('.pi-bulletin-finding-header').getByRole('button',{name:'摘要依据',exact:true});
+ await expect(evidence).toBeVisible();
+ await expect(guide.locator('[data-icon="lightbulb"]')).toBeVisible();
+ const guidePanel=card.locator('.pi-bulletin-reading-guide');
+ await expect(guidePanel).toBeHidden();
  await guide.click();
  await expect(guide).toHaveAttribute('aria-expanded','true');
+ await expect(guidePanel.getByText('先看哪里',{exact:true})).toBeVisible();
+ await expect(guidePanel.getByText('仍需核对',{exact:true})).toBeVisible();
  await expect(card.getByText(readingDetail,{exact:true})).toBeVisible();
- const guidePanel=card.locator('.pi-bulletin-reading-guide');
  await expect(guidePanel).toContainText('回到原文核对噪声假设。');
- await verifyAligned();
- expect((await guidePanel.boundingBox()).y).toBeGreaterThanOrEqual((await evidence.boundingBox()).y+(await evidence.boundingBox()).height);
  await guide.press('Enter');
  await expect(guidePanel).toBeHidden();
- await verifyAligned();
  await card.getByRole('heading').getByRole('button').click();
  const reader=page.locator('main').filter({hasText:'Mathematical paper'});
  await expect(reader.getByRole('heading',{level:1}).locator('.katex math')).toHaveCount(1);

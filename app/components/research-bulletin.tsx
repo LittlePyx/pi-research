@@ -43,9 +43,15 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
         {papers.map(paper=>{
           const finding=paper.finding?.trim();
           const reason=paper.reason?.trim()===finding?'':paper.reason?.trim()||'';
-          const preview=reason.length>(zh?95:200)&&!/[\\$]|<[^>]*math/i.test(reason)
+          const focus=paper.focus?.trim(),limit=paper.limit?.trim();
+          const startWith=focus&&focus!==reason&&focus!==finding?focus:'';
+          const checkNext=limit&&limit!==reason&&limit!==finding&&limit!==startWith?limit:'';
+          const hasGuide=Boolean(startWith||checkNext);
+          const preview=hasGuide&&reason.length>(zh?95:200)&&!/[\\$]|<[^>]*math/i.test(reason)
             ?sentences.segment(reason).containing(0)?.segment.trim()||reason:reason;
           const extraReason=reason.slice(preview.length).trim();
+          const evidence=onRead&&onEvidence?<button className="pi-bulletin-evidence" type="button"
+            aria-expanded={Boolean(paper.abstractEvidence)} onClick={()=>onEvidence(paper.id)}>{zh?'摘要依据':'Abstract evidence'}</button>:null;
           return <article className="pi-bulletin-paper" key={paper.id}>
           <div className="pi-bulletin-story">
             {paper.role&&<p className="pi-bulletin-role">{paper.role}</p>}
@@ -59,8 +65,12 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
             </p>}
           </div>
           {finding&&<div className="pi-bulletin-finding">
-            <p className="pi-bulletin-label">{zh?'论文要点':'Key finding'}</p>
+            <div className="pi-bulletin-finding-header">
+              <p className="pi-bulletin-label">{zh?'论文要点':'Key finding'}</p>
+              {evidence}
+            </div>
             <p><MathText inline>{finding}</MathText></p>
+            {paper.abstractEvidence}
           </div>}
           {paper.figure&&<div className="pi-bulletin-artwork">{paper.figure}</div>}
           <div className="pi-bulletin-copy">
@@ -68,14 +78,12 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
               <p className="pi-bulletin-label">{zh?'为什么读':'Why read'}</p>
               <p><MathText inline>{preview}</MathText></p>
             </div>}
-            <BulletinReadingTools label={zh?'阅读提示':'Reading notes'} guide={(extraReason||paper.focus||paper.limit)?<>
+            {hasGuide&&<BulletinReadingTools label={zh?'阅读提示':'Reading notes'} guide={<>
+              {startWith&&<p><strong>{zh?'先看哪里':'Start with'}</strong> <MathText inline>{startWith}</MathText></p>}
+              {checkNext&&<p><strong>{zh?'仍需核对':'Check next'}</strong> <MathText inline>{checkNext}</MathText></p>}
               {extraReason&&<p><MathText inline>{extraReason}</MathText></p>}
-              {paper.focus&&<p><strong>{zh?'先看哪里':'Start with'}</strong> <MathText inline>{paper.focus}</MathText></p>}
-              {paper.limit&&<p><strong>{zh?'仍需核对':'Check next'}</strong> <MathText inline>{paper.limit}</MathText></p>}
-            </>:undefined}>
-              {onRead&&onEvidence?<button className="pi-bulletin-evidence" type="button" aria-expanded={Boolean(paper.abstractEvidence)} onClick={()=>onEvidence(paper.id)}>{zh?'摘要依据':'Abstract evidence'}</button>:null}
-            </BulletinReadingTools>
-            {paper.abstractEvidence}
+            </>}/>}
+            {!finding&&<>{evidence}{paper.abstractEvidence}</>}
             {!onRead&&(paper.source||paper.evidenceUrl)&&<footer className="pi-bulletin-actions">
               {paper.source&&<a className="pi-bulletin-read" href={paper.source} target="_blank" rel="noreferrer">{zh?'阅读论文':'Read paper'} ↗</a>}
               {paper.evidenceUrl&&<a href={paper.evidenceUrl} target="_blank" rel="noreferrer">{zh?'查看依据':'View evidence'} ↗</a>}

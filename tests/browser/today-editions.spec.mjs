@@ -133,6 +133,7 @@ test('Today groups all remaining selections and unread recommendations with orig
  const secondFigure={...savedFigure,url:secondCover,originalUrl:secondCover+'&variant=pdf',caption:'第二张已保存的主推图'};
  const issue={snapshotId:'reading-list-issue',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},scope:{problemId:null},covers:{[first.id]:savedFigure,[papers[1].id]:secondFigure},
   summary:{briefDate:'2026-10-21'},records:papers.map(paper=>({paperId:paper.id,title:paper.title,selected:true,
+   ...(paper.id===first.id?{review:{contributionZh:'对照两种测量误差界。',readingFocusZh:'对照两种测量误差界。'}}:{}),
    signalZh:'比较不同设定下的误差界。',venue:'Fixture Journal',publishedAt:'2026-10-01',url:paper.url,
    doi:paper.id==='issue-extra-2'?'10.1364/PRJ.601824':undefined,queries:[]})),currentStates:[],
   coverage:{bounded:false,capturedCount:7,candidateCount:7,reviewCount:7}};
@@ -201,10 +202,12 @@ test('Today groups all remaining selections and unread recommendations with orig
  await expect(secondary).toHaveAttribute('src',secondFigure.originalUrl);
  await secondary.scrollIntoViewIfNeeded();
  await expect.poll(()=>secondary.evaluate(img=>img.naturalWidth)).toBe(800);
- const evidence=story.getByRole('button',{name:'摘要依据',exact:true});
+ await expect(story.getByRole('button',{name:'阅读提示',exact:true})).toHaveCount(0);
+ const evidence=story.locator('.pi-bulletin-finding-header').getByRole('button',{name:'摘要依据',exact:true});
+ await expect(feature.getByRole('article').nth(1).locator('.pi-bulletin-copy').getByRole('button',{name:'摘要依据',exact:true})).toBeVisible();
  await expect(evidence).toHaveAttribute('aria-expanded','false');
  await evidence.click();
- const excerpt=story.getByRole('region',{name:/^摘要依据：/});
+ const excerpt=story.locator('.pi-bulletin-finding').getByRole('region',{name:/^摘要依据：/});
  await expect(excerpt.getByText('本期保存的论文摘要依据',{exact:true})).toBeVisible();
  await expect(excerpt).toBeFocused();
  await evidence.click();
