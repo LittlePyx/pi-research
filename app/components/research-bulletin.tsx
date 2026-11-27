@@ -1,5 +1,6 @@
 import type {ReactNode} from 'react';
 import {MathText} from './math-text';
+import {BulletinReadingTools} from './bulletin-reading-tools';
 import './research-bulletin.css';
 
 export type BulletinPaper = {
@@ -67,16 +68,14 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
               <p className="pi-bulletin-label">{zh?'为什么读':'Why read'}</p>
               <p><MathText inline>{preview}</MathText></p>
             </div>}
-            <div className="pi-bulletin-reading-tools">
-              {(extraReason||paper.focus||paper.limit)&&<details className="pi-bulletin-reading-guide">
-                <summary>{zh?'阅读提示':'Reading notes'}</summary>
-                {extraReason&&<p><MathText inline>{extraReason}</MathText></p>}
-                {paper.focus&&<p><strong>{zh?'先看哪里':'Start with'}</strong> <MathText inline>{paper.focus}</MathText></p>}
-                {paper.limit&&<p><strong>{zh?'仍需核对':'Check next'}</strong> <MathText inline>{paper.limit}</MathText></p>}
-              </details>}
-              {onRead&&onEvidence&&<button className="pi-bulletin-evidence" type="button" aria-expanded={Boolean(paper.abstractEvidence)} onClick={()=>onEvidence(paper.id)}>{zh?'摘要依据':'Abstract evidence'}</button>}
-              {paper.abstractEvidence}
-            </div>
+            <BulletinReadingTools label={zh?'阅读提示':'Reading notes'} guide={(extraReason||paper.focus||paper.limit)?<>
+              {extraReason&&<p><MathText inline>{extraReason}</MathText></p>}
+              {paper.focus&&<p><strong>{zh?'先看哪里':'Start with'}</strong> <MathText inline>{paper.focus}</MathText></p>}
+              {paper.limit&&<p><strong>{zh?'仍需核对':'Check next'}</strong> <MathText inline>{paper.limit}</MathText></p>}
+            </>:undefined}>
+              {onRead&&onEvidence?<button className="pi-bulletin-evidence" type="button" aria-expanded={Boolean(paper.abstractEvidence)} onClick={()=>onEvidence(paper.id)}>{zh?'摘要依据':'Abstract evidence'}</button>:null}
+            </BulletinReadingTools>
+            {paper.abstractEvidence}
             {!onRead&&(paper.source||paper.evidenceUrl)&&<footer className="pi-bulletin-actions">
               {paper.source&&<a className="pi-bulletin-read" href={paper.source} target="_blank" rel="noreferrer">{zh?'阅读论文':'Read paper'} ↗</a>}
               {paper.evidenceUrl&&<a href={paper.evidenceUrl} target="_blank" rel="noreferrer">{zh?'查看依据':'View evidence'} ↗</a>}
