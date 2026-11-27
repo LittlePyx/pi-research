@@ -14,11 +14,28 @@ const pinnedArxivCovers = {
   "2607.02258": ["2607.02258v1","S0.F1","figures/fig1.png","I. M. Morris et al.","金刚石中的镍空位量子器件，以及电稳定与光学控制的方式。","Diamond nickel-vacancy device with electrical stabilization and optical control."],
 } as const;
 
+// arXiv records with a verified journal reference and stable figure anchors.
+const surfaceCodePreprintSources = [
+  { doi:"10.1038/s41586-022-04566-8", arxivId:"2112.03708", figures:[
+    ["Sx1.F1","器件概念、架构与性能","Device concept, architecture and performance"],
+    ["Sx1.F2","稳定子电路与表征","Stabilizer circuits and characterization"],
+    ["Sx2.F3","表面码循环与误差信号","Surface-code cycle and error syndromes"],
+    ["Sx3.F4","逻辑态保持与每周期误差","Logical-state preservation and error per cycle"],
+  ] },
+  { doi:"10.1038/s41586-023-05782-6", arxivId:"2211.09116", figures:[
+    ["S0.F1","实验系统","Experimental system"],
+    ["Sx1.F2","纠错实现与优化","Error-correction implementation and optimization"],
+    ["Sx3.F3","系统相干性","System coherence"],
+    ["Sx3.F4","误差信号分析","Analysis of error syndromes"],
+  ] },
+];
+
 export function figureDoi(doi?:string|null,sourceUrl?:string){
   const quantumArticle=sourceUrl?.match(/^https:\/\/quantum-journal\.org\/papers\/(q-\d{4}-\d{2}-\d{2}-\d+)(?:[/?#]|$)/i)?.[1];
   const apsArticle=sourceUrl?.match(/^https:\/\/journals\.aps\.org\/[a-z][a-z0-9]+\/(?:abstract|article|pdf)\/(10\.1103\/[a-z0-9.-]+)(?:\/?(?:[?#]|$))/i)?.[1];
+  const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s\d{5}-\d{2,4}-\d{4,6}-[\da-z])(?:[/?#]|$)/i)?.[1];
   return (doi?.trim()||sourceUrl?.match(/^https:\/\/doi\.org\/(10\.\d+\/[^?#]+)/i)?.[1]||
-    apsArticle||(quantumArticle?'10.22331/'+quantumArticle:null))?.toLowerCase()||null;
+    apsArticle||(natureArticle?'10.1038/'+natureArticle:null)||(quantumArticle?'10.22331/'+quantumArticle:null))?.toLowerCase()||null;
 }
 
 function preprintIdentity(doi:string|null,sourceUrl?:string){
@@ -127,6 +144,17 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const normalizedDoi=figureDoi(doi,sourceUrl);
   const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s41586-[\w-]+)(?:[/?#]|$)/i)?.[1]?.toLowerCase();
   const arxivId=preprintIdentity(normalizedDoi,sourceUrl);
+  const surfaceCodeSource=surfaceCodePreprintSources.find(item=>item.doi===normalizedDoi||item.arxivId===arxivId);
+  if(surfaceCodeSource){
+    const requested=figureArxivId(sourceUrl||"",normalizedDoi);
+    if(!requested||requested===surfaceCodeSource.arxivId||requested===surfaceCodeSource.arxivId+"v1"){
+      const sourceUrl="https://arxiv.org/html/"+surfaceCodeSource.arxivId+"v1";
+      return {status:"source_only",sourceNote:"reuse",figure:null,sourceUrl,
+        linkedFigures:surfaceCodeSource.figures.map(([anchor,caption,captionEn],index)=>({
+          label:String(index+1),sourceUrl:sourceUrl+"#"+anchor,caption,captionEn,
+        }))};
+    }
+  }
   if(normalizedDoi==="10.1103/physrevlett.134.210602"||arxivId==="2405.01332"){
     const requested=figureArxivId(sourceUrl||"",normalizedDoi);
     // The arXiv record links this DOI. Both listed HTML versions and the v2 PDF have no figures.
@@ -137,6 +165,7 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const publisherDoi=fitzkePaper?"10.1103/prxquantum.3.020341":
     arxivId==="2610.03351"?"10.1103/68f1-cjfk":
     arxivId==="2609.02579"?"10.1103/ftkb-pkvp":
+    arxivId==="2207.06431"?"10.1038/s41586-022-05434-1":
     arxivId==="2201.08581"?"10.1038/s41586-022-04986-6":
     arxivId==="2105.09890"?"10.1038/s41534-021-00510-2":normalizedDoi;
   const checkedPublisher=publisherDoi?verifiedPublisherFigureSets[publisherDoi]:undefined;

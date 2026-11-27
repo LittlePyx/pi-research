@@ -8,15 +8,22 @@ export function natureArticleUrl(doi:string) {
 export async function naturePaperFigures(doi:string,fetchSource:(url:string)=>Promise<Response>) {
  const article=natureArticleUrl(doi);
  if(!article)return selectPaperFigures([]);
- const html=await boundedFigureHtml(await fetchSource(article));
+ const response=await fetchSource(article);
+ const redirect=response.headers.get('location');
+ // Nature's normal anonymous route can redirect to its cookie authorization service.
+ const location=redirect&&response.status>=300&&response.status<400?URL.parse(redirect,article):null;
+ const needsCookie=location?.origin==='https://idp.nature.com'&&location.pathname==='/authorize'&&
+  location.searchParams.get('redirect_uri')===article;
+ const html=await boundedFigureHtml(needsCookie?await fetchSource(article+'?error=cookies_not_supported'):response);
  const declared=html.match(/<meta name="citation_doi" content="([^"]+)"/i)?.[1]?.toLowerCase();
  const author=html.match(/<meta name="dc\.creator" content="([^"]+)"/i)?.[1];
+ const group=publicationText(html.match(/<a\b[^>]*data-test="author-name"[^>]*data-author-popup="group-\d+"[^>]*>([^<]+)<\/a>/i)?.[1]||'');
  const rights=html.match(/<section\b[^>]*data-title="Rights and permissions"[^>]*>[\s\S]*?<\/section>/i)?.[0]
   ||html.match(/<h2\b[^>]*id="rightslink"[^>]*>[\s\S]*?<\/section>/i)?.[0];
  const license=rights?.match(/href="https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?"/i);
- if(declared!==doi||!author||!license)return selectPaperFigures([]);
- const [family,given]=publicationText(author).split(',').map(part=>part.trim());
- const credit=(given?given+' '+family:family)+' et al.';
+ if(declared!==doi||!(author||group)||!license)return selectPaperFigures([]);
+ const [family,given]=publicationText(author||'').split(',').map(part=>part.trim());
+ const credit=group||(given?given+' '+family:family)+' et al.';
  const figures:PaperFigure[]=[];
  for(const [block] of html.matchAll(/<figure\b[^>]*>[\s\S]*?<\/figure>/gi)){
   const heading=publicationText(block.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i)?.[1]||'');

@@ -36,6 +36,16 @@ export const verifiedPublisherFigureSets: Record<string, PaperFigure[]> = {
       sourceUrl:"https://publikationen.bibliothek.kit.edu/1000199020/196100782#page=4",
       credit:"Michele B. Rota et al. · Phys. Rev. Research 8, 043096 (2026) · 10.1103/68f1-cjfk",version:"published",license:"by/4.0",method:"pdf_crop"},
   ],
+  "10.1038/s41586-022-05434-1": [
+    ["1","表面码逻辑量子比特的实现。","Implementing surface code logical qubits."],
+    ["2","表面码中的误差检测。","Error detection in the surface code."],
+    ["3","距离 3 和距离 5 表面码的逻辑误差率对比。","Logical error rates for the distance-3 and distance-5 surface codes."],
+    ["4","面向实用算法的逻辑误差率。","Towards algorithmically relevant error rates."],
+  ].map(([label,caption,captionEn])=>({
+    url:"/brief-demo/surface-code-scaling-figure-"+label+".png",label,caption,captionEn,
+    sourceUrl:"https://www.nature.com/articles/s41586-022-05434-1?error=cookies_not_supported#Fig"+label,
+    credit:"Google Quantum AI · Nature 614, 676–681 (2023)",version:"published",license:"by/4.0",
+  })),
   "10.1038/s41586-022-04986-6": [
     {url:"/brief-demo/silicon-spin-error-correction-figure-1.png",label:"1",
       caption:"三量子比特相位翻转纠错电路与硅量子点装置。",captionEn:"Three-qubit phase-flip correction and the silicon quantum-dot device.",

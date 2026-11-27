@@ -159,6 +159,9 @@ const originalFigureCases=[
   {title:'High-fidelity parallel entangling gates on a neutral-atom quantum computer',doi:'10.1038/s41586-023-06481-y',width:1400,figures:2,version:'期刊正式版'},
   {title:'Long-distance coherent quantum communications in deployed telecom networks',doi:'10.1038/s41586-025-08801-w',width:1465,figures:2,version:'作者接受稿'},
  ]],
+ ['the Google Quantum AI surface-code paper',[
+  {title:'Suppressing quantum errors by scaling a surface code logical qubit',doi:'10.1038/s41586-022-05434-1',width:1048,figures:4,version:'期刊正式版'},
+ ]],
  ['the Talcott paper',[
   {title:'Quantum entanglement distribution coexisting with high-rate, broadband classical optical communications over a real-world fiber connecting remote, synchronized nodes',doi:'10.1364/opticaq.592786',width:480,figures:7,version:'预印本图版',arxiv:'2602.00253v2',setup:'5',setupCaption:'实验装置图，展示纠缠光源'},
  ]],
@@ -248,6 +251,26 @@ for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Tod
   }
  }
  await page.unrouteAll({behavior:'wait'});
+});
+
+for(const [title,doi,arxiv,anchor] of [
+ ['Realizing repeated quantum error correction in a distance-three surface code','10.1038/s41586-022-04566-8','2112.03708','Sx1.F1'],
+ ['Real-time quantum error correction beyond break-even','10.1038/s41586-023-05782-6','2211.09116','S0.F1'],
+])test(title+' links directly to the preprint figures during a lookup outage',async({page})=>{
+ await page.route(url=>url.pathname==='/api/monitor'&&url.searchParams.get('paperId')===paper.id,async route=>{
+  const response=await route.fetch(),body=await response.json();
+  const replace=item=>item.id===paper.id?{...item,title,doi,url:'https://doi.org/'+doi}:item;
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,
+   papers:body.monitor.papers?.map(replace),historyPapers:body.monitor.historyPapers?.map(replace)}}});
+ });
+ await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===paper.id,
+  route=>route.fulfill({status:503,json:{status:'unavailable'}}));
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ const figures=page.locator('.pi-paper-figure-state[data-status="source_only"]');
+ await expect(figures.getByRole('link')).toHaveCount(4);
+ await expect(figures.getByRole('link',{name:/^图 1 ·/})).toHaveAttribute('href',
+  'https://arxiv.org/html/'+arxiv+'v1#'+anchor);
 });
 
 test('the transatlantic paper shows eight original panels and its relay illustration',async({page})=>{

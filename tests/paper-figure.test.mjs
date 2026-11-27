@@ -442,6 +442,29 @@ test('Nature figure lookup requires the article DOI, figure rights and a matchin
  assert.equal((await find(markup.replace('_Fig1_HTML','_Fig2_HTML'))).figure,null);
 });
 
+test('Nature follows its anonymous access fallback and credits a group author',async()=>{
+ const id='s41586-022-05434-1',doi='10.1038/'+id,article='https://www.nature.com/articles/'+id;
+ const redirect='https://idp.nature.com/authorize?redirect_uri='+encodeURIComponent(article);
+ const markup=`<meta name="citation_doi" content="${doi}">
+  <a data-test="author-name" data-author-popup="group-1" href="#group-1">Google Quantum AI</a>
+  <section data-title="Rights and permissions"><a href="https://creativecommons.org/licenses/by/4.0/">CC BY</a></section>
+  <figure><figcaption>Fig. 1: Implementing surface code logical qubits.</figcaption>
+  <img src="//media.springernature.com/lw685/springer-static/image/art%3A10.1038%2F${id}/MediaObjects/41586_2022_5434_Fig1_HTML.png"></figure>`;
+ const urls=[];
+ const result=await naturePaperFigures(doi,async url=>{
+  urls.push(url);
+  return url===article?Response.redirect(redirect,303):new Response(markup,{headers:{'Content-Type':'text/html'}});
+ });
+ assert.deepEqual(urls,[article,article+'?error=cookies_not_supported']);
+ assert.equal(result.figure.credit,'Google Quantum AI');
+ assert.equal(result.figure.license,'by/4.0');
+ const rejected=await naturePaperFigures(doi,async url=>{
+  assert.equal(url,article);
+  return Response.redirect(redirect.replace('idp.nature.com','example.test'),303);
+ });
+ assert.equal(rejected.figure,null);
+});
+
 test('the APL time-bin network preview credits the source figure and links to the full diagram',()=>{
  const result=editorialPaperFigure('10.1063/5.0073040');
  assert.equal(result.figure.label,'1');
@@ -464,6 +487,33 @@ test('verified Nature artwork and previews remain available when the publisher r
    assert.ok(readFileSync('public'+figure.url).length>10_000);
    assert.ok(readFileSync('public'+figure.url.replace('/brief-demo/','/brief-demo/thumbs/').replace(/\.png$/,'.webp')).length>1_000);
   }
+ }
+});
+
+test('surface-code papers keep figure access across publisher and preprint records',()=>{
+ for(const [journal,preprint,anchor] of [
+  ['s41586-022-04566-8','2112.03708','Sx1.F1'],
+  ['s41586-023-05782-6','2211.09116','S0.F1'],
+ ]){
+  const publisher=editorialPaperFigure(null,'https://www.nature.com/articles/'+journal);
+  const source=editorialPaperFigure(null,'https://arxiv.org/abs/'+preprint);
+  assert.deepEqual(publisher,source);
+  assert.equal(source.status,'source_only');
+  assert.equal(source.figure,null);
+  assert.equal(source.linkedFigures[0].sourceUrl,'https://arxiv.org/html/'+preprint+'v1#'+anchor);
+  assert.equal(source.linkedFigures.length,4);
+ }
+ const gallery=editorialPaperFigure(null,'https://arxiv.org/abs/2207.06431');
+ assert.deepEqual(gallery,editorialPaperFigure('10.1038/s41586-022-05434-1'));
+ const figures=[gallery.figure,...gallery.moreFigures];
+ assert.deepEqual(figures.map(item=>item.label),['1','2','3','4']);
+ for(const item of figures){
+  assert.equal(item.credit,'Google Quantum AI · Nature 614, 676–681 (2023)');
+  assert.equal(item.license,'by/4.0');
+  assert.equal(new URL(item.sourceUrl).hash,'#Fig'+item.label);
+  assert.equal(readFileSync('public'+item.url).toString('hex',0,8),'89504e470d0a1a0a');
+  const preview='public'+item.url.replace('/brief-demo/','/brief-demo/thumbs/').replace(/\.png$/,'.webp');
+  assert.equal(readFileSync(preview).toString('ascii',8,12),'WEBP');
  }
 });
 
