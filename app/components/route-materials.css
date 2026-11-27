@@ -26,7 +26,7 @@
 .pi-workspace .pi-materials-list { scroll-margin-top: 82px; min-width: 0; }
 .pi-workspace .pi-materials-search { position: relative; }
 .pi-workspace .pi-materials-search .pi-icon { position: absolute; inset-inline-start: 12px; top: 50%; transform: translateY(-50%); color: var(--material-muted); width: 17px; height: 17px; pointer-events: none; }
-.pi-workspace .pi-materials-search input { min-height: 44px; padding-inline-start: 38px; font-size: 1rem; }
+.v2-app.pi-workspace .pi-route-material-workbench .pi-materials-search > input[type="search"] { min-height: 44px; padding-inline-start: 38px; font-size: 1rem; }
 .pi-workspace .pi-materials-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 14px; padding: 10px 0; }
 .pi-workspace .pi-materials-groups { display: flex; flex-wrap: wrap; gap: 2px 4px; }
 .pi-workspace :is(.pi-materials-groups, .pi-materials-pages, .pi-materials-empty, .pi-materials-notice, .pi-material-actions) button { min-height: 38px; padding: 6px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--material-accent); font-size: 13px; cursor: pointer; }

@@ -1,7 +1,7 @@
 .pi-route-start { max-width: 960px; padding-block: 16px 24px; }
 .pi-route-current-card { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 20px; padding:10px 14px; border:1px solid var(--route-line, #dce5ef); border-radius:10px; background:#f7f9fc; }
-.pi-route-current-card > div { flex:1 1 13rem; min-width:0; }
-.v2-app.pi-workspace .pi-route-current-card h2 { margin:0; font-size:.9375rem; font-weight:650; line-height:1.4; }
+.pi-route-current-card > div { flex:1 1 9rem; min-width:0; }
+.v2-app.pi-workspace .v2-route-workspace .pi-route-current-card h2 { margin:0; font-size:.9375rem; font-weight:650; line-height:1.4; }
 .pi-route-current-card p { margin:3px 0 0; overflow-wrap:anywhere; }
 .pi-route-current-question { font-size:1rem; color:#283849; }
 .pi-route-current-check { color:#50647a; font-size:.875rem; }

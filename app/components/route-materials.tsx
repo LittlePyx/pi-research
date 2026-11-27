@@ -124,7 +124,7 @@ export function RouteMaterials({spaceId,track,locale,selection,location,active,o
             {groupLabels[item]}{item==='pending'&&<span className="pi-materials-group-count">{group===item&&!query&&result?result.total:track.pendingEvidenceCount}</span>}
           </button>)}
       </div>
-      {result&&<p className="pi-materials-count" role="status">{zh?`${result.total} 篇论文`:`${result.total} papers`}</p>}
+      {result&&<p className={group==='pending'&&!query?'v2-sr-only':'pi-materials-count'} role="status">{zh?`${result.total} 篇论文`:`${result.total} papers`}</p>}
     </div>
     {error&&<p className="pi-materials-notice" role="alert">{zh?'路线材料暂未载入。':'Could not load route materials.'} <button type="button" onClick={reload}>{zh?'重试':'Retry'}</button></p>}
     {saveError&&<p className="pi-materials-notice" role="alert">{saveError}</p>}

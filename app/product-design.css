@@ -406,7 +406,7 @@
   .v2-app.pi-workspace.pi-product .pi-route-start .pi-route-entry h2 { font-size: 16px; }
   .v2-app.pi-workspace.pi-product .pi-route-task-actions { align-items: stretch; }
   .v2-app.pi-workspace.pi-product .pi-route-start .pi-route-task-actions > button:not(.pi-research-primary) { min-height: 36px; }
-  .v2-app.pi-workspace.pi-product .pi-route-start .pi-research-primary { justify-content: center; min-height: 44px; width: 100%; }
+  .v2-app.pi-workspace.pi-product .pi-route-start .pi-research-primary { justify-content: center; min-height: 44px; max-width: 100%; }
   .v2-app.pi-workspace.pi-product .pi-route-support { grid-template-columns: minmax(0,1fr); }
   .v2-app.pi-workspace.pi-product .pi-route-start .pi-route-start-papers h3 { font-size: 16px; }
   .v2-app.pi-workspace.pi-product .pi-route-start .pi-route-start-papers article { grid-template-columns: 20px minmax(0,1fr); gap: 8px; }

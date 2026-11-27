@@ -270,6 +270,17 @@ test('route paper list filters, reads and compares without choosing the route tw
   await expect(page).toHaveURL(/#thread\/acceptance-quantum\/evidence/);
   await expect(page.getByRole('combobox',{name:'探索范围'})).toHaveCount(0);
   await expect(list.getByRole('link',{name:/Route-only source/})).toBeVisible();
+  const layout=await search.evaluate(input=>{
+    const heading=document.querySelector('.v2-route-workspace-head');
+    const {left,top}=heading.querySelector('h1').getBoundingClientRect();
+    const kicker=heading.querySelector('.v2-kicker').getBoundingClientRect();
+    return {
+      stacked:kicker.left===left&&kicker.bottom<=top,
+      searchInset:parseFloat(getComputedStyle(input).paddingInlineStart),
+      horizontalOverflow:document.documentElement.scrollWidth>innerWidth,
+    };
+  });
+  expect(layout).toEqual({stacked:true,searchInset:38,horizontalOverflow:false});
   await expect(list.getByRole('button',{name:'加入比较 Route-only source',exact:true})).toHaveCount(0);
   await list.getByRole('button',{name:'补充材料',exact:true}).click();
   await expect(list.getByText('此分类暂无材料')).toBeVisible();
@@ -282,6 +293,10 @@ test('route paper list filters, reads and compares without choosing the route tw
   await expect(addPapers).toHaveAttribute('aria-expanded','true');
   await expect(page).toHaveURL(/materialSearch=1/);
   await expect(materials.getByRole('button',{name:'在 arXiv 搜索',exact:true})).toBeVisible();
+  await addPapers.press('Enter');
+  await expect(libraryLink).toBeHidden();
+  await expect(page).not.toHaveURL(/materialSearch=1/);
+  await addPapers.press('Enter');
   await libraryLink.click();
   await expect(page).toHaveURL(/#library\?/);
   await expect(query(page)).toHaveValue('Erasure pagination fixture 59');
@@ -317,7 +332,8 @@ test('route paper list filters, reads and compares without choosing the route tw
   await page.getByRole('button',{name:'← 返回原路线',exact:true}).click();
   await expect(search).toHaveValue('universality');
   await expect(result).toBeInViewport();
-  await expect(tray(page)).toContainText('2/3');
+  const current=page.getByRole('region',{name:'当前任务',exact:true});
+  await expect(current).toContainText('已选 2/3 篇论文');
   const questionEditor=page.locator('.pi-materials-edit-question');
   await questionEditor.locator('summary').click();
   const editor=questionEditor.getByRole('textbox',{name:'本次比较问题'});
@@ -325,17 +341,17 @@ test('route paper list filters, reads and compares without choosing the route tw
   await editor.pressSequentially('Compare both');
   await expect(editor).toHaveValue('Compare both');
   await editor.fill(sample.content.questionZh);
-  await taskClick(page,{name:/^(开始新比较|继续这次比较) →$/});
+  await current.getByRole('button',{name:/^(开始新比较|继续这次比较)$/}).click();
   await expect(page).toHaveURL(/#workbook\/acceptance-quantum/);
   await checkQuestion(page,sample.content.questionZh);
   await page.getByRole('button',{name:'← 返回原任务',exact:true}).click();
   await expect(search).toHaveValue('universality');
   await page.goto('/#thread/acceptance-other/evidence?space='+space);
   await expect(search).toHaveValue('');
-  await expect(tray(page)).toHaveCount(0);
+  await expect(current).not.toContainText('已选 2/3 篇论文');
   await expect(list.getByText('这条路线还没有材料')).toBeVisible();
   await page.goto('/#thread/acceptance-quantum/evidence?space='+space);
-  await expect(tray(page)).toContainText('2/3');
+  await expect(current).toContainText('已选 2/3 篇论文');
 });
 test('research memory finds an older saved comparison after a new draft and returns to that exact record',async({page})=>{
   test.setTimeout(90000);
