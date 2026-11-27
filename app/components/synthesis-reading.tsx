@@ -7,7 +7,7 @@ import "./synthesis-reading.css";
 
 type Source = { claimId: string; paperId: string; title: string; authors: string; venue: string; publishedAt: string | null; evidenceQuote: string; locator: string; sourceUrl: string; evidenceLevel: string };
 type Statement = { id: string; kind: string; titleZh: string; titleEn: string; textZh: string; textEn: string; confidence: number; sources: Source[] };
-export type SynthesisReadingData = { questionZh: string; questionEn: string; overviewZh: string; overviewEn: string; changeSummaryZh: string; changeSummaryEn: string; statements: Statement[]; stale: boolean; status: string; sourcePaperCount: number; confidence: number; nextSearchQuery: string; nextSearchSourceStatementId: string | null };
+export type SynthesisReadingData = { questionZh: string; questionEn: string; overviewZh: string; overviewEn: string; changeSummaryZh: string; changeSummaryEn: string; statements: Statement[]; stale: boolean; status: string; sourcePaperCount: number; nextSearchQuery: string; nextSearchSourceStatementId: string | null };
 
 export function SynthesisSourceDetails({ sources, locale }: { sources: Source[]; locale: "zh" | "en" }) {
   const zh = locale === "zh";
@@ -86,7 +86,6 @@ export function SynthesisReading({ synthesis: s, locale, onScanGap }: { synthesi
       <p><strong><MathText inline>{zh ? s.questionZh : s.questionEn}</MathText></strong></p>
       <p><MathText>{zh ? s.overviewZh : s.overviewEn}</MathText></p>
       {(zh ? s.changeSummaryZh : s.changeSummaryEn) && <p><MathText>{zh ? s.changeSummaryZh : s.changeSummaryEn}</MathText></p>}
-      <p>{zh ? `Pi 小结置信度 ${s.confidence}%（模型评估）` : `Pi summary confidence: ${s.confidence}% (model assessment)`}</p>
     </details>
   </div>;
 }

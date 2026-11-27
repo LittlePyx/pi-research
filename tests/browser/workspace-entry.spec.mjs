@@ -220,7 +220,7 @@ test('route assessment reads only the selected judgment and groups its sources',
   await page.route(url=>url.pathname==='/api/research-synthesis',async route=>{
     await readBlocked;
     await route.fulfill({json:{synthesis:{
-    status:'ready',stale:false,canGenerate:true,availablePaperCount:2,sourcePaperCount:2,confidence:80,
+    status:'ready',stale:false,canGenerate:true,availablePaperCount:2,sourcePaperCount:2,confidence:1,
     questionZh:'反馈条件怎样约束比较？',overviewZh:'两篇论文的反馈设定不同。',
     nextSearchQuery:'erasure channel feedback',nextSearchSourceStatementId:'feedback-gap',
     statements:[
@@ -242,6 +242,9 @@ test('route assessment reads only the selected judgment and groups its sources',
   expect((await evidence.boundingBox())?.height).toBeLessThan(150);
   finishRead();
   await expect(evidence.getByText('Pi 整理 · 引用前请核对原文',{exact:true})).toBeVisible();
+  await evidence.getByText('小结范围与版本 · 2 篇论文',{exact:true}).click();
+  await expect(evidence.getByText('反馈条件怎样约束比较？',{exact:true})).toBeVisible();
+  await expect(evidence.getByText(/置信度|1%/)).toHaveCount(0);
   const findings=evidence.getByRole('region',{name:'证据判断与来源',exact:true});
   const selected=findings.locator('.pi-synthesis-finding');
   await expect(selected).toHaveCount(1);
