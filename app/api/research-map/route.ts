@@ -1,6 +1,7 @@
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import { BACKGROUND_ROLE_UPDATE_SQL, ROUTE_ROLE_EVIDENCE_PROMPT } from "../../../lib/route-role-evidence";
 import { recoverPaperAbstract } from "../../../lib/abstract-recovery";
+import { ensureRouteMaintenanceSchema } from "../../../db/research-maintenance-schema";
 import { ensureSchema, getApiUser, getDatabase, getRuntimeEnv } from "../../../db/repository";
 import { routeMaterialState } from "../../../lib/route-material-state";
 import { developmentUnboundedEnabled } from "../../../lib/development-policy.mjs";
@@ -14,7 +15,7 @@ import { readPreferenceSignals } from "../../../lib/preference-memory";
 import { isDatabaseVerifiedCitationEdge } from "../../../lib/paper-network";
 import { emptyResearchMapState, researchPaperCoverageHash, researchPaperSetRevision, selectResearchPaperCoverage, type ResearchDirectionIntelligence, type ResearchDirectionRole, type ResearchHeatLevel, type ResearchMapState, type ResearchPaperCoverageCandidate, type ResearchPaperEdge, type ResearchPaperEdgeKind, type ResearchRouteRevision, type ResearchTrack, type ResearchTrackEdge, type ResearchTrackPaper, type ResearchTrackRole } from "../../../lib/research-map";
 import { defensiveResearchTrackBuildStatus, RESEARCH_TRACK_CLASSIC_RESCUE_ATTEMPT, mergeResearchTrackSourceBatches, nextResearchTrackBuildAttemptCount, researchTrackRetryAt, researchTrackSourcePlan, researchTrackTitleTopicalFit, researchTrackTopicalFit, resolveResearchTrackBuildStatus, type ResearchTrackDiscoveryProvider, type ResearchTrackSourceReport } from "../../../lib/research-map-reliability";
-import { formalResearchMapEvidencePredicate, reconcileConfirmedResearchMapEvidence, researchEvidenceHorizon } from "../../../lib/research-map-evidence";
+import { AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX, automaticRouteWorkSql, formalResearchMapEvidencePredicate, reconcileConfirmedResearchMapEvidence, researchEvidenceHorizon } from "../../../lib/research-map-evidence";
 import { curateResearchTrackPaper, ResearchTrackPaperCurationError, routePaperSelectionContradiction, type ResearchTrackPaperCurationReasonCode, type ResearchTrackPaperCurationStatus } from "../../../lib/research-map-curation";
 import { claimResearchTrackIntelligence, completeResearchTrackIntelligence, defensiveResearchTrackIntelligenceStatus, deferResearchTrackIntelligence, requestResearchTrackIntelligenceRefresh } from "../../../lib/research-map-intelligence";
 import { applyStoredResearchRoutePrecisionAudits, RESEARCH_ROUTE_PRECISION_GATE_VERSION, researchRoutePrecisionAuditProgress, routePrecisionAcceptedForActiveNode, routePrecisionAutoDeactivates, routePrecisionJudgmentIdentity, sanitizeResearchRoutePrecisionJudgments } from "../../../lib/research-map-precision";
@@ -250,7 +251,7 @@ type ExistingPrecisionPaperRow = {
   track_summary_en: string;
   search_queries: string;
 };
-type TrackEvidenceCountRow = { track_id: string; confirmed_count: number; pending_count: number };
+type TrackEvidenceCountRow = { track_id: string; confirmed_count: number; pending_count: number; automatic_pending_count: number; auto_confirmed_count: number };
 type TrackReviewQueueCountRow = {
   track_id: string;
   queued_count: number;
@@ -2190,6 +2191,7 @@ async function decideResearchRouteEvolution(
 async function readMap(database: D1Database, spaceId: string, extra: Record<string, unknown> = {}, seedBaselines = true) {
   const tracksResult = await database.prepare("SELECT id, title_zh, title_en, summary_zh, summary_en, search_queries, expansion_count, build_status, build_attempt_count, build_source_status_json, build_error, build_retry_at, user_role, monitoring_status, depth_score, support_score, interaction_score, intelligence_json, intelligence_model, intelligence_updated_at, intelligence_status, intelligence_attempt_count, intelligence_error, intelligence_retry_at, intelligence_lock_token, intelligence_lock_expires_at, intelligence_refresh_requested_at, updated_at FROM research_tracks WHERE space_id = ? ORDER BY position, created_at").bind(spaceId).all<TrackRow>();
   if (!tracksResult.results.length) return { ...emptyResearchMapState(), ...extra };
+  await ensureRouteMaintenanceSchema(database);
   if (seedBaselines) await ensureResearchRouteBaselines(database, spaceId);
   const [papersResult, edgesResult, paperEdgesResult, paperNetworkState, evidenceCountsResult, latestChangesResult, reviewQueueCountsResult, gapDiscoveryResult, discoveryEffectsResult, routePortfolioCounts, routeRevisionsResult, routeEffectivenessResult, routeExperimentResult] = await Promise.all([
     database.prepare(
@@ -2213,11 +2215,13 @@ async function readMap(database: D1Database, spaceId: string, extra: Record<stri
     database.prepare("SELECT status, built_paper_count, model, sources_json, error, updated_at FROM research_paper_network_states WHERE space_id = ? LIMIT 1")
       .bind(spaceId).first<PaperNetworkStateRow>(),
     database.prepare(
-      `SELECT track_id,
-       SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed_count,
-       SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_count
-       FROM research_map_evidence_proposals
-       WHERE space_id = ? AND status IN ('confirmed', 'pending') GROUP BY track_id`,
+      `SELECT ep.track_id,
+       SUM(CASE WHEN ep.status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed_count,
+       SUM(CASE WHEN ep.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+       SUM(CASE WHEN ${automaticRouteWorkSql} THEN 1 ELSE 0 END) AS automatic_pending_count,
+       SUM(CASE WHEN ep.status = 'confirmed' AND ep.id LIKE '${AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX}%' THEN 1 ELSE 0 END) AS auto_confirmed_count
+       FROM research_map_evidence_proposals ep
+       WHERE ep.space_id = ? AND ep.status IN ('confirmed', 'pending') GROUP BY ep.track_id`,
     ).bind(spaceId).all<TrackEvidenceCountRow>(),
     database.prepare(
       `SELECT track_id, kind, title_zh, title_en, summary_zh, summary_en, confidence, created_at
@@ -2380,6 +2384,8 @@ async function readMap(database: D1Database, spaceId: string, extra: Record<stri
     recentPaperCount: heatByTrack.get(row.id)?.recentPaperCount || 0,
     confirmedEvidenceCount: Number(evidenceCountsByTrack.get(row.id)?.confirmed_count || 0),
     pendingEvidenceCount: Number(evidenceCountsByTrack.get(row.id)?.pending_count || 0),
+    automaticEvidencePendingCount: Number(evidenceCountsByTrack.get(row.id)?.automatic_pending_count || 0),
+    automaticEvidenceConfirmedCount: Number(evidenceCountsByTrack.get(row.id)?.auto_confirmed_count || 0),
     queuedForReviewCount: Number(reviewQueueCountsByTrack.get(row.id)?.queued_count || 0),
     reviewingForReviewCount: Number(reviewQueueCountsByTrack.get(row.id)?.reviewing_count || 0),
     recommendedCandidateCount: Number(reviewQueueCountsByTrack.get(row.id)?.recommended_count || 0),

@@ -187,6 +187,39 @@ test('the route workbench has two panels and restores a legacy task link after l
   await expect(reading).toBeInViewport();
 });
 
+test('opening Research starts a candidate review and refreshes the route counts',async({page})=>{
+  let completed=false,runs=0;
+  await page.route('**/api/research-map',async route=>{
+    const response=await route.fetch(),body=await response.json();
+    if(!response.ok()||!body.tracks)return route.fulfill({response});
+    const tracks=body.tracks.map(track=>track.id==="acceptance-quantum"?{
+      ...track,pendingEvidenceCount:completed?1:2,automaticEvidencePendingCount:completed?0:1,
+      automaticEvidenceConfirmedCount:completed?1:0,
+    }:track);
+    return route.fulfill({response,json:{...body,tracks}});
+  });
+  let finish;
+  const modelResult=new Promise(resolve=>{finish=resolve});
+  await page.route('**/api/research-maintenance',async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    expect(route.request().postDataJSON()).toEqual({spaceId:'acceptance-library'});
+    runs++;
+    await modelResult;
+    completed=true;
+    return route.fulfill({json:{reviewed:1,confirmed:1,nextAt:Date.now()+120000}});
+  });
+  await page.goto('/__acceptance/start');
+  await page.goto('/#threads?space=acceptance-library');
+  const lead=page.getByRole('region',{name:'研究线索'}).getByRole('article')
+    .filter({has:page.getByRole('heading',{name:'量子编码条件比较',exact:true})});
+  await expect(lead.getByText('1 篇待后台复核',{exact:true})).toBeVisible();
+  await expect(lead.getByText('1 篇候选可手动选用',{exact:true})).toBeVisible();
+  await expect.poll(()=>runs).toBe(1);
+  finish();
+  await expect(lead.getByText('1 篇已自动收录',{exact:true})).toBeVisible();
+  await expect(lead.getByText('1 篇待后台复核',{exact:true})).toHaveCount(0);
+});
+
 test('route materials show the exact pending papers and keep old search links usable',async({page})=>{
   await page.goto('/__acceptance/start');
   const route='/#thread/acceptance-quantum/';
@@ -222,7 +255,7 @@ test('route materials show the exact pending papers and keep old search links us
   const search=page.getByRole('textbox',{name:'查找研究线索',exact:true});
   const quantum=page.getByRole('button',{name:'进入研究：量子编码条件比较',exact:true});
   await back.click();
-  await expect(page.getByText('1 篇候选待核对',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText('1 篇候选可手动选用',{exact:true}).first()).toBeVisible();
   await search.fill('量子编码');
   await quantum.click();
   await page.reload();

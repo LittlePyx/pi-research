@@ -10,6 +10,7 @@ import {
 import { researchRouteAttention, selectResearchRouteAttention } from "../lib/research-map.ts";
 import {
   autoConfirmReviewedRouteEvidence,
+  automaticRouteWorkSql,
   confirmedExternalResearchMapEvidenceStatements,
   dismissResearchMapEvidence,
   formalResearchMapEvidencePredicate,
@@ -352,20 +353,28 @@ test("background confirmation requires current, direct, grounded route evidence 
       CREATE TABLE research_route_library (track_id TEXT, paper_id TEXT, status TEXT);
       CREATE TABLE research_route_library_reviews (
         space_id TEXT, track_id TEXT, paper_id TEXT, paper_title TEXT, abstract_text TEXT,
-        route_title TEXT, relevance TEXT, assessment_json TEXT
+        route_title TEXT, relevance TEXT, assessment_json TEXT, retry_at INTEGER NOT NULL DEFAULT 0
       );
     `);
-    const abstract = "We derive matching rate-distortion bounds for this source and prove convergence under the stated finite-alphabet conditions.";
+    const abstract = "We derive matching rate-distortion bounds for this source and prove convergence under the stated finite-alphabet conditions. The proof identifies when equality holds.";
     const assessment = JSON.stringify({ canonicalId: "doi:10.1000/a", relevance: "direct", quote: abstract });
     sqlite.prepare("UPDATE paper_insights SET abstract_text=? WHERE paper_id='paper-a'").run(abstract);
     await upsertPendingResearchMapEvidence(database, [proposal({ confidence: 96 })]);
     assert.equal(await autoConfirmReviewedRouteEvidence(database, "space-a"), 0);
 
-    sqlite.prepare("INSERT INTO research_route_library_reviews VALUES ('space-a','track-a','paper-a','A useful theorem',?,'Rate-distortion theory' || char(10) || '率失真理论','direct',?)")
+    const pending = () => sqlite.prepare(`SELECT COUNT(*) AS count FROM research_map_evidence_proposals ep WHERE ep.space_id='space-a' AND ${automaticRouteWorkSql}`).get().count;
+    assert.equal(pending(),1,'the background queue includes current high-confidence candidates awaiting review');
+    sqlite.prepare("INSERT INTO research_route_library_reviews(space_id,track_id,paper_id,paper_title,abstract_text,route_title,relevance,assessment_json) VALUES ('space-a','track-a','paper-a','A useful theorem',?,'Rate-distortion theory' || char(10) || '率失真理论','direct',?)")
       .run(abstract, JSON.stringify({ canonicalId: "doi:10.1000/a", relevance: "direct", quote: "A plausible claim that never occurs in the paper abstract." }));
     assert.equal(await autoConfirmReviewedRouteEvidence(database, "space-a"), 0);
 
     sqlite.prepare("UPDATE research_route_library_reviews SET assessment_json=?").run(assessment);
+    assert.equal(pending(),1,'verified direct candidates remain queued until confirmed');
+    sqlite.exec("UPDATE research_route_library_reviews SET relevance='partial'");
+    assert.equal(pending(),0,'comparative background is available for manual selection');
+    sqlite.exec("UPDATE research_route_library_reviews SET relevance='insufficient',retry_at=unixepoch('now')*1000+3600000");
+    assert.equal(pending(),0,'insufficient evidence remains on its scheduled retry');
+    sqlite.exec("UPDATE research_route_library_reviews SET relevance='direct',retry_at=0");
     for (const [setup, restore] of [
       ["UPDATE research_map_evidence_proposals SET confidence=89", "UPDATE research_map_evidence_proposals SET confidence=96"],
       ["UPDATE paper_insights SET verification_status='pending'", "UPDATE paper_insights SET verification_status='verified'"],

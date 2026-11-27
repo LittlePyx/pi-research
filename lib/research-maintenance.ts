@@ -1,4 +1,5 @@
 import {groundedGraphRelevance,type GraphRelevance} from './graph-task';
+import {automaticRouteWorkSql} from './research-map-evidence';
 import {AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE,routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane} from './research-maintenance-policy';
 
 export const MAINTENANCE_ELIGIBLE_SQL = `SELECT s.id,s.owner_user_id FROM research_spaces s JOIN monitor_runs r ON r.space_id=s.id
@@ -10,16 +11,22 @@ export type MaintenanceReview=(input:{spaceId:string;workspaceId:string;question
 export type MaintenanceGraph=(input:{spaceId:string;workspaceId:string;paperId:string})=>Promise<{status:string;relations:number;updated?:boolean}>;
 
 /** Runs outside page requests. One small batch per lease, spaces and lanes rotate. */
-export async function runResearchMaintenance(database:D1Database,review?:MaintenanceReview,now=Date.now(),refreshGraph?:MaintenanceGraph,refreshRoles?:(input:{spaceId:string;workspaceId:string})=>Promise<void>,confirmRouteEvidence?:(spaceId:string)=>Promise<number>) {
-  await database.prepare(`INSERT OR IGNORE INTO research_maintenance(space_id) SELECT id FROM (${MAINTENANCE_ELIGIBLE_SQL})`).run();
+export async function runResearchMaintenance(database:D1Database,review?:MaintenanceReview,now=Date.now(),refreshGraph?:MaintenanceGraph,refreshRoles?:(input:{spaceId:string;workspaceId:string})=>Promise<void>,confirmRouteEvidence?:(spaceId:string)=>Promise<number>,scope?:{spaceId:string;ownerId:string}) {
+  const eligible=scope?`SELECT s.id,s.owner_user_id FROM research_spaces s JOIN monitor_runs r ON r.space_id=s.id
+    WHERE s.id=? AND s.owner_user_id=? AND r.automation_paused_at IS NULL
+    AND EXISTS (SELECT 1 FROM research_map_evidence_proposals ep WHERE ep.space_id=s.id AND ${automaticRouteWorkSql})`
+    :MAINTENANCE_ELIGIBLE_SQL;
+  const scopeArgs=scope?[scope.spaceId,scope.ownerId]:[];
+  const dueSql=scope?"(next_at<=? OR (lane='graph' AND status<>'retryable'))":"next_at<=?";
+  await database.prepare(`INSERT OR IGNORE INTO research_maintenance(space_id) SELECT id FROM (${eligible})`).bind(...scopeArgs).run();
   const due=await database.prepare(`SELECT m.space_id,m.attempts,m.result_json,e.owner_user_id FROM research_maintenance m
-    JOIN (${MAINTENANCE_ELIGIBLE_SQL}) e ON e.id=m.space_id
-    WHERE m.next_at<=? AND m.lease_until<=? ORDER BY m.last_attempt_at,m.space_id LIMIT 1`)
-    .bind(now,now).first<{space_id:string;attempts:number;result_json:string;owner_user_id:string}>();
+    JOIN (${eligible}) e ON e.id=m.space_id
+    WHERE ${dueSql} AND m.lease_until<=? ORDER BY m.last_attempt_at,m.space_id LIMIT 1`)
+    .bind(...scopeArgs,now,now).first<{space_id:string;attempts:number;result_json:string;owner_user_id:string}>();
   if(!due)return {status:'idle'};
-  const token=crypto.randomUUID(),lane=routeMaintenanceLane(due.attempts);
-  const claim=await database.prepare(`UPDATE research_maintenance SET lock_token=?,lease_until=?,last_attempt_at=?,attempts=attempts+1,status='running',lane=?
-    WHERE space_id=? AND next_at<=? AND lease_until<=?`).bind(token,now+180000,now,lane,due.space_id,now,now).run();
+  const token=crypto.randomUUID(),lane=scope?'route':routeMaintenanceLane(due.attempts);
+  const claim=await database.prepare(`UPDATE research_maintenance SET lock_token=?,lease_until=?,last_attempt_at=?,attempts=attempts+?,status='running',lane=?
+    WHERE space_id=? AND ${dueSql} AND lease_until<=?`).bind(token,now+180000,now,scope?0:1,lane,due.space_id,now,now).run();
   if(!claim.meta.changes)return {status:'busy'};
   let status='idle';let graphProgress=false;let detail:Record<string,unknown>={};
   try{detail.routeCursor=JSON.parse(due.result_json).routeCursor||'';}catch{detail.routeCursor='';}
@@ -36,7 +43,7 @@ export async function runResearchMaintenance(database:D1Database,review?:Mainten
       if(paper&&refreshGraph){const result=await refreshGraph({spaceId:due.space_id,workspaceId:due.owner_user_id.slice('anonymous:'.length),paperId:paper.id});status=result.status;graphProgress=result.updated===true;detail={...detail,paperId:paper.id,title:paper.title,relations:result.relations||0};}
       else if(paper)status='unconfigured';
     } else if(!review) {status='unconfigured';}
-    else if(refreshRoles && due.attempts % 4 === 1) {
+    else if(!scope && refreshRoles && due.attempts % 4 === 1) {
       await refreshRoles({spaceId:due.space_id,workspaceId:due.owner_user_id.slice('anonymous:'.length)});
       status='reviewed';
     } else {
@@ -46,14 +53,16 @@ export async function runResearchMaintenance(database:D1Database,review?:Mainten
         LEFT JOIN research_route_library_reviews rr ON rr.track_id=t.id AND rr.paper_id=p.id
         WHERE t.space_id=? AND ${routeReviewEligibleSql}
         AND (rr.id IS NULL OR NOT (${routeReviewCurrentSql}) OR (rr.relevance='insufficient' AND rr.retry_at<=?))`;
+      const candidateFilter=scope?`AND EXISTS (SELECT 1 FROM research_map_evidence_proposals ep
+        WHERE ep.space_id=p.space_id AND ep.track_id=t.id AND ep.paper_id=p.id AND ${automaticRouteWorkSql})`:'';
       const proposalPriority=confirmRouteEvidence?`EXISTS (SELECT 1 FROM research_map_evidence_proposals ep
         WHERE ep.space_id=p.space_id AND ep.track_id=t.id AND ep.paper_id=p.id
         AND ep.status='pending' AND ep.confidence>=${AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE}) DESC,`:'';
-      const first=await database.prepare(`SELECT t.id AS trackId ${query} ORDER BY ${proposalPriority} CASE WHEN t.id>? THEN 0 ELSE 1 END,t.id,COALESCE(rr.checked_at,0),p.discovered_at,p.id LIMIT 1`)
+      const first=await database.prepare(`SELECT t.id AS trackId ${query} ${candidateFilter} ORDER BY ${proposalPriority} CASE WHEN t.id>? THEN 0 ELSE 1 END,t.id,COALESCE(rr.checked_at,0),p.discovered_at,p.id LIMIT 1`)
         .bind(due.space_id,now,String(detail.routeCursor)).first<{trackId:string}>();
       if(first){
         detail={routeCursor:first.trackId,trackId:first.trackId};
-        const rows=await database.prepare(`SELECT p.id,p.canonical_id AS canonicalId,p.title,substr(COALESCE(i.abstract_text,''),1,5000) AS abstractText,t.id AS trackId,t.title_en AS titleEn,t.title_zh AS titleZh ${query} AND t.id=?
+        const rows=await database.prepare(`SELECT p.id,p.canonical_id AS canonicalId,p.title,substr(COALESCE(i.abstract_text,''),1,5000) AS abstractText,t.id AS trackId,t.title_en AS titleEn,t.title_zh AS titleZh ${query} ${candidateFilter} AND t.id=?
           ORDER BY ${proposalPriority} COALESCE(rr.checked_at,0),COALESCE(i.ever_recommended,0) DESC,p.discovered_at,p.id LIMIT 4`).bind(due.space_id,now,first.trackId).all<RoutePaper>();
         const papers=rows.results,eligible=papers.filter(p=>p.abstractText.length>=120);
         const reviewed=eligible.length?await review({spaceId:due.space_id,workspaceId:due.owner_user_id.slice('anonymous:'.length),question:routeReviewQuestion(papers[0].titleEn,papers[0].titleZh),canonicalIds:eligible.map(p=>p.canonicalId)}):[];
@@ -74,14 +83,19 @@ export async function runResearchMaintenance(database:D1Database,review?:Mainten
         status=saved?'reviewed':'stale';detail={...detail,title:papers[0].titleZh||papers[0].titleEn,reviewed:saved,related};
       }
     }
-    if(lane==='route'&&confirmRouteEvidence){
-      const confirmed=await confirmRouteEvidence(due.space_id);
-      if(confirmed){status='reviewed';detail.confirmed=confirmed;}
-    }
   }catch{status='retryable';}
+  if(lane==='route'&&confirmRouteEvidence){
+    try{
+      const confirmed=await confirmRouteEvidence(due.space_id);
+      if(confirmed){
+        if(status!=='retryable')status='reviewed';
+        detail.confirmed=confirmed;
+      }
+    }catch{status='retryable';}
+  }
   const succeeded=graphProgress||status==='reviewed';
   const finish=await database.prepare(`UPDATE research_maintenance SET status=?,result_json=?,last_success_at=CASE WHEN ? THEN ? ELSE last_success_at END,
     next_at=?,lease_until=0,lock_token=NULL WHERE space_id=? AND lock_token=?`)
-    .bind(status,JSON.stringify(detail),succeeded?1:0,now,now+(status==='retryable'?1800000:600000),due.space_id,token).run();
+    .bind(status,JSON.stringify(detail),succeeded?1:0,now,(scope?Date.now():now)+(status==='retryable'?1800000:scope?120000:600000),due.space_id,token).run();
   return {status:finish.meta.changes?status:'stale',spaceId:due.space_id,lane,...detail};
 }

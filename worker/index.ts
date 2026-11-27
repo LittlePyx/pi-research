@@ -35,6 +35,7 @@ import { developmentUnboundedEnabled } from "../lib/development-policy.mjs";
 import { runLearningStageScheduler } from "../lib/learning-stage-scheduler";
 import { runEmailDigests } from "../lib/email-digest";
 import { autoConfirmReviewedRouteEvidence } from "../lib/research-map-evidence";
+import { ensureRouteMaintenanceSchema } from "../db/research-maintenance-schema";
 import { runResearchMaintenance } from "../lib/research-maintenance";
 import { preparePaperThumbnail, type ThumbnailPaper } from "../lib/prepare-paper-thumbnail";
 import { curatedPaperThumbnail, paperThumbnailKey, reusableThumbnailUrl } from "../lib/paper-thumbnail";
@@ -698,7 +699,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
   const lease = await acquireSchedulerLease(env, trigger);
   if (!lease.acquired) return { acquired: false, trigger };
   if (env.RESEND_API_KEY && env.EMAIL_FROM) ctx.waitUntil(runEmailDigests(env).catch(() => { console.error('Email digest dispatch failed'); }));
-  const maintenanceWork = trigger !== "visit_backstop" ? runResearchMaintenance(env.DB, env.DEEPSEEK_API_KEY ? async input => {
+  const maintenanceWork = trigger !== "visit_backstop" ? ensureRouteMaintenanceSchema(env.DB).then(() => runResearchMaintenance(env.DB, env.DEEPSEEK_API_KEY ? async input => {
     const response = await handler.fetch(new Request("https://pi-research.internal/api/graph-relevance", {
       method: "POST", headers: { "Content-Type": "application/json", Cookie: `pi_anonymous_workspace=${input.workspaceId}` },
       body: JSON.stringify({spaceId:input.spaceId,question:input.question,canonicalIds:input.canonicalIds}),
@@ -719,7 +720,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
       body:JSON.stringify({spaceId:input.spaceId,action:'audit-precision'}),
     }),env,ctx);
     if(!response.ok)throw new Error('role_review_unavailable');
-  } : undefined, spaceId => autoConfirmReviewedRouteEvidence(env.DB, spaceId)).catch(() => {console.error('Research maintenance could not complete');}) : Promise.resolve();
+  } : undefined, spaceId => autoConfirmReviewedRouteEvidence(env.DB, spaceId))).catch(() => {console.error('Research maintenance could not complete');}) : Promise.resolve();
   const { tickId, leaseToken } = lease;
   let dueSpaceCount = 0;
   let startedCount = 0;

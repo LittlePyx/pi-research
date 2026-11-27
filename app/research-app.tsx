@@ -2435,6 +2435,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const activeLearningStep = learningBrowseStep(activeLearningState.path?.steps || [], currentLearningStep, learningBrowseScope, learningBrowseSelection);
   const readableLearningStep = nextReadableLearningStep(activeLearningState.path?.steps || [], activeLearningStep);
   const mapViewActive = view === "threads" || view === "thread-detail";
+  const hasAutomaticRouteWork = researchMap.tracks.some(track => Number(track.automaticEvidencePendingCount) > 0);
   const rankedMonitorPapers = useMemo(
     () => {
       const tierRank: Record<MonitorPaper["recommendationTier"], number> = { must_read: 0, browse: 1, reserve: 2 };
@@ -3288,6 +3289,32 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       .finally(() => { if (!request.signal.aborted) setMapLoading(false); });
     return () => request.abort();
   }, [activeSpace.id, mapViewActive, mapReadRevision]);
+
+  useEffect(() => {
+    if (demo || !mapViewActive || !hasAutomaticRouteWork || mapReadSpaceId !== activeSpace.id) return;
+    const request = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function checkRouteCandidates() {
+      let nextAt = Date.now() + 120_000;
+      try {
+        if (!document.hidden) {
+          const response = await fetch("/api/research-maintenance", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ spaceId: activeSpace.id }),
+            signal: AbortSignal.any([request.signal, AbortSignal.timeout(140_000)]),
+          });
+          if (response.ok && !request.signal.aborted) {
+            const result = await response.json() as { nextAt?: number };
+            if (!request.signal.aborted) setMapReadRevision(revision => revision + 1);
+            if (result.nextAt && result.nextAt > Date.now()) nextAt = result.nextAt;
+          }
+        }
+      } catch { /* The scheduled route pass can retry. */ }
+      if (!request.signal.aborted) timer = setTimeout(checkRouteCandidates, Math.max(15_000, nextAt - Date.now()));
+    }
+    void checkRouteCandidates();
+    return () => { request.abort(); clearTimeout(timer); };
+  }, [activeSpace.id, demo, hasAutomaticRouteWork, mapReadSpaceId, mapViewActive]);
 
   useEffect(() => {
     if (view !== "thread-detail" || researchRouteTab !== "problem" || !selectedThread

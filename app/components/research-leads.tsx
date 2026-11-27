@@ -21,11 +21,18 @@ export function ResearchLeads({ tracks, locale, query, onQuery, onOpen }: {
       return <section key={role}><header><h2>{role === "core" ? (zh ? "主要研究" : "Main research") : role === "support" ? (zh ? "相关方法与工具" : "Related methods & tools") : (zh ? "待探索线索" : "Exploratory leads")}</h2><span>{group.length}</span></header>
         {group.map(track => {
           const material = routeMaterialState(track);
-          const papers = track.papers.filter(p => material.paperIds.includes(p.id));
+          const automatic = Math.min(material.pendingConfirmationCount, track.automaticEvidencePendingCount || 0);
+          const manual = material.pendingConfirmationCount - automatic;
           return <article key={track.id} className="pi-lead-row">
             <div className="pi-lead-main"><h3><MathText inline>{zh ? track.titleZh : track.titleEn}</MathText></h3>
               <p><MathText>{zh ? track.summaryZh : track.summaryEn}</MathText></p>
-              <div className="pi-lead-meta"><span>{papers.length} {zh ? "篇收录材料" : "collected papers"}</span>{material.pendingConfirmationCount > 0 && <span title={zh ? "通过证据核验并确认直接相关的论文会自动收录" : "Papers with verified evidence and confirmed direct relevance are added automatically"}>{material.pendingConfirmationCount} {zh ? "篇候选待核对" : "candidates to check"}</span>}{track.monitoringStatus === "paused" && <span>{zh ? "发现已暂停" : "Discovery paused"}</span>}</div>
+              <div className="pi-lead-meta">
+                <span>{material.paperIds.length} {zh ? "篇收录材料" : "collected papers"}</span>
+                {!!track.automaticEvidenceConfirmedCount && <span>{track.automaticEvidenceConfirmedCount} {zh ? "篇已自动收录" : "added automatically"}</span>}
+                {automatic > 0 && <span>{automatic} {zh ? "篇待后台复核" : "awaiting automatic review"}</span>}
+                {manual > 0 && <span>{manual} {zh ? "篇候选可手动选用" : "available for manual selection"}</span>}
+                {track.monitoringStatus === "paused" && <span>{zh ? "发现已暂停" : "Discovery paused"}</span>}
+              </div>
             </div>
             <div className="pi-lead-reading">
               <button type="button" className="pi-lead-open" onClick={() => onOpen(track)} aria-label={`${zh ? "进入研究：" : "Open research: "}${zh ? track.titleZh : track.titleEn}`}>{zh ? "进入研究" : "Open research"} <span aria-hidden="true">→</span></button>

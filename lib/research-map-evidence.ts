@@ -38,7 +38,7 @@ type EvidenceProposalRow = {
 };
 
 export const PERSISTENT_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX = "network-accept:";
-const AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX = "verified-route-accept:";
+export const AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX = "verified-route-accept:";
 const AUTOMATIC_ROUTE_CURATION_SOURCE = "system_route_confirmation";
 export const SYSTEM_CURATED_RESEARCH_MAP_REVIEW_ID_PREFIX = "system-curated-review:";
 
@@ -454,7 +454,7 @@ export async function reconcileConfirmedResearchMapEvidence(
 }
 
 // All checks are repeated in the write batch against current paper, route and feedback data.
-const automaticRouteEligibility = `ep.status = 'pending' AND ep.decided_at IS NULL AND ep.confidence >= ${AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE}
+const automaticRouteCandidate = `ep.status = 'pending' AND ep.decided_at IS NULL AND ep.confidence >= ${AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE}
  AND ep.id NOT LIKE '${AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX}%'
  AND ep.id NOT LIKE '${SYSTEM_CURATED_RESEARCH_MAP_REVIEW_ID_PREFIX}%'
  AND ${formalResearchMapEvidencePredicate("ep")}
@@ -467,20 +467,31 @@ const automaticRouteEligibility = `ep.status = 'pending' AND ep.decided_at IS NU
   SELECT 1 FROM monitored_papers p
   JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
   JOIN research_tracks t ON t.id = ep.track_id AND t.space_id = ep.space_id
-  JOIN research_route_library_reviews rr ON rr.space_id = p.space_id AND rr.track_id = t.id AND rr.paper_id = p.id
   JOIN monitor_runs run ON run.space_id = ep.space_id AND run.automation_paused_at IS NULL
   WHERE p.id = ep.paper_id AND p.space_id = ep.space_id
+   AND length(trim(i.abstract_text)) >= 120
    AND ${routeReviewEligibleSql}
-   AND rr.relevance = 'direct' AND CASE WHEN json_valid(rr.assessment_json) THEN
-    ${routeReviewCurrentSql}
-    AND json_extract(rr.assessment_json, '$.relevance') = 'direct'
-    AND length(json_extract(rr.assessment_json, '$.quote')) BETWEEN 35 AND 900
-    AND instr(rr.abstract_text, json_extract(rr.assessment_json, '$.quote')) > 0
-   ELSE 0 END
    AND NOT EXISTS (SELECT 1 FROM research_track_papers material
     WHERE material.space_id = p.space_id AND material.canonical_id = p.canonical_id
      AND NOT (material.track_id = ep.track_id AND material.curation_source = '${AUTOMATIC_ROUTE_CURATION_SOURCE}'))
  )`;
+
+const currentRouteReview = `FROM research_route_library_reviews rr
+ JOIN monitored_papers p ON p.id=rr.paper_id AND p.space_id=rr.space_id
+ JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id
+ JOIN research_tracks t ON t.id=rr.track_id AND t.space_id=rr.space_id
+ WHERE rr.space_id=ep.space_id AND rr.paper_id=ep.paper_id AND rr.track_id=ep.track_id
+ AND CASE WHEN json_valid(rr.assessment_json) THEN ${routeReviewCurrentSql} ELSE 0 END`;
+const directlyRelevantRouteReview = `EXISTS (SELECT 1 ${currentRouteReview}
+ AND rr.relevance = 'direct' AND CASE WHEN json_valid(rr.assessment_json) THEN
+    json_extract(rr.assessment_json, '$.relevance') = 'direct'
+    AND length(json_extract(rr.assessment_json, '$.quote')) BETWEEN 35 AND 900
+    AND instr(rr.abstract_text, json_extract(rr.assessment_json, '$.quote')) > 0
+   ELSE 0 END)`;
+const automaticRouteEligibility = `${automaticRouteCandidate} AND ${directlyRelevantRouteReview}`;
+export const automaticRouteWorkSql = `${automaticRouteCandidate}
+ AND (${directlyRelevantRouteReview} OR NOT EXISTS (SELECT 1 ${currentRouteReview}
+  AND (rr.relevance <> 'insufficient' OR rr.retry_at > unixepoch('now') * 1000)))`;
 
 export async function autoConfirmReviewedRouteEvidence(database: D1Database, spaceId: string) {
   const candidates = await database.prepare(
