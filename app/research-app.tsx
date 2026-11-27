@@ -1366,7 +1366,7 @@ function RouteLearningNote({ track, locale }: { track: ResearchTrack; locale: Lo
   const copy = {
     paused: { zh: "自动扫描已停；历史节点、候选和反馈全部保留，恢复后继续参与排序。", en: "Automatic scans are stopped. Historical nodes, candidates, and feedback remain and rejoin ranking after resume." },
     reinforcing: { zh: "已有接受或完成阅读的结果作为正向证据，正在参与这条路线下一轮检索排序。", en: "Accepted or completed-reading outcomes now provide positive evidence for this route's next query ranking." },
-    awaiting_feedback: { zh: "已有论文通过质量评估，等待你的阅读判断；未确认前不会写入正式路线。", en: "Papers passed quality review and await your judgment; none enter the formal route before confirmation." },
+    awaiting_feedback: { zh: "通过质量评估的论文正在等待路线核对。依据充分的直接相关论文会自动收录。", en: "Papers passed quality review and await a route check. Directly relevant papers with sufficient evidence are added automatically." },
     rebalancing: { zh: "多篇候选进入深评但尚未通过，下一轮会降低相似低产分支，同时保留有限探索。", en: "Several candidates reached deep review without passing, so similar low-yield branches are down-ranked while bounded exploration remains." },
     observing: { zh: "已有发现或候选进入质量流程；样本尚少，当前保持中性探索。", en: "Discoveries have entered the quality flow; the sample is still small, so exploration remains neutral." },
     neutral: { zh: "还没有足够结果改变路线预算；下一轮按当前主攻、辅助或探索定位运行。", en: "There are not enough outcomes to change route budget; the next cycle follows its current core, support, or explore role." },
@@ -4680,7 +4680,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       ? (locale === "zh" ? `请基于当前真实论文，分析“${title}”的证据缺口，解释还缺什么证据，并给出下一步可核验的检索和阅读建议。` : `Using the current real papers, analyze the evidence gap in “${title}” and propose a verifiable next search and reading plan.`)
       : focus === "agenda"
         ? (locale === "zh" ? `请把“${title}”当前的关键机会、观察信号和证据缺口拆成一个可执行的研究议程，并明确每一步应核对哪些论文证据。` : `Turn the current opportunity, watch signal, and evidence gap for “${title}” into an actionable research agenda with paper evidence to verify at every step.`)
-        : (locale === "zh" ? `请基于“${title}”路线中的真实论文解释当前判断、关键机会和主要不确定性，并明确区分用户确认纳入的论文、路线参考材料与已完成书目和摘要证据核对的推荐。` : `Explain the current assessment, key opportunity, and main uncertainty for “${title}” using its real papers, separating user-confirmed route papers, route reference material, and recommendations that passed bibliographic and abstract evidence checks.`);
+        : (locale === "zh" ? `请基于“${title}”路线中的真实论文解释当前判断、关键机会和主要不确定性，并明确区分已确认纳入的论文、路线参考材料与已完成书目和摘要证据核对的推荐。` : `Explain the current assessment, key opportunity, and main uncertainty for “${title}” using its real papers, separating confirmed route papers, route reference material, and recommendations that passed bibliographic and abstract evidence checks.`);
     setQuestion(focusPrompt);
     setAskOpen(true);
   };

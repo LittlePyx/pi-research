@@ -1,5 +1,5 @@
 import {groundedGraphRelevance,type GraphRelevance} from './graph-task';
-import {routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane} from './research-maintenance-policy';
+import {AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE,routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane} from './research-maintenance-policy';
 
 export const MAINTENANCE_ELIGIBLE_SQL = `SELECT s.id,s.owner_user_id FROM research_spaces s JOIN monitor_runs r ON r.space_id=s.id
  WHERE s.owner_user_id LIKE 'anonymous:%' AND r.automation_paused_at IS NULL
@@ -10,7 +10,7 @@ export type MaintenanceReview=(input:{spaceId:string;workspaceId:string;question
 export type MaintenanceGraph=(input:{spaceId:string;workspaceId:string;paperId:string})=>Promise<{status:string;relations:number;updated?:boolean}>;
 
 /** Runs outside page requests. One small batch per lease, spaces and lanes rotate. */
-export async function runResearchMaintenance(database:D1Database,review?:MaintenanceReview,now=Date.now(),refreshGraph?:MaintenanceGraph,refreshRoles?:(input:{spaceId:string;workspaceId:string})=>Promise<void>) {
+export async function runResearchMaintenance(database:D1Database,review?:MaintenanceReview,now=Date.now(),refreshGraph?:MaintenanceGraph,refreshRoles?:(input:{spaceId:string;workspaceId:string})=>Promise<void>,confirmRouteEvidence?:(spaceId:string)=>Promise<number>) {
   await database.prepare(`INSERT OR IGNORE INTO research_maintenance(space_id) SELECT id FROM (${MAINTENANCE_ELIGIBLE_SQL})`).run();
   const due=await database.prepare(`SELECT m.space_id,m.attempts,m.result_json,e.owner_user_id FROM research_maintenance m
     JOIN (${MAINTENANCE_ELIGIBLE_SQL}) e ON e.id=m.space_id
@@ -46,12 +46,15 @@ export async function runResearchMaintenance(database:D1Database,review?:Mainten
         LEFT JOIN research_route_library_reviews rr ON rr.track_id=t.id AND rr.paper_id=p.id
         WHERE t.space_id=? AND ${routeReviewEligibleSql}
         AND (rr.id IS NULL OR NOT (${routeReviewCurrentSql}) OR (rr.relevance='insufficient' AND rr.retry_at<=?))`;
-      const first=await database.prepare(`SELECT t.id AS trackId ${query} ORDER BY CASE WHEN t.id>? THEN 0 ELSE 1 END,t.id,COALESCE(rr.checked_at,0),p.discovered_at,p.id LIMIT 1`)
+      const proposalPriority=confirmRouteEvidence?`EXISTS (SELECT 1 FROM research_map_evidence_proposals ep
+        WHERE ep.space_id=p.space_id AND ep.track_id=t.id AND ep.paper_id=p.id
+        AND ep.status='pending' AND ep.confidence>=${AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE}) DESC,`:'';
+      const first=await database.prepare(`SELECT t.id AS trackId ${query} ORDER BY ${proposalPriority} CASE WHEN t.id>? THEN 0 ELSE 1 END,t.id,COALESCE(rr.checked_at,0),p.discovered_at,p.id LIMIT 1`)
         .bind(due.space_id,now,String(detail.routeCursor)).first<{trackId:string}>();
       if(first){
         detail={routeCursor:first.trackId,trackId:first.trackId};
         const rows=await database.prepare(`SELECT p.id,p.canonical_id AS canonicalId,p.title,substr(COALESCE(i.abstract_text,''),1,5000) AS abstractText,t.id AS trackId,t.title_en AS titleEn,t.title_zh AS titleZh ${query} AND t.id=?
-          ORDER BY COALESCE(rr.checked_at,0),COALESCE(i.ever_recommended,0) DESC,p.discovered_at,p.id LIMIT 4`).bind(due.space_id,now,first.trackId).all<RoutePaper>();
+          ORDER BY ${proposalPriority} COALESCE(rr.checked_at,0),COALESCE(i.ever_recommended,0) DESC,p.discovered_at,p.id LIMIT 4`).bind(due.space_id,now,first.trackId).all<RoutePaper>();
         const papers=rows.results,eligible=papers.filter(p=>p.abstractText.length>=120);
         const reviewed=eligible.length?await review({spaceId:due.space_id,workspaceId:due.owner_user_id.slice('anonymous:'.length),question:routeReviewQuestion(papers[0].titleEn,papers[0].titleZh),canonicalIds:eligible.map(p=>p.canonicalId)}):[];
         const checked=groundedGraphRelevance(reviewed,papers);let saved=0,related=0;
@@ -70,6 +73,10 @@ export async function runResearchMaintenance(database:D1Database,review?:Mainten
         }
         status=saved?'reviewed':'stale';detail={...detail,title:papers[0].titleZh||papers[0].titleEn,reviewed:saved,related};
       }
+    }
+    if(lane==='route'&&confirmRouteEvidence){
+      const confirmed=await confirmRouteEvidence(due.space_id);
+      if(confirmed){status='reviewed';detail.confirmed=confirmed;}
     }
   }catch{status='retryable';}
   const succeeded=graphProgress||status==='reviewed';

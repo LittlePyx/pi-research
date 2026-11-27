@@ -34,6 +34,7 @@ import { SCHEDULED_RESEARCH_ROUTE_EVOLUTION_SQL } from "../lib/research-route-ev
 import { developmentUnboundedEnabled } from "../lib/development-policy.mjs";
 import { runLearningStageScheduler } from "../lib/learning-stage-scheduler";
 import { runEmailDigests } from "../lib/email-digest";
+import { autoConfirmReviewedRouteEvidence } from "../lib/research-map-evidence";
 import { runResearchMaintenance } from "../lib/research-maintenance";
 import { preparePaperThumbnail, type ThumbnailPaper } from "../lib/prepare-paper-thumbnail";
 import { curatedPaperThumbnail, paperThumbnailKey, reusableThumbnailUrl } from "../lib/paper-thumbnail";
@@ -718,7 +719,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
       body:JSON.stringify({spaceId:input.spaceId,action:'audit-precision'}),
     }),env,ctx);
     if(!response.ok)throw new Error('role_review_unavailable');
-  } : undefined).catch(() => {console.error('Research maintenance could not complete');}) : Promise.resolve();
+  } : undefined, spaceId => autoConfirmReviewedRouteEvidence(env.DB, spaceId)).catch(() => {console.error('Research maintenance could not complete');}) : Promise.resolve();
   const { tickId, leaseToken } = lease;
   let dueSpaceCount = 0;
   let startedCount = 0;

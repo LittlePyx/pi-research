@@ -1,4 +1,5 @@
-/** Retain explicit user decisions; automatic matching is never formal evidence. */
+/** Retain explicit user decisions when reviewing route relevance. */
+export const AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE = 90;
 export const routeReviewCurrentSql = `rr.paper_title=p.title AND json_extract(rr.assessment_json,'$.canonicalId')=p.canonical_id AND rr.abstract_text=substr(COALESCE(i.abstract_text,''),1,5000) AND rr.route_title=t.title_en || char(10) || t.title_zh`;
 export const routeReviewEligibleSql = `COALESCE(t.monitoring_status,'active')='active'
   AND NOT EXISTS(SELECT 1 FROM research_route_library m WHERE m.track_id=t.id AND m.paper_id=p.id AND m.status='excluded')

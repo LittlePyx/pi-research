@@ -9,6 +9,7 @@ import {
 } from "../lib/monitor-candidate-queue.ts";
 import { researchRouteAttention, selectResearchRouteAttention } from "../lib/research-map.ts";
 import {
+  autoConfirmReviewedRouteEvidence,
   confirmedExternalResearchMapEvidenceStatements,
   dismissResearchMapEvidence,
   formalResearchMapEvidencePredicate,
@@ -342,6 +343,71 @@ function proposal(overrides = {}) {
     ...overrides,
   };
 }
+
+test("background confirmation requires current, direct, grounded route evidence and leaves feedback to the user", async () => {
+  const { sqlite, database } = createFixture();
+  try {
+    sqlite.exec(`
+      ALTER TABLE research_tracks ADD COLUMN monitoring_status TEXT NOT NULL DEFAULT 'active';
+      CREATE TABLE research_route_library (track_id TEXT, paper_id TEXT, status TEXT);
+      CREATE TABLE research_route_library_reviews (
+        space_id TEXT, track_id TEXT, paper_id TEXT, paper_title TEXT, abstract_text TEXT,
+        route_title TEXT, relevance TEXT, assessment_json TEXT
+      );
+    `);
+    const abstract = "We derive matching rate-distortion bounds for this source and prove convergence under the stated finite-alphabet conditions.";
+    const assessment = JSON.stringify({ canonicalId: "doi:10.1000/a", relevance: "direct", quote: abstract });
+    sqlite.prepare("UPDATE paper_insights SET abstract_text=? WHERE paper_id='paper-a'").run(abstract);
+    await upsertPendingResearchMapEvidence(database, [proposal({ confidence: 96 })]);
+    assert.equal(await autoConfirmReviewedRouteEvidence(database, "space-a"), 0);
+
+    sqlite.prepare("INSERT INTO research_route_library_reviews VALUES ('space-a','track-a','paper-a','A useful theorem',?,'Rate-distortion theory' || char(10) || '率失真理论','direct',?)")
+      .run(abstract, JSON.stringify({ canonicalId: "doi:10.1000/a", relevance: "direct", quote: "A plausible claim that never occurs in the paper abstract." }));
+    assert.equal(await autoConfirmReviewedRouteEvidence(database, "space-a"), 0);
+
+    sqlite.prepare("UPDATE research_route_library_reviews SET assessment_json=?").run(assessment);
+    for (const [setup, restore] of [
+      ["UPDATE research_map_evidence_proposals SET confidence=89", "UPDATE research_map_evidence_proposals SET confidence=96"],
+      ["UPDATE paper_insights SET verification_status='pending'", "UPDATE paper_insights SET verification_status='verified'"],
+      ["UPDATE research_route_library_reviews SET relevance='partial'", "UPDATE research_route_library_reviews SET relevance='direct'"],
+      ["UPDATE research_tracks SET title_en='Changed topic' WHERE id='track-a'", "UPDATE research_tracks SET title_en='Rate-distortion theory' WHERE id='track-a'"],
+      ["UPDATE monitor_runs SET automation_paused_at=CURRENT_TIMESTAMP", "UPDATE monitor_runs SET automation_paused_at=NULL"],
+      ["INSERT INTO research_route_library VALUES ('track-a','paper-a','excluded')", "DELETE FROM research_route_library"],
+    ]) {
+      sqlite.exec(setup);
+      assert.equal(await autoConfirmReviewedRouteEvidence(database, "space-a"), 0, setup);
+      sqlite.exec(restore);
+    }
+
+    assert.equal(await autoConfirmReviewedRouteEvidence(database, "space-b"), 0);
+    const interrupted = { ...database, async batch(statements) {
+      sqlite.exec("INSERT INTO research_route_library VALUES ('track-a','paper-a','excluded')");
+      return database.batch(statements);
+    } };
+    assert.equal(await autoConfirmReviewedRouteEvidence(interrupted, "space-a"), 0);
+    assert.equal(count(sqlite, "research_map_changes"), 0);
+    sqlite.exec("DELETE FROM research_route_library");
+    assert.equal(await autoConfirmReviewedRouteEvidence(database, "space-a"), 1);
+    const selection = await readResearchMapEvidenceOutcome(database, "space-a", "paper-a");
+    assert.equal(selection.status, "confirmed");
+    assert.equal(selection.formal, true);
+    assert.equal(sqlite.prepare("SELECT curation_source FROM research_track_papers").get().curation_source, "system_route_confirmation");
+    assert.equal(count(sqlite, "research_map_changes"), 1);
+    assert.equal(count(sqlite, "paper_feedback"), 0);
+    assert.equal(count(sqlite, "paper_reading_progress"), 0);
+    assert.equal(await autoConfirmReviewedRouteEvidence(database, "space-a"), 0);
+    await database.batch(reconcileResearchMapEvidenceStatements(database, "space-a", "paper-a"));
+    assert.equal((await readResearchMapEvidenceOutcome(database, "space-a", "paper-a")).status, "confirmed");
+
+    sqlite.exec("INSERT INTO paper_feedback (id,space_id,paper_id,feedback) VALUES ('feedback-a','space-a','paper-a','not_relevant')");
+    await database.batch(reconcileResearchMapEvidenceStatements(database, "space-a", "paper-a"));
+    assert.equal((await readResearchMapEvidenceOutcome(database, "space-a", "paper-a")).status, "dismissed");
+    assert.equal(count(sqlite, "research_track_papers"), 0);
+    assert.equal(await autoConfirmReviewedRouteEvidence(database, "space-a"), 0);
+  } finally {
+    sqlite.close();
+  }
+});
 
 function count(sqlite, table) {
   return Number(sqlite.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count);

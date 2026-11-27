@@ -222,6 +222,7 @@ test('route materials show the exact pending papers and keep old search links us
   const search=page.getByRole('textbox',{name:'查找研究线索',exact:true});
   const quantum=page.getByRole('button',{name:'进入研究：量子编码条件比较',exact:true});
   await back.click();
+  await expect(page.getByText('1 篇候选待核对',{exact:true}).first()).toBeVisible();
   await search.fill('量子编码');
   await quantum.click();
   await page.reload();

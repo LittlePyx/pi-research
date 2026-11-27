@@ -1,3 +1,5 @@
+import { AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE, routeReviewCurrentSql, routeReviewEligibleSql } from "./research-maintenance-policy.ts";
+
 export type ResearchMapEvidenceProposalInput = {
   id?: string;
   spaceId: string;
@@ -36,11 +38,12 @@ type EvidenceProposalRow = {
 };
 
 export const PERSISTENT_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX = "network-accept:";
+const AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX = "verified-route-accept:";
+const AUTOMATIC_ROUTE_CURATION_SOURCE = "system_route_confirmation";
 export const SYSTEM_CURATED_RESEARCH_MAP_REVIEW_ID_PREFIX = "system-curated-review:";
 
 /**
- * A paper can be curated into a route after an explicit user decision, but it
- * is only presented as a scientific route change after the recommendation
+ * A paper is only presented as a scientific route change after the recommendation
  * content has passed the independent evidence audit. `paperIdExpression` lets read-only projections
  * audit inferred/legacy rows without requiring a persisted map-change alias.
  */
@@ -316,7 +319,7 @@ function activeEvidenceRow(rows: EvidenceProposalRow[]) {
 }
 
 /**
- * Reads the authoritative user-decision state for a paper's active route proposal.
+ * Reads the authoritative selection state for a paper's active route proposal.
  * `formal` deliberately requires both confirmation and the independent recommendation
  * audit; a user click alone can never make an unverified paper formal route evidence.
  */
@@ -338,8 +341,9 @@ export async function readResearchMapEvidenceOutcome(
   };
 }
 
-function isPersistentExplicitAcceptance(row: EvidenceProposalRow) {
-  return row.status === "confirmed" && row.id.startsWith(PERSISTENT_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX);
+function isPersistentRouteAcceptance(row: EvidenceProposalRow) {
+  return row.status === "confirmed" && (row.id.startsWith(PERSISTENT_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX)
+    || row.id.startsWith(AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX));
 }
 
 function isSystemCuratedReview(row: EvidenceProposalRow) {
@@ -366,8 +370,7 @@ function invalidationStatements(database: D1Database, spaceId: string, trackIds:
 
 /**
  * Repairs formal map rows from the reviewed evidence ledger only. This is the
- * safe replacement for the legacy recommendation reconciler: pending model
- * proposals are never routed or promoted here, and no LLM call is involved.
+ * repair path for already confirmed proposals. It does not call the model.
  */
 export async function reconcileConfirmedResearchMapEvidence(
   database: D1Database,
@@ -450,9 +453,54 @@ export async function reconcileConfirmedResearchMapEvidence(
   return { changed: rows.results.length, trackIds };
 }
 
-const decisionCtes = `WITH active AS (
+// All checks are repeated in the write batch against current paper, route and feedback data.
+const automaticRouteEligibility = `ep.status = 'pending' AND ep.decided_at IS NULL AND ep.confidence >= ${AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE}
+ AND ep.id NOT LIKE '${AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX}%'
+ AND ep.id NOT LIKE '${SYSTEM_CURATED_RESEARCH_MAP_REVIEW_ID_PREFIX}%'
+ AND ${formalResearchMapEvidencePredicate("ep")}
+ AND NOT EXISTS (
+  SELECT 1 FROM research_map_evidence_proposals other
+  WHERE other.space_id = ep.space_id AND other.paper_id = ep.paper_id AND other.id <> ep.id
+    AND (other.status IN ('pending', 'confirmed') OR (other.status = 'dismissed' AND other.decided_at IS NOT NULL))
+ )
+ AND EXISTS (
+  SELECT 1 FROM monitored_papers p
+  JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
+  JOIN research_tracks t ON t.id = ep.track_id AND t.space_id = ep.space_id
+  JOIN research_route_library_reviews rr ON rr.space_id = p.space_id AND rr.track_id = t.id AND rr.paper_id = p.id
+  JOIN monitor_runs run ON run.space_id = ep.space_id AND run.automation_paused_at IS NULL
+  WHERE p.id = ep.paper_id AND p.space_id = ep.space_id
+   AND ${routeReviewEligibleSql}
+   AND rr.relevance = 'direct' AND CASE WHEN json_valid(rr.assessment_json) THEN
+    ${routeReviewCurrentSql}
+    AND json_extract(rr.assessment_json, '$.relevance') = 'direct'
+    AND length(json_extract(rr.assessment_json, '$.quote')) BETWEEN 35 AND 900
+    AND instr(rr.abstract_text, json_extract(rr.assessment_json, '$.quote')) > 0
+   ELSE 0 END
+   AND NOT EXISTS (SELECT 1 FROM research_track_papers material
+    WHERE material.space_id = p.space_id AND material.canonical_id = p.canonical_id
+     AND NOT (material.track_id = ep.track_id AND material.curation_source = '${AUTOMATIC_ROUTE_CURATION_SOURCE}'))
+ )`;
+
+export async function autoConfirmReviewedRouteEvidence(database: D1Database, spaceId: string) {
+  const candidates = await database.prepare(
+    `SELECT ep.paper_id FROM research_map_evidence_proposals ep WHERE ep.space_id = ? AND ${automaticRouteEligibility}
+     ORDER BY ep.confidence DESC, ep.created_at, ep.id LIMIT 8`,
+  ).bind(spaceId).all<{ paper_id: string }>();
+  let changed = 0;
+  for (const { paper_id } of candidates.results) {
+    const writes = await database.batch(reconcileResearchMapEvidenceStatements(database, spaceId, paper_id, true));
+    changed += Number(writes[0]?.meta.changes || 0);
+  }
+  return changed;
+}
+
+const protectedConfirmation = (id: string) =>
+  `(${id} LIKE '${PERSISTENT_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX}%' OR ${id} LIKE '${AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX}%')`;
+
+const decisionCtes = (automatic: boolean) => `WITH active AS (
   SELECT ep.* FROM research_map_evidence_proposals ep
-  WHERE ep.space_id = ?1 AND ep.paper_id = ?2
+  WHERE ep.space_id = ?1 AND ep.paper_id = ?2 ${automatic ? "AND (" + automaticRouteEligibility + ")" : ""}
   ORDER BY CASE ep.status WHEN 'pending' THEN 0 WHEN 'confirmed' THEN 1 ELSE 2 END, ep.rowid DESC
   LIMIT 1
 ), final_state AS (
@@ -464,19 +512,12 @@ const decisionCtes = `WITH active AS (
   WHERE p.space_id = ?1 AND p.id = ?2
 )`;
 
-const finalStateAccepts = `final_state.feedback <> 'not_relevant'
+const userStateAccepts = `final_state.feedback <> 'not_relevant'
  AND (final_state.saved = 1 OR final_state.feedback = 'relevant'
   OR final_state.reading_status IN ('read', 'mastered', 'cited'))`;
-const finalStateDismisses = "final_state.feedback = 'not_relevant'";
-const finalStateIsNeutral = `final_state.feedback <> 'not_relevant' AND final_state.saved = 0
+const userStateDismisses = "final_state.feedback = 'not_relevant'";
+const userStateIsNeutral = `final_state.feedback <> 'not_relevant' AND final_state.saved = 0
  AND final_state.feedback <> 'relevant' AND final_state.reading_status NOT IN ('read', 'mastered', 'cited')`;
-const activeDecisionChanges = `(
- (${finalStateAccepts} AND active.status <> 'confirmed')
- OR (${finalStateDismisses} AND active.status <> 'dismissed')
- OR (${finalStateIsNeutral} AND active.status <> 'pending'
-  AND NOT (active.status = 'confirmed' AND active.id LIKE '${PERSISTENT_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX}%'))
-)`;
-
 /**
  * Returns, but deliberately does not execute, the complete evidence reconciliation.
  * Callers can append these statements after their feedback/progress UPSERT in the
@@ -486,18 +527,31 @@ export function reconcileResearchMapEvidenceStatements(
   database: D1Database,
   spaceId: string,
   paperId: string,
+  automatic = false,
 ) {
+  const ctes = decisionCtes(automatic);
+  const finalStateAccepts = automatic ? "1" : userStateAccepts;
+  const finalStateDismisses = automatic ? "0" : userStateDismisses;
+  const finalStateIsNeutral = automatic ? "0" : userStateIsNeutral;
+  const curationSource = automatic ? AUTOMATIC_ROUTE_CURATION_SOURCE : "";
+  const restoreSource = automatic ? AUTOMATIC_ROUTE_CURATION_SOURCE : "user_evidence_confirmation";
+  const activeDecisionChanges = `(
+   (${finalStateAccepts} AND active.status <> 'confirmed')
+   OR (${finalStateDismisses} AND active.status <> 'dismissed')
+   OR (${finalStateIsNeutral} AND active.status <> 'pending'
+    AND NOT (active.status = 'confirmed' AND ${protectedConfirmation("active.id")}))
+  )`;
   const bind = (sql: string, id?: string) => database.prepare(sql).bind(...(id ? [spaceId, paperId, id] : [spaceId, paperId]));
   return [
     bind(
-      `${decisionCtes}
+      `${ctes}
        INSERT INTO research_track_papers
        (id, track_id, space_id, canonical_id, doi, title, authors, venue, url, published_at, citation_count, role,
-        summary_zh, summary_en, rationale_zh, rationale_en, position)
+        summary_zh, summary_en, rationale_zh, rationale_en, position, curation_source)
        SELECT ?3, active.track_id, ?1, p.canonical_id, p.doi, p.title, p.authors, p.venue, p.url, p.published_at,
         p.citation_count, CASE active.map_role WHEN 'foundation' THEN 'foundation' WHEN 'milestone' THEN 'milestone' ELSE 'frontier' END,
         COALESCE(i.summary_zh, ''), COALESCE(i.summary_en, ''), active.rationale_zh, active.rationale_en,
-        (SELECT COALESCE(MAX(position) + 1, 0) FROM research_track_papers WHERE track_id = active.track_id)
+        (SELECT COALESCE(MAX(position) + 1, 0) FROM research_track_papers WHERE track_id = active.track_id), '${curationSource}'
        FROM active JOIN final_state
        JOIN monitored_papers p ON p.id = active.paper_id AND p.space_id = active.space_id
        LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
@@ -509,11 +563,11 @@ export function reconcileResearchMapEvidenceStatements(
         curation_status = 'active', curation_reason_code = 'restored',
         curation_reason_zh = '用户确认后恢复为正式路线证据。',
         curation_reason_en = 'Restored as formal route evidence after user confirmation.',
-        curation_source = 'user_evidence_confirmation', curation_updated_at = CURRENT_TIMESTAMP`,
+        curation_source = '${restoreSource}', curation_updated_at = CURRENT_TIMESTAMP`,
       `proposal-track-paper:${crypto.randomUUID()}`,
     ),
     bind(
-      `${decisionCtes}
+      `${ctes}
        INSERT INTO research_map_changes
        (id, space_id, track_id, paper_id, kind, title_zh, title_en, summary_zh, summary_en, confidence)
        SELECT ?3, ?1, active.track_id, ?2, 'new_evidence',
@@ -529,16 +583,16 @@ export function reconcileResearchMapEvidenceStatements(
       `proposal-map-change:${crypto.randomUUID()}`,
     ),
     bind(
-      `${decisionCtes}
+      `${ctes}
        DELETE FROM research_map_changes WHERE space_id = ?1 AND paper_id = ?2 AND kind = 'new_evidence'
         AND track_id = (SELECT track_id FROM active)
         AND EXISTS (SELECT 1 FROM active JOIN final_state WHERE
          (${finalStateDismisses} AND active.status <> 'dismissed')
          OR (${finalStateIsNeutral} AND active.status <> 'pending'
-          AND NOT (active.status = 'confirmed' AND active.id LIKE '${PERSISTENT_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX}%')))`,
+          AND NOT (active.status = 'confirmed' AND ${protectedConfirmation("active.id")})))`,
     ),
     bind(
-      `${decisionCtes}
+      `${ctes}
        DELETE FROM research_track_papers WHERE space_id = ?1
         AND track_id = (SELECT track_id FROM active)
         AND canonical_id = (SELECT canonical_id FROM monitored_papers WHERE id = ?2 AND space_id = ?1)
@@ -546,10 +600,10 @@ export function reconcileResearchMapEvidenceStatements(
         AND EXISTS (SELECT 1 FROM active JOIN final_state WHERE
          (${finalStateDismisses} AND active.status <> 'dismissed')
          OR (${finalStateIsNeutral} AND active.status <> 'pending'
-          AND NOT (active.status = 'confirmed' AND active.id LIKE '${PERSISTENT_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX}%')))`,
+          AND NOT (active.status = 'confirmed' AND ${protectedConfirmation("active.id")})))`,
     ),
     bind(
-      `${decisionCtes}
+      `${ctes}
        UPDATE research_tracks SET intelligence_status = 'pending', intelligence_attempt_count = 0,
         intelligence_error = NULL, intelligence_retry_at = NULL, intelligence_lock_token = NULL,
         intelligence_lock_expires_at = NULL, intelligence_refresh_requested_at = CURRENT_TIMESTAMP,
@@ -558,12 +612,12 @@ export function reconcileResearchMapEvidenceStatements(
         AND EXISTS (SELECT 1 FROM active JOIN final_state WHERE ${activeDecisionChanges})`,
     ),
     bind(
-      `${decisionCtes}
+      `${ctes}
        DELETE FROM monitor_query_plans WHERE space_id = ?1 AND plan_date >= date('now')
         AND EXISTS (SELECT 1 FROM active JOIN final_state WHERE ${activeDecisionChanges})`,
     ),
     bind(
-      `${decisionCtes}
+      `${ctes}
        INSERT INTO research_paper_network_states
        (space_id, status, built_paper_count, model, sources_json, error, updated_at)
        SELECT ?1, 'idle', 0, '', '[]', NULL, CURRENT_TIMESTAMP
@@ -571,15 +625,16 @@ export function reconcileResearchMapEvidenceStatements(
        ON CONFLICT(space_id) DO UPDATE SET status = 'idle', error = NULL, updated_at = CURRENT_TIMESTAMP`,
     ),
     bind(
-      `${decisionCtes}
+      `${ctes}
        UPDATE research_map_evidence_proposals SET status = 'confirmed',
+        ${automatic ? "id = '" + AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX + "' || id," : ""}
         decided_at = COALESCE(decided_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP
        WHERE id = (SELECT id FROM active) AND space_id = ?1
         AND EXISTS (SELECT 1 FROM final_state WHERE ${finalStateAccepts})
         AND status <> 'confirmed'`,
     ),
     bind(
-      `${decisionCtes}
+      `${ctes}
        UPDATE research_map_evidence_proposals SET status = 'dismissed', decided_at = CURRENT_TIMESTAMP,
         updated_at = CURRENT_TIMESTAMP
        WHERE id = (SELECT id FROM active) AND space_id = ?1
@@ -587,13 +642,13 @@ export function reconcileResearchMapEvidenceStatements(
         AND status <> 'dismissed'`,
     ),
     bind(
-      `${decisionCtes}
+      `${ctes}
        UPDATE research_map_evidence_proposals SET status = 'pending', decided_at = NULL,
         updated_at = CURRENT_TIMESTAMP
        WHERE id = (SELECT id FROM active) AND space_id = ?1
         AND EXISTS (SELECT 1 FROM final_state WHERE ${finalStateIsNeutral})
         AND status <> 'pending'
-        AND NOT (status = 'confirmed' AND id LIKE '${PERSISTENT_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX}%')`,
+        AND NOT (status = 'confirmed' AND ${protectedConfirmation("id")})`,
     ),
   ];
 }
@@ -712,7 +767,7 @@ export async function resetResearchMapEvidenceToPending(
 ): Promise<ResearchMapEvidenceDecision> {
   const rows = await evidenceRows(database, spaceId, paperId);
   const row = activeEvidenceRow(rows);
-  if (!row || row.status === "pending" || isPersistentExplicitAcceptance(row)) {
+  if (!row || row.status === "pending" || isPersistentRouteAcceptance(row)) {
     return { changed: 0, trackIds: row ? [row.track_id] : [] };
   }
   const trackIds = [row.track_id];
@@ -753,7 +808,7 @@ export async function reconcileResearchMapEvidenceDecision(
   const dismissed = state.feedback === "not_relevant";
   const shouldChange = accepted ? row.status !== "confirmed"
     : dismissed ? row.status !== "dismissed"
-      : row.status !== "pending" && !isPersistentExplicitAcceptance(row);
+      : row.status !== "pending" && !isPersistentRouteAcceptance(row);
   if (!shouldChange) return { changed: 0, trackIds: [row.track_id] };
   await database.batch(reconcileResearchMapEvidenceStatements(database, spaceId, paperId));
   return { changed: 1, trackIds: [row.track_id] };

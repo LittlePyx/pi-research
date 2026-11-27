@@ -5,7 +5,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
 import {groundedGraphRelevance} from '../lib/graph-task.ts';
-import {routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane} from '../lib/research-maintenance-policy.ts';
+import {AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE,routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane} from '../lib/research-maintenance-policy.ts';
 import {scheduledRouteTaskOrder} from '../lib/monitor-scheduler.mjs';
 const source=readFileSync(new URL('../lib/research-maintenance.ts',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replaceAll('export ','');
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
@@ -24,7 +24,7 @@ function fixture() {
   `);
   db.exec(readFileSync(new URL('../drizzle/0064_watery_veda.sql',import.meta.url),'utf8'));
   const database={prepare(sql){let args=[];return {bind(...v){args=v;return this;},async run(){return {meta:{changes:Number(db.prepare(sql).run(...args).changes)}};},async first(){return db.prepare(sql).get(...args)||null;},async all(){return {results:db.prepare(sql).all(...args)};}};}};
-  const context=vm.createContext({crypto,Date,JSON,console,routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane,groundedGraphRelevance,
+  const context=vm.createContext({crypto,Date,JSON,console,AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE,routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane,groundedGraphRelevance,
     refreshLibraryGraph:async(_db,space,p)=>{db.prepare('INSERT OR REPLACE INTO library_graph_checks VALUES(?,?,0,0,?)').run(p.id,space,Date.now()+604800000);return {status:'ready',relations:2};}});
   vm.runInContext(compiled,context);
   function addSpace(id,paused=false,inactive=false) {
@@ -35,7 +35,7 @@ function fixture() {
   }
   const review=async input=>input.canonicalIds.map(canonicalId=>({canonicalId,relevance:'direct',quote:abstract.slice(0,91),reasonZh:'对象与条件相关',reasonEn:'Objects and conditions match',limitationZh:'尚未核对全文',limitationEn:'Full text not checked'}));
   const graph=async input=>{db.prepare('INSERT OR REPLACE INTO library_graph_checks VALUES(?,?,0,0,?)').run(input.paperId,input.spaceId,Date.now()+604800000);return {status:'ready',relations:2};};
-  return {db,database,addSpace,review,run:(reviewer=review,now=Date.now(),roles)=>context.runResearchMaintenance(database,reviewer,now,graph,roles)};
+  return {db,database,addSpace,review,run:(reviewer=review,now=Date.now(),roles,confirm)=>context.runResearchMaintenance(database,reviewer,now,graph,roles,confirm)};
 }
 test('route scheduler rotates all three existing lanes instead of starving retries',()=>{assert.deepEqual([1,2,3,4].map(n=>scheduledRouteTaskOrder(n)[0]),['routeIntelligence','routeEvolution','routeRetry','routeIntelligence']);});
 test('background maintenance rotates spaces, respects inactivity, exclusions and source changes without formal writes',async()=>{
@@ -83,4 +83,26 @@ test('existing maintenance alternates stage repair with library review without a
   f.db.exec('UPDATE research_maintenance SET next_at=0');const reviewed=await f.run(undefined,Date.now(),repair);
   assert.equal(reviewed.reviewed,4);assert.equal(calls,1);
  }finally{f.db.close();}
+});
+
+
+test('the route lane reviews pending high-confidence candidates first and then runs confirmation',async()=>{
+  const f=fixture();
+  try {
+    f.addSpace('a');
+    f.db.exec(`CREATE TABLE research_map_evidence_proposals(space_id TEXT,track_id TEXT,paper_id TEXT,status TEXT,confidence INTEGER);
+      INSERT INTO research_map_evidence_proposals VALUES ('a','ta','a5','pending',96)`);
+    await f.run();
+    f.db.exec('UPDATE research_maintenance SET next_at=0');
+    const result=await f.run(async input=>{
+      assert.equal(input.canonicalIds[0],'doi:a5');
+      return f.review(input);
+    },Date.now(),undefined,async spaceId=>{
+      assert.equal(spaceId,'a');
+      assert.equal(f.db.prepare("SELECT relevance FROM research_route_library_reviews WHERE paper_id='a5'").get().relevance,'direct');
+      return 1;
+    });
+    assert.equal(result.confirmed,1);
+    assert.equal(result.reviewed,4);
+  } finally { f.db.close(); }
 });
