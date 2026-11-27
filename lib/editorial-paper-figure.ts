@@ -162,7 +162,8 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
       return {status:"no_figure",figure:null,sourceUrl:"https://arxiv.org/html/"+(requested==="2405.01332v1"?requested:"2405.01332v2")};
   }
   const fitzkePaper=normalizedDoi==="10.1103/prxquantum.3.020341"||arxivId==="2110.13795";
-  const publisherDoi=fitzkePaper?"10.1103/prxquantum.3.020341":
+  const duanKimbleDoi="10.1103/physrevapplied.22.044013";
+  const publisherDoi=arxivId==="2406.12201"?duanKimbleDoi:fitzkePaper?"10.1103/prxquantum.3.020341":
     arxivId==="2610.03351"?"10.1103/68f1-cjfk":
     arxivId==="2609.02579"?"10.1103/ftkb-pkvp":
     arxivId==="2207.06431"?"10.1038/s41586-022-05434-1":
@@ -171,10 +172,14 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const checkedPublisher=publisherDoi?verifiedPublisherFigureSets[publisherDoi]:undefined;
   if(checkedPublisher?.length){
     const [figure,...moreFigures]=checkedPublisher;
-    return {status:"available",figure,moreFigures,...(fitzkePaper?{linkedFigures:[{
+    const linkedFigures=fitzkePaper?[{
       label:"8",sourceUrl:"https://journals.aps.org/prxquantum/abstract/10.1103/PRXQuantum.3.020341#f8",
       caption:"现场测试的部署光纤线路",captionEn:"Deployed fiber route used in the field trial",
-    }]}:{})};
+    }]:publisherDoi===duanKimbleDoi?[{
+      label:"1",sourceUrl:"https://journals.aps.org/prapplied/pdf/10.1103/PhysRevApplied.22.044013#page=2",
+      caption:"三种单边腔结构（原文标注为改编）",captionEn:"Three single-sided cavity configurations (credited as adapted)",
+    }]:undefined;
+    return {status:"available",figure,moreFigures,...(linkedFigures?{linkedFigures}:{})};
   }
   if(normalizedDoi==="10.1364/opticaq.592786"||arxivId==="2602.00253")
     return verifiedPreprintFigures("10.1364/opticaq.592786");

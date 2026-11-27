@@ -36,6 +36,21 @@ export const verifiedPublisherFigureSets: Record<string, PaperFigure[]> = {
       sourceUrl:"https://publikationen.bibliothek.kit.edu/1000199020/196100782#page=4",
       credit:"Michele B. Rota et al. · Phys. Rev. Research 8, 043096 (2026) · 10.1103/68f1-cjfk",version:"published",license:"by/4.0",method:"pdf_crop"},
   ],
+  "10.1103/physrevapplied.22.044013": ([
+    ["2","Duan–Kimble 腔原子量子存储的加载方案，包括偏振分束、腔反射和预报探测。","Duan–Kimble cavity-atom memory loading scheme, showing polarization splitting, cavity reflection, and heralding.",2],
+    ["3","两条独立原子跃迁及光子、腔模与跃迁频率之间的失谐关系。","Two independent atomic transitions and their detunings from the photon and cavity resonance.",2],
+    ["4","腔损耗与原子自发辐射的等效模型。","Effective model of cavity loss and atomic spontaneous emission.",3],
+    ["5","共振开关方案与推挽方案的腔反射工作原理。","Cavity reflection in the on–off and push–pull configurations.",7],
+    ["6","不同腔损耗下的平均存储加载保真度与预报概率。","Average memory-loading fidelity versus heralding probability for different cavity losses.",8],
+    ["7","固定腔损耗下，原子能级间隔对保真度与预报概率的影响。","Fidelity and heralding probability as atomic level separation changes at fixed cavity loss.",9],
+    ["8","硅空位色心纳米腔在两种腔损耗条件下的性能。","Performance of a silicon-vacancy nanocavity at two cavity loss rates.",9],
+    ["9","低损耗硅空位色心纳米腔中入射光子带宽对加载性能的影响。","Effect of incoming photon bandwidth on memory loading in a low-loss silicon-vacancy nanocavity.",10],
+  ] as const).map(([label,caption,captionEn,page])=>({
+    url:"/brief-demo/duan-kimble-memory-figure-"+label+".png",label,caption,captionEn,
+    sourceUrl:"https://journals.aps.org/prapplied/pdf/10.1103/PhysRevApplied.22.044013#page="+page,
+    credit:"Michael G. Raymer, Clark Embleton, and Jeffrey H. Shapiro · Phys. Rev. Applied 22, 044013 (2024) · 10.1103/PhysRevApplied.22.044013",
+    version:"published",license:"by/4.0",
+  })),
   "10.1038/s41586-022-05434-1": [
     ["1","表面码逻辑量子比特的实现。","Implementing surface code logical qubits."],
     ["2","表面码中的误差检测。","Error detection in the surface code."],

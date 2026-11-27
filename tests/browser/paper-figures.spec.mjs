@@ -273,6 +273,28 @@ for(const [title,doi,arxiv,anchor] of [
   'https://arxiv.org/html/'+arxiv+'v1#'+anchor);
 });
 
+test('the Duan–Kimble arXiv record shows the formal loading diagram without calling the figure API',async({page})=>{
+ const title='The Duan-Kimble cavity-atom quantum memory loading scheme revisited';
+ const doi='10.48550/arXiv.2406.12201',url='https://arxiv.org/abs/2406.12201';
+ let lookups=0;
+ await page.route(target=>target.pathname==='/api/monitor'&&target.searchParams.get('paperId')===paper.id,async route=>{
+  const response=await route.fetch(),body=await response.json();
+  const replace=item=>item.id===paper.id?{...item,title,doi,url}:item;
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,
+   papers:body.monitor.papers?.map(replace),historyPapers:body.monitor.historyPapers?.map(replace)}}});
+ });
+ await page.route(target=>target.pathname==='/api/paper-figure'&&target.searchParams.get('paperId')===paper.id,
+  route=>{lookups++;return route.fulfill({status:503})});
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ const gallery=page.getByRole('region',{name:'论文原图'});
+ await expect(gallery.getByRole('button',{name:'图 2',exact:true})).toHaveAttribute('aria-current','true');
+ await expect(gallery.locator('.pi-figure-gallery-position')).toHaveText('1 / 8');
+ await expect.poll(()=>gallery.locator('.pi-figure-slide').first().getByRole('img').evaluate(img=>img.naturalWidth)).toBe(800);
+ await expect(page.getByRole('link',{name:/^图 1 ·/})).toHaveAttribute('href',/044013#page=2$/);
+ expect(lookups).toBe(0);
+});
+
 test('the transatlantic paper shows eight original panels and its relay illustration',async({page})=>{
  const title='On the viability of transatlantic quantum entanglement distribution using combined satellite and stratospheric relay nodes';
  const doi='10.1088/2058-9565/aec62d';

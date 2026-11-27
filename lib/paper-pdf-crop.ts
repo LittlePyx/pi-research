@@ -13,8 +13,9 @@ async function openFigureCache(key:string){
   return {cache:await caches.open(figureCacheName),url:new URL('/__saved-paper-figure/'+hex,location.origin).href};
 }
 const wordTokens=(value:string)=>value.normalize('NFKC').toLowerCase().match(/[a-z0-9]{3,}/g)||[];
+const pdfCaptionStart=/^(?:fig\.\s*|fig(?:ure)?\.?\s+)([1-9]\d?)\b\s*([.:])?\s*/i;
 function matchesCaption(title:string,caption:string){
-  const expected=wordTokens(caption.replace(/^fig(?:ure)?\.?\s+\d+\s*[:.]?\s*/i,'')).slice(0,5);
+  const expected=wordTokens(caption.replace(pdfCaptionStart,'')).slice(0,5);
   const actual=wordTokens(title);
   return expected.length>=3&&expected.slice(0,3).every((word,index)=>word===actual[index]);
 }
@@ -31,7 +32,7 @@ function firstFigureCaption(opening:string,line:PdfLine,lines:PdfLine[],right:nu
   const parts=[opening.trim()];
   let previous=line.bottom;
   for(const item of continuation){
-    if(item.bottom-previous>size*1.65||/^fig(?:ure)?\.?\s+\d+\s*[:.]/i.test(item.text))break;
+    if(item.bottom-previous>size*1.65||item.text.match(pdfCaptionStart)?.[2])break;
     if(item.bottom-previous>2){
       const row=lines.filter(fragment=>Math.abs(fragment.bottom-item.bottom)<2&&fragment.left>=item.left&&fragment.left<right)
         .sort((left,right)=>left.left-right.left);
@@ -106,10 +107,10 @@ export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:
         return {text:item.str.trim(),left,top:baseline-item.height*1.6,bottom:baseline,span:item.width*1.6};
       });
       for(const [index,line] of lines.entries()){
-        const mark=line.text.match(/^fig(?:ure)?\.?\s+(\d+)\s*[.:](.*)$/i);
-        if(!mark)continue;
+        const mark=line.text.match(pdfCaptionStart);
+        if(!mark||(!mark[2]&&!candidates.has(mark[1])))continue;
         const neighbouring=lines.slice(index+1,index+4).filter(item=>Math.abs(item.bottom-line.bottom)<2&&item.left>=line.left);
-        const text=[mark[2],...neighbouring.map(item=>item.text)].join(' ');
+        const text=[line.text.slice(mark[0].length),...neighbouring.map(item=>item.text)].join(' ');
         const mid=viewport.width/2;
         const span=Math.max(line.left+line.span,...neighbouring.map(item=>item.left+item.span));
         const singleColumn=span<=mid+12||line.left>=mid-12;
@@ -121,7 +122,7 @@ export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:
         if(!caption)continue;
         const above=lines.filter(item=>item.bottom<line.top-18&&item.left>=left-3&&item.left<right-24&&
           (item.text.length>=45||item.top<viewport.height*.08&&item.text.length>=12||
-           item.left<line.left+5&&/^fig(?:ure)?\.?\s+\d+/i.test(item.text)));
+           item.left<line.left+5&&pdfCaptionStart.test(item.text)));
         const top=Math.floor(Math.max(18,line.top-535,...above.map(item=>item.bottom+9)));
         const bottom=Math.floor(line.top-5);
         if(bottom-top<62)continue;

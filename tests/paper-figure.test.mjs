@@ -517,6 +517,23 @@ test('surface-code papers keep figure access across publisher and preprint recor
  }
 });
 
+test('the Duan–Kimble paper leads with the published loading diagram and links to the adapted figure',()=>{
+ const result=editorialPaperFigure(null,'https://arxiv.org/abs/2406.12201v1');
+ assert.deepEqual(result,editorialPaperFigure('10.1103/PhysRevApplied.22.044013'));
+ const figures=[result.figure,...result.moreFigures];
+ assert.deepEqual(figures.map(item=>item.label),['2','3','4','5','6','7','8','9']);
+ assert.deepEqual(figures.map(item=>new URL(item.sourceUrl).hash),['#page=2','#page=2','#page=3','#page=7','#page=8','#page=9','#page=9','#page=10']);
+ for(const item of figures){
+  assert.equal(item.version,'published');
+  assert.equal(item.license,'by/4.0');
+  assert.equal(readFileSync('public'+item.url).toString('hex',0,8),'89504e470d0a1a0a');
+  const preview='public'+item.url.replace('/brief-demo/','/brief-demo/thumbs/').replace(/\.png$/,'.webp');
+  assert.equal(readFileSync(preview).toString('ascii',8,12),'WEBP');
+ }
+ assert.equal(result.linkedFigures[0].label,'1');
+ assert.match(result.linkedFigures[0].sourceUrl,/044013#page=2$/);
+});
+
 test('all three featured papers have saved originals tied to the correct figure or supplement',()=>{
  const papers=[
   [editorialPaperFigure('10.1364/OPTICA.606247'),['S2','S6'],'published'],
