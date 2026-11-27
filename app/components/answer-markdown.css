@@ -25,5 +25,3 @@
 .v2-app.pi-workspace .pi-answer-prose .katex-display { overflow-x:auto; overflow-y:hidden; padding:4px 0; }
 .v2-app.pi-workspace .pi-answer-prose hr { border:0; border-top:1px solid #e1e5e9; margin:1.3em 0; }
 @media(max-width:640px) { .v2-app.pi-workspace .v2-ask-panel .v2-answer { margin:0 10px 14px; padding:18px; } }
-
-.v2-app.pi-workspace .pi-answer-prose .katex { white-space:nowrap; }

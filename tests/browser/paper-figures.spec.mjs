@@ -78,7 +78,8 @@ test('the library retries a temporary failure and replaces a dead image with an 
 
 test('Today and the paper reader display the same mathematical figure caption once',async({page})=>{
  const title=String.raw`Mathematical paper on the limits of correcting repeated measurements with the metacheck $m_{1} = f_{1}+f_{2}+f_{3}$`;
- const caption='<p>Metacheck <math alttext="m_{1}"><semantics><msub><mi>m</mi><mn>1</mn></msub><annotation encoding="application/x-tex">m_{1}</annotation></semantics></math>. The original diagram shows the relation between the measurement steps. This final sentence is part of the full figure caption.</p>';
+ const longFormula=Array(100).fill('x').join('+');
+ const caption='<p>Metacheck <math alttext="m_{1}"><semantics><msub><mi>m</mi><mn>1</mn></msub><annotation encoding="application/x-tex">m_{1}</annotation></semantics></math>. The original diagram shows the relation between the measurement steps. This final sentence is part of the full figure caption. Inline: $'+longFormula+'$. Display: $$'+longFormula+'$$</p>';
  const reason='适合比较不同测量策略的误差来源。';
  const readingDetail='把单次测量和重复测量分别纳入比较，核对每次测量引入的误差如何影响解码。然后对照论文里用于验证这一判断的噪声模型，以及模型中对相关误差的处理方法。重点记录该模型的约束如何影响最终的比较结果。';
  await page.route(images+'**',route=>route.fulfill({contentType:'image/svg+xml',body:svg}));
@@ -104,6 +105,9 @@ test('Today and the paper reader display the same mathematical figure caption on
  const card=page.getByRole('region',{name:'本期主推'}).getByRole('article').first();
  await expect(card.getByRole('heading').locator('.katex math')).toHaveCount(1);
  await expect(card.locator('figcaption .katex math msub')).toHaveCount(1);
+ const inline=card.locator('figcaption .pi-math:not(.pi-math-display)').first();
+ await expect(inline).toHaveCSS('display','inline');
+ await expect(inline).toHaveCSS('overflow-x','visible');
  await expect(card.locator('figcaption')).not.toContainText('m 1');
  await expect(card.locator('.pi-figure-caption-text')).toHaveCSS('-webkit-line-clamp','2');
  await expect(card.getByText(reason,{exact:true})).toBeVisible();
@@ -124,6 +128,15 @@ test('Today and the paper reader display the same mathematical figure caption on
  await expectCenteredDialog(reader.getByRole('dialog'));
  await expect(reader.getByRole('dialog').locator('p .katex math msub')).toHaveCount(1);
  await expect(reader.getByRole('dialog')).toContainText('This final sentence is part of the full figure caption.');
+ const dialog=reader.getByRole('dialog');
+ const longInline=dialog.locator('p .pi-math:not(.pi-math-display)').last();
+ const lines=await longInline.locator('.katex-html > .katex-base').evaluateAll(parts=>parts.map(part=>part.getBoundingClientRect().top));
+ expect(lines.length).toBeGreaterThan(90);
+ expect(Math.max(...lines)-Math.min(...lines)).toBeGreaterThan(15);
+ const display=dialog.locator('p .pi-math-display');
+ await expect(display).toHaveCSS('overflow-x','auto');
+ expect(await display.evaluate(node=>{node.scrollLeft=node.scrollWidth;return node.scrollLeft})).toBeGreaterThan(0);
+ expect(await dialog.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
 });
 
 const originalFigureCases=[
