@@ -94,6 +94,7 @@ test("approved unread recommendations stay visible above utilities with review d
   assert.ok(app.indexOf('className="v2-today-more pi-unread-recommendations"') < app.indexOf('<QualityReviewStatus monitor='));
   assert.match(app, /pi-reading-list[\s\S]*additionalTodayPapers.map/);
   assert.match(app, /其他未读推荐/);
-  assert.match(app, /pi-reading-list[\s\S]*<details><summary>\{locale === "zh" \? "来源与评审"/);
+  assert.match(app, /pi-reading-list[\s\S]*<RecommendationSources paper=\{paper\}/);
+  assert.match(app, /<details className="pi-recommendation-sources">[\s\S]*"来源与评审"/);
   assert.doesNotMatch(app, /篇候选正在质量评估|通过后会自动进入今日；现在无需处理/);
 });

@@ -148,6 +148,8 @@ test('Today groups all remaining selections and unread recommendations with orig
   return route.fulfill({json:{brief:{...edition,records:edition.records.map(record=>({...record,canonicalId:record.paperId,abstractText:edition===issue?'本期保存的论文摘要依据':'旧期保存的论文摘要依据'}))}}});
  });
  const priorTitle='之前保存的未读推荐';
+ const citationLabel='引用了关注论文《Continuous entanglement distribution over deployed fibre with round-trip timing and correlated phase stabilization》';
+ const citedByLabel='被关注论文《Independent verification of cavity coupling》引用';
  const noImageTitle='没有配图的未读推荐';
  await page.route(url=>url.pathname==='/api/library-thumbnail',route=>
   new URL(route.request().url()).searchParams.has('variant')?
@@ -168,7 +170,12 @@ test('Today groups all remaining selections and unread recommendations with orig
   if(route.request().method()!=='GET')return route.continue();
   const response=await route.fetch(),body=await response.json();
   const prior={...body.monitor.historyPapers[0],id:'earlier-unread',title:priorTitle,qualityStage:'recommended',readingStatus:'unread',
-   feedback:null,userState:'unseen',doi:null,url:first.url,whyReadZh:'先核对实验的基准设置。'};
+   feedback:null,userState:'unseen',doi:null,url:first.url,whyReadZh:'先核对实验的基准设置。',
+   discoveryOrigin:{kind:'route_network',trackId:'network-track',trackTitleZh:'量子通信与纠缠分发',trackTitleEn:'Quantum communication and entanglement distribution'},
+   discoverySources:[{key:'citation',labelZh:citationLabel,labelEn:'Cites a monitored paper'},
+    {key:'citation',labelZh:citedByLabel,labelEn:'Referenced by a monitored paper'},
+    {key:'database',labelZh:'学术数据库检索',labelEn:'Scholarly database search'}],
+   verificationStatus:'verified',verificationCoverageScore:91};
   const withoutImage={...prior,id:'earlier-unread-no-image',title:noImageTitle};
   const dailyBrief={date:'2026-10-19',updatedAt:'2026-10-19',status:'ready',isCurrent:false,model:'fixture',
    headlineZh:'旧简报标题',overviewZh:'旧简报内容',signalsZh:[],signalsEn:[],readingPlanZh:[],readingPlanEn:[],
@@ -222,6 +229,26 @@ test('Today groups all remaining selections and unread recommendations with orig
  const thumbnail=(row)=>row.locator('.pi-figure-thumbnail > button');
  const selectedRow=remainder.getByRole('listitem').filter({hasText:'入选论文 4'});
  const unreadRow=unread.getByRole('article').filter({hasText:priorTitle});
+ const sources=unreadRow.locator('.pi-recommendation-sources');
+ const summary=sources.locator(':scope > summary');
+ await expect(summary).toContainText('来源与评审');
+ await expect(summary.getByText('已核验',{exact:true})).toBeVisible();
+ await expect(sources.getByText(citationLabel,{exact:true})).toBeHidden();
+ await summary.press('Enter');
+ await expect(sources).toHaveAttribute('open','');
+ await expect(summary.getByText('已核验',{exact:true})).toBeHidden();
+ await expect(sources.locator('dt')).toHaveText(['发现来源','引用关系','内容核验']);
+ await expect(sources.getByText('量子通信与纠缠分发',{exact:true})).toBeVisible();
+ await expect(sources.getByText('学术数据库检索',{exact:true})).toBeVisible();
+ await expect(sources.getByText(citationLabel,{exact:true})).toBeVisible();
+ await expect(sources.getByText(citedByLabel,{exact:true})).toBeVisible();
+ await expect(sources.getByText('关键表述证据覆盖 91%',{exact:true})).toBeVisible();
+ expect(await sources.locator('dd').evaluateAll(items=>items.every(item=>item.scrollWidth<=item.clientWidth+1))).toBe(true);
+ const citationWidth=await sources.locator('dd').nth(1).evaluate(node=>node.clientWidth);
+ const paperWidth=await unreadRow.evaluate(node=>node.clientWidth);
+ expect(citationWidth/paperWidth).toBeGreaterThan(page.viewportSize().width<600?.85:.70);
+ await summary.press('Enter');
+ await expect(sources.getByText(citationLabel,{exact:true})).toBeHidden();
  await expect(unreadRow.locator('img')).toHaveAttribute('src',priorCover);
  await expect(unreadRow.locator('img')).toHaveAttribute('loading','lazy');
  for(const row of [selectedRow,unreadRow]){

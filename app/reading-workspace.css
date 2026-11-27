@@ -27,8 +27,9 @@
 .v2-app.pi-workspace .pi-editorial-today .pi-unread-heading { align-items:baseline; margin-bottom:12px; }
 .v2-app.pi-workspace .pi-editorial-today .pi-unread-heading h3 { margin:0; font-size:16px; font-weight:650; color:#202124; }
 .pi-unread-heading > span { flex-shrink:0; color:#62666d; font-size:13px; white-space:nowrap; }
-.pi-recommendation-row:has(> .pi-figure-thumbnail) { display:grid; grid-template-columns:minmax(0,1fr) clamp(78px,14vw,124px); gap:clamp(10px,2vw,20px); align-items:start; }
+.pi-recommendation-row:has(> .pi-figure-thumbnail) { display:grid; grid-template-columns:minmax(0,1fr) clamp(78px,14vw,124px); column-gap:clamp(10px,2vw,20px); align-items:start; }
 .pi-recommendation-row > div { min-width:0; overflow-wrap:anywhere; }
+.pi-recommendation-row > footer { grid-column:1/-1; min-width:0; }
 .pi-today-recommendations .pi-recommendation-row > .pi-figure-thumbnail { margin:0; }
 .pi-today-recommendations .pi-recommendation-row .pi-figure-thumbnail > button { width:100%; aspect-ratio:3/2; padding:4px; border:1px solid #dce3eb; border-radius:6px; }
 .pi-today-recommendations .pi-figure-thumbnail > button .pi-figure-images { height:100%; gap:2px; grid-auto-rows:minmax(0,1fr); }
@@ -46,6 +47,39 @@
 .v2-app.pi-workspace .pi-editorial-today .pi-reading-bibliography { margin:0; font-size:13px; line-height:1.6; color:#62666d; }
 .v2-app.pi-workspace .pi-editorial-today .pi-reading-reason { max-width:880px; font-size:13px; line-height:1.65; color:#43474d; margin:5px 0 0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .v2-app.pi-workspace .pi-editorial-today .pi-reading-list footer { padding:0; }
+.pi-recommendation-sources > summary {
+  display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 10px; max-width:100%; min-height:36px;
+  padding-block:3px; border-radius:3px; list-style:none; cursor:pointer; color:var(--pi-accent);
+  font-size:13px; font-weight:550; line-height:1.5;
+}
+.pi-recommendation-sources > summary::-webkit-details-marker { display:none; }
+.pi-recommendation-sources > summary:hover > span:nth-child(2) { text-decoration:underline; text-underline-offset:3px; }
+.pi-recommendation-sources-arrow {
+  width:6px; height:6px; flex:none; margin-inline:1px 3px;
+  border:solid currentColor; border-width:1.5px 1.5px 0 0; transform:rotate(45deg);
+}
+.pi-recommendation-sources[open] > summary > .pi-recommendation-sources-arrow { transform:translateY(-1px) rotate(135deg); }
+.pi-recommendation-sources-status { display:inline-flex; align-items:center; gap:4px; font-weight:400; color:#3c6754; }
+.pi-recommendation-sources-status > svg { width:13px; height:13px; }
+.pi-recommendation-sources[open] .pi-recommendation-sources-status { display:none; }
+.pi-recommendation-sources-body {
+  max-width:55rem; margin:1px 0 6px 2px; padding:3px 0 0 12px; border-inline-start:1px solid var(--pi-line);
+  color:var(--pi-ink); font-size:13px; line-height:1.65;
+}
+.pi-recommendation-sources-body dl { display:grid; gap:6px; margin:0; }
+.pi-recommendation-sources-body dl > div { display:grid; grid-template-columns:minmax(0,6rem) minmax(0,1fr); gap:8px; }
+.pi-recommendation-sources-body dt,.pi-recommendation-source-note { color:var(--pi-muted); }
+.pi-recommendation-sources-body dd,.pi-recommendation-sources-body ul { min-width:0; margin:0; overflow-wrap:anywhere; }
+.pi-recommendation-sources-body ul { padding:0; list-style:none; }
+.pi-recommendation-sources-body li + li { margin-top:4px; }
+.pi-recommendation-origin,.pi-recommendation-verification { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 10px; }
+.pi-recommendation-origin strong { font-weight:600; }
+.pi-recommendation-sources-body .pi-recommendation-memory { margin:5px 0 0; }
+@media (max-width:600px) {
+  .pi-recommendation-sources > summary { min-height:44px; }
+  .pi-recommendation-sources-body dl { gap:9px; }
+  .pi-recommendation-sources-body dl > div { grid-template-columns:minmax(0,1fr); gap:2px; }
+}
 .v2-app.pi-workspace .pi-editorial-today .pi-research-start { margin:32px 0; padding:24px 0; border-block:1px solid #d9dce1; }
 .v2-app.pi-workspace .pi-editorial-today .pi-research-start h2 { font-size:18px; }
 /* A single list surface, with stable title / metadata / action columns. */

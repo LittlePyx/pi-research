@@ -5380,8 +5380,6 @@ button:disabled { cursor: not-allowed; }
 .pi-reading-bibliography { margin: 0; color: #6b7780; font: 400 14px/1.65 var(--font-sans, sans-serif); overflow-wrap: anywhere; }
 .pi-reading-reason { margin: 14px 0 0; color: #344b5c; font: 400 16px/1.8 var(--font-sans, sans-serif); }
 .pi-reading-list footer { margin-top: 6px; }
-.pi-reading-list footer summary { width: fit-content; cursor: pointer; color: #607180; font: 400 14px/1.6 var(--font-sans, sans-serif); padding: 8px 0; }
-.pi-reading-list footer details > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .pi-reading-list button:focus-visible, .pi-reading-list summary:focus-visible { outline: 2px solid #316c94; outline-offset: 4px; }
 .pi-research-start { margin: 28px 0; padding: 24px; border: 1px solid #d8e2ea; border-radius: 10px; background: #fff; }
 .pi-research-start h2 { margin: 0; font: 650 22px/1.5 var(--font-sans, sans-serif); color: #203b50; }

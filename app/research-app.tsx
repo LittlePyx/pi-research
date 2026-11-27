@@ -1276,13 +1276,6 @@ function monitorPaperRouteDiscovery(paper: MonitorPaper, locale: Locale) {
   return { title, kind: routeDiscoveryKindLabel(paper, locale), source: source || (locale === "zh" ? "研究路线供稿" : "Research-route lead"), impact: impact?.trim() || "" };
 }
 
-function RouteDiscoveryBadge({ paper, locale }: { paper: MonitorPaper; locale: Locale }) {
-  const discovery = monitorPaperRouteDiscovery(paper, locale);
-  if (!discovery) return null;
-  const presentation = routeDiscoveryPresentation(paper.qualityStage, locale);
-  return <span className={`v2-route-discovery-origin ${paper.qualityStage || "discovered"}`} title={presentation.fallbackTitle}><b>{presentation.label}</b><span>{discovery.kind}</span><i><MathText inline>{discovery.title}</MathText></i></span>;
-}
-
 function RouteImpactNote({ paper, locale, detail = false }: { paper: MonitorPaper; locale: Locale; detail?: boolean }) {
   const discovery = monitorPaperRouteDiscovery(paper, locale);
   if (!discovery?.impact) return null;
@@ -1294,11 +1287,15 @@ function RouteImpactNote({ paper, locale, detail = false }: { paper: MonitorPape
   </section>;
 }
 
-function RecommendationVerificationBadge({ paper, locale }: { paper: MonitorPaper; locale: Locale }) {
-  const verificationLabel = paper.verificationStatus === "verified"
+function recommendationVerificationLabel(paper: MonitorPaper, locale: Locale) {
+  return paper.verificationStatus === "verified"
     ? (locale === "zh" ? "推荐内容已核验" : "Recommendation verified")
     : paper.verificationStatus === "revised"
       ? (locale === "zh" ? "核验后已修订" : "Verified and revised") : "";
+}
+
+function RecommendationVerificationBadge({ paper, locale }: { paper: MonitorPaper; locale: Locale }) {
+  const verificationLabel = recommendationVerificationLabel(paper, locale);
   return verificationLabel ? <span className={`v2-verification-badge ${paper.verificationStatus}`} title={locale === "zh" ? `关键表述证据覆盖 ${paper.verificationCoverageScore}%` : `${paper.verificationCoverageScore}% evidence coverage for substantive statements`}><i />{verificationLabel}</span> : null;
 }
 
@@ -1307,23 +1304,47 @@ function recommendationAuditPhaseLabel(paper: MonitorPaper, locale: Locale) {
   return locale === "zh" ? "正在核对" : "Checking evidence";
 }
 
-function PaperDiscoverySourceBadge({ paper, locale }: { paper: MonitorPaper; locale: Locale }) {
+function RecommendationSources({ paper, locale, children }: { paper: MonitorPaper; locale: Locale; children: ReactNode }) {
+  const zh = locale === "zh";
+  const discovery = monitorPaperRouteDiscovery(paper, locale);
   const sources = paper.discoverySources || [];
-  if (!sources.length) return null;
-  const labels = sources.map((source) => locale === "zh" ? source.labelZh : source.labelEn);
-  const primary = labels[0].length > 48 ? `${labels[0].slice(0, 48)}…` : labels[0];
-  return <span className="v2-paper-discovery-source" title={labels.join(" · ")} aria-label={labels.join(" · ")}><i />{primary}{labels.length > 1 ? ` +${labels.length - 1}` : ""}</span>;
-}
-
-function PaperFreshnessBadge({ paper, locale }: { paper: MonitorPaper; locale: Locale }) {
-  const label = paper.discoveryOrigin?.kind === "route_foundation"
-    ? (locale === "zh" ? "奠基补读" : "Foundation")
-    : paper.horizon === "days"
-      ? (locale === "zh" ? "近 14 天新论文" : "New · 14 days")
-      : paper.horizon === "months"
-        ? (locale === "zh" ? "近期优质" : "Recent quality")
-        : (locale === "zh" ? "核心补读" : "Core catch-up");
-  return <span className={`v2-freshness-badge ${paper.horizon || "years"}`}>{label}</span>;
+  const labels = (citation: boolean) => [...new Set(sources
+    .filter(source => (source.key === "citation") === citation)
+    .map(source => (zh ? source.labelZh : source.labelEn)?.trim()).filter(Boolean))];
+  const channels = labels(false);
+  const citations = labels(true);
+  const verification = recommendationVerificationLabel(paper, locale);
+  const hasDetails = discovery || channels.length > 0 || citations.length > 0 || verification;
+  return <details className="pi-recommendation-sources">
+    <summary>
+      <span className="pi-recommendation-sources-arrow" aria-hidden="true" />
+      <span>{hasDetails ? (zh ? "来源与评审" : "Sources & review") : (zh ? "推荐相关信息" : "Recommendation context")}</span>
+      {verification && <span className="pi-recommendation-sources-status"><InterfaceIcon name="check" />
+        {paper.verificationStatus === "revised" ? (zh ? "已核验修订" : "Verified and revised") : (zh ? "已核验" : "Verified")}
+      </span>}
+    </summary>
+    <div className="pi-recommendation-sources-body">
+      {hasDetails && <dl>
+        {(discovery || channels.length > 0) && <div><dt>{zh ? "发现来源" : "Discovery"}</dt>
+          <dd>
+            {discovery && <div className="pi-recommendation-origin"><strong>{discovery.kind}</strong><span><MathText inline>{discovery.title}</MathText></span></div>}
+            {channels.length > 0 && <div className={discovery ? "pi-recommendation-source-note" : undefined}>{channels.join(zh ? "、" : ", ")}</div>}
+          </dd>
+        </div>}
+        {citations.length > 0 && <div><dt>{zh ? "引用关系" : "Citation links"}</dt>
+          <dd><ul>{citations.map(label => <li key={label}><MathText inline>{label}</MathText></li>)}</ul></dd>
+        </div>}
+        {verification && <div><dt>{zh ? "内容核验" : "Verification"}</dt>
+          <dd><div className="pi-recommendation-verification"><span>{verification}</span>
+            {paper.verificationCoverageScore > 0 && <span className="pi-recommendation-source-note">
+              {zh ? `关键表述证据覆盖 ${paper.verificationCoverageScore}%` : `${paper.verificationCoverageScore}% evidence coverage for key statements`}
+            </span>}
+          </div></dd>
+        </div>}
+      </dl>}
+      {children}
+    </div>
+  </details>;
 }
 
 function monitorPaperHorizonLabel(paper: MonitorPaper, locale: Locale) {
@@ -5166,9 +5187,13 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
           <h3><button type="button" onClick={() => openMonitorPaper(paper)}><MathText inline>{paper.title}</MathText> <span aria-hidden="true">→</span></button></h3>
           <p className="pi-reading-bibliography">{[paper.authors,paper.venue,paper.publishedAt&&formatPaperDate(paper.publishedAt,locale)].filter(Boolean).join(" · ")}</p>
           {reason && <p className="pi-reading-reason"><MathText inline>{reason}</MathText></p>}
-          <footer><details><summary>{locale === "zh" ? "来源与评审" : "Sources & review"}</summary><div><PaperFreshnessBadge paper={paper} locale={locale} /><PaperDiscoverySourceBadge paper={paper} locale={locale} /><RecommendationVerificationBadge paper={paper} locale={locale} /><RouteDiscoveryBadge paper={paper} locale={locale} /></div><RecommendationMemoryLink locale={locale} example={demo ? paper.demoReadingContext : null} onPaper={id => void openRoutePaper(id, "today")} onMemory={() => void openRecommendationMemory()} /></details></footer>
         </div>
         {todayPaperFigure(paper,true)}
+        <footer>
+          <RecommendationSources paper={paper} locale={locale}>
+            <RecommendationMemoryLink locale={locale} example={demo ? paper.demoReadingContext : null} onPaper={id => void openRoutePaper(id, "today")} onMemory={() => void openRecommendationMemory()} />
+          </RecommendationSources>
+        </footer>
       </article>;
     })}</div>
   </section> : null;

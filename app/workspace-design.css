@@ -469,7 +469,7 @@
 .v2-app.pi-workspace :is(.v2-route-workspace-tabs,.v2-library-toolbar) { padding:8px 0; gap:8px 20px; }
 .v2-app.pi-workspace :is(.v2-route-workspace-tabs button.active,.v2-library-tabs button.active,.pi-graph-tasks > button[aria-pressed="true"]) { background:transparent; color:var(--pi-accent); border-bottom:2px solid var(--pi-accent); }
 .v2-app.pi-workspace :is(.v2-verification-badge,.v2-freshness-badge,.v2-tier-badge) { border:0; border-radius:0; background:transparent; padding:0; color:var(--pi-muted); font-size:13px; font-weight:400; box-shadow:none; }
-.v2-app.pi-workspace :is(.v2-daily-paper-flags,.pi-reading-list footer details > div) { gap:8px 20px; }
+.v2-app.pi-workspace .v2-daily-paper-flags { gap:8px 20px; }
 .v2-app.pi-workspace :is(.pi-current-path h2,.pi-research-start h2,.pi-memory-focus h2) { font:600 22px/1.5 var(--font-geist-sans,system-ui),sans-serif; }
 .v2-app.pi-workspace :is(.pi-goal-suggestions,.pi-start-options) { display:grid; grid-template-columns:minmax(0,1fr); gap:0; }
 .v2-app.pi-workspace .pi-goal-suggestions button { padding:10px 0; border:0; border-bottom:1px solid var(--pi-line); border-radius:0; background:transparent; color:var(--pi-accent); cursor:pointer; }
