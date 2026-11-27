@@ -6,6 +6,11 @@ const question='比较反馈擦除信道和通用编码的适用条件；不跨�
 const controls=`http://127.0.0.1:${process.env.PI_BROWSER_TEST_CONTROL_PORT||8147}`;
 const pageErrors=new WeakMap();
 const route=page=>page.getByRole('combobox',{name:'比较所属路线',exact:true});
+async function selectLibraryRoute(page,id){
+  const picker=route(page);
+  if(!await picker.isVisible())await page.getByRole('button',{name:'比较选材',exact:true}).click();
+  await picker.selectOption(id);
+}
 const query=page=>page.getByRole('textbox',{name:'搜索标题、作者、期刊或论文介绍',exact:true});
 const choose=(page,index)=>page.getByRole('checkbox',{name:'选择比较 '+sample.sources[index].title,exact:true});
 const tray=page=>page.getByRole('complementary',{name:'已选比较论文',exact:true});
@@ -40,7 +45,7 @@ async function primaryNavigation(page,name){
 }
 async function selectFromSearch(page){
   await page.goto('/__acceptance/start');
-  await route(page).selectOption('acceptance-quantum');
+  await selectLibraryRoute(page,'acceptance-quantum');
   await setQuestion(page,question);
   await page.getByRole('button',{name:/^已接受/}).click();
   await page.getByRole('combobox',{name:'资料筛选',exact:true}).selectOption('notes');
@@ -483,7 +488,7 @@ test('search, filters, pagination, exact selections and drafts survive reading, 
   await page.getByRole('button',{name:'保存并返回原任务',exact:true}).click();await assertSearchRestored(page);
   await expect(tray(page).getByRole('button',{name:'查看已保存判断 →',exact:true})).toBeVisible();
   await expect(tray(page).locator('.pi-selection-compare:visible')).toHaveCount(0);
-  await route(page).selectOption('acceptance-other');
+  await selectLibraryRoute(page,'acceptance-other');
   await expect(tray(page)).toHaveCount(0);
   await checkQuestion(page,'通用编码需要哪些信道未知条件？');
   await expect(choose(page,1)).not.toBeChecked();
@@ -491,9 +496,9 @@ test('search, filters, pagination, exact selections and drafts survive reading, 
   await page.reload();
   await checkQuestion(page,'');
   await setQuestion(page,'另一条路线的独立问题');
-  await route(page).selectOption('acceptance-quantum');await checkQuestion(page,question);
-  await route(page).selectOption('acceptance-other');await checkQuestion(page,'另一条路线的独立问题');
-  await route(page).selectOption('acceptance-quantum');
+  await selectLibraryRoute(page,'acceptance-quantum');await checkQuestion(page,question);
+  await selectLibraryRoute(page,'acceptance-other');await checkQuestion(page,'另一条路线的独立问题');
+  await selectLibraryRoute(page,'acceptance-quantum');
   await assertSearchRestored(page);await page.reload();await assertSearchRestored(page);
   await taskClick(page,{name:/^(开始新比较|继续这次比较) →$/});await ready(page);
   await expect(page.getByRole('textbox',{name:'目前的判断及依据',exact:true})).toHaveValue(decision);
@@ -537,9 +542,9 @@ test('task entries preserve local comparison drafts, distinguish saved records a
   await page.getByRole('button',{name:'← 返回原任务',exact:true}).click();
   await expect(current).toContainText(refined);
   await primaryNavigation(page,/^论文库/);
-  await route(page).selectOption('acceptance-other');
+  await selectLibraryRoute(page,'acceptance-other');
   await expect(page.getByRole('button',{name:'继续本地比较草稿 →',exact:true})).toHaveCount(0);
-  await route(page).selectOption('acceptance-quantum');
+  await selectLibraryRoute(page,'acceptance-quantum');
   await taskClick(page,{name:'继续本地比较草稿 →',exact:true});
   await checkQuestion(page,refined);
   await page.getByRole('button',{name:'准备有据的比较与任务',exact:true}).click();await ready(page);
@@ -567,7 +572,7 @@ test('task entries preserve local comparison drafts, distinguish saved records a
 
 test('compact library and paper position survive reading refresh, draft recovery and return',async({page},info)=>{
   await page.goto('/__acceptance/start');
-  await route(page).selectOption('acceptance-quantum');
+  await selectLibraryRoute(page,'acceptance-quantum');
   await expect(page.locator('.pi-library-comparison details')).not.toHaveAttribute('open','');
   await expect(page.locator('.pi-library-result-count')).toContainText('第 1–60 篇 / 共 63 篇');
   const paper=page.getByRole('button').filter({has:page.getByRole('heading',{name:sample.sources[0].title,exact:true})});
@@ -624,10 +629,10 @@ test('library and route selection stay synchronized in both directions without m
   await primaryNavigation(page,/^论文库/);
   await expect(tray(page)).toContainText('1/3');
   await expect(tray(page)).not.toContainText(sample.sources[0].title);
-  await route(page).selectOption('acceptance-other');
+  await selectLibraryRoute(page,'acceptance-other');
   await expect(tray(page)).toHaveCount(0);
   await setQuestion(page,'另一条路线的独立草稿');
-  await route(page).selectOption('acceptance-quantum');
+  await selectLibraryRoute(page,'acceptance-quantum');
   await expect(tray(page)).toContainText('1/3');
   await checkQuestion(page,question);
   await taskClick(page,{name:'移除 '+sample.sources[1].title,exact:true});
@@ -640,7 +645,7 @@ test('library and route selection stay synchronized in both directions without m
   await expect(page.getByRole('button',{name:'加入比较 '+sample.sources[0].title,exact:true})).toBeEnabled();
   await expect(tray(page)).toHaveCount(0);
   await primaryNavigation(page,/^论文库/);
-  await route(page).selectOption('acceptance-other');
+  await selectLibraryRoute(page,'acceptance-other');
   await checkQuestion(page,'另一条路线的独立草稿');
 });
 test('a dropped review request refreshes the same checkpoint without regenerating the draft',async({page,request})=>{
@@ -699,8 +704,8 @@ test('compact task disclosure has one continuation and retains selections across
  await expandTask(page);await expect(tray(page).getByRole('button',{name:'移除 '+sample.sources[0].title,exact:true})).toBeVisible();
  await page.reload();await expect(tray(page).getByRole('button',{name:'展开任务',exact:true})).toBeVisible();
  await assertSearchRestored(page);
- await route(page).selectOption('acceptance-other');await expect(tray(page)).toHaveCount(0);
- await route(page).selectOption('acceptance-quantum');await expect(tray(page)).toContainText('2/3');
+ await selectLibraryRoute(page,'acceptance-other');await expect(tray(page)).toHaveCount(0);
+ await selectLibraryRoute(page,'acceptance-quantum');await expect(tray(page)).toContainText('2/3');
  await page.screenshot({path:info.outputPath('compact-task.png'),fullPage:false});
 });
 

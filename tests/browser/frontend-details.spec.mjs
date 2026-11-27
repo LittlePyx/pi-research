@@ -3,15 +3,21 @@ import sample from '../fixtures/library-comparison.json' with {type:'json'};
 
 test('library browsing stays compact and comparison controls appear after choosing a route',async({page,isMobile})=>{
  if(isMobile)await page.setViewportSize({width:320,height:780});
+ let routeRequests=0;
+ page.on('request',request=>{const url=new URL(request.url());if(url.pathname==='/api/research-workbook'&&url.searchParams.has('routes'))routeRequests++});
  await page.goto('/__acceptance/start');
  await page.goto('/?layout=library#library?space=acceptance-library');
  const library=page.locator('main.pi-library-workspace');
  const tabs=library.getByRole('group',{name:'论文状态'});
+ const trigger=library.getByRole('button',{name:'比较选材',exact:true});
  const controls=library.getByRole('region',{name:'从论文库开始比较'});
  const route=controls.getByRole('combobox',{name:'比较所属路线'});
  const title=library.getByRole('heading',{name:'论文库',exact:true});
  const first=library.locator('[data-library-paper]').first();
- await expect(route).toBeEnabled();
+ await expect(trigger).toHaveAttribute('aria-expanded','false');
+ await expect(controls).toHaveCount(0);
+ await expect(library.locator('.pi-library-result-count')).toContainText('共 65 篇');
+ expect(routeRequests).toBe(0);
  await expect(tabs.getByRole('button').first()).toHaveAttribute('aria-pressed','true');
  await expect(tabs.getByRole('button').first()).toHaveText(/全部发现/);
  await expect(controls.locator('summary')).toHaveCount(0);
@@ -19,19 +25,19 @@ test('library browsing stays compact and comparison controls appear after choosi
  const measure=await library.evaluate(node=>{
   const rect=selector=>node.querySelector(selector).getBoundingClientRect();
   const header=rect('.pi-library-heading'),command=rect('.pi-library-command');
-  const compare=rect('.pi-library-comparison'),results=rect('.pi-library-result-count');
+  const results=rect('.pi-library-result-count'),trigger=rect('.pi-library-compare-trigger');
   const title=rect('.pi-library-heading h1'),exportButton=rect('.v2-library-export summary');
-  return {groupHeight:results.bottom-header.top,compareHeight:compare.height,
-   headerAligned:exportButton.left>title.right&&Math.abs(exportButton.bottom-title.bottom)<=1,
-   order:header.bottom<=command.top&&command.bottom<=compare.top&&compare.bottom<=results.top,
+  return {groupHeight:results.bottom-header.top,headerAligned:exportButton.left>title.right&&Math.abs(exportButton.bottom-title.bottom)<=1,
+   order:header.bottom<=command.top&&command.bottom<=results.top&&trigger.left>=results.right,
    fits:document.documentElement.scrollWidth===document.documentElement.clientWidth};
  });
  expect(measure.order).toBe(true);
  expect(measure.headerAligned).toBe(true);
  expect(measure.fits).toBe(true);
- expect(measure.compareHeight).toBeLessThanOrEqual(isMobile?126:78);
- expect(measure.groupHeight).toBeLessThan(isMobile?470:340);
+ expect(measure.groupHeight).toBeLessThan(isMobile?325:265);
  await expect(title).toBeInViewport();
+ await trigger.click();
+ await expect(route).toBeEnabled();
  const flexPicker=await route.evaluate(node=>!CSS.supports('appearance: base-select')||getComputedStyle(node).display==='flex');
  expect(flexPicker).toBe(true);
 
@@ -43,6 +49,13 @@ test('library browsing stays compact and comparison controls appear after choosi
  await expect(question).toBeVisible();
  await question.fill('检验两篇论文使用的不同条件');
  await page.reload();
+ await controls.locator('summary').click();
+ await expect(question).toHaveValue('检验两篇论文使用的不同条件');
+ await trigger.click();
+ await expect(controls).toHaveCount(0);
+ await expect(first.getByRole('checkbox')).toBeVisible();
+ await trigger.click();
+ await expect(route).toHaveValue('acceptance-quantum');
  await controls.locator('summary').click();
  await expect(question).toHaveValue('检验两篇论文使用的不同条件');
 });

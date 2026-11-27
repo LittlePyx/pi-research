@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { archiveQualityStagePresentation, isRecommendationQualityStage } from "../../lib/discovery-archive-semantics.mjs";
 import { LibraryExport } from "./library-export";
 import { InterfaceIcon } from "./interface-icon";
@@ -149,6 +149,9 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
     : !props.papers.length?(zh?`本页无论文 · 共 ${total} 篇`:`No papers on this page · ${total} total`)
     : zh?`第 ${start}–${end} 篇 / 共 ${total} 篇`:`${start}–${end} of ${total} papers`;
   const comparing=Boolean(props.comparisonTrackId&&props.comparisonSelection);
+  const [comparisonPanel,setComparisonPanel]=useState<{spaceId:string;open:boolean}|null>(null);
+  const comparisonPanelId=useId();
+  const comparisonOpen=comparisonPanel?.spaceId===props.spaceId?comparisonPanel.open:comparing;
   const [openManagement, setOpenManagement] = useState('');
   const figureRows=JSON.stringify(props.papers.map(paper=>[paper.id,Boolean(paper.thumbnail)]));
   const {list,thumbnails,recover}=useLibraryThumbnails(props.spaceId,props.visible&&!props.demo,figureRows);
@@ -184,8 +187,12 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
         </div>
       </div>
     </div>
-    {props.comparisonControls}
-    <p className="pi-library-result-count" role="status">{resultCount}{!props.demo&&total!==undefined&&page.busy&&(zh?" · 正在更新":" · Updating")}</p>
+    <div className="pi-library-results-bar">
+      <p className="pi-library-result-count" role="status">{resultCount}{!props.demo&&total!==undefined&&page.busy&&(zh?" · 正在更新":" · Updating")}</p>
+      {props.comparisonControls&&<button type="button" className="pi-library-compare-trigger" aria-expanded={comparisonOpen} aria-controls={comparisonPanelId}
+        onClick={()=>setComparisonPanel({spaceId:props.spaceId,open:!comparisonOpen})}>{zh?"比较选材":"Compare papers"}</button>}
+    </div>
+    {props.comparisonControls&&<div id={comparisonPanelId} hidden={!comparisonOpen}>{comparisonOpen&&props.comparisonControls}</div>}
     {!props.demo&&page.error&&<div className="pi-library-query-error" role="alert">{total!==undefined&&(zh?"查询暂未更新，当前显示上次的结果。":"Showing results from the last successful query.")}<button type="button" onClick={page.retry}>{zh?"重试查询":"Retry search"}</button></div>}
     <div className="v2-library-list" ref={list}>
       {props.papers.map((paper) => {

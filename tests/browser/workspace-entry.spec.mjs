@@ -102,6 +102,7 @@ test('a new visitor can enter Research with an empty space and recover from busy
 test('a missing old research script reloads once while preserving the selected library context',async({page})=>{
   await page.goto('/__acceptance/start');
   const initialUrl=page.url();
+  await page.getByRole('button',{name:'比较选材',exact:true}).click();
   const compareRoute=page.getByRole('combobox',{name:'比较所属路线',exact:true});
   await compareRoute.selectOption('acceptance-quantum');
   const choice=page.getByRole('checkbox',{name:/^选择比较 Finite-blocklength/});
