@@ -28,7 +28,9 @@ test("route workspace keeps one decision surface and moves supporting context be
   const workspace = app.slice(app.indexOf('{(view === "thread-detail"'), app.indexOf('{(view === "learn"'));
 
   assert.doesNotMatch(workspace, /ResearchLeadDecisionPanel|v2-route-agenda-panel/);
-  assert.equal(workspace.match(/<RouteStart /g)?.length,1);
+  assert.equal(app.match(/<RouteStart /g)?.length,1);
+  assert.match(workspace, /researchRouteTab==="evidence"&&renderRouteTask\(selectedThread\)/);
+  assert.match(workspace, /<RouteAssessment /);
   assert.match(workspace, /\(\["evidence","problem"\] as const\)\.map/);
   assert.match(workspace, /<header className="v2-route-workspace-head">[\s\S]*?pi-route-scope/);
   assert.doesNotMatch(workspace, /v2-route-summary/);
@@ -142,7 +144,7 @@ test("primary product copy states research content, status, and actions without 
   assert.doesNotMatch(app, /"部分路线待补充" : "Some routes need evidence"/);
   assert.match(app, /"补充论文" : "Add papers"/);
   assert.doesNotMatch(app, /待收录与待核对材料/);
-  assert.match(app, /"后续研究":"Follow-up work"/);
+  assert.match(app, /"路线动态":"Route activity"/);
   assert.match(app, /"研究记忆" : "Research memory"/);
   assert.doesNotMatch(app, /今天先处理什么|为什么今天没有推荐|三个时间窗，持续向前挖掘/);
   assert.doesNotMatch(app, /看清当前研究到哪里|部分路线处于诚实降级状态|缺什么，就继续找什么/);

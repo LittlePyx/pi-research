@@ -246,10 +246,12 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.deepEqual(new Set(overview.savedJudgment.papers.map(p=>p.id)),new Set(workbookSources.map(s=>s.id)));
       await sql([insert('research_tracks',{id:'separate-route',space_id:'math',title_zh:'另一研究路线',title_en:'Another route'}),
         insert('research_problems',{id:'other-question',space_id:'math',track_id:'separate-route',question:'A different question',objective:'Other',scope:'Other',success_criteria:'Other',status:'active',model:'user-entry-v1'}),
-        insert('research_comparison_workbooks',{id:'new-unfinished',space_id:'math',track_id:'kls',question:'unfinished',source_revision:'old',source_ids_json:JSON.stringify(workbookSources.map(s=>s.id)),policy:'evidence-workbook-v1',status:'retryable',created_at:'2099-01-01'})]);
+        insert('research_comparison_workbooks',{id:'new-unfinished',space_id:'math',track_id:'kls',question:'unfinished',source_revision:'old',source_ids_json:JSON.stringify(workbookSources.map(s=>s.id)),policy:'evidence-workbook-v1',status:'retryable',created_at:'2099-01-01'}),
+        insert('research_comparison_artifacts',{id:'newer-notes',workbook_id:'new-unfinished',space_id:'math',revision:1,created_at:'2099-01-01',
+          value_json:JSON.stringify({decision:'',unresolved:'A saved check only',observations:{}})})]);
       overview=(await request(overviewPath)).overview;
       assert.equal(overview.comparisons[0].id,'new-unfinished');assert.equal(overview.comparisons[0].stale,true);
-      assert.equal(overview.savedJudgment.id,state.id,'an unfinished comparison must not hide saved work');
+      assert.equal(overview.savedJudgment.id,state.id,'newer notes must not hide the saved judgment');
       const other=(await request('/api/research-workbook?spaceId=math&trackId=separate-route&overview=1')).overview;
       assert.equal(other.question,'A different question');assert.deepEqual(other.comparisons,[]);assert.equal(other.savedJudgment,null);
       await sql([{sql:"INSERT INTO paper_feedback(id,space_id,paper_id,feedback) VALUES('overview-withdrawal','math',?,'not_relevant')",values:[workbookSources[0].id]}]);

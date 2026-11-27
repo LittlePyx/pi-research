@@ -144,7 +144,8 @@ async function routeOverview(ctx: Context) {
   const saved = await ctx.database.prepare(`${select} AND a.revision IS NOT NULL
     AND (trim(COALESCE(json_extract(a.value_json,'$.decision'),''))<>'' OR trim(COALESCE(json_extract(a.value_json,'$.unresolved'),''))<>''
       OR EXISTS (SELECT 1 FROM json_each(a.value_json,'$.observations') WHERE trim(value)<>''))
-    ORDER BY a.created_at DESC,a.rowid DESC LIMIT 1`).bind(ctx.spaceId,ctx.trackId).first<SummaryRow>();
+    ORDER BY (trim(COALESCE(json_extract(a.value_json,'$.decision'),''))<>'') DESC,
+      a.created_at DESC,a.rowid DESC LIMIT 1`).bind(ctx.spaceId,ctx.trackId).first<SummaryRow>();
   const summarize = async (row: SummaryRow): Promise<RouteComparison> => {
     const ids: string[] = parse(row.source_ids_json) || [];
     const recordSources=ids.every(id=>candidates.some(s=>s.id===id))?candidates:await sources(ctx,[],ids);

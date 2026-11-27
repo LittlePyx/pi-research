@@ -1,0 +1,65 @@
+.pi-workspace .pi-route-assessment {
+  display: grid;
+  gap: clamp(20px, 3vw, 34px);
+  margin-block: 0 24px;
+  color: var(--route-ink, #182a40);
+  overflow-wrap: anywhere;
+}
+.pi-route-assessment h2, .pi-route-assessment h3, .pi-route-assessment h4,
+.pi-route-assessment p { margin: 0; }
+.pi-route-assessment p { line-height: 1.65; }
+.pi-route-assessment .pi-assessment-question {
+  padding: clamp(16px, 2.5vw, 26px);
+  border: 1px solid var(--route-line, #dce5ef);
+  border-radius: 12px;
+  background: #f3f6fa;
+}
+.pi-assessment-question > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
+.pi-assessment-question > header > div { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.pi-assessment-question > header p { font-size: .875rem; font-weight: 600; color: #375676; }
+.pi-assessment-question h2 { max-width: 46ch; font-size: clamp(20px, 2.6vw, 28px); line-height: 1.45; font-weight: 650; }
+.pi-assessment-question h2[data-long="true"] { max-width: 74ch; font-size: clamp(1rem, 2vw, 1.3rem); font-weight: 550; }
+.pi-assessment-reading > header, .pi-assessment-judgment > header, .pi-assessment-saved > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+.pi-assessment-reading > header h2, .pi-assessment-judgment > header h2 { font-size: 1.16rem; line-height: 1.4; font-weight: 650; }
+.pi-assessment-paper-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--route-line, #dce5ef);
+  border-radius: 10px;
+}
+.pi-assessment-paper-grid > article { min-width: 0; padding: clamp(14px, 2vw, 22px); }
+.pi-assessment-paper-grid > article + article { border-inline-start: 1px solid var(--route-line, #dce5ef); }
+.pi-assessment-paper-grid > article:only-child { grid-column: 1 / -1; }
+.pi-assessment-paper-grid h3 { margin-block: 4px 5px; font-size: 1.05rem; line-height: 1.45; }
+.pi-assessment-paper-grid h3 :is(button,a) { padding: 0; border: 0; background: transparent; color: #20466c; text-align: start; font: inherit; }
+.pi-assessment-paper-grid h3 :is(button,a):hover { color: var(--ui-link, #24558f); text-decoration: underline; }
+.pi-assessment-paper-grid p + p { margin-top: 6px; }
+.pi-assessment-paper-role { color: #375676; font-size: .875rem; font-weight: 600; }
+.pi-route-assessment .pi-assessment-byline, .pi-assessment-saved time { font-size: .875rem; color: var(--route-muted, #52647b); }
+.pi-assessment-focus { padding-inline-start: 10px; border-inline-start: 2px solid #c5d5e7; color: #344b64; font-size: .9rem; }
+.pi-assessment-empty { padding: 12px 0; color: var(--route-muted, #52647b); }
+.pi-assessment-judgment > header { padding-block: 0 8px; border-bottom: 1px solid var(--route-line, #dce5ef); }
+.pi-assessment-judgment h3 { margin-block: 0 6px; font-size: 1rem; font-weight: 650; }
+.pi-assessment-saved, .pi-assessment-draft { padding-block: 10px 15px; border-bottom: 1px solid var(--route-line, #dce5ef); }
+.pi-assessment-attention { margin-bottom: 8px; color: #74531e; font-size: .9rem; }
+.pi-assessment-draft > article + article { margin-top: 13px; }
+.pi-assessment-draft h4 { margin-bottom: 4px; font-size: .95rem; }
+.pi-assessment-check { padding-block: 12px 0; scroll-margin-top: 84px; }
+.pi-assessment-check .pi-route-start { max-width: none; padding: 0; margin-top: 14px; }
+.pi-assessment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; }
+.pi-route-assessment :is(.pi-assessment-secondary, #route-reading-link) { min-height: 42px; padding: 6px 3px; border: 0; background: transparent; color: var(--ui-link, #24558f); font-size: .875rem; text-align: start; }
+.pi-route-assessment .pi-assessment-question .pi-assessment-secondary { min-height: 36px; }
+.pi-route-assessment .pi-synthesis-source-disclosure > summary { width: fit-content; padding: 6px 0; color: var(--ui-link, #24558f); font-size: .875rem; cursor: pointer; }
+.pi-route-assessment .pi-synthesis-source-list > article { padding-block: 12px; }
+.pi-route-assessment .pi-synthesis-source-list p { margin-bottom: 5px; font-size: .875rem; }
+@media (max-width: 680px) {
+  .pi-assessment-paper-grid { grid-template-columns: minmax(0, 1fr); }
+  .pi-assessment-paper-grid > article + article { border-inline-start: 0; border-block-start: 1px solid var(--route-line, #dce5ef); }
+}

@@ -229,7 +229,7 @@ test("continuously explores new discovery branches and grows a connected researc
   assert.match(client, /当前研判/);
   assert.match(client, /"材料"\s*:\s*"Materials"/);
   assert.match(client, /查找更多论文/);
-  assert.match(client, /"结论"\s*:\s*"Findings"/);
+  assert.match(client, /"研判"\s*:\s*"Assessment"/);
   assert.match(client, /文献探索/);
   assert.match(client, /setResearchDirectionRole/);
   assert.match(client, /研究深度/);

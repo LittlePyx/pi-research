@@ -162,7 +162,7 @@ test('the route workbench has two panels and restores a legacy task link after l
   await expect(page.locator('.v2-route-management')).toHaveAttribute('open','');
   await expect(page.locator('.v2-research-decision-next')).toHaveCount(0);
   const panels=page.getByRole('navigation',{name:'路线工作台'});
-  await expect(panels.getByRole('button')).toHaveText(['材料','结论']);
+  await expect(panels.getByRole('button')).toHaveText(['材料','研判']);
   await current.getByRole('button',{name:'查看当前研究任务',exact:true}).click();
   await expect(page).toHaveURL(/#thread\/acceptance-quantum\/problem\?.*routeFocus=tasks/);
   const action=page.locator('#route-current-research-action');
@@ -170,8 +170,13 @@ test('the route workbench has two panels and restores a legacy task link after l
   await expect(action).toBeFocused();
   await expect(current.getByRole('button')).toHaveCount(1);
   await page.goto('/#thread/acceptance-quantum/agenda?space=acceptance-library');
-  await expect(panels.getByRole('button',{name:'结论',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(panels.getByRole('button',{name:'研判',exact:true})).toHaveAttribute('aria-current','page');
   await expect(action).toBeFocused();
+  const guide=page.getByRole('region',{name:'从哪开始',exact:true});
+  await expect(guide.getByRole('article')).toHaveCount(2);
+  await expect(guide.getByText('起读论文',{exact:true})).toBeVisible();
+  await expect(guide.getByText('对照论文',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'读完怎么判断',exact:true}).getByRole('heading',{name:'下一步核查',exact:true})).toBeVisible();
   const reading=page.getByRole('button',{name:'补充基础阅读',exact:true});
   await reading.click();
   await expect(page).toHaveURL(/#learn\?.*track=acceptance-quantum/);
@@ -302,7 +307,7 @@ test('route materials show the exact pending papers and keep old search links us
   await expect(paper).toBeVisible();
   await expect(page).toHaveURL(/materialPaper=acceptance-intake-alpha/);
   const panels=page.getByRole('navigation',{name:'路线工作台'});
-  await panels.getByRole('button',{name:'结论',exact:true}).click();
+  await panels.getByRole('button',{name:'研判',exact:true}).click();
   await page.reload();
   await panels.getByRole('button',{name:'材料',exact:true}).click();
   await expect(list.getByRole('searchbox')).toHaveValue('intake fixture');
