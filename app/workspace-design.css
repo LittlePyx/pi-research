@@ -238,14 +238,7 @@
 .v2-app.pi-workspace .v2-route-evidence-chain article h3 { font-size:20px; }
 .v2-app.pi-workspace .v2-route-evidence-chain article p { font-size:15px; }
 .v2-app.pi-workspace .v2-route-evidence-chain article footer { flex-wrap:wrap; gap:8px 18px; }
-/* Synthesis and research questions: prose, cited support, then a concrete action. */
-.v2-app.pi-workspace .pi-synthesis-reading { max-width:880px; margin:0; color:var(--pi-ink); }
-.v2-app.pi-workspace .pi-synthesis-reading h3 { font:600 20px/1.55 var(--font-geist-sans, system-ui),sans-serif; }
-.v2-app.pi-workspace .pi-synthesis-question h3 { font-size:24px; }
-.v2-app.pi-workspace .pi-synthesis-reading p { font-size:15px; line-height:1.9; }
-.v2-app.pi-workspace .pi-synthesis-question { padding:20px 0 28px; }
-.v2-app.pi-workspace .pi-synthesis-source-list { background:#f4f7f9; border:1px solid var(--pi-line); border-radius:7px; }
-.v2-app.pi-workspace .pi-synthesis-source-disclosure > summary { padding:12px 14px; background:#f3f7f9; border-radius:6px; }
+/* Research questions and task execution. */
 .v2-app.pi-workspace .v2-research-problem.pi-problem-reading { max-width:none; padding:24px; border:1px solid var(--pi-line); border-radius:9px; background:#fff; }
 .v2-app.pi-workspace .v2-research-problem.pi-problem-reading > header { padding:0 0 20px; }
 .v2-app.pi-workspace .v2-research-problem.pi-problem-reading > header h2 { font:600 24px/1.55 var(--font-geist-sans, system-ui),sans-serif; }

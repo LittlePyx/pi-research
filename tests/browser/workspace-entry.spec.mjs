@@ -149,7 +149,7 @@ test('legacy search and Today links reach the consolidated screens',async({page}
   await expect(page.getByText('按日期回看阅读')).toBeVisible();
 });
 
-test('the route workbench has two panels and restores a legacy task link after learning',async({page})=>{
+test('the route workbench restores legacy task and learning links in focused subpages',async({page})=>{
   await page.goto('/__acceptance/start');
   await research(page);
   const leads=page.getByRole('region',{name:'研究线索',exact:true});
@@ -158,31 +158,34 @@ test('the route workbench has two panels and restores a legacy task link after l
   const current=page.getByRole('region',{name:'当前任务',exact:true});
   await expect(current.getByRole('button')).toHaveCount(1);
   await expect(page.getByRole('button',{name:'补充基础阅读',exact:true})).toHaveCount(0);
-  await page.locator('.v2-route-management > summary').click();
-  await expect(page.locator('.v2-route-management')).toHaveAttribute('open','');
   await expect(page.locator('.v2-research-decision-next')).toHaveCount(0);
   const panels=page.getByRole('navigation',{name:'路线工作台'});
   await expect(panels.getByRole('button')).toHaveText(['材料','研判']);
-  await current.getByRole('button',{name:'查看当前研究任务',exact:true}).click();
+  await panels.getByRole('button',{name:'研判',exact:true}).click();
+  await page.getByRole('navigation',{name:'路线工具',exact:true}).getByRole('button',{name:'核查任务与记录',exact:true}).click();
   await expect(page).toHaveURL(/#thread\/acceptance-quantum\/problem\?.*routeFocus=tasks/);
   const action=page.locator('#route-current-research-action');
   await expect(action).toContainText('核对反馈约束');
   await expect(action).toBeFocused();
-  await expect(current.getByRole('button')).toHaveCount(1);
+  await expect(panels).toHaveCount(0);
   await page.goto('/#thread/acceptance-quantum/agenda?space=acceptance-library');
-  await expect(panels.getByRole('button',{name:'研判',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(page.getByRole('heading',{name:'核查任务与记录',exact:true})).toBeVisible();
   await expect(action).toBeFocused();
+  await expect(page.locator('#route-research-actions')).toContainText('Preserve qualifications');
+  await page.getByRole('button',{name:'编辑研究问题',exact:true}).click();
+  await expect(page).toHaveURL(/routeFocus=question/);
+  await expect(page.locator('.pi-problem-edit').getByRole('textbox',{name:'当前要回答的问题',exact:true})).toBeVisible();
+  await expect(action).toHaveCount(0);
+  await page.getByRole('button',{name:'返回研判',exact:true}).click();
   const guide=page.getByRole('region',{name:'从哪开始',exact:true});
   await expect(guide.getByRole('article')).toHaveCount(2);
   await expect(guide.getByText('起读论文',{exact:true})).toBeVisible();
   await expect(guide.getByText('对照论文',{exact:true})).toBeVisible();
   const nextCheck=page.getByRole('region',{name:'下一步核查',exact:true});
   await expect(nextCheck.getByRole('button')).toHaveCount(1);
-  await expect(page.locator('#route-synthesis-details > summary')).toHaveText('判断与依据');
-  await expect(page.locator('#route-synthesis-details')).not.toHaveAttribute('open');
-  await expect(page.locator('#route-research-actions')).toContainText('Preserve qualifications');
-  await page.getByRole('button',{name:'编辑研究问题',exact:true}).click();
-  await expect(page.locator('#route-problem-details .pi-problem-edit').getByRole('textbox',{name:'当前要回答的问题',exact:true})).toBeVisible();
+  const tools=page.getByRole('navigation',{name:'路线工具',exact:true});
+  await expect(tools.getByRole('button',{name:'判断与依据',exact:true})).toBeVisible();
+  await expect(page.locator('#route-synthesis-details')).toHaveCount(0);
   const reading=page.getByRole('button',{name:'补充基础阅读',exact:true});
   await reading.click();
   await expect(page).toHaveURL(/#learn\?.*track=acceptance-quantum/);
@@ -196,21 +199,27 @@ test('the route workbench has two panels and restores a legacy task link after l
   await expect.poll(()=>new URL(page.url()).hash).toBe(origin);
   await expect(reading).toBeFocused();
   await expect(reading).toBeInViewport();
-  const extensions=page.locator('.pi-route-extensions');
-  await extensions.locator('summary').click();
+  await tools.getByRole('button',{name:'延伸路线',exact:true}).click();
+  await expect(page).toHaveURL(/routeFocus=related/);
+  const extensions=page.getByRole('region',{name:'延伸路线',exact:true});
   await expect(extensions).toContainText('条件核对');
   await extensions.getByRole('button',{name:'另一条研究路线',exact:true}).click();
   await expect(page).toHaveURL(/#thread\/acceptance-other\/evidence/);
 });
 
-test('route assessment keeps synthesis sources and gap search with their own judgments',async({page},info)=>{
+test('route assessment reads only the selected judgment and groups its sources',async({page},info)=>{
   const source={
     claimId:'claim-for-check',paperId:'paper-for-check',title:'Feedback-assisted quantum communication',
     authors:'A. Researcher',venue:'arXiv',publishedAt:'2024-01-01',evidenceQuote:'The measurement assumes ideal feedback.',
     locator:'Abstract',sourceUrl:'https://example.test/feedback',evidenceLevel:'abstract',
   };
-  const statement=(id,kind,title,text)=>({id,kind,titleZh:title,titleEn:title,textZh:text,textEn:text,confidence:80,sources:[source]});
-  await page.route(url=>url.pathname==='/api/research-synthesis',route=>route.fulfill({json:{synthesis:{
+  const duplicate={...source,claimId:'second-claim',evidenceQuote:'Feedback cost is excluded from the model.'};
+  const statement=(id,kind,title,text)=>({id,kind,titleZh:title,titleEn:title,textZh:text,textEn:text,confidence:80,sources:[source,duplicate]});
+  let finishRead;
+  const readBlocked=new Promise(resolve=>{finishRead=resolve;});
+  await page.route(url=>url.pathname==='/api/research-synthesis',async route=>{
+    await readBlocked;
+    await route.fulfill({json:{synthesis:{
     status:'ready',stale:false,canGenerate:true,availablePaperCount:2,sourcePaperCount:2,confidence:80,
     questionZh:'反馈条件怎样约束比较？',overviewZh:'两篇论文的反馈设定不同。',
     nextSearchQuery:'erasure channel feedback',nextSearchSourceStatementId:'feedback-gap',
@@ -218,27 +227,97 @@ test('route assessment keeps synthesis sources and gap search with their own jud
       statement('conditions','qualification','理想反馈假设','需要区分是否假设理想反馈。'),
       statement('feedback-gap','evidence_gap','反馈开销尚需核实','摘要没有报告反馈开销。'),
     ],
-  }}}));
+    }}});
+  });
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/problem?space=acceptance-library');
-  const assessment=page.locator('#route-follow-up'),next=assessment.getByRole('region',{name:'下一步核查',exact:true});
-  const evidence=assessment.locator('#route-synthesis-details');
-  await expect(next.getByRole('button')).toHaveCount(1);
-  await expect(evidence).not.toHaveAttribute('open');
-  await evidence.locator(':scope > summary').click();
+  const entry=page.getByRole('navigation',{name:'路线工具',exact:true}).getByRole('button',{name:'判断与依据',exact:true});
+  const evidence=page.locator('#route-synthesis-details');
+  await entry.click();
+  await expect(page).toHaveURL(/routeFocus=judgment/);
+  await expect(page.locator('#route-follow-up')).toHaveCount(0);
+  await expect(evidence.getByRole('status')).toHaveText('正在读取已有研判…');
+  await expect(evidence.getByRole('button')).toHaveCount(0);
+  expect((await evidence.boundingBox())?.height).toBeLessThan(125);
+  finishRead();
   await expect(evidence.getByText('Pi 草案 · 待核查',{exact:true})).toBeVisible();
   const findings=evidence.getByRole('region',{name:'证据判断与来源',exact:true});
-  const conditions=findings.getByRole('article').filter({has:page.getByRole('heading',{name:'理想反馈假设',exact:true})});
-  const gap=findings.getByRole('article').filter({has:page.getByRole('heading',{name:'反馈开销尚需核实',exact:true})});
-  await expect(conditions.getByRole('button',{name:'检索相关材料',exact:true})).toHaveCount(0);
-  await expect(gap.getByRole('button',{name:'检索相关材料',exact:true})).toBeVisible();
-  await gap.getByText('查看检索式',{exact:true}).click();
-  await expect(gap.locator('code')).toHaveText('erasure channel feedback');
-  await conditions.locator('.pi-synthesis-source-disclosure > summary').click();
-  await expect(conditions.getByText(source.evidenceQuote,{exact:true})).toBeVisible();
-  await expect(conditions.getByRole('link',{name:'打开来源 ↗',exact:true})).toHaveAttribute('href',source.sourceUrl);
-  expect(await assessment.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
-  await assessment.screenshot({path:info.outputPath('route-assessment.png')});
+  const selected=findings.locator('.pi-synthesis-finding');
+  await expect(selected).toHaveCount(1);
+  await expect(selected.getByRole('heading',{name:'理想反馈假设',exact:true})).toBeVisible();
+  await expect(selected.getByRole('button',{name:'检索相关材料',exact:true})).toHaveCount(0);
+  await selected.getByText('核对出处 · 1 篇论文',{exact:true}).click();
+  await expect(selected.getByText(source.evidenceQuote,{exact:true})).toBeVisible();
+  await expect(selected.getByText(duplicate.evidenceQuote,{exact:true})).toBeVisible();
+  await expect(selected.getByRole('heading',{name:source.title,exact:true})).toHaveCount(1);
+  await expect(selected.getByRole('link',{name:'打开来源 ↗',exact:true}).first()).toHaveAttribute('href',source.sourceUrl);
+  const choose=findings.getByRole('combobox',{name:'选择判断',exact:true});
+  if(await choose.isVisible()) await choose.selectOption('feedback-gap');
+  else await findings.getByRole('button',{name:/反馈开销尚需核实/}).click();
+  await expect(selected.getByRole('heading',{name:'反馈开销尚需核实',exact:true})).toBeVisible();
+  await expect(selected.getByRole('button',{name:'检索相关材料',exact:true})).toBeVisible();
+  await selected.getByText('查看检索式',{exact:true}).click();
+  await expect(selected.locator('code')).toHaveText('erasure channel feedback');
+  expect(await evidence.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({path:info.outputPath('route-judgment.png')});
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'判断与依据',exact:true})).toBeVisible();
+  await page.goBack();
+  await expect(entry).toBeVisible();
+});
+
+test('route management shows only the selected settings, activity or versions section',async({page},info)=>{
+  await page.goto('/__acceptance/start');
+  await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&materialQuery=erasure');
+  await page.getByRole('navigation',{name:'路线工具',exact:true}).getByRole('button',{name:/^管理路线/}).click();
+  await expect(page).toHaveURL(/routeFocus=manage/);
+  await expect(page.getByRole('heading',{name:'管理路线',exact:true})).toBeVisible();
+  const options=page.getByRole('group',{name:'管理内容',exact:true});
+  await options.getByRole('button',{name:'设置',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'路线定位',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'路线材料',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'暂停路线',exact:true})).toBeVisible();
+  await page.screenshot({path:info.outputPath('route-management.png')});
+  await options.getByRole('button',{name:'运行',exact:true}).click();
+  await expect(page.getByText('发现统计',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'暂停路线',exact:true})).toHaveCount(0);
+  await options.getByRole('button',{name:'版本',exact:true}).click();
+  await expect(page.locator('.v2-route-evolution')).toBeVisible();
+  await expect(page.getByText('发现统计',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'返回材料',exact:true}).click();
+  await expect(page).toHaveURL(/materialQuery=erasure/);
+  await expect(page.getByRole('heading',{name:'路线材料',exact:true})).toBeVisible();
+});
+
+test('check results keep the conclusion visible and reveal supporting detail on demand',async({page},info)=>{
+  await page.route(url=>url.pathname==='/api/research-problem',async route=>{
+    const response=await route.fetch();
+    const data=await response.json();
+    if(route.request().method()==='GET'&&data.problemState?.actions?.length){
+      data.problemState.actions[0].run={
+        status:'ready',headlineZh:'反馈条件核查',verificationStatus:'verified',
+        resultZh:'比较过程说明。',decisionZh:'需区分理想反馈和实际反馈。',
+        limitationsZh:'现有摘要没有报告反馈开销。',searchQuery:'channel feedback overhead',
+        deliverable:{comparisonRows:[{dimensionZh:'反馈条件',dimensionEn:'Feedback',findingZh:'两篇论文的反馈设定不同。'}]},
+        sourcePapers:[{id:'proof-paper',title:'Study of feedback conditions',url:'https://example.test/check-source',venue:'arXiv'}],
+      };
+    }
+    await route.fulfill({response,json:data});
+  });
+  await page.goto('/__acceptance/start');
+  await page.goto('/#thread/acceptance-quantum/problem?space=acceptance-library&routeFocus=tasks');
+  const result=page.locator('.pi-check-result');
+  await expect(result.getByText('需区分理想反馈和实际反馈。',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'返回研判',exact:true})).toBeInViewport();
+  await expect(result).toHaveCSS('text-align','start');
+  await expect(result.getByText('现有摘要没有报告反馈开销。',{exact:true})).toBeVisible();
+  await expect(result.getByRole('button',{name:'确认完成',exact:true})).toBeVisible();
+  await expect(result.getByText('比较过程说明。',{exact:true})).toBeHidden();
+  await result.getByText('查看出处 · 1 篇',{exact:true}).click();
+  await expect(result.getByRole('link',{name:/Study of feedback conditions/})).toHaveAttribute('href','https://example.test/check-source');
+  await result.getByText('查看核查过程',{exact:true}).click();
+  await expect(result.getByText('比较过程说明。',{exact:true})).toBeVisible();
+  await page.screenshot({path:info.outputPath('route-check.png')});
 });
 
 test('the next research action is styled on first visit and keeps route maintenance secondary',async({page})=>{

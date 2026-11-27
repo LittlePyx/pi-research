@@ -72,9 +72,6 @@
 .v2-route-workspace .pi-route-picked li button { flex-shrink:0; }
 .v2-route-workspace .pi-route-analysis { margin-bottom:20px; border-block-start:1px solid var(--route-line); }
 .v2-route-workspace .pi-route-analysis > summary { padding:14px 0; cursor:pointer; color:#344861; font-size:14px; font-weight:600; }
-.v2-route-workspace #route-problem-details { margin-bottom:0; }
-.v2-route-workspace .pi-route-extensions { border-block-start:1px solid var(--route-line); margin-top:12px; }
-.v2-route-workspace .pi-route-extensions > summary { padding:14px 0; cursor:pointer; color:#344861; font-size:14px; font-weight:600; }
 .v2-route-workspace .pi-route-extension-list { list-style:none; margin:0; padding:0 0 12px; }
 .v2-route-workspace .pi-route-extension-list li { padding:10px 0; border-block-start:1px solid var(--route-line); overflow-wrap:anywhere; }
 .v2-route-workspace .pi-route-extension-list li p { margin:0; color:var(--route-muted,#52647b); font-size:.875rem; line-height:1.65; }
@@ -125,13 +122,6 @@
 .v2-app.pi-workspace .v2-route-workspace .v2-route-chain-empty { padding:12px 0; border:0; background:none; }
 .v2-app.pi-workspace .v2-route-workspace .v2-route-chain-empty > span { display:none; }
 .v2-app.pi-workspace .v2-route-workspace .v2-route-chain-empty p { font-size:13px; margin:0 0 8px; }
-.v2-app.pi-workspace .v2-route-workspace .pi-synthesis-reading { max-width:850px; margin:0; }
-.v2-app.pi-workspace .v2-route-workspace .pi-synthesis-question { padding:0 0 24px; border:0; background:none; }
-.v2-app.pi-workspace .v2-route-workspace .pi-synthesis-question h3 { font-family:inherit; font-size:23px; line-height:1.5; }
-.v2-app.pi-workspace .v2-route-workspace .pi-synthesis-reading p { font-size:15px; line-height:1.85; }
-.v2-app.pi-workspace .v2-route-workspace .pi-synthesis-finding { padding:24px 0; border-top:1px solid var(--route-line); }
-.v2-app.pi-workspace .v2-route-workspace .pi-synthesis-finding h3 { font-size:19px; font-weight:600; }
-.v2-app.pi-workspace .v2-route-workspace .pi-synthesis-source-list article { background:#f7f8fa; padding:20px; border:0; border-radius:4px; }
 .v2-app.pi-workspace .v2-route-workspace .pi-problem-reading .pi-problem-section { max-width:850px; padding:20px 0; }
 .v2-app.pi-workspace .v2-route-workspace .pi-problem-section h3 { font-size:16px; font-weight:600; }
 .v2-app.pi-workspace .v2-route-workspace .pi-problem-reading p { font-size:14px; line-height:1.85; }
@@ -176,8 +166,6 @@
   .v2-app.pi-workspace .v2-route-workspace .v2-route-evidence-chain > section { grid-template-columns:1fr; gap:16px; }
   .v2-app.pi-workspace .v2-route-workspace .v2-problem-assessment > div { grid-template-columns:1fr; gap:12px; }
   .v2-app.pi-workspace .v2-route-workspace .pi-study-path-links { flex-wrap:wrap; gap:12px; }
-  .v2-app.pi-workspace .v2-route-workspace .pi-synthesis-question h3 { font-size:20px; }
-  .v2-app.pi-workspace .v2-route-workspace .pi-synthesis-source-list article { padding:14px; }
   .v2-app.pi-workspace .v2-route-workspace .v2-route-stage-counts { flex-wrap:wrap; }
 }
 
@@ -199,4 +187,3 @@
 .v2-app.pi-workspace .v2-route-workspace .v2-route-panel-empty strong { font-size:16px; font-family:inherit; }
 .v2-app.pi-workspace .v2-route-workspace .v2-route-panel-empty p { font-size:14px; line-height:1.75; }
 .v2-app.pi-workspace .v2-route-workspace .pi-route-next-actions h3 { font-family:inherit; font-weight:550; }
-.v2-app.pi-workspace .v2-route-workspace .pi-synthesis-reading > .pi-section-navigation { margin:0 0 20px; padding:0 0 16px; }

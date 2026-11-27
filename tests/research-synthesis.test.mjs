@@ -66,7 +66,7 @@ test("route synthesis is source-linked, incremental, and feeds daily discovery",
   assert.match(api, /research_synthesis_revisions/);
   assert.match(api, /nextSearchSourceStatementId/);
   assert.match(api, /researchSynthesisDiscoveryQuery/);
-  assert.match(client, /"共识、分歧与缺口"/);
+  assert.match(client, /"跨论文研判草案"/);
   assert.match(client, /SynthesisReading/);
 
 

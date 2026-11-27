@@ -65,6 +65,20 @@ test('legacy route links keep their intent and filters inside the two-panel work
   }
 });
 
+test('route subpages preserve their parent and following paper or comparison returns',()=>{
+  for(const routeFocus of ['judgment','tasks','question','related','manage']){
+    const origin=workspaceHash({view:'thread-detail',id:'route',space:'s',tab:'problem',routeFocus});
+    assert.equal(readWorkspaceLocation(origin).routeFocus,routeFocus);
+    for(const view of ['paper-detail','workbook']){
+      const link=workspaceHash({view,id:view==='workbook'?'route':'paper',track:'route',space:'s',from:'thread-detail',returnTo:origin});
+      assert.equal(readWorkspaceLocation(link).returnTo,origin);
+    }
+  }
+  assert.equal(readWorkspaceLocation('#thread/route/evidence?space=s&routeFocus=manage').routeFocus,'manage');
+  assert.equal(readWorkspaceLocation('#thread/route/evidence?space=s&routeFocus=judgment').routeFocus,undefined);
+  assert.equal(readWorkspaceLocation('#library?space=s&routeFocus=manage').routeFocus,undefined);
+});
+
 test('a research question remains attached to internal reading and the original task survives comparison refresh',()=>{
  const origin=workspaceHash({view:'thread-detail',space:'s',id:'route',tab:'problem',libraryQuery:'Gaussian',libraryPage:3});
  const paper=readWorkspaceLocation(workspaceHash({view:'paper-detail',id:'paper',space:'s',track:'route',from:'thread-detail',readingFocus:'Compare Gaussian output constraints and common randomness',returnTo:origin}));

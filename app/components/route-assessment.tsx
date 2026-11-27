@@ -7,19 +7,19 @@ import { focusWorkspaceSection } from "../../lib/workspace-section-navigation";
 import type { ResearchTrack } from "../../lib/research-map";
 import type { RouteComparison, RouteOverview } from "../../lib/route-overview";
 import { MathText } from "./math-text";
-import { SynthesisSourceDetails, type SynthesisReadingData } from "./synthesis-reading";
+import type { SynthesisReadingData } from "./synthesis-reading";
 import "./route-assessment.css";
 
 const deployedFibrePair = ["10.1038/s41467-022-33919-0", "10.1038/s41586-025-08801-w"];
 
 export function RouteAssessment({ track, locale, question, overview, continuation, failed, history, synthesis,
-  onPaper, onMaterials, onReadBasics, onEditQuestion, onCompare, onResume, onRetry, evidence, children }: {
+  onPaper, onMaterials, onReadBasics, onEditQuestion, onCompare, onResume, onRetry, children }: {
   track: ResearchTrack; locale: "zh" | "en"; question?: string; overview?: RouteOverview | null;
   continuation?: RouteComparison; failed: boolean; history: ReadonlyMap<string, string>;
   synthesis: SynthesisReadingData | null;
   onPaper: (id: string, question: string) => void; onMaterials: () => void; onReadBasics: () => void; onEditQuestion: () => void;
   onCompare: (task: GraphTaskContext) => void; onResume: (id: string, check: boolean) => void; onRetry: () => void;
-  evidence: ReactNode; children?: ReactNode;
+  children?: ReactNode;
 }) {
   const zh = locale === "zh";
   const deployedPapers = deployedFibrePair.map(doi => track.papers.find(paper => paper.doi?.toLowerCase() === doi));
@@ -92,7 +92,6 @@ export function RouteAssessment({ track, locale, question, overview, continuatio
         {!children && hasDeployedPair && !routeQuestion && comparisonStep === firstCheck &&
           <h3>{zh ? "核对两篇论文的速率口径" : "Check how the two papers define rate"}</h3>}
         {!children && <p><MathText>{comparisonStep}</MathText></p>}
-        {gap && !saved?.unresolved && !synthesis?.stale && !children && <SynthesisSourceDetails sources={gap.sources} locale={locale} />}
         {children}
         {showComparisonAction && <button type="button" className="pi-research-primary" onClick={() => {
           if (continuation) onResume(continuation.id, Boolean(continuation.unresolved && !continuation.stale));
@@ -103,17 +102,5 @@ export function RouteAssessment({ track, locale, question, overview, continuatio
         {failed && !children && <p role="status"><button type="button" className="pi-assessment-secondary" onClick={onRetry}>{zh ? "重试读取比较记录" : "Retry comparison records"}</button></p>}
       </div>
     </section>
-    <details className="pi-assessment-evidence" id="route-synthesis-details" open={Boolean(saved?.decision)}>
-      <summary>{zh ? "判断与依据" : "Judgments and evidence"}</summary>
-      {saved?.decision && <article className="pi-assessment-saved">
-        <header><h3>{zh ? "已保存判断" : "Saved judgment"}</h3>
-          {saved.savedAt && <time dateTime={saved.savedAt}>{new Date(saved.savedAt).toLocaleDateString(locale)}</time>}</header>
-        {saved.stale && <p className="pi-assessment-attention">{zh ? "比较问题或来源有变化，建议按现有依据复核。" : "The comparison question or sources changed. Review the current evidence."}</p>}
-        {saved.question && saved.question !== readingQuestion && <p className="pi-assessment-byline"><MathText inline>{saved.question}</MathText></p>}
-        <p><MathText>{saved.decision}</MathText></p>
-        <button type="button" className="pi-assessment-secondary" onClick={() => onResume(saved.id, false)}>{zh ? "查看比较与依据" : "View comparison and evidence"}</button>
-      </article>}
-      {evidence}
-    </details>
   </div>;
 }

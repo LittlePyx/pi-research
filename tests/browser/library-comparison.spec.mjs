@@ -372,9 +372,10 @@ test('research memory finds an older saved comparison after a new draft and retu
   expect((await response.json()).workbook.id).not.toBe(workbookId);
   await page.goto('/#thread/acceptance-quantum/problem?space=acceptance-library');
   const assessment=page.locator('#route-synthesis-details');
-  await expect(assessment).toContainText(decision);
   await page.getByRole('button',{name:'跳到下一步核查',exact:true}).click();
   await expect(page.locator('#route-assessment-check')).toBeFocused();
+  await page.getByRole('navigation',{name:'路线工具',exact:true}).getByRole('button',{name:'判断与依据',exact:true}).click();
+  await expect(assessment).toContainText(decision);
   await assessment.getByRole('button',{name:'查看比较与依据',exact:true}).click();
   await expect.poll(()=>new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('workbookId')).toBe(workbookId);
   await primaryNavigation(page,/^研究记忆$/);

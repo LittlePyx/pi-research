@@ -15,12 +15,12 @@ export function RouteRelationships({ track, tracks, edges, locale, onOpen, compa
     const target = tracks.find(item => item.id === edge.targetTrackId);
     return source && target && source.id !== target.id ? [{ edge, source, target, other: source.id === track.id ? target : source }] : [];
   });
-  if (compact) return <ul className="pi-route-extension-list">
+  if (compact) return related.length ? <ul className="pi-route-extension-list">
     {related.map(({ edge, other }) => <li key={edge.id}>
       <button type="button" onClick={() => onOpen(other)}><MathText inline>{title(other)}</MathText><span aria-hidden="true">→</span></button>
       {(zh ? edge.relationshipZh : edge.relationshipEn) && <p><MathText>{zh ? edge.relationshipZh : edge.relationshipEn}</MathText></p>}
     </li>)}
-  </ul>;
+  </ul> : <p className="pi-route-related-empty">{zh ? "这条路线暂无联读路线。" : "There are no related routes yet."}</p>;
   const kinds = { builds_on: zh ? "发展承接" : "Builds on", supports: zh ? "方法支撑" : "Method support", bridges: zh ? "交叉联系" : "Bridge" };
   return <div className="pi-route-connections">
     <p className="pi-connections-note">{zh ? "Pi 提出的方向联系，供研究参考，不代表论文引用关系。" : "Pi-inferred connections for exploration, not verified citations."}</p>

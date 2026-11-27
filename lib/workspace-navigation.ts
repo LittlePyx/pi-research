@@ -7,7 +7,12 @@ type SavedGraphMode=GraphMode|'materials'|'path';
 export type RouteMaterialLocation={ materialQuery?:string; materialPage?:number; materialPaper?:string; materialGroup?:'backbone'|'supplement'|'library'|'pending'; materialSearch?:true };
 export const routeMaterialLocation = ({materialQuery,materialPage,materialPaper,materialGroup,materialSearch}:RouteMaterialLocation):RouteMaterialLocation=>({materialQuery,materialPage,materialPaper,materialGroup,materialSearch});
 export type ResearchRouteTab = 'evidence' | 'problem';
-export type ResearchRouteFocus = 'tasks' | 'reading';
+export type ResearchRouteSubview = 'judgment' | 'tasks' | 'question' | 'manage' | 'related';
+export type ResearchRouteFocus = ResearchRouteSubview | 'reading';
+function researchRouteFocus(tab: ResearchRouteTab, focus?: string | null): ResearchRouteFocus | undefined {
+  if (focus === 'manage' || focus === 'related') return focus;
+  if (tab === 'problem' && (focus === 'reading' || focus === 'tasks' || focus === 'judgment' || focus === 'question')) return focus;
+}
 export const researchRouteTab = (tab?: string): ResearchRouteTab =>
   tab === 'problem' || tab === 'agenda' || tab === 'assessment' ? 'problem' : 'evidence';
 export type GraphScope='all'|'one-hop'|'multi-seed';
@@ -70,11 +75,8 @@ function parseWorkspaceLocation(hash: string, depth: number): WorkspaceLocation 
   if(practiceRoute&&/^(learning|task-[0-9]{1,2})$/.test(params.get('practice')||''))location.practiceId=params.get('practice')!;
   if(view==='thread-detail'){
     location.tab=researchRouteTab(tab);
-    const focus=params.get('routeFocus');
-    if(location.tab==='problem') {
-      if(focus==='reading')location.routeFocus=focus;
-      else if(tab==='agenda'||focus==='tasks')location.routeFocus='tasks';
-    }
+    const focus=researchRouteFocus(researchRouteTab(tab),params.get('routeFocus')) ?? (tab==='agenda'?'tasks':undefined);
+    if(focus)location.routeFocus=focus;
   }
   if(view==='threads'&&!graphRoute&&text(params.get('routeQuery'),160))location.routeQuery=text(params.get('routeQuery'),160);
   if(graphRoute&&location.graphSurface==='routes'||view==='thread-detail'){
@@ -152,9 +154,9 @@ export function workspaceHash(location: WorkspaceLocation): string {
     if(identifier(location.materialPaper))params.set('materialPaper',location.materialPaper!);
     if(location.materialGroup)params.set('materialGroup',location.materialGroup);
     if(location.view==='thread-detail'&&(location.materialSearch||location.tab==='gaps'))params.set('materialSearch','1');
-    if(location.view==='thread-detail'&&routeTab==='problem'){
-      if(location.routeFocus)params.set('routeFocus',location.routeFocus);
-      else if(location.tab==='agenda')params.set('routeFocus','tasks');
+    if(location.view==='thread-detail'){
+      const focus=researchRouteFocus(routeTab,location.routeFocus) ?? (location.tab==='agenda'?'tasks':undefined);
+      if(focus)params.set('routeFocus',focus);
     }
   }
   if(location.view==='threads'&&!location.graph&&text(location.routeQuery||null,160))params.set('routeQuery',location.routeQuery!);
