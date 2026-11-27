@@ -121,7 +121,7 @@ test("research findings own evidence review and current research actions", async
   assert.match(ui, /ResearchGapDiscoveryStatus track=\{selectedThread\}/);
   assert.match(ui, /立即提前检索/);
   assert.match(ui, /id="route-research-actions"/);
-  assert.match(ui, /id=\{item\.id===acceptedActions\[0\]\?\.id\?"route-current-research-action"/);
+  assert.match(ui, /id=\{current\s*\?\s*"route-current-research-action"/);
   assert.match(css, /\.v2-problem-actions > article/);
 });
 
@@ -154,7 +154,7 @@ test("an identified evidence gap becomes a direct, freshness-safe discovery acti
 test("route workspace puts active research before disclosed secondary decisions and management", async () => {
   const [ui, css] = await Promise.all([readFile(uiUrl, "utf8"), readFile(cssUrl, "utf8")]);
   const detail = ui.slice(ui.indexOf('{(view === "thread-detail"'), ui.indexOf('{(view === "learn"'));
-  const currentTaskIndex = detail.indexOf("<RouteStart");
+  const currentTaskIndex = detail.indexOf("renderRouteTask(selectedThread)");
   const tabsIndex = detail.indexOf('className="v2-route-workspace-tabs pi-route-navigation"');
   const activeWorkIndex = detail.indexOf('<ResearchProblemWorkbench');
   const managementIndex = detail.indexOf("<RouteManagementDrawer");
@@ -170,19 +170,15 @@ test("route workspace puts active research before disclosed secondary decisions 
   assert.doesNotMatch(css, /\.v2-route-management(?:-body)?\s*\{[^}]*display:\s*none/);
 });
 
-test("problem and synthesis workbenches keep decisions before expandable evidence context", async () => {
-  const [ui, css] = await Promise.all([readFile(uiUrl, "utf8"), readFile(cssUrl, "utf8")]);
-  const synthesisStart = ui.indexOf("function ResearchSynthesisWorkbench");
+test("task and synthesis evidence stay attached to their respective disclosures", async () => {
+  const ui = await readFile(uiUrl, "utf8");
   const problemStart = ui.indexOf("function ResearchProblemWorkbench");
-  const synthesis = ui.slice(synthesisStart, ui.indexOf("function researchProblemStageLabel", synthesisStart));
   const problem = ui.slice(problemStart, ui.indexOf("export default function ResearchApp", problemStart));
-
-  assert.match(synthesis, /SynthesisReading/);
-  const reading = await readFile(new URL("../app/components/synthesis-reading.tsx", import.meta.url), "utf8");
-  assert.ok(reading.indexOf('className="pi-synthesis-findings"') < reading.indexOf('className="pi-synthesis-next-step"'));
-  assert.ok(reading.indexOf('className="pi-synthesis-finding-body"') < reading.indexOf('className="pi-synthesis-source-disclosure"'));
+  assert.ok(problem.indexOf('id="route-research-actions"') < problem.indexOf("v2-problem-assessment"));
   assert.ok(problem.indexOf("v2-problem-assessment") < problem.indexOf("v2-problem-context"));
-  assert.ok(problem.indexOf("v2-problem-actions") < problem.indexOf("v2-problem-context"));
-  assert.match(css, /\.v2-synthesis-evidence-detail > summary[\s\S]*\.v2-problem-context > summary/);
-  assert.match(css, /@media \(max-width: 620px\)[\s\S]*\.v2-synthesis-evidence-detail > summary,\.v2-problem-context > summary/);
+  assert.match(problem, /renderAction\(currentAction, true\)[\s\S]*state\.problem\.successCriteria[\s\S]*otherActions\.map/);
+
+  const reading = await readFile(new URL("../app/components/synthesis-reading.tsx", import.meta.url), "utf8");
+  assert.match(reading, /item\.id === s\.nextSearchSourceStatementId && item\.kind === "evidence_gap"/);
+  assert.match(reading, /SynthesisSourceDetails sources=\{item\.sources\}[\s\S]*item\.id === next\?\.id && search/);
 });

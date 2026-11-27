@@ -36,7 +36,6 @@ import { ImportProfileReview } from "./components/import-profile-review";
 import "./dialog-workspace.css";
 import "./navigation-workspace.css";
 import { memoryLocation, readWorkspaceLocation, researchRouteTab as resolveResearchRouteTab, routeMaterialLocation, workspaceHash, type ResearchRouteTab, type MemoryLocation, type MemorySection, type RouteMaterialLocation, type WorkspaceLocation } from "../lib/workspace-navigation";
-import { SectionNavigation } from "./components/section-navigation";
 import { ResearchMaintenance } from "./components/research-maintenance";
 import { EmailSubscription } from "./components/email-subscription";
 import { focusWorkspaceSection } from "../lib/workspace-section-navigation";
@@ -1969,24 +1968,38 @@ async function requestPaperNetworkBuildPhase(spaceId: string, phase: Exclude<Pap
 function ResearchSynthesisWorkbench({
   synthesis, loading, error, locale, onRefresh, onScanGap, onPaper, onMaterials, reviewStages,
 }: {
-  track: ResearchTrack;
   synthesis: ResearchSynthesis | null;
   loading: boolean;
   error: string;
   locale: Locale;
   onRefresh: () => void;
   onScanGap: () => void;
-  onExplain: () => void;
   onPaper: (id: string) => void;
   onMaterials: () => void;
   reviewStages: Record<string, string|null|undefined>;
 }) {
-  const ready = Boolean(synthesis && ["ready", "partial"].includes(synthesis.status) && synthesis.statements.length);
+  const zh = locale === "zh";
+  const ready = synthesis && ["ready", "partial"].includes(synthesis.status) && synthesis.statements.length > 0;
   const availablePapers = synthesis?.availablePaperCount || 0;
-  return <section className="v2-route-workspace-panel v2-research-synthesis" role="tabpanel">
-    <header><div><p className="v2-kicker">{locale === "zh" ? "跨论文" : "CROSS-PAPER"}</p><h2>{locale === "zh" ? "共识、分歧与缺口" : "Consensus, conflicts, and gaps"}</h2><span className="v2-sr-only">这条路线目前可以怎样判断</span></div><div><button type="button" onClick={onRefresh} disabled={loading || !synthesis?.canGenerate}>{loading ? (locale === "zh" ? "正在综合…" : "Synthesizing…") : ready ? (locale === "zh" ? "按最新证据更新" : "Refresh from evidence") : (locale === "zh" ? "生成跨论文综合" : "Build synthesis")}</button></div></header>
-    {!ready && !loading && synthesis && <SynthesisPreparation reviewStages={reviewStages} papers={synthesis.preparation || []} available={availablePapers} locale={locale} onPaper={onPaper} onMaterials={onMaterials} />}
-    {ready ? <SynthesisReading synthesis={synthesis!} locale={locale} onScanGap={onScanGap} /> : loading ? <div className="v2-route-panel-empty v2-synthesis-loading"><InterfaceIcon name="loading" className="pi-state-mark" /><div><strong>{locale === "zh" ? "正在核对论文证据" : "Checking paper evidence"}</strong><p>{locale === "zh" ? "比较结论、适用条件、冲突和方法演进。" : "Comparing conclusions, conditions, conflicts, and method lineage."}</p></div></div> : synthesis && availablePapers < 2 ? (error ? <p role="alert">{error}</p> : null) : <div className="v2-route-panel-empty v2-synthesis-empty"><InterfaceIcon name="synthesis" className="pi-state-mark" /><div><strong>{availablePapers < 2 ? (locale === "zh" ? "至少需要两篇已确认、可核验的论文" : "At least two confirmed, grounded papers are needed") : (locale === "zh" ? "尚无跨论文综合" : "No cross-paper synthesis yet")}</strong><p>{availablePapers < 2 ? (locale === "zh" ? `现有可核验证据：${availablePapers} 篇。` : `Grounded evidence available: ${availablePapers} paper(s).`) : (locale === "zh" ? "现有证据可用于生成带来源的综合。" : "The available evidence can support a source-linked synthesis.")}</p>{error && <em>{error}</em>}</div>{availablePapers >= 2 ? <button type="button" onClick={onRefresh}>{locale === "zh" ? "开始综合" : "Build synthesis"} →</button> : <button type="button" onClick={onMaterials}>{locale === "zh" ? "查看材料" : "View materials"} →</button>}</div>}
+  return <section className="pi-assessment-synthesis" aria-labelledby="route-synthesis-title">
+    <header>
+      <div>
+        <h3 id="route-synthesis-title">{zh ? "跨论文研判草案" : "Draft assessment across papers"}</h3>
+        {ready && <p>{zh ? "Pi 草案 · 待核查" : "Pi draft · Needs review"}</p>}
+      </div>
+      {(synthesis?.canGenerate || loading) && <button type="button" className="pi-assessment-secondary" onClick={onRefresh} disabled={loading}>
+        {loading ? (zh ? "正在核对论文证据…" : "Checking paper evidence…") :
+          ready ? (zh ? "按最新证据更新" : "Refresh from evidence") :
+            (zh ? "生成带依据的研判草案" : "Draft an assessment with sources")}
+      </button>}
+    </header>
+    {error && <p role="alert" className="pi-assessment-attention">{error}</p>}
+    {loading && <span role="status" className="v2-sr-only">{zh ? "正在核对论文证据" : "Checking paper evidence"}</span>}
+    {ready ? <SynthesisReading synthesis={synthesis} locale={locale} onScanGap={onScanGap} /> :
+      !loading && synthesis && (availablePapers < 2 ?
+        <SynthesisPreparation reviewStages={reviewStages} papers={synthesis.preparation || []} available={availablePapers} locale={locale} onPaper={onPaper} onMaterials={onMaterials} /> :
+        <p className="pi-assessment-byline">{zh ? "可以按现有论文证据整理共识、分歧和适用条件。" : "Use the available paper evidence to draft shared findings, disagreements and conditions."}</p>)}
+    {!synthesis && !loading && !error && <p className="pi-assessment-byline">{zh ? "保存的材料与出处会用于生成研判草案。" : "Saved materials and sources support the draft assessment."}</p>}
   </section>;
 }
 
@@ -2110,21 +2123,75 @@ function ResearchProblemWorkbench({
   };
   if (loading && !state) return <section className="v2-route-workspace-panel v2-route-panel-empty v2-problem-loading" role="tabpanel"><InterfaceIcon name="loading" className="pi-state-mark" /><div><strong>{locale === "zh" ? "正在读取研究问题" : "Loading the research problem"}</strong><p>{locale === "zh" ? "核对问题、假设和最新证据。" : "Checking the problem, hypotheses, and latest evidence."}</p></div></section>;
   const active = state?.problem?.status === "active";
+  const editor = <details className="pi-problem-edit">
+    <summary>{locale === "zh" ? (active ? "编辑研究问题" : "写下研究问题") : (active ? "Edit research question" : "Write a question")}</summary>
+    {draftStorageError && <p role="alert">{locale === "zh" ? "草稿无法暂存，请复制保留后再离开。" : "Draft storage unavailable. Copy your work before leaving."}</p>}
+    <DraftRecovery key={draftStorageKey} storageKey={draftStorageKey} current={JSON.stringify({ draft, hypotheses })} base={JSON.stringify(state?.problem || null)} locale={locale} onRestore={value => {
+      try {
+        const local = JSON.parse(value);
+        if (local.draft && ["question", "objective", "scope", "successCriteria", "stage"].every(field => typeof local.draft[field] === "string") && Array.isArray(local.hypotheses)) {
+          setDraft(local.draft);
+          setHypotheses(local.hypotheses);
+        }
+      } catch { /* Preserve the server-backed form. */ }
+    }} />
+    <div className="v2-problem-editor">
+      <label className="question"><span>{locale === "zh" ? "当前要回答的问题" : "Question to answer"}</span><textarea placeholder={locale === "zh" ? "明确研究对象、条件和你想回答的关系" : "Name the object, conditions and relationship you want to understand"} value={draft.question} maxLength={520} onChange={(event) => editDraft((current) => ({ ...current, question: event.target.value }))} /></label>
+      <label><span>{locale === "zh" ? "研究目标" : "Objective"}</span><textarea value={draft.objective} maxLength={700} onChange={(event) => editDraft((current) => ({ ...current, objective: event.target.value }))} /></label>
+      <label><span>{locale === "zh" ? "范围与边界" : "Scope and boundary"}</span><textarea value={draft.scope} maxLength={700} onChange={(event) => editDraft((current) => ({ ...current, scope: event.target.value }))} /></label>
+      <label><span>{locale === "zh" ? "怎样才算推进" : "Success criterion"}</span><textarea placeholder={locale === "zh" ? "例如：完成一次有出处的条件比较，或验证一个具体边界情形" : "For example: a sourced comparison of assumptions, or a checked boundary case"} value={draft.successCriteria} maxLength={700} onChange={(event) => editDraft((current) => ({ ...current, successCriteria: event.target.value }))} /></label>
+      <label className="stage"><span>{locale === "zh" ? "当前阶段" : "Current stage"}</span><select value={draft.stage} onChange={(event) => editDraft((current) => ({ ...current, stage: event.target.value as typeof current.stage }))}>{(["literature", "theory", "method", "experiment", "writing"] as const).map((stage) => <option value={stage} key={stage}>{researchProblemStageLabel(stage, locale)}</option>)}</select></label>
+    </div>
+    <section className="v2-problem-hypotheses">
+      <header><strong>{locale === "zh" ? "待确认假设" : "Hypotheses to confirm"}</strong><small>{locale === "zh" ? "你可以直接修改；Pi 只保留提案身份" : "Edit freely; Pi keeps these as proposals until confirmation"}</small></header>
+      {hypotheses.map((hypothesis, index) => <article key={index}>
+        <span>H{index + 1}</span>
+        <div><textarea value={hypothesis.statement} maxLength={520} onChange={(event) => editHypotheses((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, statement: event.target.value } : item))} /><p><MathText>{hypothesis.rationale}</MathText></p></div>
+        <button type="button" aria-label={locale === "zh" ? `移除假设 ${index + 1}` : `Remove hypothesis ${index + 1}`} onClick={() => editHypotheses((current) => current.filter((_, itemIndex) => itemIndex !== index))}>×</button>
+      </article>)}
+      <button className="add" type="button" onClick={() => editHypotheses((current) => [...current, { statement: "", rationale: "", confidence: 0, sourceStatementIds: [] }])}>＋ {locale === "zh" ? "增加一个自己的假设" : "Add your own hypothesis"}</button>
+    </section>
+    <footer className="v2-problem-confirm">
+      <div><strong>{locale === "zh" ? "确认后才会指导扫描" : "Guides discovery only after confirmation"}</strong><p>{locale === "zh" ? "之后 Pi 可以提出证据影响和修改建议，但不会自动改写这些内容。" : "Pi may suggest evidence impacts and revisions later, but never silently rewrites these fields."}</p></div>
+      <button type="button" disabled={Boolean(action) || !draft.question.trim() || !draft.objective.trim() || !draft.scope.trim() || !draft.successCriteria.trim()} onClick={() => onConfirm({ ...draft, hypotheses: hypotheses.filter((item) => item.statement.trim()) })}>{action === "confirm" ? (locale === "zh" ? "正在确认…" : "Confirming…") : (active ? (locale === "zh" ? "保存研究问题" : "Save research question") : (locale === "zh" ? "确认并用于研究" : "Confirm for research"))} →</button>
+    </footer>
+  </details>;
   if (!active || !state?.problem) return <section className="v2-route-workspace-panel v2-research-problem pi-problem-reading" role="tabpanel">
     <header><div><p className="v2-kicker">{locale === "zh" ? "待核实的工作问题" : "WORKING QUESTION · NOT YET CONFIRMED"}</p><h2><MathText>{draft.question || (locale === "zh" ? "这条路线，接下来要回答什么？" : "What should this route answer next?")}</MathText></h2></div></header>
     {error && <p role="alert">{error}</p>}
     <section className="pi-problem-section"><h3>{locale === "zh" ? "还需要核实什么" : "What needs checking"}</h3>{hypotheses.length ? hypotheses.map((item, index) => <article key={index}><p><MathText>{item.statement}</MathText></p>{item.rationale && <p><MathText>{item.rationale}</MathText></p>}<ResearchStatementTrace statementIds={item.sourceStatementIds} synthesis={synthesis} locale={locale} userDefined={!item.sourceStatementIds.length} /></article>) : <p>{locale === "zh" ? "尚未定义具体假设。需要明确研究对象、适用条件和可检验的结果；材料未收集齐不等于领域存在空白。" : "No specific hypothesis has been defined. Specify the object, conditions and testable result; missing materials do not establish a research gap."}</p>}</section>
     <section className="pi-problem-section"><h3>{locale === "zh" ? "下一步" : "Next step"}</h3><p>{locale === "zh" ? "写下你想回答的一个问题，并说明用什么结果判断是否推进。确认后才用于后续研究。" : "Write one question and the result that would count as progress. It guides research only after confirmation."}</p>{state?.evidence.canDraft ? <button type="button" disabled={Boolean(action)} onClick={onDraft}>{action === "draft" ? (locale === "zh" ? "正在起草…" : "Drafting…") : (locale === "zh" ? "根据材料起草问题" : "Draft from evidence")}</button> : <button type="button" onClick={onSynthesis}>{locale === "zh" ? "核对现有材料" : "Inspect materials"} →</button>}</section>
-    <SectionNavigation label={locale === "zh" ? "继续推进" : "Continue"} items={[{ label: locale === "zh" ? "填写或修改问题" : "Define or edit question", target: ".pi-problem-edit" }]} /><details className="pi-problem-edit"><summary>{locale === "zh" ? (draft.question ? "编辑问题" : "写下研究问题") : (draft.question ? "Edit question" : "Write a question")}</summary>{draftStorageError && <p role="alert">{locale === "zh" ? "草稿无法暂存，请复制保留后再离开。" : "Draft storage unavailable. Copy your work before leaving."}</p>}<DraftRecovery key={draftStorageKey} storageKey={draftStorageKey} current={JSON.stringify({ draft, hypotheses })} base={JSON.stringify(state?.problem || null)} locale={locale} onRestore={value => { try { const local = JSON.parse(value); if (local.draft && ["question", "objective", "scope", "successCriteria", "stage"].every(field => typeof local.draft[field] === "string") && Array.isArray(local.hypotheses)) { setDraft(local.draft); setHypotheses(local.hypotheses); } } catch { /* Preserve the server-backed form. */ } }} /><div className="v2-problem-editor"><label className="question"><span>{locale === "zh" ? "当前要回答的问题" : "Question to answer"}</span><textarea placeholder={locale === "zh" ? "明确研究对象、条件和你想回答的关系" : "Name the object, conditions and relationship you want to understand"} value={draft.question} maxLength={520} onChange={(event) => editDraft((current) => ({ ...current, question: event.target.value }))} /></label><label><span>{locale === "zh" ? "研究目标" : "Objective"}</span><textarea value={draft.objective} maxLength={700} onChange={(event) => editDraft((current) => ({ ...current, objective: event.target.value }))} /></label><label><span>{locale === "zh" ? "范围与边界" : "Scope and boundary"}</span><textarea value={draft.scope} maxLength={700} onChange={(event) => editDraft((current) => ({ ...current, scope: event.target.value }))} /></label><label><span>{locale === "zh" ? "怎样才算推进" : "Success criterion"}</span><textarea placeholder={locale === "zh" ? "例如：完成一次有出处的条件比较，或验证一个具体边界情形" : "For example: a sourced comparison of assumptions, or a checked boundary case"} value={draft.successCriteria} maxLength={700} onChange={(event) => editDraft((current) => ({ ...current, successCriteria: event.target.value }))} /></label><label className="stage"><span>{locale === "zh" ? "当前阶段" : "Current stage"}</span><select value={draft.stage} onChange={(event) => editDraft((current) => ({ ...current, stage: event.target.value as typeof current.stage }))}>{(["literature", "theory", "method", "experiment", "writing"] as const).map((stage) => <option value={stage} key={stage}>{researchProblemStageLabel(stage, locale)}</option>)}</select></label></div><section className="v2-problem-hypotheses"><header><strong>{locale === "zh" ? "待确认假设" : "Hypotheses to confirm"}</strong><small>{locale === "zh" ? "你可以直接修改；Pi 只保留提案身份" : "Edit freely; Pi keeps these as proposals until confirmation"}</small></header>{hypotheses.map((hypothesis, index) => <article key={index}><span>H{index + 1}</span><div><textarea value={hypothesis.statement} maxLength={520} onChange={(event) => editHypotheses((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, statement: event.target.value } : item))} /><p><MathText>{hypothesis.rationale}</MathText></p></div><button type="button" onClick={() => editHypotheses((current) => current.filter((_, itemIndex) => itemIndex !== index))}>×</button></article>)}<button className="add" type="button" onClick={() => editHypotheses((current) => [...current, { statement: "", rationale: "", confidence: 0, sourceStatementIds: [] }])}>＋ {locale === "zh" ? "增加一个自己的假设" : "Add your own hypothesis"}</button></section><footer className="v2-problem-confirm"><div><strong>{locale === "zh" ? "确认后才会指导扫描" : "Guides discovery only after confirmation"}</strong><p>{locale === "zh" ? "之后 Pi 可以提出证据影响和修改建议，但不会自动改写这些内容。" : "Pi may suggest evidence impacts and revisions later, but never silently rewrites these fields."}</p></div><button type="button" disabled={Boolean(action) || !draft.question.trim() || !draft.objective.trim() || !draft.scope.trim() || !draft.successCriteria.trim()} onClick={() => onConfirm({ ...draft, hypotheses: hypotheses.filter((item) => item.statement.trim()) })}>{action === "confirm" ? (locale === "zh" ? "正在确认…" : "Confirming…") : (locale === "zh" ? "确认并用于研究" : "Confirm for research")} →</button></footer></details></section>;
+    {editor}
+  </section>;
   const assessment = state.assessment;
-  const acceptedActions = state.actions.filter((item) => item.status === "accepted");
-  return <section className="v2-route-workspace-panel v2-research-problem active pi-problem-reading" role="tabpanel">
-    <header><div><p className="v2-kicker">{locale === "zh" ? "用户确认的研究问题" : "USER-CONFIRMED RESEARCH PROBLEM"}</p><h2><MathText inline>{state.problem.question}</MathText></h2></div><span><MathText inline>{researchProblemStageLabel(state.problem.stage, locale)}</MathText></span></header>
-    {assessment ? <section className={`v2-problem-assessment ${assessment.stale ? "stale" : ""}`}><header><div><small>{locale === "zh" ? "最新证据对问题的影响" : "LATEST EVIDENCE IMPACT"}</small><strong>{assessment.confidence}% {locale === "zh" ? "当前判断置信度" : "current confidence"}</strong></div><button type="button" disabled={Boolean(action)} onClick={onAssess}>{action === "assess" ? (locale === "zh" ? "Pi 正在研判…" : "Assessing…") : assessment.stale ? (locale === "zh" ? "按最新证据更新" : "Refresh from evidence") : (locale === "zh" ? "重新研判" : "Reassess")}</button></header><p><MathText>{locale === "zh" ? assessment.summaryZh : assessment.summaryEn}</MathText></p>{(locale === "zh" ? assessment.changeZh : assessment.changeEn) && <blockquote><b>↗</b><span><strong>{locale === "zh" ? "本次改变" : "What changed"}</strong>{locale === "zh" ? assessment.changeZh : assessment.changeEn}</span></blockquote>}<ResearchStatementTrace statementIds={assessment.sourceStatementIds} synthesis={synthesis} locale={locale} /><div><article><small>{locale === "zh" ? "最关键的不确定性" : "KEY UNCERTAINTY"}</small><p>{locale === "zh" ? assessment.uncertaintyZh : assessment.uncertaintyEn}</p></article><article><small>{locale === "zh" ? "下一项需要作出的判断" : "NEXT DECISION"}</small><p>{locale === "zh" ? assessment.nextDecisionZh : assessment.nextDecisionEn}</p></article></div>{assessment.nextSearchQuery && <section className="v2-problem-next-search"><div><small>{locale === "zh" ? "由当前研判生成的定向检索" : "TARGETED SEARCH FROM THIS ASSESSMENT"}</small><code>{assessment.nextSearchQuery}</code><p>{assessment.stale ? (locale === "zh" ? "证据已经变化，请先更新研判；旧检索不会继续供稿。" : "Evidence has changed. Refresh the assessment before this query can supply candidates.") : (locale === "zh" ? "Pi 已自动安排一次有上限的补证；此按钮可提前执行。候选进入今日共用的质量评估队列，不会直接改写路线或假设。" : "Pi has automatically scheduled one bounded evidence search; this button runs it early. Candidates enter Today's shared quality queue and do not directly rewrite the route or hypotheses.")}</p></div><button type="button" disabled={Boolean(action) || assessment.stale} onClick={onScanProblem}>{action === "scan-problem" ? (locale === "zh" ? "正在寻找论文…" : "Discovering papers…") : (locale === "zh" ? "立即提前检索" : "Run search now")} →</button></section>}</section> : <section className="v2-problem-assessment empty"><div><strong>{locale === "zh" ? "问题已经确认，等待第一次证据研判" : "The problem is confirmed and ready for its first evidence assessment"}</strong><p>{locale === "zh" ? "Pi 会把跨论文证据映射到你的假设，只提出影响，不修改问题。" : "Pi maps cross-paper evidence to your hypotheses and suggests impacts without changing the problem."}</p></div><button type="button" disabled={Boolean(action) || !state.evidence.canAssess} onClick={onAssess}>{action === "assess" ? (locale === "zh" ? "Pi 正在研判…" : "Assessing…") : (locale === "zh" ? "开始证据研判" : "Assess evidence")} →</button></section>}
-    <section className="v2-problem-actions" id="route-research-actions"><header><div><strong>{locale === "zh" ? "接下来推进什么" : "What moves the problem forward"}</strong><small>{locale === "zh" ? "接受后由 Pi 执行；结果带来源并长期保存" : "Pi executes accepted actions and saves source-linked results"}</small></div><span>{acceptedActions.length} {locale === "zh" ? "进行中" : "active"}</span></header>
-      {state.actions.map((item, index) => <article id={item.id===acceptedActions[0]?.id?"route-current-research-action":undefined} className={`${item.status} ${item.run?.status || "not-run"}`} key={item.id}><span>{item.status === "done" ? "✓" : String(index + 1).padStart(2, "0")}</span><div className="v2-action-body"><small>{({ read: locale === "zh" ? "阅读核查" : "Read", compare: locale === "zh" ? "比较论文" : "Compare", verify: locale === "zh" ? "验证条件" : "Verify", search: locale === "zh" ? "补充检索" : "Search", decide: locale === "zh" ? "形成判断" : "Decide" })[item.kind]}</small><strong><MathText inline>{locale === "zh" ? item.titleZh : item.titleEn}</MathText></strong><p><MathText>{locale === "zh" ? item.rationaleZh : item.rationaleEn}</MathText></p>{item.status !== "proposed" && <ResearchActionRunOutput item={item} locale={locale} busy={Boolean(action)} completed={item.status === "done"} onExecute={() => onExecuteAction(item)} onDone={() => onUpdateAction(item.id, "done")} />}</div>{item.status === "proposed" && <footer><button type="button" disabled={Boolean(action)} onClick={() => onExecuteAction(item)}>{locale === "zh" ? "接受并让 Pi 执行" : "Accept & execute"}</button><button type="button" disabled={Boolean(action)} onClick={() => onUpdateAction(item.id, "dismissed")}>{locale === "zh" ? "暂不做" : "Dismiss"}</button></footer>}</article>)}
-      {!state.actions.length && <p className="v2-problem-no-actions">{locale === "zh" ? "完成一次证据研判后，Pi 会提出 1–3 项具体行动。" : "After an evidence assessment, Pi will propose 1–3 concrete moves."}</p>}
+  const currentAction = state.actions.find(item => item.status === "accepted") || state.actions.find(item => item.status === "proposed");
+  const otherActions = state.actions.filter(item => item.id !== currentAction?.id);
+  const renderAction = (item: ResearchProblemAction, current = false) => (
+    <article id={current?"route-current-research-action":undefined} className={`pi-problem-action-card ${item.status} ${item.run?.status || "not-run"}`} key={item.id}>
+      <div className="v2-action-body"><small>{({ read: locale === "zh" ? "阅读核查" : "Read", compare: locale === "zh" ? "比较论文" : "Compare", verify: locale === "zh" ? "验证条件" : "Verify", search: locale === "zh" ? "补充检索" : "Search", decide: locale === "zh" ? "形成判断" : "Decide" })[item.kind]}</small>
+        <strong><MathText inline>{locale === "zh" ? item.titleZh : item.titleEn}</MathText></strong>
+        <p><MathText>{locale === "zh" ? item.rationaleZh : item.rationaleEn}</MathText></p>
+        {item.status !== "proposed" && <ResearchActionRunOutput item={item} locale={locale} busy={Boolean(action)} completed={item.status === "done"} onExecute={() => onExecuteAction(item)} onDone={() => onUpdateAction(item.id, "done")} />}
+      </div>
+      {item.status === "proposed" && <footer><button type="button" disabled={Boolean(action)} onClick={() => onExecuteAction(item)}>{locale === "zh" ? "接受并让 Pi 执行" : "Accept & execute"}</button><button type="button" disabled={Boolean(action)} onClick={() => onUpdateAction(item.id, "dismissed")}>{locale === "zh" ? "暂不做" : "Dismiss"}</button></footer>}
+    </article>
+  );
+
+  return <section className="v2-route-workspace-panel v2-research-problem active pi-problem-reading" aria-label={locale === "zh" ? "研究问题与核查" : "Research question and checks"}>
+    <section className="v2-problem-actions" id="route-research-actions">
+      <h3>{locale === "zh" ? "当前核查" : "Current check"}</h3>
+      {currentAction ? renderAction(currentAction, true) : <p className="v2-problem-no-actions">{locale === "zh" ? "当前没有未完成的核查。可根据现有证据生成下一项。" : "There is no open check. Assess the current evidence to propose the next one."}</p>}
+      <div className="pi-problem-criteria">
+        <strong>{locale === "zh" ? "研究问题的推进标准" : "Success criterion for the research question"}</strong>
+        <p><MathText>{state.problem.successCriteria}</MathText></p>
+      </div>
+      {otherActions.length > 0 && <details className="pi-problem-disclosure">
+        <summary>{locale === "zh" ? "其他任务与记录" : "Other checks and records"} · {otherActions.length}</summary>
+        {otherActions.map(item => renderAction(item))}
+      </details>}
     </section>
+    {assessment ? <details className="pi-problem-disclosure"><summary>{locale === "zh" ? "证据对问题的影响" : "How the evidence changes the question"}</summary><section className={`v2-problem-assessment ${assessment.stale ? "stale" : ""}`}><header><div><small>{locale === "zh" ? "最新证据对问题的影响" : "LATEST EVIDENCE IMPACT"}</small><strong>{assessment.confidence}% {locale === "zh" ? "当前判断置信度" : "current confidence"}</strong></div><button type="button" disabled={Boolean(action)} onClick={onAssess}>{action === "assess" ? (locale === "zh" ? "Pi 正在研判…" : "Assessing…") : assessment.stale ? (locale === "zh" ? "按最新证据更新" : "Refresh from evidence") : (locale === "zh" ? "重新研判" : "Reassess")}</button></header><p><MathText>{locale === "zh" ? assessment.summaryZh : assessment.summaryEn}</MathText></p>{(locale === "zh" ? assessment.changeZh : assessment.changeEn) && <blockquote><b>↗</b><span><strong>{locale === "zh" ? "本次改变" : "What changed"}</strong>{locale === "zh" ? assessment.changeZh : assessment.changeEn}</span></blockquote>}<ResearchStatementTrace statementIds={assessment.sourceStatementIds} synthesis={synthesis} locale={locale} /><div><article><small>{locale === "zh" ? "最关键的不确定性" : "KEY UNCERTAINTY"}</small><p>{locale === "zh" ? assessment.uncertaintyZh : assessment.uncertaintyEn}</p></article><article><small>{locale === "zh" ? "下一项需要作出的判断" : "NEXT DECISION"}</small><p>{locale === "zh" ? assessment.nextDecisionZh : assessment.nextDecisionEn}</p></article></div>{assessment.nextSearchQuery && <section className="v2-problem-next-search"><div><small>{locale === "zh" ? "由当前研判生成的定向检索" : "TARGETED SEARCH FROM THIS ASSESSMENT"}</small><code>{assessment.nextSearchQuery}</code><p>{assessment.stale ? (locale === "zh" ? "证据已经变化，请先更新研判；旧检索不会继续供稿。" : "Evidence has changed. Refresh the assessment before this query can supply candidates.") : (locale === "zh" ? "Pi 已自动安排一次有上限的补证；此按钮可提前执行。候选进入今日共用的质量评估队列，不会直接改写路线或假设。" : "Pi has automatically scheduled one bounded evidence search; this button runs it early. Candidates enter Today's shared quality queue and do not directly rewrite the route or hypotheses.")}</p></div><button type="button" disabled={Boolean(action) || assessment.stale} onClick={onScanProblem}>{action === "scan-problem" ? (locale === "zh" ? "正在寻找论文…" : "Discovering papers…") : (locale === "zh" ? "立即提前检索" : "Run search now")} →</button></section>}</section></details> : <section className="v2-problem-assessment empty"><div><strong>{locale === "zh" ? "问题已经确认，等待第一次证据研判" : "The problem is confirmed and ready for its first evidence assessment"}</strong><p>{locale === "zh" ? "Pi 会把跨论文证据映射到你的假设，只提出影响，不修改问题。" : "Pi maps cross-paper evidence to your hypotheses and suggests impacts without changing the problem."}</p></div><button type="button" disabled={Boolean(action) || !state.evidence.canAssess} onClick={onAssess}>{action === "assess" ? (locale === "zh" ? "Pi 正在研判…" : "Assessing…") : (locale === "zh" ? "开始证据研判" : "Assess evidence")} →</button></section>}
+    {editor}
     <details className="v2-problem-context"><summary><span><small>{locale === "zh" ? "已确认的问题上下文" : "CONFIRMED PROBLEM CONTEXT"}</small><strong>{locale === "zh" ? `目标、边界、推进标准与 ${state.hypotheses.filter((item) => item.status === "confirmed").length} 个假设` : `Objective, scope, success criterion, and ${state.hypotheses.filter((item) => item.status === "confirmed").length} hypotheses`}</strong></span><b>{locale === "zh" ? "展开查看 ↓" : "Inspect context ↓"}</b></summary><div className="v2-problem-definition"><article><small>{locale === "zh" ? "当前目标" : "OBJECTIVE"}</small><p><MathText>{state.problem.objective}</MathText></p></article><article><small>{locale === "zh" ? "范围边界" : "SCOPE"}</small><p><MathText>{state.problem.scope}</MathText></p></article><article><small>{locale === "zh" ? "推进标准" : "SUCCESS CRITERION"}</small><p><MathText>{state.problem.successCriteria}</MathText></p></article></div><section className="v2-problem-confirmed-hypotheses"><header><strong>{locale === "zh" ? "当前假设" : "Current hypotheses"}</strong><span>{state.hypotheses.filter((item) => item.status === "confirmed").length}</span></header>{state.hypotheses.filter((item) => item.status === "confirmed").map((hypothesis, index) => { const impacts = assessment?.hypothesisImpacts.filter((item) => item.hypothesisId === hypothesis.id) || []; return <article key={hypothesis.id}><span>H{index + 1}</span><div><h3><MathText inline>{hypothesis.statement}</MathText></h3><p><MathText>{hypothesis.rationale}</MathText></p><ResearchStatementTrace statementIds={hypothesis.sourceStatementIds} synthesis={synthesis} locale={locale} userDefined={!hypothesis.sourceStatementIds.length} />{impacts.map((impact) => <aside className={impact.relation} key={`${impact.hypothesisId}:${impact.relation}`}><b>{researchProblemRelationLabel(impact.relation, locale)}</b><span><MathText inline>{locale === "zh" ? impact.explanationZh : impact.explanationEn}</MathText></span><em>{impact.confidence}%</em><ResearchStatementTrace statementIds={impact.sourceStatementIds} synthesis={synthesis} locale={locale} /></aside>)}</div></article>; })}</section></details>
     {error && <div className="v2-problem-error">{error}</div>}
   </section>;
@@ -5394,8 +5461,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const recoveryHash=!demo&&link?.view==="today"&&link.space?workspaceHash(link):"";
   if(workspaceReady&&workspaceEmpty)return <WorkspaceWelcome locale={locale} onLocale={setLocale} session={workspaceSession} demo={demo} returnHash={recoveryHash} deletedSpaces={deletedSpaces} onRestored={space=>changeSpaceList(space,false)} onCreated={space=>{setSpaces(current=>[...current,space]);setWorkspaceEmpty(false);switchSpace(space)}}/>;
   const linkedSpace=navigationIssue==="space"?spaces.find(space=>space.id===requestedLocation?.space):undefined;
-  const renderRouteTask = (thread: ResearchTrack) => <DeferredWorkspacePanel locale={locale}>
-    <RouteStart key={thread.id} task={routeComparison} selection={routeSelection} locale={locale}
+  const renderRouteTask = (thread: ResearchTrack, compact = false) => <DeferredWorkspacePanel locale={locale}>
+    <RouteStart key={thread.id} task={routeComparison} selection={routeSelection} locale={locale} compact={compact}
       question={researchProblemState?.problem?.status==="active"?researchProblemState.problem.question:undefined}
       taskTitle={activeResearchTask?locale==="zh"?activeResearchTask.titleZh:activeResearchTask.titleEn:undefined}
       onMaterials={()=>{
@@ -5858,23 +5925,19 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 track={selectedThread} locale={locale} history={routeReadingPaperIds}
                 question={researchProblemState?.problem?.status==="active"?researchProblemState.problem.question:undefined}
                 overview={routeComparison.overview} continuation={routeComparison.continuation} failed={routeComparison.failed}
-                synthesis={researchSynthesis} synthesisLoading={researchSynthesisLoading} synthesisError={Boolean(researchSynthesisError)}
+                synthesis={researchSynthesis}
                 onPaper={(id,question)=>void openRoutePaper(id,"thread-detail",{trackId:selectedThread.id,question})}
                 onMaterials={()=>setResearchRouteTab("evidence")} onReadBasics={()=>openRouteLearningPath(selectedThread)}
-                onEditQuestion={()=>focusWorkspaceSection("#route-problem-details")}
+                onEditQuestion={()=>{ if(!focusWorkspaceSection("#route-problem-details .pi-problem-edit")) focusWorkspaceSection("#route-problem-details"); }}
                 onCompare={context=>openWorkbook(selectedThread.id,context)}
                 onResume={(id,check)=>openWorkbook(selectedThread.id,undefined,undefined,id,{workbookPanel:check?"task":"evidence"})} onRetry={routeComparison.retry}
-                onSynthesis={()=>void refreshResearchSynthesis(selectedThread)} onSynthesisDetails={()=>focusWorkspaceSection("#route-synthesis-details")}>
-                {(activeResearchTask||routeSelection.value.papers.length>0||routeComparison.draft)?renderRouteTask(selectedThread):null}
+                evidence={<ResearchSynthesisWorkbench reviewStages={Object.fromEntries(historyPapers.map(p => [p.id, p.qualityStage]))} synthesis={researchSynthesis} loading={researchSynthesisLoading} error={researchSynthesisError} locale={locale} onMaterials={() => setResearchRouteTab("evidence")} onPaper={(id) => void openRoutePaper(id)} onRefresh={() => void refreshResearchSynthesis(selectedThread)} onScanGap={() => void scanResearchRouteGap(selectedThread)} />}>
+                {(activeResearchTask||routeSelection.value.papers.length>0||routeComparison.draft)?renderRouteTask(selectedThread,true):null}
               </RouteAssessment></DeferredWorkspacePanel>}
               <details className="pi-route-analysis" id="route-problem-details" hidden={researchRouteTab!=="problem"} key={selectedThread.id}>
-                <summary>{locale==="zh"?"研究问题与核查":"Research question and checks"}</summary>
-              <div hidden={researchRouteTab !== "problem"}><ResearchProblemWorkbench draftStorageKey={sessionDraftKey(user.userId, activeSpace.id, `problem:${selectedThread.id}`)} key={`${selectedThread.id}:${researchProblemState?.problem?.id || "empty"}:${researchProblemState?.problem?.updatedAt || "pending"}`} state={researchProblemState} synthesis={researchSynthesis} loading={researchProblemLoading} action={researchProblemAction || (mapAction === `problem:${selectedThread.id}` ? "scan-problem" : null)} error={researchProblemError} locale={locale} onSynthesis={() => { setResearchRouteTab("problem"); requestAnimationFrame(() => focusWorkspaceSection(".v2-research-synthesis")); }} onDraft={() => void draftResearchProblem()} onConfirm={(draft) => void confirmResearchProblem(draft)} onAssess={() => void assessResearchProblem()} onScanProblem={() => void scanResearchProblemGap(selectedThread)} onUpdateAction={(actionId, status) => void updateResearchProblemAction(actionId, status)} onExecuteAction={(item) => void executeResearchProblemAction(item)} /></div>
+                <summary>{locale==="zh"?"核查任务与记录":"Checks and history"}</summary>
+              <div hidden={researchRouteTab !== "problem"}><ResearchProblemWorkbench draftStorageKey={sessionDraftKey(user.userId, activeSpace.id, `problem:${selectedThread.id}`)} key={`${selectedThread.id}:${researchProblemState?.problem?.id || "empty"}:${researchProblemState?.problem?.updatedAt || "pending"}`} state={researchProblemState} synthesis={researchSynthesis} loading={researchProblemLoading} action={researchProblemAction || (mapAction === `problem:${selectedThread.id}` ? "scan-problem" : null)} error={researchProblemError} locale={locale} onSynthesis={() => focusWorkspaceSection(".pi-assessment-synthesis")} onDraft={() => void draftResearchProblem()} onConfirm={(draft) => void confirmResearchProblem(draft)} onAssess={() => void assessResearchProblem()} onScanProblem={() => void scanResearchProblemGap(selectedThread)} onUpdateAction={(actionId, status) => void updateResearchProblemAction(actionId, status)} onExecuteAction={(item) => void executeResearchProblemAction(item)} /></div>
               </details>
-              {researchRouteTab==="problem"&&<details className="pi-route-analysis" id="route-synthesis-details">
-                <summary>{locale==="zh"?"跨论文综合详情":"Cross-paper synthesis details"}</summary>
-                <ResearchSynthesisWorkbench reviewStages={Object.fromEntries(historyPapers.map(p => [p.id, p.qualityStage]))} track={selectedThread} synthesis={researchSynthesis} loading={researchSynthesisLoading} error={researchSynthesisError} locale={locale} onMaterials={() => setResearchRouteTab("evidence")} onPaper={(id) => void openRoutePaper(id)} onRefresh={() => void refreshResearchSynthesis(selectedThread)} onScanGap={() => void scanResearchRouteGap(selectedThread)} onExplain={() => askAboutResearchRoute(selectedThread, "gap")} />
-              </details>}
 
               {researchRouteTab === "evidence" && <section className="v2-route-workspace-panel v2-route-evidence-panel pi-route-material-workbench" aria-labelledby="route-materials-title">
                 <header>
@@ -5935,7 +5998,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               </section>}
 
 
-              <details className="pi-route-connections"><summary>{locale === "zh" ? "相关研究路线" : "Related research routes"}<span>{locale === "zh" ? "方向联系与延伸阅读" : "Connections and further reading"}</span></summary><DeferredWorkspacePanel locale={locale}><RouteReferenceViews selectedTrack={selectedThread} mode="connections" tracks={researchMap.tracks} edges={researchMap.edges} locale={locale} onPaper={id => void openRoutePaper(id)} onMaterials={track => openThread(track, "evidence")} /></DeferredWorkspacePanel></details>
               <RouteManagementDrawer key={`${selectedThread.id}:${routeManagementNeedsAttention(selectedThread) ? "attention" : "quiet"}`} track={selectedThread} locale={locale}>
                 {selectedThreadChanges.length > 0 && <details className="pi-route-analysis"><summary>{locale==="zh"?"路线动态":"Route activity"}</summary>
                   <section className="v2-route-change-log">{selectedThreadChanges.map((change) => <article key={change.id}>
@@ -5954,6 +6016,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 <RouteDiscoveryLoop track={selectedThread} locale={locale} />
                 <DeferredWorkspacePanel locale={locale}><RouteEvolutionWorkbench track={selectedThread} locale={locale} action={mapAction} formatNotificationTime={formatNotificationTime} onPropose={() => void proposeResearchRouteEvolution(selectedThread)} onDecision={(revisionId, decision) => void decideResearchRouteEvolution(selectedThread, revisionId, decision)} /></DeferredWorkspacePanel>
               </RouteManagementDrawer>
+              {researchMap.edges.some(edge => (edge.sourceTrackId === selectedThread.id && edge.targetTrackId !== selectedThread.id && researchMap.tracks.some(track => track.id === edge.targetTrackId)) ||
+                (edge.targetTrackId === selectedThread.id && edge.sourceTrackId !== selectedThread.id && researchMap.tracks.some(track => track.id === edge.sourceTrackId))) &&
+                <details className="pi-route-extensions"><summary>{locale === "zh" ? "延伸路线" : "Related routes"}</summary>
+                  <DeferredWorkspacePanel locale={locale}><RouteReferenceViews selectedTrack={selectedThread} mode="connections" tracks={researchMap.tracks} edges={researchMap.edges} locale={locale} onPaper={id => void openRoutePaper(id)} onMaterials={track => openThread(track, "evidence")} /></DeferredWorkspacePanel>
+                </details>}
             </> : <section className="v2-map-loading"><InterfaceIcon name="loading" className="pi-state-mark" /><div><strong>{locale === "zh" ? "正在载入研究路线" : "Loading the research route"}</strong></div></section>}
           </main>
         )}

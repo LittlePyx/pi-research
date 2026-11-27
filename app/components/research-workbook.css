@@ -34,9 +34,6 @@
 .pi-workbook-review-issues li { padding-block: 12px; }
 .pi-workbook-review-issues li p { margin-block: 6px; }
 .pi-workbook-review-issues li button { display: block; text-align: start; margin-block: 6px; max-width: 100%; white-space: normal; }
-.pi-workbook-relation { display: grid; gap: 12px; margin: 20px 0; }
-.pi-workbook-relation > div { padding: 14px; border: 1px solid #ccd7ce; display: flex; gap: 12px; align-items: baseline; }
-.pi-workbook-relation > strong { border-left: 2px dashed #718776; margin-left: 22px; padding: 12px 18px; }
 @media (max-width: 850px) {
   .pi-workbook-layout { grid-template-columns: minmax(0, 1fr); }
   .pi-workbook-layout > div { display: contents; }

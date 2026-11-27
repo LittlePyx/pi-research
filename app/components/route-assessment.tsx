@@ -12,14 +12,14 @@ import "./route-assessment.css";
 
 const deployedFibrePair = ["10.1038/s41467-022-33919-0", "10.1038/s41586-025-08801-w"];
 
-export function RouteAssessment({ track, locale, question, overview, continuation, failed, history, synthesis, synthesisLoading,
-  synthesisError, onPaper, onMaterials, onReadBasics, onEditQuestion, onCompare, onResume, onRetry, onSynthesis, onSynthesisDetails, children }: {
+export function RouteAssessment({ track, locale, question, overview, continuation, failed, history, synthesis,
+  onPaper, onMaterials, onReadBasics, onEditQuestion, onCompare, onResume, onRetry, evidence, children }: {
   track: ResearchTrack; locale: "zh" | "en"; question?: string; overview?: RouteOverview | null;
   continuation?: RouteComparison; failed: boolean; history: ReadonlyMap<string, string>;
-  synthesis: (SynthesisReadingData & { canGenerate: boolean }) | null; synthesisLoading: boolean; synthesisError: boolean;
+  synthesis: SynthesisReadingData | null;
   onPaper: (id: string, question: string) => void; onMaterials: () => void; onReadBasics: () => void; onEditQuestion: () => void;
   onCompare: (task: GraphTaskContext) => void; onResume: (id: string, check: boolean) => void; onRetry: () => void;
-  onSynthesis: () => void; onSynthesisDetails: () => void; children?: ReactNode;
+  evidence: ReactNode; children?: ReactNode;
 }) {
   const zh = locale === "zh";
   const deployedPapers = deployedFibrePair.map(doi => track.papers.find(paper => paper.doi?.toLowerCase() === doi));
@@ -51,8 +51,6 @@ export function RouteAssessment({ track, locale, question, overview, continuatio
       "Record the research object, conditions, and metric definitions before comparing the results.");
   const saved = overview?.savedJudgment;
   const conclusions = (synthesis?.statements || []).filter(item => item.sources.some(source => source.evidenceQuote && source.evidenceLevel !== "metadata"));
-  const findings = ["consensus", "qualification", "disagreement", "method_lineage"].flatMap(kind =>
-    conclusions.find(item => item.kind === kind) || []).slice(0, 3);
   const gap = conclusions.find(item => item.id === synthesis?.nextSearchSourceStatementId && item.kind === "evidence_gap")
     || conclusions.find(item => item.kind === "evidence_gap");
   const canCompare = Boolean(overview && guide.length === 2 && guide.every(paper => paper.eligible));
@@ -62,7 +60,7 @@ export function RouteAssessment({ track, locale, question, overview, continuatio
     continuation?.status === "ready" && !continuation.savedRevision ? (zh ? "记录这次判断" : "Record a judgment") :
     continuation ? (zh ? "继续上次比较" : "Resume comparison") :
     canCompare ? (zh ? "比较这两篇" : "Compare these papers") : (zh ? "去材料选论文" : "Choose papers");
-  const showSynthesisAction = Boolean(synthesis?.canGenerate && (!conclusions.length || synthesis.stale));
+  const comparisonStep = saved?.unresolved || (gap && !synthesis?.stale ? (zh ? gap.textZh : gap.textEn) : "") || firstCheck;
   return <div className="pi-route-assessment" id="route-follow-up">
     <section className="pi-assessment-question" aria-labelledby="route-assessment-question">
       <header><p>{routeQuestion ? (zh ? "当前研究问题" : "Research question") : (zh ? "建议从这个问题读起" : "A question to start with")}</p>
@@ -89,7 +87,24 @@ export function RouteAssessment({ track, locale, question, overview, continuatio
       {!guide.length && <button type="button" className="pi-assessment-secondary" onClick={onMaterials}>{zh ? "查看路线材料" : "Browse route materials"}</button>}
     </section>
     <section className="pi-assessment-judgment" aria-labelledby="route-assessment-judgment">
-      <header><h2 id="route-assessment-judgment">{zh ? "读完怎么判断" : "What to check as you read"}</h2></header>
+      <div className="pi-assessment-check" id="route-assessment-check">
+        <h2 id="route-assessment-judgment">{zh ? "下一步核查" : "Next check"}</h2>
+        {!children && hasDeployedPair && !routeQuestion && comparisonStep === firstCheck &&
+          <h3>{zh ? "核对两篇论文的速率口径" : "Check how the two papers define rate"}</h3>}
+        {!children && <p><MathText>{comparisonStep}</MathText></p>}
+        {gap && !saved?.unresolved && !synthesis?.stale && !children && <SynthesisSourceDetails sources={gap.sources} locale={locale} />}
+        {children}
+        {showComparisonAction && <button type="button" className="pi-research-primary" onClick={() => {
+          if (continuation) onResume(continuation.id, Boolean(continuation.unresolved && !continuation.stale));
+          else if (canCompare && overview) onCompare({ spaceId: overview.spaceId, question: readingQuestion,
+            papers: guide.map(({ canonicalId, title }) => ({ canonicalId, title })) });
+          else onMaterials();
+        }}>{comparisonAction}</button>}
+        {failed && !children && <p role="status"><button type="button" className="pi-assessment-secondary" onClick={onRetry}>{zh ? "重试读取比较记录" : "Retry comparison records"}</button></p>}
+      </div>
+    </section>
+    <details className="pi-assessment-evidence" id="route-synthesis-details" open={Boolean(saved?.decision)}>
+      <summary>{zh ? "判断与依据" : "Judgments and evidence"}</summary>
       {saved?.decision && <article className="pi-assessment-saved">
         <header><h3>{zh ? "已保存判断" : "Saved judgment"}</h3>
           {saved.savedAt && <time dateTime={saved.savedAt}>{new Date(saved.savedAt).toLocaleDateString(locale)}</time>}</header>
@@ -98,36 +113,7 @@ export function RouteAssessment({ track, locale, question, overview, continuatio
         <p><MathText>{saved.decision}</MathText></p>
         <button type="button" className="pi-assessment-secondary" onClick={() => onResume(saved.id, false)}>{zh ? "查看比较与依据" : "View comparison and evidence"}</button>
       </article>}
-      {findings.length > 0 && <div className="pi-assessment-draft">
-        <h3>{synthesis?.stale ? (zh ? "上一版综合 · 待复核" : "Previous synthesis · review needed") :
-          (zh ? "Pi 综合草案 · 待核查" : "Pi synthesis draft · to check")}</h3>
-        {findings.map(item => <article key={item.id}>
-          <h4><MathText inline>{zh ? item.titleZh : item.titleEn}</MathText></h4>
-          <p><MathText>{zh ? item.textZh : item.textEn}</MathText></p>
-          <SynthesisSourceDetails sources={item.sources} locale={locale} />
-        </article>)}
-      </div>}
-      <div className="pi-assessment-check" id="route-assessment-check">
-        <h3>{zh ? "下一步核查" : "Next check"}</h3>
-        <p><MathText>{saved?.unresolved || (gap && !synthesis?.stale ? (zh ? gap.textZh : gap.textEn) : "") || firstCheck}</MathText></p>
-        {gap && !saved?.unresolved && !synthesis?.stale && <SynthesisSourceDetails sources={gap.sources} locale={locale} />}
-        {children}
-        <div className="pi-assessment-actions">
-          {showComparisonAction && <button type="button" className="pi-research-primary" onClick={() => {
-            if (continuation) onResume(continuation.id, Boolean(continuation.unresolved && !continuation.stale));
-            else if (canCompare && overview) onCompare({ spaceId: overview.spaceId, question: readingQuestion,
-              papers: guide.map(({ canonicalId, title }) => ({ canonicalId, title })) });
-            else onMaterials();
-          }}>{comparisonAction}</button>}
-          {showSynthesisAction && <button type="button" className="pi-assessment-secondary" disabled={synthesisLoading} onClick={onSynthesis}>
-            {synthesisLoading ? (zh ? "正在整理依据…" : "Gathering evidence…") : (zh ? "生成带依据的研判草案" : "Draft a source-linked assessment")}</button>}
-          {conclusions.length > 0 && <button type="button" className="pi-assessment-secondary" onClick={onSynthesisDetails}>{zh ? "展开完整综合" : "Open full synthesis"}</button>}
-          {failed && <button type="button" className="pi-assessment-secondary" onClick={onRetry}>{zh ? "重试读取比较记录" : "Retry comparison records"}</button>}
-        </div>
-        {(synthesisError || synthesisLoading && !synthesis) && <p className="pi-assessment-byline" role="status">
-          {synthesisError ? (zh ? "跨论文综合暂未载入。" : "Synthesis is temporarily unavailable.") :
-            (zh ? "正在读取跨论文依据…" : "Loading cross-paper evidence…")}</p>}
-      </div>
-    </section>
+      {evidence}
+    </details>
   </div>;
 }

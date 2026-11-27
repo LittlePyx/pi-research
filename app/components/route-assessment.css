@@ -1,7 +1,7 @@
 .pi-workspace .pi-route-assessment {
   display: grid;
   gap: clamp(20px, 3vw, 34px);
-  margin-block: 0 24px;
+  margin-block: 0;
   color: var(--route-ink, #182a40);
   overflow-wrap: anywhere;
 }
@@ -19,7 +19,7 @@
 .pi-assessment-question > header p { font-size: .875rem; font-weight: 600; color: #375676; }
 .pi-assessment-question h2 { max-width: 46ch; font-size: clamp(20px, 2.6vw, 28px); line-height: 1.45; font-weight: 650; }
 .pi-assessment-question h2[data-long="true"] { max-width: 74ch; font-size: clamp(1rem, 2vw, 1.3rem); font-weight: 550; }
-.pi-assessment-reading > header, .pi-assessment-judgment > header, .pi-assessment-saved > header {
+.pi-assessment-reading > header, .pi-assessment-saved > header, .pi-assessment-synthesis > header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -27,7 +27,7 @@
   gap: 4px 12px;
   margin-bottom: 10px;
 }
-.pi-assessment-reading > header h2, .pi-assessment-judgment > header h2 { font-size: 1.16rem; line-height: 1.4; font-weight: 650; }
+.pi-assessment-reading > header h2, .pi-assessment-check h2 { font-size: 1.16rem; line-height: 1.4; font-weight: 650; }
 .pi-assessment-paper-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -45,15 +45,35 @@
 .pi-route-assessment .pi-assessment-byline, .pi-assessment-saved time { font-size: .875rem; color: var(--route-muted, #52647b); }
 .pi-assessment-focus { padding-inline-start: 10px; border-inline-start: 2px solid #c5d5e7; color: #344b64; font-size: .9rem; }
 .pi-assessment-empty { padding: 12px 0; color: var(--route-muted, #52647b); }
-.pi-assessment-judgment > header { padding-block: 0 8px; border-bottom: 1px solid var(--route-line, #dce5ef); }
-.pi-assessment-judgment h3 { margin-block: 0 6px; font-size: 1rem; font-weight: 650; }
-.pi-assessment-saved, .pi-assessment-draft { padding-block: 10px 15px; border-bottom: 1px solid var(--route-line, #dce5ef); }
+.pi-assessment-check {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: clamp(16px, 3vw, 24px);
+  border: 1px solid var(--route-line, #dce5ef);
+  border-radius: 12px;
+  background: #f3f6fa;
+  scroll-margin-top: 84px;
+}
+.pi-assessment-check h3 { font-size: 1rem; font-weight: 650; }
+.pi-assessment-check > p { max-width: 72ch; }
+.pi-assessment-check > .pi-research-primary { margin-top: 4px; }
+.pi-assessment-check .pi-route-start { width: 100%; max-width: none; padding: 0; }
+.pi-assessment-check .pi-route-start[data-compact] .pi-route-current-card { padding: 0; border: 0; background: none; }
+.pi-assessment-evidence { border-block-start: 1px solid var(--route-line, #dce5ef); }
+.pi-assessment-evidence > summary { padding: 14px 0; color: #344861; font-size: .9375rem; font-weight: 650; cursor: pointer; }
+.pi-assessment-saved, .pi-assessment-synthesis {
+  padding: clamp(12px, 2vw, 20px);
+  border: 1px solid var(--route-line, #dce5ef);
+  border-radius: 10px;
+  background: #fff;
+}
+.pi-assessment-saved + .pi-assessment-synthesis { margin-top: 12px; }
+.pi-assessment-saved h3, .pi-assessment-synthesis h3 { font-size: 1rem; font-weight: 650; }
 .pi-assessment-attention { margin-bottom: 8px; color: #74531e; font-size: .9rem; }
-.pi-assessment-draft > article + article { margin-top: 13px; }
-.pi-assessment-draft h4 { margin-bottom: 4px; font-size: .95rem; }
-.pi-assessment-check { padding-block: 12px 0; scroll-margin-top: 84px; }
-.pi-assessment-check .pi-route-start { max-width: none; padding: 0; margin-top: 14px; }
-.pi-assessment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; }
+.v2-app .pi-assessment-synthesis > header { padding: 0; border: 0; align-items: center; flex-direction: row; }
+.pi-assessment-synthesis > header p { color: #52647b; font-size: .875rem; }
+.pi-assessment-synthesis { scroll-margin-top: 84px; min-width: 0; }
 .pi-route-assessment :is(.pi-assessment-secondary, #route-reading-link) { min-height: 42px; padding: 6px 3px; border: 0; background: transparent; color: var(--ui-link, #24558f); font-size: .875rem; text-align: start; }
 .pi-route-assessment .pi-assessment-question .pi-assessment-secondary { min-height: 36px; }
 .pi-route-assessment .pi-synthesis-source-disclosure > summary { width: fit-content; padding: 6px 0; color: var(--ui-link, #24558f); font-size: .875rem; cursor: pointer; }

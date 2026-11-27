@@ -371,7 +371,7 @@ test('research memory finds an older saved comparison after a new draft and retu
   expect(response.ok()).toBe(true);
   expect((await response.json()).workbook.id).not.toBe(workbookId);
   await page.goto('/#thread/acceptance-quantum/problem?space=acceptance-library');
-  const assessment=page.getByRole('region',{name:'读完怎么判断',exact:true});
+  const assessment=page.locator('#route-synthesis-details');
   await expect(assessment).toContainText(decision);
   await page.getByRole('button',{name:'跳到下一步核查',exact:true}).click();
   await expect(page.locator('#route-assessment-check')).toBeFocused();
@@ -508,14 +508,14 @@ test('search, filters, pagination, exact selections and drafts survive reading, 
   await page.reload();
   await checkQuestion(page,question);
   await page.getByRole('button',{name:'准备有据的比较与任务',exact:true}).click();await ready(page);
-  await page.locator('button[data-evidence-id]').first().click();
+  await page.locator('.pi-workbook-comparison button[data-evidence-id]').first().click();
   const note=page.getByRole('textbox',{name:'这一项的核查笔记',exact:true});
   await note.fill(draftNote);
   await page.reload();
   await page.getByRole('button',{name:'恢复到编辑区',exact:true}).click();
   await expect(note).toHaveValue(draftNote);
   await page.getByRole('button',{name:'关闭依据 ×',exact:true}).click();
-  await expect(page.locator('button[data-evidence-id]').first()).toBeFocused();
+  await expect(page.locator('.pi-workbook-comparison button[data-evidence-id]').first()).toBeFocused();
   await page.getByRole('textbox',{name:'目前的判断及依据',exact:true}).fill(decision);
   await page.getByRole('textbox',{name:'仍缺的条件或待解决问题',exact:true}).fill(unresolved);
   await page.getByRole('button',{name:'保存并返回原任务',exact:true}).click();await assertSearchRestored(page);
@@ -810,7 +810,7 @@ test('resuming a failed generation announces active work while the request is pe
 });
 
 test('evidence switches papers and dimensions in place, restores drafts and returns to the original trigger after refresh',async({page},info)=>{
- await enterComparison(page);await ready(page);await page.getByRole('button',{name:'研究核查',exact:true}).click();
+ await enterComparison(page);await ready(page);await page.getByRole('button',{name:'核查与保存',exact:true}).click();
  const card=page.locator('.pi-workbook-task-card').first(),origin=card.locator('button[data-evidence-id]').first();
  const originId=await origin.getAttribute('data-evidence-id'),originAnchor=await origin.getAttribute('data-evidence-origin');
  const firstSource=sample.sources.find(s=>originId.endsWith(':'+s.id)),other=sample.sources.find(s=>s.id!==firstSource.id);
@@ -851,7 +851,7 @@ test('evidence switches papers and dimensions in place, restores drafts and retu
 });
 
 test('task cards and saved results share confirmed progress while the clean save bar exposes no disabled save actions',async({page})=>{
- await enterComparison(page);await ready(page);await page.getByRole('button',{name:'研究核查',exact:true}).click();
+ await enterComparison(page);await ready(page);await page.getByRole('button',{name:'核查与保存',exact:true}).click();
  const panel=page.getByRole('region',{name:'研究核查任务',exact:true}),first=panel.locator('.pi-workbook-task-card').first(),bar=page.locator('.pi-workbook-savebar');
  await expect(first).toContainText('未开始');await expect(panel.locator('.pi-workbook-task-progress')).toContainText('0/2');await expect(bar.getByRole('button',{name:'保存记录',exact:true})).toHaveCount(0);
  await first.getByRole('button',{name:'开始核查 →',exact:true}).click();await page.getByRole('textbox',{name:'本项成果与依据',exact:true}).fill('摘要核查记录：条件待全文确认，尚未完成。');
@@ -870,7 +870,7 @@ test('task cards and saved results share confirmed progress while the clean save
 
 test('task evidence groups each dimension once and opens the correct paper without mixing check notes',async({page},info)=>{
  await enterComparison(page);await ready(page);
- await page.getByRole('button',{name:'研究核查',exact:true}).click();
+ await page.getByRole('button',{name:'核查与保存',exact:true}).click();
  const panel=page.getByRole('region',{name:'研究核查任务',exact:true}),card=panel.locator('.pi-workbook-task-card').first();
  const step=sample.content.task.steps[0],dimensions=sample.content.dimensions.filter(d=>step.evidenceIds.some(id=>id.startsWith(d.id+':')));
  await expect(card.locator('.pi-workbook-evidence-group')).toHaveCount(dimensions.length);
@@ -989,7 +989,7 @@ test('legacy judgments acquire stable links and revised checks require an explic
 test('result-first overview keeps processing and editing secondary and restores the judgment draft',async({page},info)=>{
  await enterComparison(page);
  const overview=page.getByRole('region',{name:'比较成果概览',exact:true});await expect(overview).toBeVisible();
- await expect(overview).toContainText(sample.content.comparison.textZh);await expect(overview).toContainText('研究核查 0/2');await expect(overview).toContainText('配套学习（可选） · 未开始');
+ await expect(page.locator('.pi-workbook-comparability')).toContainText(sample.content.comparison.textZh);await expect(overview).toContainText('研究核查 0/2');await expect(overview).toContainText('配套学习（可选） · 未开始');
  await expect(page.locator('.pi-workbook-processing')).not.toHaveAttribute('open');await expect(page.locator('.pi-overview-editor')).toHaveAttribute('hidden');
  expect(await overview.evaluate(node=>node.getBoundingClientRect().top)).toBeLessThan(await page.locator('.pi-workbook-processing').evaluate(node=>node.getBoundingClientRect().top));
  await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));await expect.poll(()=>page.evaluate(()=>window.scrollY)).toBe(0);await page.screenshot({path:info.outputPath('comparison-overview.png'),fullPage:false});
@@ -1001,9 +1001,37 @@ test('result-first overview keeps processing and editing secondary and restores 
  await page.reload();await expect(overview.locator('.pi-overview-judgment')).toContainText(text);await expect(page.locator('.pi-overview-editor')).toHaveAttribute('hidden');
 });
 
+test('legacy relation links open the comparison table and keep its sources inspectable',async({page})=>{
+  await enterComparison(page);
+  await expect(page.getByRole('region',{name:'条件比较',exact:true})).toBeVisible();
+  const url=new URL(page.url()),[target,queryString]=url.hash.split('?');
+  const params=new URLSearchParams(queryString);
+  params.set('workbookPanel','relations');
+  await page.goto(`${url.pathname}${target}?${params}`);
+  const navigation=page.getByRole('navigation',{name:'比较工作视角',exact:true});
+  await expect(navigation.getByRole('button')).toHaveText(['比较与依据','核查与保存']);
+  await expect(navigation.getByRole('button',{name:'比较与依据',exact:true})).toHaveAttribute('aria-pressed','true');
+  const papers=page.getByRole('list',{name:'参与比较的论文',exact:true});
+  for(const source of sample.sources)await expect(papers).toContainText(source.title);
+  const comparability=page.locator('.pi-workbook-comparability');
+  const table=page.getByRole('region',{name:'条件比较',exact:true});
+  const overview=page.getByRole('region',{name:'比较成果概览',exact:true});
+  for(const [first,second] of [[comparability,table],[table,overview]]) {
+    expect((await first.boundingBox())?.y).toBeLessThan((await second.boundingBox())?.y);
+  }
+  await comparability.getByText('查看可比性判断的出处',{exact:true}).click();
+  const trigger=comparability.locator('button[data-evidence-id]').first();
+  await trigger.click();
+  const inspector=page.getByRole('dialog',{name:'证据与核查笔记',exact:true});
+  await expect(inspector).toBeVisible();
+  await page.reload();
+  await inspector.getByRole('button',{name:'关闭依据 ×',exact:true}).click();
+  await expect(trigger).toBeFocused();
+});
+
 test('evidence switches replace history so one Back restores the original cell after refresh',async({page})=>{
  await enterComparison(page);await ready(page);
- const original=page.url(),origin=page.locator('button[data-evidence-id]').first(),anchor=await origin.getAttribute('data-evidence-origin');
+ const original=page.url(),origin=page.locator('.pi-workbook-comparison button[data-evidence-id]').first(),anchor=await origin.getAttribute('data-evidence-origin');
  await origin.click();const inspector=page.getByRole('dialog',{name:'证据与核查笔记',exact:true}),note=inspector.getByRole('textbox',{name:'这一项的核查笔记',exact:true});
  const originalId=await origin.getAttribute('data-evidence-id');await note.fill('原比较项：刷新、切换和后退后保留的核查草稿。');
  const papers=inspector.getByRole('group',{name:'依据论文',exact:true}).getByRole('button');
@@ -1024,7 +1052,7 @@ test('evidence switches replace history so one Back restores the original cell a
 
 test('closing evidence opened from saved results restores its task trigger instead of jumping back to the results',async({page},info)=>{
  if(info.project.name==='desktop')await page.setViewportSize({width:633,height:871});
- await enterComparison(page);await ready(page);await page.getByRole('button',{name:'研究核查',exact:true}).click();
+ await enterComparison(page);await ready(page);await page.getByRole('button',{name:'核查与保存',exact:true}).click();
  const panel=page.getByRole('region',{name:'研究核查任务',exact:true});await panel.locator('.pi-workbook-task-card').first().getByRole('button',{name:'开始核查 →',exact:true}).click();
  await page.getByRole('textbox',{name:'本项成果与依据',exact:true}).fill('已保存但尚未确认完成的研究核查成果。');await page.getByRole('button',{name:'保存成果并返回原判断',exact:true}).click();
  await expect(page.getByRole('region',{name:'已保存核查成果',exact:true})).toBeFocused();const original=page.url();expect(original).toContain('workbookFocus=practice-results');

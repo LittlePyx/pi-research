@@ -72,6 +72,14 @@
 .v2-route-workspace .pi-route-picked li button { flex-shrink:0; }
 .v2-route-workspace .pi-route-analysis { margin-bottom:20px; border-block-start:1px solid var(--route-line); }
 .v2-route-workspace .pi-route-analysis > summary { padding:14px 0; cursor:pointer; color:#344861; font-size:14px; font-weight:600; }
+.v2-route-workspace #route-problem-details { margin-bottom:0; }
+.v2-route-workspace .pi-route-extensions { border-block-start:1px solid var(--route-line); margin-top:12px; }
+.v2-route-workspace .pi-route-extensions > summary { padding:14px 0; cursor:pointer; color:#344861; font-size:14px; font-weight:600; }
+.v2-route-workspace .pi-route-extension-list { list-style:none; margin:0; padding:0 0 12px; }
+.v2-route-workspace .pi-route-extension-list li { padding:10px 0; border-block-start:1px solid var(--route-line); overflow-wrap:anywhere; }
+.v2-route-workspace .pi-route-extension-list li p { margin:0; color:var(--route-muted,#52647b); font-size:.875rem; line-height:1.65; }
+.v2-route-workspace .pi-route-extension-list button { display:inline-flex; align-items:baseline; gap:10px; min-height:40px; padding:6px 0; border:0; background:none; color:#24558f; text-align:start; font-size:.9375rem; font-weight:600; }
+.v2-route-workspace .pi-route-extension-list button:hover { text-decoration:underline; }
 .v2-route-workspace .pi-route-paper-search { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:12px; max-width:700px; }
 .v2-route-workspace .pi-route-paper-search label { display:grid; gap:6px; font-size:14px; }
 .v2-route-workspace .pi-route-paper-search input,.v2-route-workspace .pi-route-paper-search button { min-height:44px; padding:8px 12px; background:#fff; border:1px solid #d8e0eb; border-radius:6px; }
@@ -133,6 +141,16 @@
 .v2-app.pi-workspace .v2-route-workspace .v2-problem-assessment > div > article { background:#f7f8fa; padding:16px 20px; border:0; border-radius:4px; }
 .v2-app.pi-workspace .v2-route-workspace .v2-problem-actions { margin:24px 0; padding:0; }
 .v2-app.pi-workspace .v2-route-workspace .v2-problem-actions > article { border:0; border-top:1px solid var(--route-line); border-radius:0; padding:24px 0; background:none; }
+.v2-app.pi-workspace .v2-route-workspace .v2-problem-actions { margin:10px 0 0; border:0; }
+.v2-app.pi-workspace .v2-route-workspace .v2-problem-actions .pi-problem-action-card { display:block; padding:12px 0; border:0; background:none; }
+.v2-app.pi-workspace .v2-route-workspace .pi-problem-action-card > footer { flex-wrap:wrap; margin-top:8px; }
+.v2-app.pi-workspace .v2-route-workspace .pi-problem-action-card button { min-height:40px; font-size:.875rem; }
+.v2-app.pi-workspace .v2-route-workspace .pi-problem-action-card .v2-action-body > small { font-size:.8125rem; color:var(--route-muted,#52647b); }
+.v2-app.pi-workspace .v2-route-workspace .pi-problem-criteria { margin:8px 0 12px; padding:12px; border-radius:8px; background:#f3f6fa; }
+.v2-app.pi-workspace .v2-route-workspace .pi-problem-criteria p { margin:4px 0 0; }
+.v2-app.pi-workspace .v2-route-workspace .pi-problem-disclosure { border-block-start:1px solid var(--route-line); }
+.v2-app.pi-workspace .v2-route-workspace .pi-problem-disclosure > summary { padding:12px 0; cursor:pointer; color:#344861; font-size:.875rem; }
+.v2-app.pi-workspace .v2-route-workspace .pi-problem-edit { scroll-margin-top:84px; }
 .v2-app.pi-workspace .v2-route-workspace .v2-problem-editor { gap:20px; margin:20px 0; }
 .v2-app.pi-workspace .v2-route-workspace .v2-problem-editor textarea { background:#fff; border:1px solid #cbd2dc; border-radius:5px; padding:12px; font-size:14px; min-height:100px; }
 .v2-app.pi-workspace .v2-route-workspace .pi-route-next-actions { padding:8px 0 24px; border:0; background:none; max-width:760px; }

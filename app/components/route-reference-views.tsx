@@ -17,7 +17,8 @@ export function RouteReferenceViews({ tracks, edges, locale, onPaper, onMaterial
   const track = selectedTrack || tracks.find(item => item.id === selected) || tracks.find(item => item.userRole === "core") || tracks[0];
   const zh = locale === "zh";
   if (!track) return null;
-  if (mode) return <section className="pi-route-reference" aria-label={zh ? "路线资料" : "Route references"}>{mode === "papers" ? <RouteStageMap track={track} locale={locale} onPaper={onPaper} /> : <RouteRelationships track={track} tracks={tracks} edges={edges} locale={locale} onOpen={onMaterials} />}</section>;
+  if (mode === "connections") return <RouteRelationships track={track} tracks={tracks} edges={edges} locale={locale} onOpen={onMaterials} compact />;
+  if (mode === "papers") return <RouteStageMap track={track} locale={locale} onPaper={onPaper} />;
   return <section className="pi-route-reference" aria-label={zh ? "路线资料" : "Route references"}>
     <header><div className="pi-route-reference-switch" role="group" aria-label={zh ? "浏览内容" : "View"}>
       <button type="button" aria-pressed={view === "papers"} onClick={() => setView("papers")}>{zh ? "文献脉络" : "Literature overview"}</button>

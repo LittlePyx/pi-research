@@ -9,8 +9,8 @@ import type { useComparisonTask } from "./use-comparison-task";
 import type { RouteSelection } from "./use-route-selection";
 import "./route-start.css";
 
-export function RouteStart({task,locale,selection,question,taskTitle,onMaterials,onTasks,onCompare,onResume}:{
-  task:ReturnType<typeof useComparisonTask>;locale:"zh"|"en";selection:RouteSelection;question?:string;taskTitle?:string;
+export function RouteStart({task,locale,selection,question,taskTitle,compact=false,onMaterials,onTasks,onCompare,onResume}:{
+  task:ReturnType<typeof useComparisonTask>;locale:"zh"|"en";selection:RouteSelection;question?:string;taskTitle?:string;compact?:boolean;
   onMaterials:()=>void;onTasks:()=>void;onCompare:(context:GraphTaskContext)=>void;onResume:(id:string,check:boolean)=>void;
 }) {
   const zh=locale==="zh";
@@ -63,13 +63,13 @@ export function RouteStart({task,locale,selection,question,taskTitle,onMaterials
   }else if(routeQuestion&&routeNextAction(overview)==="compare"){
     label=zh?"选择论文比较":"Select papers to compare";
   }
-  return <section className="pi-route-start" aria-labelledby="route-current-task">
+  return <section className="pi-route-start" data-compact={compact||undefined} aria-labelledby="route-current-task">
     <div className="pi-route-current-card">
       <div>
-        <h2 id="route-current-task">{zh?"当前任务":"Current task"}</h2>
+        <h2 id="route-current-task" className={compact?"v2-sr-only":undefined}>{zh?"当前任务":"Current task"}</h2>
         {detail?<p className="pi-route-current-question"><MathText inline>{detail}</MathText></p>:
           overview&&!record&&!selection.value.papers.length&&<p className="pi-route-current-check">{zh?"尚未设置研究问题":"No research question set yet"}</p>}
-        {check&&target.kind==="record"&&record?.unresolved&&<p className="pi-route-current-check"><strong>{zh?"下一步核查":"Next check"}</strong> <MathText inline>{record.unresolved}</MathText></p>}
+        {check&&target.kind==="record"&&record?.unresolved&&<p className="pi-route-current-check">{!compact&&<strong>{zh?"下一步核查":"Next check"} </strong>}<MathText inline>{record.unresolved}</MathText></p>}
         {selection.value.papers.length>0&&<p className="pi-route-current-check">{zh?`已选 ${selection.value.papers.length}/3 篇论文`:`${selection.value.papers.length}/3 papers selected`}</p>}
         {selection.storageError&&<p role="alert">{zh?"选材暂存失败，请保留本页。":"Could not store the selection. Keep this page open."}</p>}
         {task.failed&&<p role="status">{zh?"比较状态暂未载入，已选材料和草稿仍保留。":"Comparison status could not load. Your selections and draft are preserved."}</p>}
