@@ -374,7 +374,7 @@ test('research memory finds an older saved comparison after a new draft and retu
   const assessment=page.locator('#route-synthesis-details');
   await page.getByRole('button',{name:'跳到下一步核查',exact:true}).click();
   await expect(page.locator('#route-assessment-check')).toBeFocused();
-  await page.getByRole('navigation',{name:'路线工具',exact:true}).getByRole('button',{name:'判断与依据',exact:true}).click();
+  await page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'论文证据小结',exact:true}).click();
   await expect(assessment).toContainText(decision);
   await assessment.getByRole('button',{name:'查看比较与依据',exact:true}).click();
   await expect.poll(()=>new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('workbookId')).toBe(workbookId);
@@ -649,13 +649,13 @@ test('library and route selection stay synchronized in both directions without m
   await expect(current.getByRole('button',{name:'开始新比较',exact:true})).toBeEnabled();
   await expect(tray(page)).toHaveCount(0);
   const panels=page.getByRole('navigation',{name:'路线工作台'});
-  await expect(panels.getByRole('button')).toHaveText(['材料','研判']);
+  await expect(panels.getByRole('button')).toHaveText(['材料','阅读指南']);
   await expect(current).toContainText('已选 2/3 篇论文');
   const selection=page.locator('.pi-route-picked');
   await selection.locator('summary').click();
   await selection.getByRole('button',{name:'移除 '+sample.sources[0].title,exact:true}).click();
   await expect(current).toContainText('已选 1/3 篇论文');
-  await panels.getByRole('button',{name:'研判',exact:true}).click();
+  await panels.getByRole('button',{name:'阅读指南',exact:true}).click();
   await expect(current.getByRole('button',{name:'继续选材',exact:true})).toBeVisible();
   await current.getByRole('button',{name:'继续选材',exact:true}).click();
   await expect(panels.getByRole('button',{name:'材料',exact:true})).toHaveAttribute('aria-current','page');

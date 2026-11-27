@@ -24,6 +24,16 @@
 .v2-route-workspace .pi-route-secondary-links button:has(small) { grid-template-columns: 20px minmax(0, 1fr) auto auto; }
 .pi-route-secondary-links small { color: #805623; font-size: .8125rem; font-weight: 500; }
 .pi-route-link-chevron { width: 7px; height: 7px; border-block-start: 1.5px solid; border-inline-end: 1.5px solid; transform: rotate(45deg); margin-inline: 3px 7px; }
+.pi-route-reading-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.v2-route-workspace .pi-route-reading-links button {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  min-height: 62px; padding: 10px 12px; border: 1px solid #dee6ef; border-radius: 8px;
+  background: #fff; color: #2e4a6b; text-align: start;
+}
+.v2-route-workspace .pi-route-reading-links button:hover { background: #f3f7fc; border-color: #c5d4e7; }
+.pi-route-reading-links strong { display: block; font-size: .9375rem; font-weight: 650; }
+.pi-route-reading-links small { display: block; margin-top: 3px; color: #516983; font-size: .8125rem; line-height: 1.4; }
+.pi-route-reading-links .pi-icon { width: 18px; height: 18px; }
 
 .pi-route-secondary-page { max-width: 1050px; margin-inline: auto; padding-bottom: 24px; min-width: 0; overflow-wrap: anywhere; }
 .pi-route-subpage-head { margin: 4px 0 20px; padding-bottom: 14px; border-bottom: 1px solid var(--route-line, #e3e6eb); }
@@ -40,13 +50,21 @@
 .pi-route-inline-status { display: flex; align-items: center; gap: 8px; margin: 8px 0 14px; color: #435c77; font-size: .875rem; line-height: 1.55; }
 .pi-route-inline-status .pi-icon { width: 16px; height: 16px; flex: none; }
 .pi-route-inline-notice { margin: 6px 0 12px; padding: 8px 10px; border-radius: 6px; color: #785423; background: #fbf5e9; font-size: .875rem; }
-.pi-route-saved-judgment { margin-bottom: 18px; padding: clamp(12px, 2vw, 18px); border-inline-start: 3px solid #4a6f9a; border-radius: 0 8px 8px 0; background: #f4f7fb; }
+.pi-route-saved-judgment { margin-top: 22px; padding: clamp(12px, 2vw, 18px); border-inline-start: 3px solid #4a6f9a; border-radius: 0 8px 8px 0; background: #f4f7fb; }
 .pi-route-saved-judgment > header, .pi-route-synthesis-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 14px; }
-.pi-route-saved-judgment h2, .pi-route-synthesis-head h2 { margin: 0; color: #25384e; font-size: 1.05rem; }
+.pi-route-saved-judgment h2 { margin: 0; color: #25384e; font-size: 1.05rem; }
 .pi-route-saved-judgment p { margin: 8px 0 0; line-height: 1.7; }
-.pi-route-saved-judgment time, .pi-route-saved-question, .pi-route-synthesis-head p { margin: 3px 0 0; color: #52647b; font-size: .875rem; }
-.pi-route-synthesis-head { margin-bottom: 10px; }
-.pi-route-synthesis-error summary { padding-block: 6px; cursor: pointer; font-size: .8125rem; color: #52647b; }
+.pi-route-saved-judgment time, .pi-route-saved-question, .pi-route-synthesis-credit { margin: 3px 0 0; color: #52647b; font-size: .875rem; }
+.pi-route-synthesis-head { align-items: center; margin-bottom: 14px; }
+.pi-route-synthesis-intro { flex: 1 1 290px; max-width: 65ch; margin: 0; color: #3e526c; font-size: .9375rem; line-height: 1.7; }
+.pi-route-synthesis-credit { margin-bottom: 10px; }
+.pi-route-synthesis-error { margin: 12px 0; padding: 10px 12px; border: 1px solid #e2e7ee; border-radius: 8px; background: #f7f9fc; }
+.pi-route-synthesis-error-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.pi-route-synthesis-error-row > p { display: flex; align-items: flex-start; gap: 7px; flex: 1 1 230px; margin: 0; color: #384c65; font-size: .9375rem; line-height: 1.6; }
+.pi-route-synthesis-error-row .pi-icon { width: 17px; height: 17px; margin-top: 3px; flex: none; color: #8a6238; }
+.pi-route-synthesis-error details { margin-inline-start: 24px; }
+.pi-route-synthesis-error details p { margin: 3px 0; color: #52647b; font-size: .8125rem; overflow-wrap: anywhere; }
+.pi-route-synthesis-error summary { padding-block: 5px; cursor: pointer; font-size: .8125rem; color: #52647b; }
 .pi-route-secondary-page .pi-synthesis-preparation > p { margin: 0 0 8px; color: #52647b; line-height: 1.6; }
 .pi-route-secondary-page .pi-synthesis-preparation ul { list-style: none; margin: 0; padding: 0; }
 .pi-route-secondary-page .pi-synthesis-preparation li { padding: 8px 0; border-top: 1px solid #e3e9f0; }
@@ -108,6 +126,7 @@
 .pi-route-secondary-page .pi-check-result > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 10px; }
 .v2-app.pi-workspace .v2-route-workspace .pi-check-result > footer button.pi-route-text-action { padding-inline: 0; border: 0; background: none; color: #24558f; }
 @media (max-width: 650px) {
+  .pi-route-reading-links { grid-template-columns: minmax(0, 1fr); }
   .pi-route-secondary-page #route-problem-details .v2-problem-editor { grid-template-columns: minmax(0, 1fr); }
   .pi-route-secondary-page .v2-route-management-actions { align-items: flex-start; }
 }

@@ -67,7 +67,7 @@ import "./paper-workspace.css";
 import "./comparison-workspace.css";
 import "./memory-workspace.css";
 import { SynthesisReading } from "./components/synthesis-reading";
-import { RouteSavedJudgment, RouteSecondaryLinks, RouteSecondaryPage } from "./components/route-secondary-pages";
+import { RouteReadingLinks, RouteSavedJudgment, RouteSecondaryLinks, RouteSecondaryPage } from "./components/route-secondary-pages";
 import "./components/problem-reading.css";
 import "./components/learning-planning.css";
 import { SynthesisPreparation } from "./components/synthesis-preparation";
@@ -1991,37 +1991,51 @@ function ResearchSynthesisWorkbench({
   reviewStages: Record<string, string|null|undefined>;
 }) {
   const zh = locale === "zh";
-  const ready = synthesis && ["ready", "partial"].includes(synthesis.status) && synthesis.statements.length > 0;
-  const availablePapers = synthesis?.availablePaperCount || 0;
-  const awaitingDraft = !stage && synthesis?.status === "generating";
-  return <section className="pi-assessment-synthesis" aria-labelledby="route-synthesis-title">
-    <header className="pi-route-synthesis-head">
-      <div>
-        <h2 id="route-synthesis-title">{zh ? "跨论文研判草案" : "Draft assessment across papers"}</h2>
-        {ready && <p>{zh ? "Pi 草案 · 待核查" : "Pi draft · Needs review"}</p>}
-      </div>
-      {awaitingDraft && <button type="button" className="pi-route-text-action" onClick={onRetryRead}>{zh ? "刷新进度" : "Refresh progress"}</button>}
-      {synthesis?.canGenerate && !stage && !awaitingDraft && <button type="button" className="pi-route-text-action" onClick={onRefresh}>
-        {ready ? (zh ? "按最新证据更新" : "Refresh from evidence") :
-          error ? (zh ? "重试生成" : "Retry generation") : (zh ? "生成研判草案" : "Draft an assessment")}
+  const ready = synthesis && synthesis.statements.length > 0 && ["ready", "partial", "generating"].includes(synthesis.status);
+  const failure = stage ? "" : error || synthesis?.error || "";
+  const awaitingSummary = !stage && synthesis?.status === "generating";
+  const incomplete = /^(?:Generation returned an incomplete result|Pi returned an incomplete synthesis|Pi returned an incomplete bilingual synthesis)/.test(failure);
+  const reviewFailed = /^(?:Source review|Independent synthesis review|Synthesis did not pass independent)/.test(failure);
+  const timedOut = failure.includes("exceeded the time limit");
+  const failureMessage = !synthesis ? (zh ? "暂时无法读取已保存的小结。" : "The saved summary could not load.") :
+    incomplete ? (zh ? "模型返回的内容不完整。" : "The model returned an incomplete summary.") :
+      timedOut ? (zh ? (reviewFailed ? "核对论文出处超时。" : "整理论文超时。") :
+        (reviewFailed ? "Source verification timed out." : "The summary timed out.")) :
+      reviewFailed ? (zh ? "小结未能完成出处核验。" : "Source verification did not complete.") :
+        (zh ? "这次没有生成新的小结。" : "A new summary could not be generated.");
+  return <section className="pi-assessment-synthesis" aria-label={zh ? "小结内容" : "Summary content"}>
+    <div className="pi-route-synthesis-head">
+      <p className="pi-route-synthesis-intro">{zh ? "看多篇论文有哪些共同发现、结论在什么条件下成立、还缺什么证据。每条都能查出处。" :
+        "See what the papers agree on, which conditions matter, and what evidence is missing. Each finding links to its sources."}</p>
+      {awaitingSummary && <button type="button" className="pi-route-control" onClick={onRetryRead}>{zh ? "刷新进度" : "Refresh progress"}</button>}
+      {synthesis?.canGenerate && !stage && !awaitingSummary && !failure && <button type="button" className="pi-route-control" onClick={onRefresh}>
+        {ready ? (zh ? "更新小结" : "Update summary") : (zh ? "生成论文小结" : "Summarize papers")}
       </button>}
-    </header>
+    </div>
     {stage && <p className="pi-route-inline-status" role="status"><InterfaceIcon name="loading" />
-      {stage === "reading" ? (zh ? "正在读取已有研判…" : "Loading saved assessment…") :
-        (zh ? "正在根据论文证据生成草案…" : "Drafting from paper evidence…")}
+      {stage === "reading" ? (zh ? "正在读取论文小结…" : "Loading the paper summary…") :
+        (zh ? "正在整理论文并核对出处…" : "Summarizing the papers and checking sources…")}
     </p>}
-    {awaitingDraft && <p className="pi-route-inline-status" role="status">{zh ? "草案正在后台生成。" : "The draft is being generated."}</p>}
-    {error && !stage && <div className="pi-route-synthesis-error">
-      <p className="pi-route-inline-notice" role="alert">{synthesis ? (zh ? "草案暂时无法更新。" : "The draft could not be updated.") :
-        (zh ? "已有研判暂时无法读取。" : "The saved assessment could not load.")}</p>
-      {!synthesis && <button type="button" className="pi-route-text-action" onClick={onRetryRead}>{zh ? "重新读取" : "Reload assessment"}</button>}
-      <details><summary>{zh ? "查看错误详情" : "Error details"}</summary><p>{error}</p></details>
+    {awaitingSummary && <p className="pi-route-inline-status" role="status">{zh ? "小结正在后台生成。" : "The summary is being generated."}</p>}
+    {failure && <div className="pi-route-synthesis-error">
+      <div className="pi-route-synthesis-error-row">
+        <p role="alert"><InterfaceIcon name="warning" /><span>{failureMessage}
+          {ready && (zh ? "下面是上次保存的小结。" : " The previous summary is shown below.")}</span></p>
+        {!synthesis ? <button type="button" className="pi-route-control" onClick={onRetryRead}>{zh ? "重新读取" : "Try loading again"}</button> :
+          synthesis.canGenerate && !awaitingSummary && <button type="button" className="pi-route-control" onClick={onRefresh}>
+            {zh ? "重试生成" : "Try generating again"}
+          </button>}
+      </div>
+      <details><summary>{zh ? "查看错误详情" : "Error details"}</summary><p>{failure}</p></details>
     </div>}
-    {ready ? <SynthesisReading synthesis={synthesis} locale={locale} onScanGap={onScanGap} /> :
-      !stage && !awaitingDraft && synthesis && (availablePapers < 2 ?
-        <SynthesisPreparation reviewStages={reviewStages} papers={synthesis.preparation || []} available={availablePapers} locale={locale} onPaper={onPaper} onMaterials={onMaterials} /> :
-        <p className="pi-route-inline-status">{zh ? "已有可用证据，尚未保存草案。" : "Evidence is available. No draft is saved yet."}</p>)}
-    {!synthesis && !stage && !error && <p className="pi-route-inline-status">{zh ? "暂无已保存的研判草案。" : "No saved draft assessment."}</p>}
+    {ready ? <>
+      <p className="pi-route-synthesis-credit">{zh ? "Pi 整理 · 引用前请核对原文" : "Summarized by Pi · Check original sources before citing"}</p>
+      <SynthesisReading synthesis={synthesis} locale={locale} onScanGap={onScanGap} />
+    </> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
+      <SynthesisPreparation reviewStages={reviewStages} papers={synthesis.preparation || []} available={synthesis.availablePaperCount}
+        locale={locale} onPaper={onPaper} onMaterials={onMaterials} /> :
+      !failure && <p className="pi-route-inline-status">{zh ? "尚未生成小结。" : "No summary has been generated yet."}</p>)}
+    {!synthesis && !stage && !failure && <p className="pi-route-inline-status">{zh ? "暂无已保存的小结。" : "There is no saved summary yet."}</p>}
   </section>;
 }
 
@@ -2280,7 +2294,7 @@ function ResearchProblemWorkbench({
         <button type="button" className="pi-route-text-action" disabled={Boolean(action)} onClick={onAssess}>
           {action === "assess" ? (locale === "zh" ? "正在研判…" : "Assessing…") : (locale === "zh" ? "开始证据研判" : "Assess evidence")}
         </button> :
-        <button type="button" className="pi-route-text-action" onClick={onSynthesis}>{locale === "zh" ? "查看判断与依据" : "View judgments and evidence"}</button>}
+        <button type="button" className="pi-route-text-action" onClick={onSynthesis}>{locale === "zh" ? "查看论文证据小结" : "View the paper summary"}</button>}
     </details>}
     <details className="pi-problem-disclosure pi-check-context" name="route-check-support"><summary>{locale === "zh" ? "研究范围与假设" : "Scope and hypotheses"}</summary><div className="v2-problem-definition"><article><small>{locale === "zh" ? "当前目标" : "OBJECTIVE"}</small><p><MathText>{state.problem.objective}</MathText></p></article><article><small>{locale === "zh" ? "范围边界" : "SCOPE"}</small><p><MathText>{state.problem.scope}</MathText></p></article></div><section className="v2-problem-confirmed-hypotheses"><header><strong>{locale === "zh" ? "当前假设" : "Current hypotheses"}</strong><span>{state.hypotheses.filter((item) => item.status === "confirmed").length}</span></header>{state.hypotheses.filter((item) => item.status === "confirmed").map((hypothesis, index) => { const impacts = assessment?.hypothesisImpacts.filter((item) => item.hypothesisId === hypothesis.id) || []; return <article key={hypothesis.id}><span>H{index + 1}</span><div><h3><MathText inline>{hypothesis.statement}</MathText></h3><p><MathText>{hypothesis.rationale}</MathText></p><ResearchStatementTrace statementIds={hypothesis.sourceStatementIds} synthesis={synthesis} locale={locale} userDefined={!hypothesis.sourceStatementIds.length} />{impacts.map((impact) => <aside className={impact.relation} key={`${impact.hypothesisId}:${impact.relation}`}><b>{researchProblemRelationLabel(impact.relation, locale)}</b><span><MathText inline>{locale === "zh" ? impact.explanationZh : impact.explanationEn}</MathText></span><em>{impact.confidence}%</em><ResearchStatementTrace statementIds={impact.sourceStatementIds} synthesis={synthesis} locale={locale} /></aside>)}</div></article>; })}</section></details>
     {error && <div className="v2-problem-error">{error}</div>}
@@ -3505,7 +3519,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         if (!response.ok || !data.synthesis) throw new Error(data.error || "synthesis unavailable");
         if (cancelled) return;
         setResearchSynthesis(data.synthesis);
-        const shouldGenerate = data.synthesis.canGenerate && (data.synthesis.status === "empty" || data.synthesis.stale);
+        const repairPreviousOutput = data.synthesis.status === "error" && data.synthesis.error === "Pi returned an incomplete synthesis";
+        const shouldGenerate = data.synthesis.canGenerate && (data.synthesis.status === "empty" || data.synthesis.stale || repairPreviousOutput);
         const attemptKey = `${spaceId}:${trackId}:${data.synthesis.availableClaimCount}:${data.synthesis.updatedAt || "new"}`;
         if (!shouldGenerate || synthesisAutoAttemptRef.current.has(attemptKey)) return;
         synthesisAutoAttemptRef.current.add(attemptKey);
@@ -5164,10 +5179,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       const data = await response.json() as { synthesis?: ResearchSynthesis; error?: string; modelRequired?: boolean };
       if (!response.ok || !data.synthesis) throw new Error(data.error || "synthesis generation failed");
       setResearchSynthesis(data.synthesis);
-      setToast(locale === "zh" ? "Pi 已按最新证据重建跨论文综合" : "Pi rebuilt the cross-paper synthesis from current evidence");
     } catch (error) {
       setResearchSynthesisError(error instanceof Error ? error.message : "synthesis unavailable");
-      setToast(locale === "zh" ? "跨论文综合暂时无法更新，已有研判仍可使用" : "The synthesis could not refresh; the saved assessment remains available");
     } finally {
       setResearchSynthesisStage(null);
     }
@@ -5578,14 +5591,14 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     let content: ReactNode;
     if (page === "judgment") {
       content = <div id="route-synthesis-details">
-        {saved?.decision && <RouteSavedJudgment saved={saved} locale={locale}
-          onOpen={() => openWorkbook(thread.id, undefined, undefined, saved.id, { workbookPanel: "evidence" })} />}
         <ResearchSynthesisWorkbench
           synthesis={researchSynthesis} stage={researchSynthesisStage} error={researchSynthesisError} locale={locale}
           reviewStages={Object.fromEntries(historyPapers.map(paper => [paper.id, paper.qualityStage]))}
           onMaterials={() => setResearchRouteTab("evidence")} onPaper={id => void openRoutePaper(id)}
           onRefresh={() => void refreshResearchSynthesis(thread)} onRetryRead={() => setSynthesisReadRevision(value => value + 1)}
           onScanGap={() => void scanResearchRouteGap(thread)} />
+        {saved?.decision && <RouteSavedJudgment saved={saved} locale={locale}
+          onOpen={() => openWorkbook(thread.id, undefined, undefined, saved.id, { workbookPanel: "evidence" })} />}
       </div>;
     } else if (page === "tasks" || page === "question") {
       content = <div id="route-problem-details">
@@ -6118,7 +6131,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               <nav className="v2-route-workspace-tabs pi-route-navigation" aria-label={locale === "zh" ? "路线工作台" : "Route workspace"}>
                 {(["evidence","problem"] as const).map(tab=><button type="button" aria-current={researchRouteTab===tab?"page":undefined}
                   className={researchRouteTab===tab?"active":""} key={tab} onClick={()=>{if(researchRouteTab!==tab)setResearchRouteTab(tab);}}>
-                  <strong>{tab==="evidence"?(locale==="zh"?"材料":"Materials"):(locale==="zh"?"研判":"Assessment")}</strong>
+                  <strong>{tab==="evidence"?(locale==="zh"?"材料":"Materials"):(locale==="zh"?"阅读指南":"Reading guide")}</strong>
                 </button>)}
               </nav>
               {researchRouteTab==="problem"&&<DeferredWorkspacePanel locale={locale}><RouteAssessment key={selectedThread.id}
@@ -6129,6 +6142,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 onPaper={(id,question)=>void openRoutePaper(id,"thread-detail",{trackId:selectedThread.id,question})}
                 onMaterials={()=>setResearchRouteTab("evidence")} onReadBasics={()=>openRouteLearningPath(selectedThread)}
                 onEditQuestion={()=>setResearchRouteTab("problem","question")}
+                readingLinks={<RouteReadingLinks locale={locale} onOpen={page=>setResearchRouteTab("problem",page)} />}
                 onCompare={context=>openWorkbook(selectedThread.id,context)}
                 onResume={(id,check)=>openWorkbook(selectedThread.id,undefined,undefined,id,{workbookPanel:check?"task":"evidence"})} onRetry={routeComparison.retry}>
                 {(activeResearchTask||routeSelection.value.papers.length>0||routeComparison.draft)?renderRouteTask(selectedThread,true):null}
@@ -6193,7 +6207,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               </section>}
 
 
-              <RouteSecondaryLinks assessment={researchRouteTab === "problem"} locale={locale}
+              <RouteSecondaryLinks locale={locale}
                 attention={routeManagementAttention(selectedThread, locale)}
                 related={researchMap.edges.some(edge => {
                   const other = edge.sourceTrackId === selectedThread.id ? edge.targetTrackId :

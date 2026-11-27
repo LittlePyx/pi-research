@@ -17,6 +17,7 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
   let abstractCalls = 0; const modelQuestions=[];
   let calls = 0; let beforeReply = async () => {}; let invalidReview = false; let failureMode=''; const reviewFlags=[];
   let graphMode='supported',graphCorrections=0;
+  const synthesisReplies = [], synthesisCalls = [];
   const persist=await mkdtemp(join(tmpdir(),'pi-workbook-graph-'));
   const options = { host: "127.0.0.1", cf: false, d1Databases: ["DB"], d1Persist:persist, compatibilityDate: "2026-05-15", compatibilityFlags: ["nodejs_compat"],
     bindings: { DEEPSEEK_API_KEY: "sk-isolated-fixture-not-a-real-key" }, modulesRoot: serverDir,
@@ -32,7 +33,15 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
         return Response.json({ message: { DOI: "10.9999/abstract-fixture", abstract: "Isolated abstract recovery evidence, for integration testing only. ".repeat(8) } });
       }
       if (new URL(request.url).hostname !== "api.deepseek.com") return new Response("No external access in fixture", { status: 503 });
-      calls++; const input = JSON.parse((await request.json()).messages[1].content); await beforeReply();
+      const modelRequest = await request.json();
+      if (/evidence-disciplined synthesis editor|audit a cross-paper synthesis/.test(modelRequest.messages[0].content)) {
+        synthesisCalls.push(modelRequest);
+        const reply = synthesisReplies.shift();
+        assert.ok(reply, "unexpected synthesis call");
+        if (reply.status) return Response.json({error:{message:"fixture error"}},{status:reply.status});
+        return Response.json({choices:[{finish_reason:reply.finish || "stop",message:{content:reply.text ?? JSON.stringify(reply.value)}}]});
+      }
+      calls++; const input = JSON.parse(modelRequest.messages[1].content); await beforeReply();
       modelQuestions.push(input.question);assert.doesNotMatch(input.question,/Researcher's comparison question:/,'explicit focus must not be concatenated with unrelated route background');
       reviewFlags.push(Boolean(input.requiredCheckIds));
       if(failureMode==='rate')return Response.json({error:{message:'sensitive provider fixture text'}},{status:429});
@@ -482,6 +491,57 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       beforeReply = async () => { await sql([{ sql: "UPDATE paper_insights SET ever_recommended = 0 WHERE paper_id = ?", values: [workbookSources[0].id] }]); };
       state = (await post({ action: "prepare", paperIds: workbookSources.map(s => s.id) })).workbook;
       assert.equal(state.stale, true); assert.equal(state.content, null);
+    });
+    await t.test("a truncated paper summary retries once, passes independent review, and preserves saved findings if a later run fails", async () => {
+      const spaceId="summary-fixture",trackId="evidence";
+      const claimIds=["summary-claim-a","summary-claim-b"];
+      await sql([
+        insert("research_spaces",{id:spaceId,owner_user_id:"anonymous:workbook-fixture-owner-00001",name:"Summary fixture",member_name:"Test"}),
+        insert("research_tracks",{id:trackId,space_id:spaceId,title_zh:"已部署链路条件",title_en:"Deployed link conditions"}),
+        ...claimIds.flatMap((id,index)=>{
+          const paperId="summary-paper-"+index,canonicalId="fixture:"+paperId,documentId="doc-"+paperId;
+          const quote=index ? "The second experiment measured generation rate over an active deployed link." : "The first experiment measured detected photon-pair rate over an active deployed link.";
+          return [
+            insert("monitored_papers",{id:paperId,space_id:spaceId,canonical_id:canonicalId,title:paperId,url:"https://example.test/"+paperId,horizon:"years"}),
+            insert("research_track_papers",{id:"route-"+paperId,space_id:spaceId,track_id:trackId,canonical_id:canonicalId,title:paperId,role:"background",curation_status:"active"}),
+            insert("paper_reading_progress",{id:"progress-"+paperId,space_id:spaceId,paper_id:paperId,status:"reading"}),
+            insert("paper_evidence_documents",{id:documentId,space_id:spaceId,paper_id:paperId,status:"ready",evidence_level:"abstract",text_hash:"rev-"+paperId}),
+            insert("paper_evidence_claims",{id,document_id:documentId,space_id:spaceId,paper_id:paperId,kind:"method",grounded:1,claim_en:quote,evidence_quote:quote,locator:"Abstract"}),
+          ];
+        }),
+      ]);
+      const url="/api/research-synthesis";
+      const read=`${url}?spaceId=${spaceId}&trackId=${trackId}`;
+      const body={spaceId,trackId,force:true};
+      assert.equal((await request(read)).synthesis.availablePaperCount,2);
+      const summary={questionZh:"怎么比较链路速率？",questionEn:"How can link rates be compared?",overviewZh:"两篇研究都在现役链路上测量速率。",overviewEn:"Both studies measured rates on deployed links.",statements:[
+        {kind:"consensus",titleZh:"两篇均在现役链路测量",titleEn:"Both used deployed links",textZh:"两篇研究均在现役链路上测量。",textEn:"Both studies measured on deployed links.",sourceClaimIds:claimIds,confidence:60},
+        {kind:"qualification",titleZh:"速率口径有别",titleEn:"Different rate definitions",textZh:"探测速率与生成速率应分别解读。",textEn:"Interpret detection and generation rates separately.",sourceClaimIds:claimIds,confidence:60},
+      ]};
+      const supported={verdict:"supported",checks:["question","overview","changeSummary","nextSearchQuery","statement:0","statement:1"].map(id=>({id,verdict:"supported"}))};
+      synthesisReplies.push({finish:"length",text:'{"statements":['},{value:summary},{text:" "},{value:supported});
+      const saved=(await request(url,body)).synthesis;
+      assert.equal(saved.status,"ready");
+      assert.equal(saved.statements.length,2);
+      assert.ok(saved.statements.every(statement=>statement.sources.length===2));
+      assert.equal(synthesisCalls.length,4);
+      assert.equal(synthesisCalls[1].thinking.type,"disabled");
+      assert.deepEqual(synthesisCalls[1].messages.slice(0,2),synthesisCalls[0].messages);
+      assert.match(synthesisCalls[2].messages[0].content,/Independently audit/);
+      assert.equal(synthesisCalls[3].thinking.type,"disabled");
+
+      synthesisReplies.push({finish:"length"},{finish:"length"});
+      assert.match((await request(url,body,502)).error,/^Generation returned an incomplete result/);
+      const retained=(await request(read)).synthesis;
+      assert.equal(retained.status,"partial");
+      assert.equal(retained.error,"Generation returned an incomplete result after one retry");
+      assert.deepEqual(retained.statements,saved.statements);
+      assert.equal(synthesisCalls.length,6);
+
+      synthesisReplies.push({value:summary},{value:{...supported,verdict:"unsupported"}});
+      assert.match((await request(url,body,502)).error,/did not pass independent evidence review/);
+      assert.deepEqual((await request(read)).synthesis.statements,saved.statements);
+      assert.equal(synthesisCalls.length,8);
     });
   } finally { await mf.dispose(); assert.ok(resolve(persist).startsWith(resolve(tmpdir())+sep+'pi-workbook-graph-')); await rm(persist,{recursive:true,force:true}); }
 });

@@ -13,13 +13,13 @@ import "./route-assessment.css";
 const deployedFibrePair = ["10.1038/s41467-022-33919-0", "10.1038/s41586-025-08801-w"];
 
 export function RouteAssessment({ track, locale, question, overview, continuation, failed, history, synthesis,
-  onPaper, onMaterials, onReadBasics, onEditQuestion, onCompare, onResume, onRetry, children }: {
+  onPaper, onMaterials, onReadBasics, onEditQuestion, onCompare, onResume, onRetry, readingLinks, children }: {
   track: ResearchTrack; locale: "zh" | "en"; question?: string; overview?: RouteOverview | null;
   continuation?: RouteComparison; failed: boolean; history: ReadonlyMap<string, string>;
   synthesis: SynthesisReadingData | null;
   onPaper: (id: string, question: string) => void; onMaterials: () => void; onReadBasics: () => void; onEditQuestion: () => void;
   onCompare: (task: GraphTaskContext) => void; onResume: (id: string, check: boolean) => void; onRetry: () => void;
-  children?: ReactNode;
+  readingLinks: ReactNode; children?: ReactNode;
 }) {
   const zh = locale === "zh";
   const deployedPapers = deployedFibrePair.map(doi => track.papers.find(paper => paper.doi?.toLowerCase() === doi));
@@ -74,7 +74,7 @@ export function RouteAssessment({ track, locale, question, overview, continuatio
       <h2 id="route-assessment-question" data-long={readingQuestion.length > 85}><MathText inline>{readingQuestion}</MathText></h2>
     </section>
     <section className="pi-assessment-reading" aria-labelledby="route-assessment-reading">
-      <header><h2 id="route-assessment-reading">{zh ? "从哪开始" : "Where to start"}</h2>
+      <header><h2 id="route-assessment-reading">{zh ? "建议先读" : "Where to start"}</h2>
         <button type="button" id="route-reading-link" onClick={onReadBasics}>{zh ? "补充基础阅读" : "Build foundations with reading"}</button></header>
       {guide.length ? <div className="pi-assessment-paper-grid">{guide.map((paper, index) => <article key={paper.canonicalId}>
         <p className="pi-assessment-paper-role">{index === 0 ? (zh ? "起读论文" : "Starting paper") : (zh ? "对照论文" : "Paper to compare")}</p>
@@ -102,5 +102,6 @@ export function RouteAssessment({ track, locale, question, overview, continuatio
         {failed && !children && <p role="status"><button type="button" className="pi-assessment-secondary" onClick={onRetry}>{zh ? "重试读取比较记录" : "Retry comparison records"}</button></p>}
       </div>
     </section>
+    {readingLinks}
   </div>;
 }

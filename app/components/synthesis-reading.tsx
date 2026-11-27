@@ -56,7 +56,6 @@ export function SynthesisReading({ synthesis: s, locale, onScanGap }: { synthesi
 
   return <div className="pi-synthesis-reading">
     {s.stale && <p className="pi-route-inline-notice" role="status">{zh ? "材料已变化，请按当前证据重新核对上一版判断。" : "Materials changed. Review the previous findings against current evidence."}</p>}
-    {s.status === "partial" && <p className="pi-route-inline-notice">{zh ? "以下为本次草案已完成的部分。" : "Showing the completed parts of this draft."}</p>}
     <section className="pi-synthesis-findings" aria-label={zh ? "证据判断与来源" : "Findings and sources"} data-multiple={s.statements.length > 1}>
       {s.statements.length > 1 && <>
         <div className="pi-synthesis-picker" role="group" aria-label={zh ? "选择判断" : "Choose a finding"}>
@@ -83,11 +82,11 @@ export function SynthesisReading({ synthesis: s, locale, onScanGap }: { synthesi
     </section>
     {!next && search && <details className="pi-synthesis-context"><summary>{zh ? "补查依据" : "Find additional evidence"}</summary>{search}</details>}
     <details className="pi-synthesis-context">
-      <summary>{zh ? `综合范围与版本 · ${s.sourcePaperCount} 篇论文` : `Scope and version · ${s.sourcePaperCount} papers`}</summary>
+      <summary>{zh ? `小结范围与版本 · ${s.sourcePaperCount} 篇论文` : `Scope and version · ${s.sourcePaperCount} papers`}</summary>
       <p><strong><MathText inline>{zh ? s.questionZh : s.questionEn}</MathText></strong></p>
       <p><MathText>{zh ? s.overviewZh : s.overviewEn}</MathText></p>
       {(zh ? s.changeSummaryZh : s.changeSummaryEn) && <p><MathText>{zh ? s.changeSummaryZh : s.changeSummaryEn}</MathText></p>}
-      <p>{zh ? `Pi 综合置信度 ${s.confidence}%（模型评估）` : `Pi synthesis confidence: ${s.confidence}% (model assessment)`}</p>
+      <p>{zh ? `Pi 小结置信度 ${s.confidence}%（模型评估）` : `Pi summary confidence: ${s.confidence}% (model assessment)`}</p>
     </details>
   </div>;
 }

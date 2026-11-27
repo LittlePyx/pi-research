@@ -6,23 +6,38 @@ import { MathText } from "./math-text";
 import "./route-secondary-pages.css";
 
 const pages = {
-  judgment: { zh: "判断与依据", en: "Judgments and evidence", icon: "document" },
+  judgment: { zh: "论文证据小结", en: "Paper evidence summary", icon: "document" },
   tasks: { zh: "核查任务与记录", en: "Checks and history", icon: "list" },
   question: { zh: "研究问题", en: "Research question", icon: "question" },
   related: { zh: "延伸路线", en: "Related routes", icon: "route" },
   manage: { zh: "管理路线", en: "Manage route", icon: "settings" },
 } satisfies Record<ResearchRouteSubview, { zh: string; en: string; icon: InterfaceIconName }>;
 
-export function RouteSecondaryLinks({ assessment, related, attention, locale, onOpen }: {
-  assessment: boolean;
+export function RouteReadingLinks({ locale, onOpen }: {
+  locale: "zh" | "en";
+  onOpen: (page: "judgment" | "tasks") => void;
+}) {
+  const zh = locale === "zh";
+  const descriptions = {
+    judgment: zh ? "看共同发现、适用条件和论文出处" : "Find shared results, conditions, and citations",
+    tasks: zh ? "继续核对，查看已经记下的结果" : "Continue checks and see recorded results",
+  };
+  return <nav className="pi-route-reading-links" aria-label={zh ? "阅读与核查" : "Reading and checks"}>
+    {(["judgment", "tasks"] as const).map(page => <button type="button" key={page} onClick={() => onOpen(page)} aria-label={pages[page][locale]}>
+      <InterfaceIcon name={pages[page].icon} />
+      <span><strong>{pages[page][locale]}</strong><small>{descriptions[page]}</small></span>
+      <span className="pi-route-link-chevron" aria-hidden="true" />
+    </button>)}
+  </nav>;
+}
+
+export function RouteSecondaryLinks({ related, attention, locale, onOpen }: {
   related: boolean;
   attention: string;
   locale: "zh" | "en";
   onOpen: (page: ResearchRouteSubview) => void;
 }) {
-  const links: ResearchRouteSubview[] = assessment ? ["judgment", "tasks"] : [];
-  if (related) links.push("related");
-  links.push("manage");
+  const links = related ? ["related", "manage"] as const : ["manage"] as const;
   return <nav className="pi-route-secondary-links" aria-label={locale === "zh" ? "路线工具" : "Route tools"}>
     {links.map(page => <button type="button" key={page} id={`route-tool-${page}`} onClick={() => onOpen(page)}>
       <InterfaceIcon name={pages[page].icon} />
@@ -43,7 +58,7 @@ export function RouteSecondaryPage({ page, route, assessment, locale, onBack, ch
 }) {
   return <section className="pi-route-secondary-page" aria-labelledby="route-subpage-title">
     <button className="pi-route-return" type="button" onClick={onBack}>
-      <span aria-hidden="true">←</span> {assessment ? (locale === "zh" ? "返回研判" : "Back to assessment") :
+      <span aria-hidden="true">←</span> {assessment ? (locale === "zh" ? "返回阅读指南" : "Back to reading guide") :
         (locale === "zh" ? "返回材料" : "Back to materials")}
     </button>
     <header className="pi-route-subpage-head">

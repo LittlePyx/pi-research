@@ -9,10 +9,8 @@
 .pi-route-assessment p { margin: 0; }
 .pi-route-assessment p { line-height: 1.65; }
 .pi-route-assessment .pi-assessment-question {
-  padding: clamp(16px, 2.5vw, 26px);
-  border: 1px solid var(--route-line, #dce5ef);
-  border-radius: 12px;
-  background: #f3f6fa;
+  padding-block: 4px 16px;
+  border-block-end: 1px solid var(--route-line, #dce5ef);
 }
 .pi-assessment-question > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
 .pi-assessment-question > header > div { display: flex; flex-wrap: wrap; gap: 0 12px; }
