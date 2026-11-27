@@ -270,6 +270,76 @@ test('route assessment reads only the selected judgment and groups its sources',
   await expect(entry).toBeVisible();
 });
 
+test('route figures show the original beside the starting paper and only under matching evidence',async({page})=>{
+  const doi='10.1038/s41467-022-33919-0', publisher='https://www.nature.com/articles/s41467-022-33919-0';
+  const title='Continuous entanglement distribution over a transnational 248 km fiber link';
+  const figure={label:'2',version:'published',url:'/brief-demo/transnational-entanglement-figure-2.png',caption:'误码率和符合计数随时间的变化。',
+    credit:'Neumann et al.',license:'by/4.0',sourceUrl:publisher+'/figures/2'};
+  const source={claimId:'cross-border-run',paperId:'fixture-cross-border-run',title,authors:'Neumann et al.',venue:'Nature Communications',
+    publishedAt:'2022-10-17',evidenceQuote:'Despite 79 dB loss, we observe stable detected pair rates of 9 s⁻¹ over 110 h.',
+    locator:'Abstract',sourceUrl:publisher+'#Abs1',evidenceLevel:'abstract'};
+  const finding=(id,titleZh,entry)=>({id,kind:'qualification',titleZh,titleEn:titleZh,textZh:titleZh,sources:[entry]});
+  await page.route('**/api/research-map',async route=>{
+    const response=await route.fetch(),data=await response.json();
+    if(!response.ok()||!data.tracks)return route.fulfill({response});
+    const tracks=data.tracks.map(track=>track.id!=='acceptance-quantum'?track:{...track,papers:[
+      {...track.papers[0],doi,canonicalId:'doi:'+doi,title,url:publisher},
+      {...track.papers[1],doi:'10.1038/s41586-025-08801-w'},
+    ]});
+    await route.fulfill({response,json:{...data,tracks}});
+  });
+  await page.route(url=>url.pathname==='/api/research-synthesis',route=>route.fulfill({json:{synthesis:{
+    status:'ready',stale:false,sourcePaperCount:1,statements:[finding('run','跨境链路长期运行',source),
+      finding('window','误码率的测量条件',{...source,locator:'Fig. 2',evidenceLevel:'fulltext',evidenceQuote:'Fig. 2 shows the variation in the measured error rate.'}),
+      finding('other-edition','另一版的测量条件',{...source,sourceUrl:'https://arxiv.org/abs/2207.00001v1',locator:'Fig. 2',evidenceLevel:'fulltext',evidenceQuote:'Fig. 2 shows the measured error rate.'}),
+      finding('unlinked','缺少图号的证据',{...source,evidenceQuote:'This source does not reference a figure.'})],
+  }}}));
+  const reads=[];
+  await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===source.paperId,route=>{
+    reads.push({method:route.request().method(),saved:new URL(route.request().url()).searchParams.get('saved')});
+    return route.fulfill({json:{status:'available',figure:{...figure,label:'1'},moreFigures:[figure]}});
+  });
+  await page.goto('/__acceptance/start');
+  await page.goto('/#thread/acceptance-quantum/problem?space=acceptance-library');
+  const guide=page.getByRole('region',{name:'建议先读',exact:true});
+  await expect(guide.getByRole('heading',{name:title,exact:true})).toBeVisible();
+  await expect(guide.getByRole('button',{name:'放大原文图 2',exact:true})).toBeVisible();
+  await expect(guide.getByText(/沿时间轴看误码率/)).toBeVisible();
+  await expect(guide.getByRole('img')).toHaveCount(1);
+  await page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'论文证据小结',exact:true}).click();
+  const evidence=page.getByRole('region',{name:'小结内容',exact:true});
+  const selected=evidence.locator('.pi-synthesis-finding');
+  const select=async(id,label)=>{
+    const choose=evidence.getByRole('combobox',{name:'选择判断',exact:true});
+    if(await choose.isVisible())await choose.selectOption(id);
+    else await evidence.getByRole('button',{name:new RegExp(label)}).click();
+    await expect(selected.getByRole('heading',{name:label,exact:true})).toBeVisible();
+  };
+  const openSource=()=>selected.getByText('核对出处 · 1 篇论文',{exact:true}).click();
+  await expect(selected.getByRole('heading',{name:'跨境链路长期运行',exact:true})).toBeVisible();
+  expect(reads).toEqual([]);
+  await openSource();
+  await expect(selected.getByText(/114 ps 符合窗/)).toBeVisible();
+  const openFigure=selected.getByRole('button',{name:'放大原文图 2',exact:true});
+  await openFigure.click();
+  const dialog=page.getByRole('dialog',{name:'原文图 2',exact:true});
+  await expectCenteredDialog(dialog);
+  await expect.poll(()=>dialog.getByRole('img').evaluate(image=>image.naturalWidth)).toBe(1994);
+  await expect(dialog.getByRole('link',{name:'查看原论文图注',exact:true})).toHaveAttribute('href',figure.sourceUrl);
+  await dialog.getByRole('button',{name:'关闭图片',exact:true}).click();
+  await select('window','误码率的测量条件');
+  await openSource();
+  await expect(openFigure).toBeVisible();
+  await select('other-edition','另一版的测量条件');
+  await openSource();
+  await expect.poll(()=>reads.length).toBe(3);
+  await expect(openFigure).toHaveCount(0);
+  await select('unlinked','缺少图号的证据');
+  await openSource();
+  await expect(openFigure).toHaveCount(0);
+  expect(reads).toEqual(Array(3).fill({method:'GET',saved:'1'}));
+});
+
 test('a failed summary shows the reason beside retry and keeps it after reopening',async({page},info)=>{
   let posts=0;
   await page.route(url=>url.pathname==='/api/research-synthesis',async route=>{

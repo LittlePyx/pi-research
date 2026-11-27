@@ -59,6 +59,13 @@
 .pi-figure-images[data-multiple=true] { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .pi-poster-figure>button img { width:100%; height:auto; max-height:310px; object-fit:contain; display:block; }
 .pi-poster-figure>button>span { display:block; margin-top:16px; text-align:left; font-size:12px; }
+.pi-route-original-figure { max-width: 560px; margin-block: 12px 0; }
+.pi-route-original-figure > .pi-poster-figure { min-width: 0; margin: 0; }
+.pi-route-original-figure .pi-poster-figure > button { padding: 8px 10px; border: 1px solid #dce5ef; border-radius: 7px; }
+.pi-route-original-figure .pi-poster-figure > button img { max-height: 220px; }
+.pi-route-original-figure .pi-poster-figure > button > span { margin-top: 6px; }
+.pi-route-original-figure figcaption { margin-top: 6px; color: #475c72; font-size: .875rem; line-height: 1.6; }
+.pi-route-original-figure figcaption small { display: block; margin-top: 2px; color: #52647b; }
 .pi-figure-dialog {
   width:900px; padding:clamp(14px,3vw,32px);
   border:1px solid #d3dce5; border-radius:8px; background:white; color:#263c50;

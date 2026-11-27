@@ -171,6 +171,16 @@ export async function readCachedPaperFigureReferences(db:FigureDatabase,papers:(
  return references;
 }
 
+export async function readCachedPaperFigureCatalog(db:FigureDatabase,paper:FigurePaper){
+ const keys=await paperFigureResolutionKeys(paper);
+ const {results}=await db.prepare("SELECT result_json FROM paper_figure_resolutions WHERE lookup_key IN (SELECT value FROM json_each(?)) AND expires_at>? AND json_valid(result_json) ORDER BY expires_at DESC")
+  .bind(JSON.stringify(keys),Date.now()).all<{result_json:string}>();
+ return results.flatMap(row=>{
+  const result=JSON.parse(row.result_json) as PaperFigureResult;
+  return [result.figure,...(result.moreFigures||[])].filter((item):item is PaperFigure=>Boolean(item));
+ });
+}
+
 async function durableFigureLookup(db:FigureDatabase,key:string,retry:boolean,load:()=>Promise<PaperFigureResult>){
  const lookupKey=await resolutionKey(key);
  if(!retry){

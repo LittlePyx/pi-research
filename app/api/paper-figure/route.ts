@@ -1,7 +1,7 @@
 import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
 import {fetchExternalSource} from '../../../lib/external-source-throttle';
 import {figureArxivId,selectPaperFigures} from '../../../lib/paper-figure';
-import {lookupFigures,paperFigureIdentity,unavailableFigure} from '../../../lib/paper-figure-lookup';
+import {lookupFigures,paperFigureIdentity,readCachedPaperFigureCatalog,unavailableFigure} from '../../../lib/paper-figure-lookup';
 import {PDF_CROP_BYTES,PDF_THUMBNAIL_BYTES,pdfCropKey,readPaperThumbnailMetadata,savedPaperCover} from '../../../lib/paper-thumbnail';
 
 function ownedPaper(db:D1Database,spaceId:string,paperId:string,userId:string) {
@@ -48,6 +48,22 @@ export async function GET(request:Request) {
  if(!paper)return Response.json({error:'Paper not found'},{status:404});
  const {doi,knownPreprint,editorial}=paperFigureIdentity(paper);
  const gallery=params.has('gallery'),open=params.get('tier')==='open',pdfRequest=params.get('pdf')==='1';
+ if(params.get('saved')==='1'){
+  const [stored,cached]=await Promise.all([
+   readPaperThumbnailMetadata(db,spaceId,[paper]).catch(()=>null),
+   readCachedPaperFigureCatalog(db,paper).catch(()=>[]),
+  ]);
+  const cover=stored&&savedPaperCover(stored,spaceId,paper);
+  const known=[editorial?.figure,...(editorial?.moreFigures||[]),...cached].filter(item=>item!=null);
+  const matching=cover&&known.find(item=>item.sourceUrl===cover.sourceUrl&&item.label===cover.label&&item.version===cover.version);
+  const saved=cover&&{...matching,...cover,caption:cover.caption||matching?.caption||'',captionEn:cover.captionEn||matching?.captionEn,
+   originalUrl:cover.originalUrl||matching?.originalUrl||matching?.url};
+  const candidates=saved?[saved,...known]:known;
+  const [figure,...moreFigures]=candidates.filter((item,index)=>candidates.findIndex(other=>
+   other.sourceUrl===item.sourceUrl&&other.label===item.label&&other.version===item.version)===index);
+  return Response.json(figure?{status:'available',figure,moreFigures}:unavailableFigure,
+   {headers:{'Cache-Control':figure?'private, max-age=300':'private, no-cache'}});
+ }
  if(!open&&!pdfRequest&&!params.has('retry')&&!editorial?.figure){
   const stored=await readPaperThumbnailMetadata(db,spaceId,[paper]).catch(()=>null);
   const figure=stored&&savedPaperCover(stored,spaceId,paper,gallery||!params.has('thumbnail'));

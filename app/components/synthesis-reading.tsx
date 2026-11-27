@@ -3,43 +3,67 @@
 import { useState } from "react";
 import { plainMathText } from "../../lib/math-text";
 import { MathText } from "./math-text";
+import { RoutePaperFigure } from "./paper-figure";
 import "./synthesis-reading.css";
 
 type Source = { claimId: string; paperId: string; title: string; authors: string; venue: string; publishedAt: string | null; evidenceQuote: string; locator: string; sourceUrl: string; evidenceLevel: string };
 type Statement = { id: string; kind: string; titleZh: string; titleEn: string; textZh: string; textEn: string; confidence: number; sources: Source[] };
 export type SynthesisReadingData = { questionZh: string; questionEn: string; overviewZh: string; overviewEn: string; changeSummaryZh: string; changeSummaryEn: string; statements: Statement[]; stale: boolean; status: string; sourcePaperCount: number; nextSearchQuery: string; nextSearchSourceStatementId: string | null };
 
-export function SynthesisSourceDetails({ sources, locale }: { sources: Source[]; locale: "zh" | "en" }) {
+function excerptFigure(source: Source, zh: boolean) {
+  if (!source.evidenceQuote || source.evidenceLevel === "metadata") return;
+  // Fig. 2 plots the same 110-hour run using a specified coincidence window.
+  if (/^https:\/\/(?:(?:www\.)?nature\.com\/articles\/s41467-022-33919-0|doi\.org\/10\.1038\/s41467-022-33919-0|pmc\.ncbi\.nlm\.nih\.gov\/articles\/PMC9576737)(?:[/?#]|$)/i.test(source.sourceUrl) &&
+      /stable\s+detected\s+pair\s+rates\b.{0,25}\bover\s+110\s*h\b/i.test(source.evidenceQuote.replace(/<[^>]*>/g, "").replace(/\s+/g, " "))) {
+    return { label: "2", sourceUrl: source.sourceUrl, cue: zh ?
+      "核对 110 小时运行记录。图中采用 114 ps 符合窗，计数约为每秒 7.7 次。" :
+      "Check the 110-hour run. The figure uses a 114 ps coincidence window and shows around 7.7 counts per second." };
+  }
+  if (source.evidenceLevel !== "fulltext") return;
+  const text = source.locator + " " + source.evidenceQuote;
+  const labels = new Set(Array.from(text.matchAll(/(?:\bfig(?:ure)?\.?\s+|图\s*)(S?\d{1,3})(?:[a-z])?(?![\w]|\s*(?:[–—,-]|\band\b|及|和|、)\s*S?\d)/gi),
+    match => match[1].toUpperCase()));
+  const [label] = labels;
+  if (labels.size === 1) return { label, sourceUrl: source.sourceUrl, cue: undefined };
+}
+
+export function SynthesisSourceDetails({ sources, locale, figureSpaceId }: { sources: Source[]; locale: "zh" | "en"; figureSpaceId?: string }) {
   const zh = locale === "zh";
+  const [expanded, setExpanded] = useState(false);
   const byPaper = new Map<string, Source[]>();
   for (const source of sources) {
     const entries = byPaper.get(source.paperId);
     if (entries) entries.push(source);
     else byPaper.set(source.paperId, [source]);
   }
-  return <details className="pi-synthesis-source-disclosure">
+  return <details className="pi-synthesis-source-disclosure" onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>{zh ? `核对出处 · ${byPaper.size} 篇论文` : `Check sources · ${byPaper.size} papers`}</summary>
     <div className="pi-synthesis-source-list">{Array.from(byPaper.values(), ([paper, ...otherExcerpts]) =>
       <article key={paper.paperId}>
         <h4><MathText inline>{paper.title}</MathText></h4>
         <p className="pi-synthesis-bibliography">{[paper.venue, paper.publishedAt?.slice(0, 4)].filter(Boolean).join(" · ")}</p>
-        {[paper, ...otherExcerpts].map(source => <div className="pi-synthesis-excerpt" key={source.claimId}>
-          {source.evidenceQuote && <blockquote><MathText>{source.evidenceQuote}</MathText></blockquote>}
-          <footer>
-            <span>{[
-              source.evidenceLevel === "abstract" ? (zh ? "摘要" : "Abstract") :
-                source.evidenceLevel === "fulltext" ? (zh ? "正文" : "Full text") : (zh ? "已存证据" : "Saved evidence"),
-              source.locator,
-            ].filter(Boolean).join(" · ")}</span>
-            {/^https?:\/\//i.test(source.sourceUrl) && <a href={source.sourceUrl} target="_blank" rel="noreferrer">{zh ? "打开来源" : "Open source"} ↗</a>}
-          </footer>
-        </div>)}
+        {[paper, ...otherExcerpts].map(source => {
+          const reference = expanded && figureSpaceId ? excerptFigure(source, zh) : undefined;
+          return <div className="pi-synthesis-excerpt" key={source.claimId}>
+            {source.evidenceQuote && <blockquote><MathText>{source.evidenceQuote}</MathText></blockquote>}
+            <footer>
+              <span>{[
+                source.evidenceLevel === "abstract" ? (zh ? "摘要" : "Abstract") :
+                  source.evidenceLevel === "fulltext" ? (zh ? "正文" : "Full text") : (zh ? "已存证据" : "Saved evidence"),
+                source.locator,
+              ].filter(Boolean).join(" · ")}</span>
+              {/^https?:\/\//i.test(source.sourceUrl) && <a href={source.sourceUrl} target="_blank" rel="noreferrer">{zh ? "打开来源" : "Open source"} ↗</a>}
+            </footer>
+            {reference && <RoutePaperFigure spaceId={figureSpaceId} paperId={source.paperId} locale={locale}
+              reference={reference} readingCue={reference.cue} />}
+          </div>;
+        })}
       </article>
     )}</div>
   </details>;
 }
 
-export function SynthesisReading({ synthesis: s, locale, onScanGap }: { synthesis: SynthesisReadingData; locale: "zh" | "en"; onScanGap: () => void }) {
+export function SynthesisReading({ synthesis: s, locale, figureSpaceId, onScanGap }: { synthesis: SynthesisReadingData; locale: "zh" | "en"; figureSpaceId?: string; onScanGap: () => void }) {
   const zh = locale === "zh";
   const [selected, setSelected] = useState("");
   const active = s.statements.find(item => item.id === selected) || s.statements[0];
@@ -75,7 +99,7 @@ export function SynthesisReading({ synthesis: s, locale, onScanGap }: { synthesi
         <h3><MathText inline>{statementTitle(active)}</MathText></h3>
         <div className="pi-synthesis-finding-body">
           <p><MathText>{zh ? active.textZh : active.textEn}</MathText></p>
-          {active.sources.length > 0 && <SynthesisSourceDetails sources={active.sources} locale={locale} />}
+          {active.sources.length > 0 && <SynthesisSourceDetails sources={active.sources} locale={locale} figureSpaceId={figureSpaceId} />}
           {active.id === next?.id && search}
         </div>
       </article>

@@ -3,7 +3,8 @@ import {useEffect,useRef,useState} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
 import {MathText} from './math-text';
 import {plainMathText} from '../../lib/math-text';
-import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,localFigureThumbnailUrl,type PaperFigure as Figure,type PaperFigureLink,type PaperFigureResult,type PaperFigurePdf} from '../../lib/paper-figure';
+import {figureDoi} from '../../lib/editorial-paper-figure';
+import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,figureArxivId,localFigureThumbnailUrl,type PaperFigure as Figure,type PaperFigureLink,type PaperFigureResult,type PaperFigurePdf} from '../../lib/paper-figure';
 
 const https=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\//i.test(value);
 const inlineFigure=(url:string)=>url.startsWith(INLINE_FIGURE_PREFIX)&&url.length<=MAX_INLINE_FIGURE_URL;
@@ -37,7 +38,7 @@ function FigureSourceLink({item,zh}:{item:PaperFigureLink;zh:boolean}) {
  </a>;
 }
 
-function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,onUnavailable}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean;thumbnail?:boolean;links?:PaperFigureLink[];onUnavailable?:()=>void}) {
+function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,onUnavailable,readingCaption}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean;thumbnail?:boolean;links?:PaperFigureLink[];onUnavailable?:()=>void;readingCaption?:string}) {
  const zh=locale==='zh';
  const [failed,setFailed]=useState<number[]>([]),[retry,setRetry]=useState(0),[enlarged,setEnlarged]=useState(false);
  const [previewFailed,setPreviewFailed]=useState(false);
@@ -82,8 +83,8 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
    {imagePanels(false)}
    {!thumbnail&&<span>{title} · {zh?'点击放大':'Enlarge'}</span>}
   </button>
-  {!thumbnail&&(detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption>
-   {caption&&<span className="pi-figure-caption-text"><MathText>{caption}</MathText></span>}
+  {!thumbnail&&(readingCaption!==undefined||detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption>
+   {(readingCaption||caption)&&<span className="pi-figure-caption-text"><MathText>{readingCaption||caption}</MathText></span>}
    <small>
    {figure.credit&&<>{figure.credit} · </>}
    {version&&<>{version} · </>}
@@ -102,6 +103,40 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
    <a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原论文图注':'View original figure caption')}</a>
   </dialog>
  </figure>;
+}
+
+function figureSourceIdentity(url:string){
+ if(!https(url))return '';
+ const doi=figureDoi(null,url)||(/^https:\/\/pmc\.ncbi\.nlm\.nih\.gov\/articles\/PMC9576737(?:[/?#]|$)/i.test(url)?'10.1038/s41467-022-33919-0':null);
+ const arxiv=figureArxivId(url,doi);
+ if(arxiv&&/v\d+$/.test(arxiv))return 'arxiv:'+arxiv;
+ return doi||url.split(/[?#]/)[0].replace(/\/$/,'');
+}
+
+export function RoutePaperFigure({spaceId,paperId,initial,reference,locale,readingCue}:{
+ spaceId?:string;paperId?:string;initial?:Figure|null;reference?:{label:string;sourceUrl:string};locale:'zh'|'en';readingCue?:string;
+}){
+ const [figures,setFigures]=useState<Figure[]>([]);
+ useEffect(()=>{
+  if(!spaceId||!paperId||initial)return;
+  const controller=new AbortController();
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,saved:'1'}),{signal:controller.signal})
+   .then(response=>response.ok?response.json():null)
+   .then(data=>{
+    if(controller.signal.aborted)return;
+    const {figure,moreFigures}=readFigureResult(data);
+    if(figure)setFigures([figure,...(moreFigures||[])]);
+   }).catch(()=>undefined);
+  return()=>controller.abort();
+ },[spaceId,paperId,initial]);
+ const identity=reference&&figureSourceIdentity(reference.sourceUrl);
+ const figure=initial||(reference?figures.find(item=>item.label?.toLowerCase()===reference.label.toLowerCase()&&identity&&
+  figureSourceIdentity(item.sourceUrl)===identity):figures[0]);
+ if(!figure)return null;
+ return <div className="pi-route-original-figure">
+  <OriginalFigure key={figureKey(figure)} figure={figure} locale={locale} detail={false} lazy
+   readingCaption={readingCue||figure[locale==='zh'?'caption':'captionEn']||figure.caption}/>
+ </div>;
 }
 
 function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figure[];locale:'zh'|'en';onPrimaryUnavailable?:()=>void}) {

@@ -1977,9 +1977,10 @@ async function requestPaperNetworkBuildPhase(spaceId: string, phase: Exclude<Pap
 }
 
 function ResearchSynthesisWorkbench({
-  synthesis, stage, error, locale, onRefresh, onRetryRead, onScanGap, onPaper, onMaterials, reviewStages,
+  synthesis, stage, error, locale, figureSpaceId, onRefresh, onRetryRead, onScanGap, onPaper, onMaterials, reviewStages,
 }: {
   synthesis: ResearchSynthesis | null;
+  figureSpaceId?: string;
   stage: "reading" | "generating" | null;
   error: string;
   locale: Locale;
@@ -2030,7 +2031,7 @@ function ResearchSynthesisWorkbench({
     </div>}
     {ready ? <>
       <p className="pi-route-synthesis-credit">{zh ? "Pi 整理 · 引用前请核对原文" : "Summarized by Pi · Check original sources before citing"}</p>
-      <SynthesisReading synthesis={synthesis} locale={locale} onScanGap={onScanGap} />
+      <SynthesisReading synthesis={synthesis} locale={locale} figureSpaceId={figureSpaceId} onScanGap={onScanGap} />
     </> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
       <SynthesisPreparation reviewStages={reviewStages} papers={synthesis.preparation || []} available={synthesis.availablePaperCount}
         locale={locale} onPaper={onPaper} onMaterials={onMaterials} /> :
@@ -5592,7 +5593,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     if (page === "judgment") {
       content = <div id="route-synthesis-details">
         <ResearchSynthesisWorkbench
-          synthesis={researchSynthesis} stage={researchSynthesisStage} error={researchSynthesisError} locale={locale}
+          synthesis={researchSynthesis} stage={researchSynthesisStage} error={researchSynthesisError} locale={locale} figureSpaceId={demo ? undefined : activeSpace.id}
           reviewStages={Object.fromEntries(historyPapers.map(paper => [paper.id, paper.qualityStage]))}
           onMaterials={() => setResearchRouteTab("evidence")} onPaper={id => void openRoutePaper(id)}
           onRefresh={() => void refreshResearchSynthesis(thread)} onRetryRead={() => setSynthesisReadRevision(value => value + 1)}
@@ -6135,7 +6136,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 </button>)}
               </nav>
               {researchRouteTab==="problem"&&<DeferredWorkspacePanel locale={locale}><RouteAssessment key={selectedThread.id}
-                track={selectedThread} locale={locale} history={routeReadingPaperIds}
+                track={selectedThread} locale={locale} figureSpaceId={demo ? undefined : activeSpace.id} history={routeReadingPaperIds}
                 question={researchProblemState?.problem?.status==="active"?researchProblemState.problem.question:undefined}
                 overview={routeComparison.overview} continuation={routeComparison.continuation} failed={routeComparison.failed}
                 synthesis={researchSynthesis}

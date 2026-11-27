@@ -2,6 +2,8 @@
 
 import type { ReactNode } from "react";
 import type { GraphTaskContext } from "../../lib/graph-task";
+import { editorialPaperFigure } from "../../lib/editorial-paper-figure";
+import { RoutePaperFigure } from "./paper-figure";
 import { quantumEditorial } from "../../lib/quantum-experiment-preview.mjs";
 import { focusWorkspaceSection } from "../../lib/workspace-section-navigation";
 import type { ResearchTrack } from "../../lib/research-map";
@@ -12,9 +14,9 @@ import "./route-assessment.css";
 
 const deployedFibrePair = ["10.1038/s41467-022-33919-0", "10.1038/s41586-025-08801-w"];
 
-export function RouteAssessment({ track, locale, question, overview, continuation, failed, history, synthesis,
+export function RouteAssessment({ track, locale, figureSpaceId, question, overview, continuation, failed, history, synthesis,
   onPaper, onMaterials, onReadBasics, onEditQuestion, onCompare, onResume, onRetry, readingLinks, children }: {
-  track: ResearchTrack; locale: "zh" | "en"; question?: string; overview?: RouteOverview | null;
+  track: ResearchTrack; locale: "zh" | "en"; figureSpaceId?: string; question?: string; overview?: RouteOverview | null;
   continuation?: RouteComparison; failed: boolean; history: ReadonlyMap<string, string>;
   synthesis: SynthesisReadingData | null;
   onPaper: (id: string, question: string) => void; onMaterials: () => void; onReadBasics: () => void; onEditQuestion: () => void;
@@ -83,6 +85,11 @@ export function RouteAssessment({ track, locale, question, overview, continuatio
         {(paper.venue || paper.publishedAt) && <p className="pi-assessment-byline">{[paper.venue, paper.publishedAt?.slice(0, 4)].filter(Boolean).join(" · ")}</p>}
         {paper.reason && <p><MathText inline>{paper.reason}</MathText></p>}
         {paper.focus && <p className="pi-assessment-focus"><MathText inline>{paper.focus}</MathText></p>}
+        {index === 0 && <RoutePaperFigure spaceId={figureSpaceId} paperId={paper.paperId} locale={locale}
+          initial={editorialPaperFigure(paper.doi, paper.url)?.figure}
+          readingCue={paper.doi?.toLowerCase() === deployedFibrePair[0] ?
+            (zh ? "沿时间轴看误码率何时上升，再看偏振校准前后，光子符合计数是否稳定。" :
+              "Follow the error rate over time, then check whether photon coincidences stay stable around polarization alignment.") : undefined} />}
       </article>)}</div> : <p className="pi-assessment-empty">{zh ? "路线收录材料后，这里会给出起读论文和对照论文。" : "Starting and comparison papers appear here as this route collects material."}</p>}
       {!guide.length && <button type="button" className="pi-assessment-secondary" onClick={onMaterials}>{zh ? "查看路线材料" : "Browse route materials"}</button>}
     </section>
