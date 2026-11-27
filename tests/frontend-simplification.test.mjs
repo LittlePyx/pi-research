@@ -140,7 +140,7 @@ test("primary product copy states research content, status, and actions without 
   assert.match(app, /home:"Today’s brief"/);
   assert.match(app, /"论文扫描" : "Paper scan"/);
   assert.doesNotMatch(app, /"部分路线待补充" : "Some routes need evidence"/);
-  assert.match(app, /"查找更多论文" : "Find more papers"/);
+  assert.match(app, /"补充论文" : "Add papers"/);
   assert.doesNotMatch(app, /待收录与待核对材料/);
   assert.match(app, /"后续研究":"Follow-up work"/);
   assert.match(app, /"研究记忆" : "Research memory"/);

@@ -127,17 +127,19 @@
 /* Route overview: material list plus a supporting pane, no nested dashboard. */
 .v2-app.pi-workspace.pi-product .v2-route-workspace { --route-line: var(--ui-border); --route-muted: var(--ui-secondary); --route-ink: var(--ui-text); }
 .v2-app.pi-workspace.pi-product .v2-route-workspace-head { padding: 0; margin-bottom: 24px; }
-.v2-app.pi-workspace.pi-product .v2-route-workspace .v2-route-workspace-head { padding: 0; margin-bottom: 16px; }
+.v2-app.pi-workspace.pi-product .v2-route-workspace .v2-route-workspace-head { display: block; padding: 0; margin-bottom: 20px; }
 .v2-app.pi-workspace.pi-product .v2-route-workspace > .v2-back { margin-bottom: 12px; min-height: 28px; }
-.v2-app.pi-workspace.pi-product .v2-route-workspace .v2-kicker { margin: 0 0 8px; }
+.v2-app.pi-workspace.pi-product .v2-route-workspace .v2-kicker { margin: 0 0 6px; font-size: .875rem; letter-spacing: normal; }
+.v2-app.pi-workspace.pi-product .v2-route-workspace > .pi-route-navigation { margin-bottom: 16px; }
 .v2-app.pi-workspace.pi-product .v2-route-workspace .pi-route-navigation button.active { color: #262a31; border-bottom-color: #343941; }
-.v2-app.pi-workspace.pi-product .v2-route-workspace-head h1 { font: 650 clamp(27px,2.6vw,34px)/1.3 var(--ui-font); letter-spacing: -.035em; margin: 0 0 12px; }
+.v2-app.pi-workspace.pi-product .v2-route-workspace-head h1 { font: 650 clamp(27px,2.6vw,34px)/1.3 var(--ui-font); letter-spacing: -.025em; margin: 0; overflow-wrap: anywhere; }
+.v2-app.pi-workspace.pi-product .v2-route-workspace-head .pi-route-scope { margin-top: 6px; max-width: 52rem; }
 .v2-app.pi-workspace.pi-product .v2-route-summary { font-size: 12px; margin-top: 8px; }
 .v2-app.pi-workspace.pi-product .v2-route-summary > summary { display: inline-flex; align-items: center; gap: 8px; color: #727985; list-style: none; }
 .v2-app.pi-workspace.pi-product .v2-route-summary > summary::after { content: "⌄"; font-size: 14px; }
 .v2-app.pi-workspace.pi-product .v2-route-summary[open] > summary::after { content: "⌃"; }
 .v2-app.pi-workspace.pi-product .v2-route-summary .pi-route-scope { max-width: 780px; margin: 14px 0; color: #60646c; font: 400 13px/1.85 var(--ui-font); }
-.v2-app.pi-workspace.pi-product .v2-route-workspace > .pi-route-start { background: transparent; border: 0; padding: 0; margin: 0 0 32px; border-radius: 0; max-width: none; }
+.v2-app.pi-workspace.pi-product .v2-route-workspace > .pi-route-start { background: transparent; border: 0; padding: 0; margin: 0 0 12px; border-radius: 0; max-width: none; }
 .v2-app.pi-workspace.pi-product .pi-route-start :is(h2,h3,p,small,button,a,summary) { font-family: var(--ui-font); }
 .v2-app.pi-workspace.pi-product .pi-route-start .pi-route-entry { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 16px; padding: 16px 0 20px; margin: 0 0 20px; border: 0; border-bottom: 1px solid #e5e9ee; border-radius: 0; background: transparent; }
 .v2-app.pi-workspace.pi-product .pi-route-task-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }

@@ -274,7 +274,15 @@ test('route paper list filters, reads and compares without choosing the route tw
   await list.getByRole('button',{name:'补充材料',exact:true}).click();
   await expect(list.getByText('此分类暂无材料')).toBeVisible();
   await search.fill('Erasure pagination fixture 59');
-  await list.getByRole('button',{name:'从论文库补充',exact:true}).click();
+  const materials=page.getByRole('region',{name:'路线材料',exact:true});
+  const addPapers=materials.getByRole('button',{name:'补充论文',exact:true});
+  const libraryLink=materials.getByRole('button',{name:'从论文库补充',exact:true});
+  await expect(libraryLink).toBeHidden();
+  await addPapers.click();
+  await expect(addPapers).toHaveAttribute('aria-expanded','true');
+  await expect(page).toHaveURL(/materialSearch=1/);
+  await expect(materials.getByRole('button',{name:'在 arXiv 搜索',exact:true})).toBeVisible();
+  await libraryLink.click();
   await expect(page).toHaveURL(/#library\?/);
   await expect(query(page)).toHaveValue('Erasure pagination fixture 59');
   const membership=page.getByRole('combobox',{name:'归类并加入文献集合'});

@@ -5872,18 +5872,24 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               {researchRouteTab === "problem" && <ResearchSynthesisWorkbench reviewStages={Object.fromEntries(historyPapers.map(p => [p.id, p.qualityStage]))} track={selectedThread} synthesis={researchSynthesis} loading={researchSynthesisLoading} error={researchSynthesisError} locale={locale} onMaterials={() => setResearchRouteTab("evidence")} onPaper={(id) => void openRoutePaper(id)} onRefresh={() => void refreshResearchSynthesis(selectedThread)} onScanGap={() => void scanResearchRouteGap(selectedThread)} onExplain={() => askAboutResearchRoute(selectedThread, "gap")} />}
               </details>
 
-              {researchRouteTab === "evidence" && <section className="v2-route-workspace-panel v2-route-evidence-panel pi-route-material-workbench" role="tabpanel">
-                <header><h2>{locale === "zh" ? "路线材料" : "Route materials"}</h2></header>
-                <details className="pi-materials-supplement" key={activeSpace.id+":"+selectedThread.id} open={Boolean(materialLocation.materialSearch)}
-                  onToggle={event=>{
-                    const value=event.currentTarget.open?true:undefined;
-                    if(value===materialLocation.materialSearch||view!=="thread-detail")return;
+              {researchRouteTab === "evidence" && <section className="v2-route-workspace-panel v2-route-evidence-panel pi-route-material-workbench" aria-labelledby="route-materials-title">
+                <header>
+                  <h2 id="route-materials-title">{locale === "zh" ? "路线材料" : "Route materials"}</h2>
+                  <button type="button" className="pi-materials-supplement-toggle" aria-expanded={Boolean(materialLocation.materialSearch)}
+                    aria-controls="route-materials-supplement" onClick={()=>{
+                    const value=materialLocation.materialSearch?undefined:true;
                     setMaterialLocation(current=>({...current,materialSearch:value}));
                     updateWorkspaceHash({materialSearch:value},"replace");
                     writeSessionDraft(routeMaterialsKey(selectedThread.id),"",window.location.hash);
                   }}>
-                  <summary>{locale === "zh" ? "查找更多论文" : "Find more papers"}</summary>
-                  <div className="pi-materials-supplement-body">
+                    <InterfaceIcon name="add" />{locale === "zh" ? "补充论文" : "Add papers"}
+                  </button>
+                </header>
+                <div id="route-materials-supplement" className="pi-materials-supplement-body"
+                  key={activeSpace.id+":"+selectedThread.id} hidden={!materialLocation.materialSearch}>
+                    <button type="button" className="pi-material-library-link" onClick={()=>collectFromLibrary(selectedThread.id)}>
+                      <InterfaceIcon name="library" />{locale === "zh" ? "从论文库补充" : "Add from the library"}
+                    </button>
                     <form className="pi-route-paper-search" action="https://arxiv.org/search/" method="get" target="_blank" rel="noopener noreferrer">
                       <label>{locale==="zh"?"论文标题或英文关键词":"Title or English keywords"}
                         <input name="query" type="search" required maxLength={250} defaultValue={selectedThread.titleEn||selectedThread.titleZh}/>
@@ -5900,8 +5906,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                         {mapAction==="gap:"+selectedThread.id?(locale==="zh"?"正在检索…":"Searching…"):(locale==="zh"?"检索并送入评估":"Search and queue for review")}
                       </button>
                     </details>}
-                  </div>
-                </details>
+                </div>
                 {view==="thread-detail"&&routeSelection.value.papers.length>0&&<RouteComparisonQuestion
                   key={activeSpace.id+":"+selectedThread.id} locale={locale} selection={routeSelection}/>}
                 {routeSelection.value.papers.length>0&&<details className="pi-route-picked">
@@ -5918,7 +5923,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                     updateWorkspaceHash(patch,history);
                     writeSessionDraft(routeMaterialsKey(selectedThread.id),"",window.location.hash);
                   }}
-                  onLibrary={()=>collectFromLibrary(selectedThread.id)}
                   onRead={id=>void openRoutePaper(id)}
                   onRelations={id=>exploreRoutePaper(selectedThread,id)} relationPaperIds={routeMaterialRelationIds}
                   onDeactivate={paper=>void curateResearchTrackPaperNode(selectedThread,paper,"deactivated")} curationBusy={Boolean(mapAction)} demo={demo}/>

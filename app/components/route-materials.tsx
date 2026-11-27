@@ -9,6 +9,7 @@ import { researchRoleLabel } from '../../lib/research-workspace-presentation';
 import type { RouteMaterialLocation } from '../../lib/workspace-navigation';
 import { workspaceFetch } from '../../lib/workspace-request';
 import { GraphPaperChoice } from './graph-paper-choice';
+import { InterfaceIcon } from './interface-icon';
 import { MathText } from './math-text';
 import { useSavedRead } from './use-saved-read';
 import type { RouteSelection } from './use-route-selection';
@@ -63,10 +64,10 @@ export function RouteComparisonQuestion({locale,selection,source,showEditor=true
   </div>;
 }
 
-export function RouteMaterials({spaceId,track,locale,selection,location,active,onLocation,onLibrary,onRead,onRelations,relationPaperIds,onDeactivate,curationBusy,demo}:{
+export function RouteMaterials({spaceId,track,locale,selection,location,active,onLocation,onRead,onRelations,relationPaperIds,onDeactivate,curationBusy,demo}:{
   spaceId:string;track:ResearchTrack;locale:'zh'|'en';selection:RouteSelection;location:RouteMaterialLocation;active:boolean;
   onLocation:(patch:RouteMaterialLocation,history:'push'|'replace')=>void;
-  onLibrary:()=>void;onRead:(id:string)=>void;onRelations:(id:string)=>void;relationPaperIds:Map<string,string>;
+  onRead:(id:string)=>void;onRelations:(id:string)=>void;relationPaperIds:Map<string,string>;
   onDeactivate:(paper:ResearchTrackPaper)=>void;curationBusy:boolean;demo:boolean;
 }){
   const zh=locale==='zh';
@@ -111,23 +112,24 @@ export function RouteMaterials({spaceId,track,locale,selection,location,active,o
   const update=(patch:RouteMaterialLocation,history:'push'|'replace')=>onLocation({...patch,materialPaper:undefined},history);
   return <section className="pi-materials-list" aria-label={zh?'路线论文列表':'Route paper list'}>
     <div className="pi-materials-search">
-      <label>{zh?'搜索路线材料':'Search route materials'}
-        <input type="search" value={query} maxLength={160} onChange={event=>update({materialQuery:event.target.value||undefined,materialPage:undefined},'replace')}
-          placeholder={zh?'论文标题、作者或摘要':'Title, author, or abstract'} />
-      </label>
+      <InterfaceIcon name="search" />
+      <input type="search" aria-label={zh?'搜索路线材料':'Search route materials'} value={query} maxLength={160}
+        onChange={event=>update({materialQuery:event.target.value||undefined,materialPage:undefined},'replace')}
+        placeholder={zh?'搜索标题、作者或摘要':'Search title, author, or abstract'} />
+    </div>
+    <div className="pi-materials-filters">
       <div className="pi-materials-groups" role="group" aria-label={zh?'材料范围':'Material scope'}>
         {groups.filter(item=>item!=='pending'||track.pendingEvidenceCount>0||group==='pending').map(item=><button key={item} type="button" aria-pressed={(group||'all')===item}
           onClick={()=>update({materialGroup:item==='all'?undefined:item,materialPage:undefined},'push')}>
             {groupLabels[item]}{item==='pending'&&<span className="pi-materials-group-count">{group===item&&!query&&result?result.total:track.pendingEvidenceCount}</span>}
           </button>)}
       </div>
-      <button type="button" className="pi-material-library-link" onClick={onLibrary}>{zh?'从论文库补充':'Add from the library'}</button>
+      {result&&<p className="pi-materials-count" role="status">{zh?`${result.total} 篇论文`:`${result.total} papers`}</p>}
     </div>
     {error&&<p className="pi-materials-notice" role="alert">{zh?'路线材料暂未载入。':'Could not load route materials.'} <button type="button" onClick={reload}>{zh?'重试':'Retry'}</button></p>}
     {saveError&&<p className="pi-materials-notice" role="alert">{saveError}</p>}
     {!result&&!error&&(loading||settledQuery!==query)&&<p className="pi-materials-notice" role="status">{zh?'正在载入论文…':'Loading papers…'}</p>}
     {result&&<>
-      <p className="pi-materials-count" role="status">{zh?`${result.total} 篇论文`:`${result.total} papers`}</p>
       {!result.items.length&&<div className="pi-materials-empty">
         <strong>{query?(zh?'没有匹配的论文':'No matching papers'):group==='pending'?(zh?'这条路线暂无待确认论文':'No papers awaiting confirmation on this route'):group?(zh?'此分类暂无材料':'No papers in this group'):(zh?'这条路线还没有材料':'No materials on this route yet')}</strong>
         <div>{query&&<button type="button" onClick={()=>update({materialQuery:undefined,materialPage:undefined},'replace')}>{zh?'清除搜索':'Clear search'}</button>}
