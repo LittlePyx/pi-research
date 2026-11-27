@@ -24,7 +24,7 @@ function fixture() {
   `);
   db.exec(readFileSync(new URL('../drizzle/0064_watery_veda.sql',import.meta.url),'utf8'));
   const database={prepare(sql){let args=[];return {bind(...v){args=v;return this;},async run(){return {meta:{changes:Number(db.prepare(sql).run(...args).changes)}};},async first(){return db.prepare(sql).get(...args)||null;},async all(){return {results:db.prepare(sql).all(...args)};}};}};
-  const context=vm.createContext({crypto,Date,JSON,console,automaticRouteWorkSql:"ep.status='pending' AND ep.confidence>=90",AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE,routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane,groundedGraphRelevance,
+  const context=vm.createContext({crypto,Date,JSON,console,GraphReviewError:class extends Error{},automaticRouteWorkSql:"ep.status='pending' AND ep.confidence>=90",AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE,routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane,groundedGraphRelevance,
     refreshLibraryGraph:async(_db,space,p)=>{db.prepare('INSERT OR REPLACE INTO library_graph_checks VALUES(?,?,0,0,?)').run(p.id,space,Date.now()+604800000);return {status:'ready',relations:2};}});
   vm.runInContext(compiled,context);
   function addSpace(id,paused=false,inactive=false) {

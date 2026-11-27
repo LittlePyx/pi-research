@@ -37,10 +37,10 @@ import { runEmailDigests } from "../lib/email-digest";
 import { autoConfirmReviewedRouteEvidence } from "../lib/research-map-evidence";
 import { ensureRouteMaintenanceSchema } from "../db/research-maintenance-schema";
 import { runResearchMaintenance } from "../lib/research-maintenance";
+import { reviewGraphEvidence } from "../lib/graph-relevance-review";
 import { preparePaperThumbnail, type ThumbnailPaper } from "../lib/prepare-paper-thumbnail";
 import { curatedPaperThumbnail, paperThumbnailKey, reusableThumbnailUrl } from "../lib/paper-thumbnail";
 import type { PaperFigureResult } from "../lib/paper-figure";
-import type { GraphRelevance } from "../lib/graph-task";
 import {
   claimResearchGapDiscovery,
   completeResearchGapDiscovery,
@@ -699,14 +699,10 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
   const lease = await acquireSchedulerLease(env, trigger);
   if (!lease.acquired) return { acquired: false, trigger };
   if (env.RESEND_API_KEY && env.EMAIL_FROM) ctx.waitUntil(runEmailDigests(env).catch(() => { console.error('Email digest dispatch failed'); }));
-  const maintenanceWork = trigger !== "visit_backstop" ? ensureRouteMaintenanceSchema(env.DB).then(() => runResearchMaintenance(env.DB, env.DEEPSEEK_API_KEY ? async input => {
-    const response = await handler.fetch(new Request("https://pi-research.internal/api/graph-relevance", {
-      method: "POST", headers: { "Content-Type": "application/json", Cookie: `pi_anonymous_workspace=${input.workspaceId}` },
-      body: JSON.stringify({spaceId:input.spaceId,question:input.question,canonicalIds:input.canonicalIds}),
-    }),env,ctx);
-    if(!response.ok) throw new Error('relevance_unavailable');
-    return ((await response.json()) as {assessments:GraphRelevance[]}).assessments;
-  } : undefined, Date.now(), async input => {
+  const routeModelKey = env.DEEPSEEK_API_KEY?.trim();
+  const maintenanceWork = trigger !== "visit_backstop" ? ensureRouteMaintenanceSchema(env.DB).then(() => runResearchMaintenance(env.DB, routeModelKey ? input =>
+    reviewGraphEvidence(env.DB,input.spaceId,input.question,input.papers,routeModelKey)
+   : undefined, Date.now(), async input => {
     const response=await handler.fetch(new Request("https://pi-research.internal/api/library-graph",{
       method:'POST',headers:{'Content-Type':'application/json',Cookie:`pi_anonymous_workspace=${input.workspaceId}`},
       body:JSON.stringify({spaceId:input.spaceId,paperId:input.paperId,action:'refresh'}),
