@@ -1,3 +1,14 @@
+.pi-synthesis-overview {
+  padding: clamp(14px, 2.2vw, 22px);
+  margin-bottom: clamp(14px, 2vw, 22px);
+  border-inline-start: 3px solid #9cb4ce;
+  border-radius: 0 8px 8px 0;
+  background: #f4f7fb;
+  overflow-wrap: anywhere;
+}
+.pi-synthesis-overview h2 { margin: 0; max-width: 72ch; color: #263e59; font-size: clamp(1rem, 2vw, 1.175rem); line-height: 1.55; }
+.pi-synthesis-overview p { margin: 0; max-width: 78ch; color: #3b5068; line-height: 1.7; }
+.pi-synthesis-overview h2 + p { margin-top: 6px; }
 .pi-synthesis-findings { min-width: 0; }
 .pi-synthesis-findings[data-multiple="true"] {
   display: grid;
@@ -20,22 +31,41 @@
 .pi-synthesis-finding :is(h3,p) { margin: 0; }
 .pi-synthesis-finding h3 { margin: 4px 0 8px; font-size: clamp(1rem, 2vw, 1.25rem); }
 .pi-synthesis-finding-body > p { color: #304359; line-height: 1.75; }
-.pi-synthesis-source-disclosure { margin-top: 10px; }
+.pi-synthesis-source-disclosure { margin-top: 14px; border-top: 1px solid #e1e7ee; }
 .pi-synthesis-source-disclosure > summary,
 .pi-synthesis-next-step summary,
 .pi-synthesis-context > summary { min-height: 40px; padding: 9px 0; color: #2c527d; font-size: .875rem; line-height: 1.5; cursor: pointer; }
-.pi-synthesis-source-list { border-radius: 8px; background: #f4f7fb; padding: 0 14px; }
+.pi-synthesis-source-disclosure > summary {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; list-style: none;
+}
+.pi-synthesis-source-disclosure > summary::-webkit-details-marker { display: none; }
+.pi-synthesis-source-disclosure > summary::before {
+  content: ""; flex: none; width: 7px; height: 7px; border: solid currentColor; border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+.pi-synthesis-source-disclosure[open] > summary::before { transform: rotate(135deg); }
+.pi-synthesis-source-list { border-radius: 8px; background: #f4f7fb; padding: 0 clamp(10px, 2vw, 16px); }
 .pi-synthesis-source-list > article { padding: 14px 0; border-bottom: 1px solid #dee6ef; }
 .pi-synthesis-source-list > article:last-child { border-bottom: 0; }
 .pi-synthesis-source-list h4 { margin: 0; color: #243a52; font-size: .9375rem; line-height: 1.55; font-weight: 650; overflow-wrap: anywhere; }
 .pi-synthesis-source-list .pi-synthesis-bibliography { margin-block: 3px 8px; color: #53667b; font-size: .8125rem; }
 .pi-synthesis-excerpt + .pi-synthesis-excerpt { margin-top: 12px; padding-top: 10px; border-top: 1px solid #dee6ef; }
 .pi-synthesis-source-list blockquote { margin: 4px 0 0; padding-inline-start: 11px; border-inline-start: 2px solid #acbdd3; font-size: .9rem; line-height: 1.7; overflow-wrap: anywhere; }
-.pi-synthesis-source-list footer { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; margin-top: 6px; font-size: .8125rem; color: #53667b; }
+.pi-synthesis-excerpt-origin {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 12px; justify-content: space-between;
+  margin-block: 4px; font-size: .8125rem; color: #53667b;
+}
+.pi-synthesis-meta {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px;
+  margin-top: 14px; padding-top: 10px; border-top: 1px solid #e1e7ee; color: #53667b; font-size: .8125rem;
+}
+.pi-synthesis-meta .pi-synthesis-context { border: 0; margin: 0; }
+.pi-synthesis-meta .pi-synthesis-context > summary { min-height: 0; padding: 0; font-size: inherit; }
+.pi-synthesis-meta .pi-synthesis-context p { margin-block: 6px 0; }
 .pi-synthesis-source-list a { color: #2c527d; text-decoration: underline; text-underline-offset: 3px; }
 .pi-synthesis-context { margin-top: 10px; border-top: 1px solid #e1e7ee; }
 .pi-synthesis-context p { color: #4a5b70; font-size: .875rem; line-height: 1.65; overflow-wrap: anywhere; }
-.pi-synthesis-next-step { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px 12px; margin-top: 6px; }
+.pi-synthesis-next-step { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px 12px; margin-top: 12px; }
 .pi-synthesis-next-step details { min-width: 0; max-width: 100%; }
 .pi-synthesis-next-step code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; background: #f4f7fb; }
 @media (max-width: 760px) {

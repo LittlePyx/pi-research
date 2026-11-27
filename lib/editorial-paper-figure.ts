@@ -333,7 +333,14 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
     return {status:"available", figure, moreFigures, linkedFigures:editorial.linkedFigures};
   }
   const image = editorial.image;
-  if (image) return {status:"available",figure:{
+  const deployment:PaperFigure|undefined=normalizedDoi==="10.1038/s41467-022-33919-0"?{
+    url:"/brief-demo/transnational-entanglement-figure-1.png", label:"1", version:"published",
+    sourceUrl:"https://www.nature.com/articles/s41467-022-33919-0/figures/1",
+    credit:"Neumann et al.", license:"by/4.0",
+    caption:"维也纳的纠缠光源连接两座接收站，两段在用光纤分别长 129 公里与 119 公里。",
+    captionEn:"An entangled-photon source in Vienna connects to two receiver stations over deployed fibers of 129 km and 119 km.",
+  }:undefined;
+  if (image) return {status:"available",...(deployment?{moreFigures:[deployment]}:{}),figure:{
     url:"/brief-demo/"+image.file, caption:image.alt, captionEn:image.altEn,
     label:image.label, credit:image.credit, sourceUrl:image.source, license:"by/4.0",
     version:"version" in image && image.version === "preprint" ? "preprint" : "published",

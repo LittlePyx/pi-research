@@ -44,16 +44,15 @@ export function SynthesisSourceDetails({ sources, locale, figureSpaceId }: { sou
         <p className="pi-synthesis-bibliography">{[paper.venue, paper.publishedAt?.slice(0, 4)].filter(Boolean).join(" · ")}</p>
         {[paper, ...otherExcerpts].map(source => {
           const reference = expanded && figureSpaceId ? excerptFigure(source, zh) : undefined;
+          const level = source.evidenceLevel === "abstract" ? (zh ? "摘要" : "Abstract") :
+            source.evidenceLevel === "fulltext" ? (zh ? "正文" : "Full text") : (zh ? "已存证据" : "Saved evidence");
+          const locator = source.locator?.trim();
           return <div className="pi-synthesis-excerpt" key={source.claimId}>
-            {source.evidenceQuote && <blockquote><MathText>{source.evidenceQuote}</MathText></blockquote>}
-            <footer>
-              <span>{[
-                source.evidenceLevel === "abstract" ? (zh ? "摘要" : "Abstract") :
-                  source.evidenceLevel === "fulltext" ? (zh ? "正文" : "Full text") : (zh ? "已存证据" : "Saved evidence"),
-                source.locator,
-              ].filter(Boolean).join(" · ")}</span>
+            <div className="pi-synthesis-excerpt-origin">
+              <span>{level}{locator && !/^(?:abstract|摘要|full text|正文)$/i.test(locator) && <> · <MathText inline>{locator}</MathText></>}</span>
               {/^https?:\/\//i.test(source.sourceUrl) && <a href={source.sourceUrl} target="_blank" rel="noreferrer">{zh ? "打开来源" : "Open source"} ↗</a>}
-            </footer>
+            </div>
+            {source.evidenceQuote && <blockquote><MathText>{source.evidenceQuote}</MathText></blockquote>}
             {reference && <RoutePaperFigure spaceId={figureSpaceId} paperId={source.paperId} locale={locale}
               reference={reference} readingCue={reference.cue} />}
           </div>;
@@ -68,18 +67,25 @@ export function SynthesisReading({ synthesis: s, locale, figureSpaceId, onScanGa
   const [selected, setSelected] = useState("");
   const active = s.statements.find(item => item.id === selected) || s.statements[0];
   if (!active) return null;
+  const question = zh ? s.questionZh : s.questionEn;
+  const overview = zh ? s.overviewZh : s.overviewEn;
+  const changeSummary = zh ? s.changeSummaryZh : s.changeSummaryEn;
   const labels: Record<string, string> = zh ?
     { consensus: "共同结论", disagreement: "分歧", qualification: "适用条件", method_lineage: "方法联系", evidence_gap: "证据缺口" } :
     { consensus: "Shared findings", disagreement: "Disagreement", qualification: "Conditions", method_lineage: "Method connections", evidence_gap: "Evidence gap" };
   const statementTitle = (item: Statement) => zh ? item.titleZh : item.titleEn;
   const next = s.statements.find(item => item.id === s.nextSearchSourceStatementId && item.kind === "evidence_gap");
   const search = s.nextSearchQuery && <div className="pi-synthesis-next-step">
+    <button type="button" className="pi-route-control" disabled={s.stale} onClick={onScanGap}>{zh ? "检索相关材料" : "Search related material"}</button>
     <details><summary>{zh ? "查看检索式" : "View search query"}</summary><code>{s.nextSearchQuery}</code></details>
-    <button type="button" className="pi-route-text-action" disabled={s.stale} onClick={onScanGap}>{zh ? "检索相关材料" : "Search related material"}</button>
   </div>;
 
   return <div className="pi-synthesis-reading">
     {s.stale && <p className="pi-route-inline-notice" role="status">{zh ? "材料已变化，请按当前证据重新核对上一版判断。" : "Materials changed. Review the previous findings against current evidence."}</p>}
+    {(question || overview) && <div className="pi-synthesis-overview">
+      {question && <h2><MathText inline>{question}</MathText></h2>}
+      {overview && <p><MathText>{overview}</MathText></p>}
+    </div>}
     <section className="pi-synthesis-findings" aria-label={zh ? "证据判断与来源" : "Findings and sources"} data-multiple={s.statements.length > 1}>
       {s.statements.length > 1 && <>
         <div className="pi-synthesis-picker" role="group" aria-label={zh ? "选择判断" : "Choose a finding"}>
@@ -105,11 +111,12 @@ export function SynthesisReading({ synthesis: s, locale, figureSpaceId, onScanGa
       </article>
     </section>
     {!next && search && <details className="pi-synthesis-context"><summary>{zh ? "补查依据" : "Find additional evidence"}</summary>{search}</details>}
-    <details className="pi-synthesis-context">
-      <summary>{zh ? `小结范围与版本 · ${s.sourcePaperCount} 篇论文` : `Scope and version · ${s.sourcePaperCount} papers`}</summary>
-      <p><strong><MathText inline>{zh ? s.questionZh : s.questionEn}</MathText></strong></p>
-      <p><MathText>{zh ? s.overviewZh : s.overviewEn}</MathText></p>
-      {(zh ? s.changeSummaryZh : s.changeSummaryEn) && <p><MathText>{zh ? s.changeSummaryZh : s.changeSummaryEn}</MathText></p>}
-    </details>
+    <footer className="pi-synthesis-meta">
+      {changeSummary ? <details className="pi-synthesis-context">
+        <summary>{zh ? `小结版本 · ${s.sourcePaperCount} 篇论文` : `Summary version · ${s.sourcePaperCount} papers`}</summary>
+        <p><MathText>{changeSummary}</MathText></p>
+      </details> : <span>{zh ? `综合 ${s.sourcePaperCount} 篇论文` : `Based on ${s.sourcePaperCount} papers`}</span>}
+      <span>{zh ? "Pi 整理 · 引用前请核对原文" : "Summarized by Pi · Check original sources before citing"}</span>
+    </footer>
   </div>;
 }

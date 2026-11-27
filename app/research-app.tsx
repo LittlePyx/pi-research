@@ -2005,9 +2005,9 @@ function ResearchSynthesisWorkbench({
       reviewFailed ? (zh ? "小结未能完成出处核验。" : "Source verification did not complete.") :
         (zh ? "这次没有生成新的小结。" : "A new summary could not be generated.");
   return <section className="pi-assessment-synthesis" aria-label={zh ? "小结内容" : "Summary content"}>
-    <div className="pi-route-synthesis-head">
-      <p className="pi-route-synthesis-intro">{zh ? "看多篇论文有哪些共同发现、结论在什么条件下成立、还缺什么证据。每条都能查出处。" :
-        "See what the papers agree on, which conditions matter, and what evidence is missing. Each finding links to its sources."}</p>
+    <div className="pi-route-synthesis-head" data-ready={Boolean(ready)}>
+      {!ready && <p className="pi-route-synthesis-intro">{zh ? "看多篇论文有哪些共同发现、结论在什么条件下成立、还缺什么证据。每条都能查出处。" :
+        "See what the papers agree on, which conditions matter, and what evidence is missing. Each finding links to its sources."}</p>}
       {awaitingSummary && <button type="button" className="pi-route-control" onClick={onRetryRead}>{zh ? "刷新进度" : "Refresh progress"}</button>}
       {synthesis?.canGenerate && !stage && !awaitingSummary && !failure && <button type="button" className="pi-route-control" onClick={onRefresh}>
         {ready ? (zh ? "更新小结" : "Update summary") : (zh ? "生成论文小结" : "Summarize papers")}
@@ -2029,10 +2029,7 @@ function ResearchSynthesisWorkbench({
       </div>
       <details><summary>{zh ? "查看错误详情" : "Error details"}</summary><p>{failure}</p></details>
     </div>}
-    {ready ? <>
-      <p className="pi-route-synthesis-credit">{zh ? "Pi 整理 · 引用前请核对原文" : "Summarized by Pi · Check original sources before citing"}</p>
-      <SynthesisReading synthesis={synthesis} locale={locale} figureSpaceId={figureSpaceId} onScanGap={onScanGap} />
-    </> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
+    {ready ? <SynthesisReading synthesis={synthesis} locale={locale} figureSpaceId={figureSpaceId} onScanGap={onScanGap} /> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
       <SynthesisPreparation reviewStages={reviewStages} papers={synthesis.preparation || []} available={synthesis.availablePaperCount}
         locale={locale} onPaper={onPaper} onMaterials={onMaterials} /> :
       !failure && <p className="pi-route-inline-status">{zh ? "尚未生成小结。" : "No summary has been generated yet."}</p>)}

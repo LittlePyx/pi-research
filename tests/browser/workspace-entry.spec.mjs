@@ -221,7 +221,7 @@ test('route assessment reads only the selected judgment and groups its sources',
     await readBlocked;
     await route.fulfill({json:{synthesis:{
     status:'ready',stale:false,canGenerate:true,availablePaperCount:2,sourcePaperCount:2,confidence:1,
-    questionZh:'反馈条件怎样约束比较？',overviewZh:'两篇论文的反馈设定不同。',
+    questionZh:'反馈条件怎样约束比较？',overviewZh:'两篇论文的反馈设定不同。',changeSummaryZh:'本版补充了反馈开销的适用条件。',
     nextSearchQuery:'erasure channel feedback',nextSearchSourceStatementId:'feedback-gap',
     statements:[
       statement('conditions','qualification','理想反馈假设','需要区分是否假设理想反馈。'),
@@ -242,8 +242,14 @@ test('route assessment reads only the selected judgment and groups its sources',
   expect((await evidence.boundingBox())?.height).toBeLessThan(150);
   finishRead();
   await expect(evidence.getByText('Pi 整理 · 引用前请核对原文',{exact:true})).toBeVisible();
-  await evidence.getByText('小结范围与版本 · 2 篇论文',{exact:true}).click();
-  await expect(evidence.getByText('反馈条件怎样约束比较？',{exact:true})).toBeVisible();
+  await expect(evidence.getByRole('heading',{name:'反馈条件怎样约束比较？',exact:true})).toBeVisible();
+  await expect(evidence.getByText('两篇论文的反馈设定不同。',{exact:true})).toBeVisible();
+  const version=evidence.getByText('本版补充了反馈开销的适用条件。',{exact:true});
+  await expect(version).toBeHidden();
+  const versionToggle=evidence.getByText('小结版本 · 2 篇论文',{exact:true});
+  await versionToggle.click();
+  await expect(version).toBeVisible();
+  await versionToggle.click();
   await expect(evidence.getByText(/置信度|1%/)).toHaveCount(0);
   const findings=evidence.getByRole('region',{name:'证据判断与来源',exact:true});
   const selected=findings.locator('.pi-synthesis-finding');
@@ -270,9 +276,10 @@ test('route assessment reads only the selected judgment and groups its sources',
   await expect(entry).toBeVisible();
 });
 
-test('route figures show the original beside the starting paper and only under matching evidence',async({page})=>{
+test('route figures show both setups and only appear under matching evidence',async({page},info)=>{
   const doi='10.1038/s41467-022-33919-0', publisher='https://www.nature.com/articles/s41467-022-33919-0';
   const title='Continuous entanglement distribution over a transnational 248 km fiber link';
+  const comparisonTitle='Long-distance coherent quantum communications in deployed telecom networks';
   const figure={label:'2',version:'published',url:'/brief-demo/transnational-entanglement-figure-2.png',caption:'误码率和符合计数随时间的变化。',
     credit:'Neumann et al.',license:'by/4.0',sourceUrl:publisher+'/figures/2'};
   const source={claimId:'cross-border-run',paperId:'fixture-cross-border-run',title,authors:'Neumann et al.',venue:'Nature Communications',
@@ -284,7 +291,7 @@ test('route figures show the original beside the starting paper and only under m
     if(!response.ok()||!data.tracks)return route.fulfill({response});
     const tracks=data.tracks.map(track=>track.id!=='acceptance-quantum'?track:{...track,papers:[
       {...track.papers[0],doi,canonicalId:'doi:'+doi,title,url:publisher},
-      {...track.papers[1],doi:'10.1038/s41586-025-08801-w'},
+      {...track.papers[1],doi:'10.1038/s41586-025-08801-w',title:comparisonTitle},
     ]});
     await route.fulfill({response,json:{...data,tracks}});
   });
@@ -302,10 +309,33 @@ test('route figures show the original beside the starting paper and only under m
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/problem?space=acceptance-library');
   const guide=page.getByRole('region',{name:'建议先读',exact:true});
-  await expect(guide.getByRole('heading',{name:title,exact:true})).toBeVisible();
-  await expect(guide.getByRole('button',{name:'放大原文图 2',exact:true})).toBeVisible();
-  await expect(guide.getByText(/沿时间轴看误码率/)).toBeVisible();
-  await expect(guide.getByRole('img')).toHaveCount(1);
+  const start=guide.getByRole('article').filter({has:page.getByRole('heading',{name:title,exact:true})});
+  const comparison=guide.getByRole('article').filter({has:page.getByRole('heading',{name:comparisonTitle,exact:true})});
+  const startFigure=start.getByRole('button',{name:'放大原文图 1',exact:true});
+  const comparisonFigure=comparison.getByRole('button',{name:'放大原文图 1',exact:true});
+  await expect(start.getByText(/129 公里与 119 公里光纤/)).toBeVisible();
+  await expect(comparison.getByText(/对照经典服务链路和量子链路/)).toBeVisible();
+  await expect(start.getByRole('button',{name:'放大原文图 2',exact:true})).toHaveCount(0);
+  if(info.project.name==='desktop'){
+    expect(Math.abs((await startFigure.boundingBox()).y-(await comparisonFigure.boundingBox()).y)).toBeLessThan(2);
+  }
+  for(const [button,width] of [[startFigure,1351],[comparisonFigure,1465]]){
+    await button.scrollIntoViewIfNeeded();
+    await expect.poll(()=>button.getByRole('img').evaluate(image=>image.naturalWidth)).toBe(width);
+    const preview=await button.getByRole('img').boundingBox();
+    const label=await button.getByText('原文图 1 · 点击放大',{exact:true}).boundingBox();
+    expect(label.y).toBeGreaterThan(preview.y+preview.height);
+    await button.click();
+    const setup=page.getByRole('dialog',{name:'原文图 1',exact:true});
+    await expectCenteredDialog(setup);
+    await expect.poll(()=>setup.getByRole('img').evaluate(image=>image.naturalWidth)).toBe(width);
+    await setup.getByRole('button',{name:'关闭图片',exact:true}).click();
+  }
+  const followUp=start.getByText('图 2 · 长时间运行',{exact:true});
+  await followUp.click();
+  await expect(start.getByRole('button',{name:'放大原文图 2',exact:true})).toBeVisible();
+  await followUp.click();
+  await guide.screenshot({path:info.outputPath('aligned-route-figures.png')});
   await page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'论文证据小结',exact:true}).click();
   const evidence=page.getByRole('region',{name:'小结内容',exact:true});
   const selected=evidence.locator('.pi-synthesis-finding');

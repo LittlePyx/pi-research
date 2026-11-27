@@ -32,7 +32,10 @@
   border: 1px solid var(--route-line, #dce5ef);
   border-radius: 10px;
 }
-.pi-assessment-paper-grid > article { min-width: 0; padding: clamp(14px, 2vw, 22px); }
+.pi-assessment-paper-grid > article {
+  display: grid; grid-template-rows: subgrid; grid-row: span 2; gap: 12px;
+  min-width: 0; padding: clamp(14px, 2vw, 22px);
+}
 .pi-assessment-paper-grid > article + article { border-inline-start: 1px solid var(--route-line, #dce5ef); }
 .pi-assessment-paper-grid > article:only-child { grid-column: 1 / -1; }
 .pi-assessment-paper-grid h3 { margin-block: 4px 5px; font-size: 1.05rem; line-height: 1.45; }
@@ -42,6 +45,19 @@
 .pi-assessment-paper-role { color: #375676; font-size: .875rem; font-weight: 600; }
 .pi-route-assessment .pi-assessment-byline { font-size: .875rem; color: var(--route-muted, #52647b); }
 .pi-assessment-focus { padding-inline-start: 10px; border-inline-start: 2px solid #c5d5e7; color: #344b64; font-size: .9rem; }
+.pi-assessment-paper-grid .pi-route-original-figure { max-width: none; margin-top: 0; }
+.pi-assessment-paper-grid .pi-route-original-figure button > .pi-figure-images {
+  height: clamp(174px, 21vw, 280px);
+  grid-auto-rows: minmax(0, 1fr);
+}
+.pi-assessment-paper-grid .pi-route-original-figure button img { height: 100%; min-height: 0; max-height: 100%; }
+.pi-assessment-figure-source, .pi-assessment-followup-figure > summary {
+  color: #2c527d; font-size: .875rem; line-height: 1.5; cursor: pointer;
+}
+.pi-assessment-followup-figure { margin-top: 9px; }
+.pi-assessment-followup-figure > summary { padding-block: 8px; }
+.pi-assessment-followup-figure .pi-route-original-figure button > .pi-figure-images { height: auto; grid-auto-rows: auto; }
+.pi-assessment-followup-figure .pi-route-original-figure button img { height: auto; max-height: 220px; }
 .pi-assessment-empty { padding: 12px 0; color: var(--route-muted, #52647b); }
 .pi-assessment-check {
   display: grid;
@@ -62,5 +78,6 @@
 .pi-route-assessment .pi-assessment-question .pi-assessment-secondary { min-height: 36px; }
 @media (max-width: 680px) {
   .pi-assessment-paper-grid { grid-template-columns: minmax(0, 1fr); }
+  .pi-assessment-paper-grid > article { grid-row: auto; grid-template-rows: auto auto; }
   .pi-assessment-paper-grid > article + article { border-inline-start: 0; border-block-start: 1px solid var(--route-line, #dce5ef); }
 }
