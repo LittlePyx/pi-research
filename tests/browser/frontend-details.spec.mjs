@@ -1,6 +1,52 @@
 import {test,expect} from '@playwright/test';
 import sample from '../fixtures/library-comparison.json' with {type:'json'};
 
+test('library browsing stays compact and comparison controls appear after choosing a route',async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:780});
+ await page.goto('/__acceptance/start');
+ await page.goto('/?layout=library#library?space=acceptance-library');
+ const library=page.locator('main.pi-library-workspace');
+ const tabs=library.getByRole('group',{name:'论文状态'});
+ const controls=library.getByRole('region',{name:'从论文库开始比较'});
+ const route=controls.getByRole('combobox',{name:'比较所属路线'});
+ const title=library.getByRole('heading',{name:'论文库',exact:true});
+ const first=library.locator('[data-library-paper]').first();
+ await expect(route).toBeEnabled();
+ await expect(tabs.getByRole('button').first()).toHaveAttribute('aria-pressed','true');
+ await expect(tabs.getByRole('button').first()).toHaveText(/全部发现/);
+ await expect(controls.locator('summary')).toHaveCount(0);
+ await expect(first.getByRole('checkbox')).toHaveCount(0);
+ const measure=await library.evaluate(node=>{
+  const rect=selector=>node.querySelector(selector).getBoundingClientRect();
+  const header=rect('.pi-library-heading'),command=rect('.pi-library-command');
+  const compare=rect('.pi-library-comparison'),results=rect('.pi-library-result-count');
+  const title=rect('.pi-library-heading h1'),exportButton=rect('.v2-library-export summary');
+  return {groupHeight:results.bottom-header.top,compareHeight:compare.height,
+   headerAligned:exportButton.left>title.right&&Math.abs(exportButton.bottom-title.bottom)<=1,
+   order:header.bottom<=command.top&&command.bottom<=compare.top&&compare.bottom<=results.top,
+   fits:document.documentElement.scrollWidth===document.documentElement.clientWidth};
+ });
+ expect(measure.order).toBe(true);
+ expect(measure.headerAligned).toBe(true);
+ expect(measure.fits).toBe(true);
+ expect(measure.compareHeight).toBeLessThanOrEqual(isMobile?126:78);
+ expect(measure.groupHeight).toBeLessThan(isMobile?470:340);
+ await expect(title).toBeInViewport();
+ const flexPicker=await route.evaluate(node=>!CSS.supports('appearance: base-select')||getComputedStyle(node).display==='flex');
+ expect(flexPicker).toBe(true);
+
+ await route.selectOption('acceptance-quantum');
+ await expect(first.getByRole('checkbox')).toBeVisible();
+ await expect(controls.locator('summary')).toContainText('比较问题');
+ await controls.locator('summary').press('Enter');
+ const question=controls.getByRole('textbox',{name:'本次比较问题'});
+ await expect(question).toBeVisible();
+ await question.fill('检验两篇论文使用的不同条件');
+ await page.reload();
+ await controls.locator('summary').click();
+ await expect(question).toHaveValue('检验两篇论文使用的不同条件');
+});
+
 test('library keeps the visible range during a failed page transition and focuses the cleared search',async({page})=>{
  let fail=false;
  let release;

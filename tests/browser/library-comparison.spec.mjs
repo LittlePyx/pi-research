@@ -40,7 +40,6 @@ async function primaryNavigation(page,name){
 }
 async function selectFromSearch(page){
   await page.goto('/__acceptance/start');
-  await page.locator('.pi-library-comparison summary').click();
   await route(page).selectOption('acceptance-quantum');
   await setQuestion(page,question);
   await page.getByRole('button',{name:/^已接受/}).click();
@@ -538,7 +537,6 @@ test('task entries preserve local comparison drafts, distinguish saved records a
   await page.getByRole('button',{name:'← 返回原任务',exact:true}).click();
   await expect(current).toContainText(refined);
   await primaryNavigation(page,/^论文库/);
-  await page.locator('.pi-library-comparison summary').click();
   await route(page).selectOption('acceptance-other');
   await expect(page.getByRole('button',{name:'继续本地比较草稿 →',exact:true})).toHaveCount(0);
   await route(page).selectOption('acceptance-quantum');
@@ -642,7 +640,6 @@ test('library and route selection stay synchronized in both directions without m
   await expect(page.getByRole('button',{name:'加入比较 '+sample.sources[0].title,exact:true})).toBeEnabled();
   await expect(tray(page)).toHaveCount(0);
   await primaryNavigation(page,/^论文库/);
-  await page.locator('.pi-library-comparison summary').click();
   await route(page).selectOption('acceptance-other');
   await checkQuestion(page,'另一条路线的独立草稿');
 });

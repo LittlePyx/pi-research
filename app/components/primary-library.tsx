@@ -148,32 +148,40 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
     : total===0?(zh?"0 篇论文":"0 papers")
     : !props.papers.length?(zh?`本页无论文 · 共 ${total} 篇`:`No papers on this page · ${total} total`)
     : zh?`第 ${start}–${end} 篇 / 共 ${total} 篇`:`${start}–${end} of ${total} papers`;
+  const comparing=Boolean(props.comparisonTrackId&&props.comparisonSelection);
   const [openManagement, setOpenManagement] = useState('');
   const figureRows=JSON.stringify(props.papers.map(paper=>[paper.id,Boolean(paper.thumbnail)]));
   const {list,thumbnails,recover}=useLibraryThumbnails(props.spaceId,props.visible&&!props.demo,figureRows);
   const rememberReading=useLibraryReturn(props.userId,props.spaceId,props.visible,!page.busy&&!page.error&&Boolean(page.data&&page.data.offset===page.offset),JSON.stringify([props.search,props.filter,props.sort,props.tag,page.offset,props.papers.map(p=>p.id)]));
   return <main hidden={!props.visible} className="v2-page v2-library-page pi-library-workspace">
     {props.monitorReadNotice}
-    <section className="v2-page-head"><div><p className="v2-kicker">{props.spaceName}</p><h1>{locale === "zh" ? "论文库" : "Library"}</h1></div><LibraryExport spaceId={props.spaceId} locale={locale} figureAudit={!props.demo}/></section>
+    <section className="v2-page-head pi-library-heading"><div><p className="v2-kicker">{props.spaceName}</p><h1>{locale === "zh" ? "论文库" : "Library"}</h1></div><LibraryExport spaceId={props.spaceId} locale={locale} figureAudit={!props.demo}/></section>
     {props.collection&&<section className="pi-content-loading" aria-label={locale==='zh'?'补充路线材料':'Add route materials'}>
       <strong>{locale==='zh'?'从论文库补充路线材料':'Add material from the library'}</strong>
       {props.collection.onBack&&<button type="button" onClick={props.collection.onBack}>{locale==='zh'?'返回路线材料':'Back to route materials'}</button>}
       {props.collection.error&&<p role="alert">{props.collection.error}</p>}
     </section>}
-    <div className="v2-library-tabs">
-      <button className={props.filter === "inbox" ? "active" : ""} aria-pressed={props.filter === "inbox"} type="button" onClick={() => props.onFilter("inbox")}>{labels.inbox}<span>{props.counts?.inbox ?? "—"}</span></button>
-      <button className={props.filter === "accepted" ? "active" : ""} aria-pressed={props.filter === "accepted"} type="button" onClick={() => props.onFilter("accepted")}>{labels.accepted}<span>{props.counts?.accepted ?? "—"}</span></button>
-      <button className={props.filter === "dismissed" ? "active" : ""} aria-pressed={props.filter === "dismissed"} type="button" onClick={() => props.onFilter("dismissed")}>{labels.ignored}<span>{props.counts?.dismissed ?? "—"}</span></button>
-      <button className={props.allFilterActive ? "active" : ""} aria-pressed={props.allFilterActive} type="button" onClick={() => props.onFilter("all")}>{locale === "zh" ? "全部发现" : "All discoveries"}<span>{props.counts?.total ?? "—"}</span></button>
-    </div>
-    <div className="v2-library-toolbar">
-      <div className="pi-library-search">
-        <label><InterfaceIcon name="search"/><input ref={searchInput} enterKeyHint="search" maxLength={240} value={props.search} onChange={(event) => props.onSearch(event.target.value, "replace")} placeholder={zh ? "题名、作者、DOI、摘要或笔记" : "Title, author, DOI, abstract or notes"} aria-label={labels.historySearch} /></label>
-        {props.search && <button className="pi-clear-search" type="button" onClick={() => {props.onSearch("", "push");searchInput.current?.focus({preventScroll:true});}}>{zh ? "清除搜索" : "Clear search"}</button>}
+    <div className="pi-library-command">
+      <div className="v2-library-tabs" role="group" aria-label={zh?"论文状态":"Paper status"}>
+        {([
+          {id:"all",text:zh?"全部发现":"All discoveries",count:props.counts?.total,active:props.allFilterActive},
+          {id:"inbox",text:labels.inbox,count:props.counts?.inbox,active:props.filter==="inbox"},
+          {id:"accepted",text:labels.accepted,count:props.counts?.accepted,active:props.filter==="accepted"},
+          {id:"dismissed",text:labels.ignored,count:props.counts?.dismissed,active:props.filter==="dismissed"},
+        ] as const).map(item=><button key={item.id} className={item.active?"active":""} aria-pressed={item.active} type="button"
+          onClick={()=>props.onFilter(item.id)}>{item.text}<span>{item.count??"—"}</span></button>)}
       </div>
-      <div className="pi-library-filters">
-      <select value={props.sort} onChange={(event) => props.onSort(event.target.value as LibrarySort)} aria-label={locale === "zh" ? "历史记录排序" : "Sort history"}><option value="priority">{labels.sortPriority}</option><option value="newest">{labels.sortNewest}</option><option value="quality">{labels.sortQuality}</option></select>
-      <select value={props.tag} onChange={(event) => props.onTag(event.target.value as LibraryTag)} aria-label={locale === "zh" ? "资料筛选" : "Filter records"}><option value="all">{locale === "zh" ? "所有资料" : "All records"}</option><option value="saved">{locale === "zh" ? "仅收藏" : "Saved"}</option><option value="notes">{locale === "zh" ? "有笔记" : "With notes"}</option></select>
+      <div className="v2-library-toolbar">
+        <div className="pi-library-search">
+          <label><InterfaceIcon name="search"/><input ref={searchInput} enterKeyHint="search" maxLength={240} value={props.search}
+            onChange={event=>props.onSearch(event.target.value,"replace")} placeholder={zh?"题名、作者、DOI、摘要或笔记":"Title, author, DOI, abstract or notes"}
+            aria-label={labels.historySearch}/></label>
+          {props.search&&<button className="pi-clear-search" type="button" onClick={()=>{props.onSearch("","push");searchInput.current?.focus({preventScroll:true});}}>{zh?"清除搜索":"Clear search"}</button>}
+        </div>
+        <div className="pi-library-filters">
+          <select value={props.sort} onChange={event=>props.onSort(event.target.value as LibrarySort)} aria-label={zh?"历史记录排序":"Sort history"}><option value="priority">{labels.sortPriority}</option><option value="newest">{labels.sortNewest}</option><option value="quality">{labels.sortQuality}</option></select>
+          <select value={props.tag} onChange={event=>props.onTag(event.target.value as LibraryTag)} aria-label={zh?"资料筛选":"Filter records"}><option value="all">{zh?"所有资料":"All records"}</option><option value="saved">{zh?"仅收藏":"Saved"}</option><option value="notes">{zh?"有笔记":"With notes"}</option></select>
+        </div>
       </div>
     </div>
     {props.comparisonControls}
@@ -189,16 +197,14 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
           ? foundThumbnail?.thumbnail || savedThumbnail : savedThumbnail;
         const selectedForComparison = props.comparisonSelection?.value.papers.some(selected =>
           selected.canonicalId.toLowerCase() === paper.canonicalId?.toLowerCase()) || false;
-        const canCompare = Boolean(props.comparisonTrackId && paper.canonicalId &&
+        const canCompare = Boolean(comparing && paper.canonicalId &&
           paper.comparisonEligibility === "eligible" && (props.comparisonSelection?.value.papers.length || 0) < 3);
-        const compareHint = !props.comparisonTrackId
-          ? (locale === "zh" ? "先选择比较所属路线" : "Choose a comparison route first")
-          : comparisonEligibilityText(paper.comparisonEligibility, locale === "zh");
+        const compareHint = comparisonEligibilityText(paper.comparisonEligibility, zh);
         const openPaper = () => { rememberReading(paper.id); props.onOpen(paper); };
         return <article className={`v2-library-paper ${paper.userState}`} key={paper.id} data-library-paper={paper.id}
           data-find-thumbnail={!thumbnail&&(paper.url||paper.doi||paper.canonicalId)?'':undefined}>
-          <div className="pi-library-paper-content" data-comparison={Boolean(props.comparisonSelection)}>
-            {props.comparisonSelection&&<label className="pi-library-compare-toggle" title={compareHint}>
+          <div className="pi-library-paper-content" data-comparison={comparing}>
+            {comparing&&<label className="pi-library-compare-toggle" title={compareHint}>
               <input type="checkbox" aria-label={`${locale==="zh"?"选择比较":"Select for comparison"} ${paper.title}`}
                 aria-description={compareHint} checked={selectedForComparison} disabled={!selectedForComparison&&!canCompare}
                 onChange={()=>{if(paper.canonicalId)props.comparisonSelection?.toggle({canonicalId:paper.canonicalId,title:paper.title});}}/>
