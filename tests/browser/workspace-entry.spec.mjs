@@ -232,7 +232,7 @@ test('route assessment reads only the selected judgment and groups its sources',
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/problem?space=acceptance-library');
   const entry=page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'论文证据小结',exact:true});
-  const evidence=page.locator('#route-synthesis-details');
+  const evidence=page.getByRole('region',{name:'小结内容',exact:true});
   await entry.click();
   await expect(page).toHaveURL(/routeFocus=judgment/);
   await expect(page.locator('#route-follow-up')).toHaveCount(0);
