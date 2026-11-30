@@ -4,7 +4,7 @@ import {workspaceFetch} from '../../lib/workspace-request';
 import {MathText} from './math-text';
 import {enqueueTodayFigure} from './today-figures';
 import {plainMathText} from '../../lib/math-text';
-import {figureDoi} from '../../lib/editorial-paper-figure';
+import {editorialPaperFigure,figureDoi} from '../../lib/editorial-paper-figure';
 import {guideFigureSource,guideOriginals} from '../../lib/route-guide-figures';
 import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,figureArxivId,localFigureThumbnailUrl,type PaperFigure as Figure,type PaperFigureLink,type PaperFigureResult,type PaperFigurePdf} from '../../lib/paper-figure';
 
@@ -154,13 +154,33 @@ function RouteOriginal({figure,locale,readingCue}:{figure:Figure;locale:'zh'|'en
 }
 
 export function RoutePaperFigure({spaceId,paperId,reference,locale,readingCue}:{
- spaceId?:string;paperId?:string;reference:{label:string;sourceUrl:string};locale:'zh'|'en';readingCue?:string;
+ spaceId?:string;paperId?:string;reference:{label:string;sourceUrl:string;linkOnly?:boolean};locale:'zh'|'en';readingCue?:string;
 }){
- const saved=useRouteFigureResult(spaceId,paperId);
+ const anchor=useRef<HTMLDivElement>(null);
+ const [near,setNear]=useState(false);
+ useEffect(()=>{
+  const element=anchor.current;
+  if(!element)return;
+  if(typeof IntersectionObserver==='undefined'){setNear(true);return}
+  const observer=new IntersectionObserver(entries=>{
+   if(entries.some(entry=>entry.isIntersecting)){setNear(true);observer.disconnect()}
+  },{rootMargin:'240px'});
+  observer.observe(element);
+  return ()=>observer.disconnect();
+ },[]);
  const identity=figureSourceIdentity(reference.sourceUrl);
- const figure=guideOriginals(saved).find(item=>item.label?.toUpperCase()===reference.label.toUpperCase()&&identity&&
-  figureSourceIdentity(item.sourceUrl)===identity);
- return figure?<RouteOriginal figure={figure} locale={locale} readingCue={readingCue}/>:null;
+ const matches=(item:{label?:string;sourceUrl:string})=>item.label?.toUpperCase()===reference.label&&
+  Boolean(identity)&&figureSourceIdentity(item.sourceUrl)===identity;
+ const editorial=near&&!reference.linkOnly?editorialPaperFigure(identity.startsWith('10.')?identity:null,reference.sourceUrl):undefined;
+ const prepared=guideOriginals(editorial).find(matches);
+ const saved=useRouteFigureResult(near&&!reference.linkOnly&&!prepared?spaceId:undefined,paperId);
+ const figure=prepared||guideOriginals(saved).find(matches);
+ const exact=[...(saved?.linkedFigures||[]),...(editorial?.linkedFigures||[])].find(matches);
+ const href=guideFigureSource(reference.label,identity.startsWith('10.')?identity:null,reference.sourceUrl,exact,false);
+ return <div ref={anchor}>
+  {figure?<RouteOriginal figure={figure} locale={locale} readingCue={readingCue}/>:href?
+   <FigureSourceLink item={{label:reference.label,sourceUrl:href}} zh={locale==='zh'}/>:null}
+ </div>;
 }
 
 export function RouteGuidePaperFigures({spaceId,paperId,doi,url,initial,labels,locale,cues,showCover}:{

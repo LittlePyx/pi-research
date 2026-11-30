@@ -68,3 +68,9 @@
 .pi-finding-condition h4 { margin: 0 0 .25rem; color: #354d66; font-size: .95rem; }
 .pi-finding-condition p { line-height: 1.65; }
 .pi-finding-condition .pi-synthesis-source-disclosure { margin-top: .35rem; border-top: 0; }
+
+.pi-finding-figure { margin: 1rem 0 .75rem; max-width: 40rem; }
+.pi-finding-figure .pi-finding-figure-credit { color: #52647b; font-size: .875rem; line-height: 1.5; margin-bottom: .35rem; }
+.pi-finding-figure .pi-route-original-figure { margin: 0; max-width: 100%; }
+.pi-finding-figure .pi-route-original-figure .pi-poster-figure > button img { max-height: min(22rem, 50vh); object-fit: contain; }
+.pi-finding-figure .pi-figure-source-link { font-size: .9rem; }

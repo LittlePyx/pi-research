@@ -321,10 +321,19 @@ test('route figures show both setups and only appear under matching evidence',as
   });
   await page.route(url=>url.pathname==='/api/research-synthesis',route=>route.fulfill({json:{synthesis:{
     status:'ready',stale:false,sourcePaperCount:1,statements:[finding('run','跨境链路长期运行',source),
+      finding('layout','布局见图 1',{...source,evidenceQuote:'The two links span 129 km and 119 km.'}),
       finding('window','误码率的测量条件',{...source,locator:'Fig. 2',evidenceLevel:'fulltext',evidenceQuote:'Fig. 2 shows the variation in the measured error rate.'}),
       finding('other-edition','另一版的测量条件',{...source,sourceUrl:'https://arxiv.org/abs/2207.00001v1',locator:'Fig. 2',evidenceLevel:'fulltext',evidenceQuote:'Fig. 2 shows the measured error rate.'}),
+      finding('saved','正文图 3 的计数曲线',{...source,paperId:'fixture-saved-panel',sourceUrl:'https://arxiv.org/html/2401.12345v2#S2.F3',locator:'Figure 3',evidenceLevel:'fulltext',evidenceQuote:'Figures 3 and 4 show counts.'}),
+      finding('link-only','在图 4 中核对计数',{...source,evidenceQuote:'Recorded counts are reported.'}),
       finding('unlinked','缺少图号的证据',{...source,evidenceQuote:'This source does not reference a figure.'})],
   }}}));
+  let releaseSaved;
+  const waitForSaved=new Promise(resolve=>{releaseSaved=resolve});
+  await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')==='fixture-saved-panel',async route=>{
+    await waitForSaved;
+    await route.fulfill({json:{status:'available',figure:{...figure,label:'3',sourceUrl:'https://arxiv.org/html/2401.12345v2#S2.F3',version:'preprint'}}});
+  });
   const reads=[];
   await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===source.paperId,route=>{
     reads.push({method:route.request().method(),saved:new URL(route.request().url()).searchParams.get('saved')});
@@ -369,8 +378,12 @@ test('route figures show both setups and only appear under matching evidence',as
   const figureButton=card=>card.getByRole('button',{name:'放大原文图 2',exact:true});
   const run=findingCard('跨境链路长期运行');
   await expect(run).toBeVisible();
-  expect(reads).toEqual([]);
+  await run.scrollIntoViewIfNeeded();
+  await expect(figureButton(run)).toBeVisible();
+  await expect(run.locator('aside')).toContainText(title);
+  await expect(run.locator('aside')).toContainText('2022');
   await openSource(run);
+  await expect(figureButton(run)).toHaveCount(1);
   await expect(run.getByText(/114 ps 符合窗/)).toBeVisible();
   await figureButton(run).click();
   const dialog=page.getByRole('dialog',{name:'原文图 2',exact:true});
@@ -378,17 +391,34 @@ test('route figures show both setups and only appear under matching evidence',as
   await expect.poll(()=>dialog.getByRole('img').evaluate(image=>image.naturalWidth)).toBe(1994);
   await expect(dialog.getByRole('link',{name:'查看原论文图注',exact:true})).toHaveAttribute('href',figure.sourceUrl);
   await dialog.getByRole('button',{name:'关闭图片',exact:true}).click();
+  const layout=findingCard('布局见图 1');
+  await layout.scrollIntoViewIfNeeded();
+  await expect(layout.getByRole('button',{name:'放大原文图 1',exact:true})).toBeVisible();
+  await expect(figureButton(layout)).toHaveCount(0);
   const window=findingCard('误码率的测量条件');
   await openSource(window);
   await expect(figureButton(window)).toBeVisible();
   const other=findingCard('另一版的测量条件');
   await openSource(other);
-  await expect.poll(()=>reads.length).toBe(3);
+  await expect(other.getByRole('link',{name:/到原文查看图 2/})).toHaveAttribute('href',/arxiv\.org\/html\/2207\.00001v1#/);
   await expect(figureButton(other)).toHaveCount(0);
+  const saved=findingCard('正文图 3 的计数曲线');
+  await saved.scrollIntoViewIfNeeded();
+  await expect(saved.getByRole('heading')).toBeVisible();
+  await expect(saved.getByRole('link',{name:/到原文查看图 3/})).toHaveAttribute('href','https://arxiv.org/html/2401.12345v2#S2.F3');
+  releaseSaved();
+  await expect(saved.getByRole('button',{name:'放大原文图 3'})).toBeVisible();
+  await openSource(saved);
+  await expect(saved.getByRole('button',{name:'放大原文图 3'})).toHaveCount(1);
+  await expect(saved.getByRole('link',{name:/到原文查看图 4/})).toBeVisible();
+  const linkOnly=findingCard('在图 4 中核对计数');
+  await expect(linkOnly.getByRole('link',{name:/到原文查看图 4/})).toHaveAttribute('href',publisher+'/figures/4');
+  await expect(linkOnly.getByRole('button',{name:'放大原文图 4'})).toHaveCount(0);
   const unlinked=findingCard('缺少图号的证据');
   await openSource(unlinked);
   await expect(figureButton(unlinked)).toHaveCount(0);
-  expect(reads).toEqual(Array(3).fill({method:'GET',saved:'1'}));
+  await expect.poll(()=>reads.length).toBe(1);
+  expect(reads[0]).toEqual({method:'GET',saved:'1'});
 });
 
 test('a failed summary shows the reason beside retry and keeps it after reopening',async({page},info)=>{

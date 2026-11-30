@@ -45,11 +45,14 @@ const verifiedLinks: Record<string, Record<string, string>> = {
   "10.1103/physreva.100.023849": { "1": "https://arxiv.org/html/1812.10077v2#S2.F1" },
 };
 
-export function guideFigureSource(label: string, doi: string | null, url: string, exact?: PaperFigureLink): string | undefined {
+export function guideFigureSource(label: string, doi: string | null, url: string, exact?: PaperFigureLink, allowAlternateEdition = true): string | undefined {
   if (exact) return exact.sourceUrl;
+  const original = URL.parse(url);
+  if (original?.protocol === "https:" && !original.username && !original.password &&
+      /^(?:S|ED)?\d+$/.test(label) && new RegExp("(?:^|[.#])(?:F|Fig)" + label + "$", "i").test(original.hash)) return original.href;
   const canonicalDoi = figureDoi(doi, url);
   const verified = canonicalDoi && verifiedLinks[canonicalDoi]?.[label];
-  if (verified) return verified;
+  if (verified && allowAlternateEdition) return verified;
   const nature = canonicalDoi && natureArticleUrl(canonicalDoi);
   if (nature && /^\d+$/.test(label)) return nature + "/figures/" + label;
 
