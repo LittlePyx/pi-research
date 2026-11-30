@@ -1950,12 +1950,11 @@ async function requestPaperNetworkBuildPhase(spaceId: string, phase: Exclude<Pap
 }
 
 function ResearchSynthesisWorkbench({
-  synthesis, stage, error, locale, figureSpaceId, scope, savedQuestion, onAsk, onEditQuestion,
+  synthesis, stage, error, locale, figureSpaceId, savedQuestion, onAsk, onEditQuestion,
   onRefresh, onRetryRead, onScanGap, onPaper, onMaterials, reviewStages,
 }: {
   synthesis: ResearchSynthesis | null;
   figureSpaceId?: string;
-  scope: string;
   savedQuestion?: string;
   onAsk: () => void;
   onEditQuestion: () => void;
@@ -2024,14 +2023,14 @@ function ResearchSynthesisWorkbench({
         : auditIncomplete ? (zh ? "重试后仍未得到覆盖所有条目的核验结果。" : "The retry still did not return a complete review.")
         : failure}</p>{reason && unsupportedFields?.includes(reason[1]) && <p>{reviewLabel(reason[1])} · {reason[2]}</p>}</details>
     </div>}
-    {ready ? <SynthesisReading synthesis={synthesis} locale={locale} figureSpaceId={figureSpaceId} scope={scope} onScanGap={onScanGap} /> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
+    {ready ? <SynthesisReading synthesis={synthesis} locale={locale} figureSpaceId={figureSpaceId} onScanGap={onScanGap} /> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
       <SynthesisPreparation reviewStages={reviewStages} papers={synthesis.preparation || []} available={synthesis.availablePaperCount}
         locale={locale} onPaper={onPaper} onMaterials={onMaterials} /> :
       !failure && <p className="pi-route-inline-status">{zh ? "尚未生成小结。" : "No summary has been generated yet."}</p>)}
     {!synthesis && !stage && !failure && <p className="pi-route-inline-status">{zh ? "暂无已保存的小结。" : "There is no saved summary yet."}</p>}
     {stage !== "reading" && <nav className="pi-synthesis-actions" aria-label={zh ? "继续探索这条路线" : "Explore this route further"}>
       {savedQuestion && <p><strong>{zh ? "我的研究问题" : "My research question"}</strong> · <MathText inline>{savedQuestion}</MathText></p>}
-      <button type="button" className="pi-route-control" onClick={onAsk}>{zh ? "继续问 Pi" : "Ask Pi a follow-up"}</button>
+      <button type="button" className="pi-route-control" onClick={onAsk}>{ready ? (zh ? "围绕这些论文追问" : "Ask about these papers") : (zh ? "围绕这条路线提问" : "Ask about this route")}</button>
       <button type="button" className="pi-route-text-action" onClick={onEditQuestion}>{savedQuestion ?
         (zh ? "编辑我的研究问题" : "Edit my research question") : (zh ? "设置我的研究问题" : "Set my research question")}</button>
     </nav>}
@@ -2293,7 +2292,7 @@ function ResearchProblemWorkbench({
         <button type="button" className="pi-route-text-action" disabled={Boolean(action)} onClick={onAssess}>
           {action === "assess" ? (locale === "zh" ? "正在研判…" : "Assessing…") : (locale === "zh" ? "开始证据研判" : "Assess evidence")}
         </button> :
-        <button type="button" className="pi-route-text-action" onClick={onSynthesis}>{locale === "zh" ? "查看论文证据小结" : "View the paper summary"}</button>}
+        <button type="button" className="pi-route-text-action" onClick={onSynthesis}>{locale === "zh" ? "查看研究进展" : "View research progress"}</button>}
     </details>}
     <details className="pi-problem-disclosure pi-check-context" name="route-check-support"><summary>{locale === "zh" ? "研究范围与假设" : "Scope and hypotheses"}</summary><div className="v2-problem-definition"><article><small>{locale === "zh" ? "当前目标" : "OBJECTIVE"}</small><p><MathText>{state.problem.objective}</MathText></p></article><article><small>{locale === "zh" ? "范围边界" : "SCOPE"}</small><p><MathText>{state.problem.scope}</MathText></p></article></div><section className="v2-problem-confirmed-hypotheses"><header><strong>{locale === "zh" ? "当前假设" : "Current hypotheses"}</strong><span>{state.hypotheses.filter((item) => item.status === "confirmed").length}</span></header>{state.hypotheses.filter((item) => item.status === "confirmed").map((hypothesis, index) => { const impacts = assessment?.hypothesisImpacts.filter((item) => item.hypothesisId === hypothesis.id) || []; return <article key={hypothesis.id}><span>H{index + 1}</span><div><h3><MathText inline>{hypothesis.statement}</MathText></h3><p><MathText>{hypothesis.rationale}</MathText></p><ResearchStatementTrace statementIds={hypothesis.sourceStatementIds} synthesis={synthesis} locale={locale} userDefined={!hypothesis.sourceStatementIds.length} />{impacts.map((impact) => <aside className={impact.relation} key={`${impact.hypothesisId}:${impact.relation}`}><b>{researchProblemRelationLabel(impact.relation, locale)}</b><span><MathText inline>{locale === "zh" ? impact.explanationZh : impact.explanationEn}</MathText></span><em>{impact.confidence}%</em><ResearchStatementTrace statementIds={impact.sourceStatementIds} synthesis={synthesis} locale={locale} /></aside>)}</div></article>; })}</section></details>
     {error && <div className="v2-problem-error">{error}</div>}
@@ -2460,7 +2459,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [modelSettingsError, setModelSettingsError] = useState("");
   const [askOpen, setAskOpen] = useState(false);
   const paperActions=useActionDisclosure();
-  const [askContext, setAskContext] = useState<{trackId?: string; routePaperId?: string; paperId?: string}>({});
+  const [askContext, setAskContext] = useState<{trackId?: string; routePaperId?: string; paperId?: string; evidenceView?: "progress"}>({});
   const [askError, setAskError] = useState("");
   const askRequest = useRef(0);
   const [question, setQuestion] = useState("");
@@ -4909,7 +4908,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const askAboutResearchRoute = (thread: ResearchTrack, focus: "assessment" | "gap" | "agenda" | "follow-up" = "assessment") => {
     askRequest.current++;
     setAsking(false);
-    setAskContext({trackId:thread.id});
+    setAskContext({trackId:thread.id, ...(focus === "follow-up" && researchSynthesis?.statements.length ? { evidenceView: "progress" as const } : {})});
     setAskError("");
     setAnswer("");
     const title = locale === "zh" ? thread.titleZh : thread.titleEn;
@@ -5598,7 +5597,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       content = <div id="route-synthesis-details">
         <ResearchSynthesisWorkbench
           synthesis={researchSynthesis} stage={researchSynthesisStage} error={researchSynthesisError} locale={locale} figureSpaceId={demo ? undefined : activeSpace.id}
-          scope={zh ? thread.summaryZh : thread.summaryEn}
           savedQuestion={researchProblemState?.problem?.status === "active" ? researchProblemState.problem.question : undefined}
           // eslint-disable-next-line react-hooks/refs -- The callback runs after the user clicks.
           onAsk={() => askAboutResearchRoute(thread, "follow-up")} onEditQuestion={() => open("question")}
@@ -6593,7 +6591,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
           <div className="v2-ask-panel">
             <div className="v2-modal-head"><div><p className="v2-kicker">{defaultSpaceName(activeSpace.name, locale)} · {t.privateSpace}</p><h2>{t.askTitle}</h2><p>{t.askScope}</p></div><button type="button" aria-label={t.close} onClick={() => setAskOpen(false)}>×</button></div>
             {demo && <p className="pi-demo-action-note">演示可试写问题和切换上下文；发送需返回正式工作区，演示不调用模型。</p>}
-            <DraftRecovery key={sessionDraftKey(user.userId, activeSpace.id, "ask")} storageKey={sessionDraftKey(user.userId, activeSpace.id, "ask")} current={JSON.stringify({ question, context: askContext })} base="" locale={locale} onRestore={value => { try { const draft = JSON.parse(value); if (typeof draft.question === "string" && draft.context && Object.entries(draft.context).every(([key, id]) => ["paperId", "trackId", "routePaperId"].includes(key) && typeof id === "string")) { setQuestion(draft.question); setAskContext(draft.context); } } catch { setAskError(locale === "zh" ? "草稿暂时无法读取" : "Draft unavailable"); } }} /><form onSubmit={submitQuestion}><textarea aria-label={locale === "zh" ? "向 Pi 提问" : "Your question for Pi"} value={question} onChange={(event) => { setQuestion(event.target.value); if (!writeSessionDraft(sessionDraftKey(user.userId, activeSpace.id, "ask"), "", JSON.stringify({ question: event.target.value, context: askContext }))) setAskError(locale === "zh" ? "无法暂存问题，请在离开前复制保留。" : "Draft storage unavailable. Copy your question before leaving."); }} placeholder={t.askExample} /><div><span className={"v2-space-avatar tiny " + activeSpace.accent}>{initials(activeSpace.name)}</span><small>{defaultSpaceName(activeSpace.name, locale)} · {activeSpace.memberName}</small><button type="submit" disabled={demo || !question.trim() || asking}>{asking ? "···" : t.send + " ↑"}</button></div></form>
+            <DraftRecovery key={sessionDraftKey(user.userId, activeSpace.id, "ask")} storageKey={sessionDraftKey(user.userId, activeSpace.id, "ask")} current={JSON.stringify({ question, context: askContext })} base="" locale={locale} onRestore={value => { try { const draft = JSON.parse(value); if (typeof draft.question === "string" && draft.context && Object.entries(draft.context).every(([key, id]) => key === "evidenceView" ? id === "progress" : ["paperId", "trackId", "routePaperId"].includes(key) && typeof id === "string")) { setQuestion(draft.question); setAskContext(draft.context); } } catch { setAskError(locale === "zh" ? "草稿暂时无法读取" : "Draft unavailable"); } }} /><form onSubmit={submitQuestion}><textarea aria-label={locale === "zh" ? "向 Pi 提问" : "Your question for Pi"} value={question} onChange={(event) => { setQuestion(event.target.value); if (!writeSessionDraft(sessionDraftKey(user.userId, activeSpace.id, "ask"), "", JSON.stringify({ question: event.target.value, context: askContext }))) setAskError(locale === "zh" ? "无法暂存问题，请在离开前复制保留。" : "Draft storage unavailable. Copy your question before leaving."); }} placeholder={t.askExample} /><div><span className={"v2-space-avatar tiny " + activeSpace.accent}>{initials(activeSpace.name)}</span><small>{defaultSpaceName(activeSpace.name, locale)} · {activeSpace.memberName}</small><button type="submit" disabled={demo || !question.trim() || asking}>{asking ? "···" : t.send + " ↑"}</button></div></form>
             {asking && <div className="v2-thinking"><InterfaceIcon name="loading" className="pi-state-mark" /><p>{t.thinking}<i><b /><b /><b /></i></p></div>}
             {(askContext.trackId || askContext.paperId) && <p className="pi-ask-context">{locale === "zh" ? "当前关联：" : "Attached: "}<MathText>{askContext.paperId ? (historyPapers.find(paper => paper.id === askContext.paperId)?.title || (selectedMonitorPaper?.id === askContext.paperId ? selectedMonitorPaper.title : (locale === "zh" ? "所选论文" : "Selected paper"))) : (() => { const route = researchMap.tracks.find(track => track.id === askContext.trackId); const paper = route?.papers.find(item => item.id === askContext.routePaperId); return paper?.title || (route ? locale === "zh" ? route.titleZh : route.titleEn : locale === "zh" ? "所选路线" : "Selected route"); })()}</MathText> <button type="button" disabled={asking} onClick={attachCurrentAskContext}>{locale === "zh" ? "改用当前页面" : "Use current page"}</button> <button type="button" disabled={asking} onClick={() => setAskContext({})}>{locale === "zh" ? "移除" : "Remove"}</button></p>}
             {askError && <div className="pi-ask-error" role="alert"><p>{askError}</p><button type="button" disabled={asking} onClick={() => void submitQuestion()}>{locale === "zh" ? "重新回答" : "Retry"}</button></div>}

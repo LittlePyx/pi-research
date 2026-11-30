@@ -63,20 +63,43 @@ export function SynthesisSourceDetails({ sources, locale, figureSpaceId }: { sou
   </details>;
 }
 
-export function SynthesisReading({ synthesis: s, locale, figureSpaceId, scope, onScanGap }: {
-  synthesis: SynthesisReadingData; locale: "zh" | "en"; figureSpaceId?: string; scope: string; onScanGap: () => void;
+export function SynthesisReading({ synthesis: s, locale, figureSpaceId, onScanGap }: {
+  synthesis: SynthesisReadingData; locale: "zh" | "en"; figureSpaceId?: string; onScanGap: () => void;
 }) {
   const zh = locale === "zh";
-  const previousFocus = zh ? s.questionZh : s.questionEn;
   const overview = zh ? s.overviewZh : s.overviewEn;
   const changeSummary = zh ? s.changeSummaryZh : s.changeSummaryEn;
+  const sources = s.statements.flatMap(statement => statement.sources);
+  const paperIds = new Set(sources.map(source => source.paperId));
+  const fullTexts = new Set(sources.filter(source => source.evidenceLevel === "fulltext").map(source => source.paperId));
+  const datedPapers = new Map(sources.filter(source => /^\d{4}(?:-|$)/.test(source.publishedAt || ""))
+    .map(source => [source.paperId, source.publishedAt!.slice(0, 4)]));
+  const years = Array.from(datedPapers.values()).sort();
+  const yearRange = years[0] === years[years.length - 1] ? years[0] : years[0] + "–" + years[years.length - 1];
+  const coverage = [
+    zh ? `本次引用 ${paperIds.size} 篇论文` : `Papers cited: ${paperIds.size}`,
+    years.length && (datedPapers.size < paperIds.size ? (zh ? "已知年份 " : "Known years: ") : "") + yearRange,
+    zh ? `${fullTexts.size} 篇核对到正文` : `Checked against full text: ${fullTexts.size}`,
+  ].filter(Boolean).join(" · ");
+
+  const findings = s.statements.filter(item => !["qualification", "evidence_gap", "disagreement"].includes(item.kind));
+  const conditions = s.statements.filter(item => item.kind === "qualification");
+  const linked = new Map<string, Statement[]>();
+  const separate: Statement[] = [];
+  for (const condition of conditions) {
+    // Older summaries store conditions separately. Only attach one when its exact citations
+    // identify a single finding. Shared paper titles alone do not establish that relationship.
+    const matches = findings.filter(finding => condition.sources.length > 0 && condition.sources.every(source =>
+      finding.sources.some(citation => citation.claimId === source.claimId)));
+    if (matches.length === 1) {
+      const id = matches[0].id;
+      linked.set(id, [...(linked.get(id) || []), condition]);
+    } else separate.push(condition);
+  }
   const groups = [
-    { id: "progress", title: zh ? "研究进展" : "Research progress",
-      findings: s.statements.filter(item => item.kind !== "qualification" && item.kind !== "evidence_gap") },
-    { id: "conditions", title: zh ? "适用条件" : "Conditions",
-      findings: s.statements.filter(item => item.kind === "qualification") },
-    { id: "gaps", title: zh ? "证据缺口" : "Evidence gaps",
-      findings: s.statements.filter(item => item.kind === "evidence_gap") },
+    { id: "progress", title: zh ? "主要进展" : "Key findings", findings: [...findings, ...separate] },
+    { id: "questions", title: zh ? "还有哪些问题" : "What remains open", findings:
+      s.statements.filter(item => item.kind === "evidence_gap" || item.kind === "disagreement") },
   ];
   const next = s.statements.find(item => item.id === s.nextSearchSourceStatementId && item.kind === "evidence_gap");
   const search = s.nextSearchQuery && <div className="pi-synthesis-next-step">
@@ -87,31 +110,38 @@ export function SynthesisReading({ synthesis: s, locale, figureSpaceId, scope, o
   return <div className="pi-synthesis-reading">
     {s.stale && <p className="pi-route-inline-notice" role="status">{zh ? "材料已变化，请按当前证据重新核对上一版判断。" : "Materials changed. Review the previous findings against current evidence."}</p>}
     <section className="pi-synthesis-overview" aria-labelledby="synthesis-overview-title">
-      <h2 id="synthesis-overview-title">{zh ? "路线证据概览" : "Evidence across this route"}</h2>
+      <h2 id="synthesis-overview-title">{zh ? "从这些论文看" : "What these papers show"}</h2>
+      <p className="pi-synthesis-scope">{coverage}</p>
       {overview && <p><MathText>{overview}</MathText></p>}
-      {scope && <p className="pi-synthesis-scope"><MathText>{scope}</MathText></p>}
+
     </section>
     <div className="pi-synthesis-findings" role="region" aria-label={zh ? "证据判断与来源" : "Findings and sources"}>
-      {groups.map(group => <section className="pi-synthesis-group" key={group.id} aria-labelledby={"synthesis-" + group.id}>
+      {groups.filter(group => group.findings.length).map(group => <section className="pi-synthesis-group" key={group.id} aria-labelledby={"synthesis-" + group.id}>
         <h2 id={"synthesis-" + group.id}>{group.title}</h2>
-        {group.findings.length ? group.findings.map(item => <article className="pi-synthesis-finding" key={item.id}>
+        {group.findings.map(item => <article className="pi-synthesis-finding" key={item.id}>
+          {item.kind === "disagreement" && <small>{zh ? "论文结果有分歧" : "Conflicting findings"}</small>}
+          {item.kind === "evidence_gap" && <small>{zh ? "当前材料待补查" : "To check in this collection"}</small>}
+          {item.kind === "qualification" && <small>{zh ? "适用条件" : "Conditions"}</small>}
           <h3><MathText inline>{zh ? item.titleZh : item.titleEn}</MathText></h3>
           <div className="pi-synthesis-finding-body">
             <p><MathText>{zh ? item.textZh : item.textEn}</MathText></p>
             {item.sources.length > 0 && <SynthesisSourceDetails sources={item.sources} locale={locale} figureSpaceId={figureSpaceId} />}
+            {linked.get(item.id)?.map(condition => <section className="pi-finding-condition" key={condition.id} aria-label={zh ? "适用条件" : "Conditions"}>
+              <h4>{zh ? "适用条件" : "Conditions"} · <MathText inline>{zh ? condition.titleZh : condition.titleEn}</MathText></h4>
+              <p><MathText>{zh ? condition.textZh : condition.textEn}</MathText></p>
+              <SynthesisSourceDetails sources={condition.sources} locale={locale} figureSpaceId={figureSpaceId} />
+            </section>)}
             {item.id === next?.id && search}
           </div>
-        </article>) : <p className="pi-synthesis-group-empty">{zh ? "本版小结暂无这一类条目。" : "This version has no findings in this section."}</p>}
+        </article>)}
       </section>)}
     </div>
     {!next && search && <details className="pi-synthesis-context"><summary>{zh ? "补查依据" : "Find additional evidence"}</summary>{search}</details>}
     <footer className="pi-synthesis-meta">
-      {changeSummary || previousFocus ? <details className="pi-synthesis-context">
-        <summary>{zh ? `小结版本 · ${s.sourcePaperCount} 篇论文` : `Summary version · ${s.sourcePaperCount} papers`}</summary>
-        {changeSummary && <p><MathText>{changeSummary}</MathText></p>}
-        {previousFocus && <p><strong>{zh ? "上一版小结的切入点（Pi 生成）" : "Focus chosen by Pi for the previous summary"}</strong><br />
-          <MathText inline>{previousFocus}</MathText></p>}
-      </details> : <span>{zh ? `综合 ${s.sourcePaperCount} 篇论文` : `Based on ${s.sourcePaperCount} papers`}</span>}
+      {changeSummary && <details className="pi-synthesis-context">
+        <summary>{zh ? "本次更新" : "Version notes"}</summary>
+        <p><MathText>{changeSummary}</MathText></p>
+      </details>}
       <span>{zh ? "Pi 整理 · 引用前请核对原文" : "Summarized by Pi · Check original sources before citing"}</span>
     </footer>
   </div>;

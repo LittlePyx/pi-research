@@ -4,6 +4,7 @@ import { researchGapQuestion, researchGapSubject, scopedSynthesisGap } from "../
 import { sanitizeResearchSynthesisStatements, primaryResearchSynthesisGap, researchSynthesisDiscoveryQuery } from "../lib/research-synthesis.ts";
 import { readFile } from "node:fs/promises";
 import ts from "typescript";
+import { savedSynthesisFindings } from "../lib/saved-synthesis-findings.ts";
 
 test("gap projection never repeats field-wide absence claims, even with legitimate source IDs", () => {
   for (const raw of [
@@ -98,7 +99,7 @@ test("the synthesis API read path scopes legacy gaps and keeps stale-source disc
     if (sql.includes('AS grounded')) return { bind: () => ({ all: async () => ({ results: [] }) }) };
     return { bind: () => ({ first: async () => saved, all: async () => ({ results: rows }) }) };
   } };
-  const dependencies = { routeVerifiedAbstractClaims: async () => [], synthesisPreparation: () => [], sourceClaims: async () => claims, researchSynthesisInputRevision: async () => "revision", sourceSummary: (items) => ({ paperCount: items.length, fulltextPaperCount: 0, claimCount: items.length }), scopedSynthesisGap, parseJsonArray: JSON.parse, primaryResearchSynthesisGap, researchSynthesisDiscoveryQuery, MODEL: "test" };
+  const dependencies = { routeVerifiedAbstractClaims: async () => [], synthesisPreparation: () => [], sourceClaims: async () => claims, researchSynthesisInputRevision: async () => "revision", sourceSummary: (items) => ({ paperCount: items.length, fulltextPaperCount: 0, claimCount: items.length }), savedSynthesisFindings, primaryResearchSynthesisGap, researchSynthesisDiscoveryQuery, MODEL: "test" };
   const readState = new Function(...Object.keys(dependencies), `${code}; return readState;`)(...Object.values(dependencies));
   const result = (await readState(db, "space", "track")).synthesis;
   assert.equal(result.nextSearchSourceStatementId, "ga");

@@ -433,7 +433,7 @@ test('research memory finds an older saved comparison after a new draft and retu
   const assessment=page.locator('#route-synthesis-details');
   await page.getByRole('button',{name:'跳到下一步核查',exact:true}).click();
   await expect(page.locator('#route-assessment-check')).toBeFocused();
-  await page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'论文证据小结',exact:true}).click();
+  await page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'研究进展',exact:true}).click();
   await expect(assessment).toContainText(decision);
   await assessment.getByRole('button',{name:'查看比较与依据',exact:true}).click();
   await expect.poll(()=>new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('workbookId')).toBe(workbookId);

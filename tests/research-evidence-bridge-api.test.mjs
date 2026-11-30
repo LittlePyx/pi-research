@@ -14,6 +14,12 @@ test('real Worker bridges audited abstracts, checks selection, independently rev
     outboundService:async request=>{
       assert.equal(new URL(request.url).hostname,'api.deepseek.com'); modelCalls++;
       const body=await request.json(); const prompt=body.messages[1].content;
+      if (prompt === 'Which conditions matter?') {
+        assert.ok(body.messages[0].content.includes('"passages":[{'));
+        assert.ok(body.messages[0].content.includes('isotropic log-concave measures'));
+        assert.ok(!body.messages[0].content.includes('https://example.org/c') || !body.messages[0].content.includes('https://example.org/b'));
+        return Response.json({choices:[{message:{content:'See the two cited passages.'}}]});
+      }
       let output;
       if(body.messages[0].content.startsWith('Independently audit')) {
         const input=JSON.parse(prompt); output={verdict:rejectReview?'unsupported':'supported',checks:input.requiredIds.map(id=>({id,verdict:'supported',reason:'Isolated contract fixture.'}))};
@@ -54,11 +60,15 @@ test('real Worker bridges audited abstracts, checks selection, independently rev
     assert.equal(generated.synthesis.status,'ready'); assert.equal(modelCalls,2);
     assert.equal(generated.synthesis.statements.length,2);
     assert.ok(generated.synthesis.statements.every(s=>s.sources.every(x=>x.evidenceLevel==='abstract'&&x.evidenceQuote===quote)));
+    const followup={spaceId:'bridge', trackId:'route', evidenceView:'progress', question:'Which conditions matter?'};
+    assert.equal((await request('/api/ask',followup)).answer,'See the two cited passages.');
+    await request('/api/ask',followup,404,'different-fixture-owner-002');
     rejectReview=true;
     await request('/api/research-synthesis',{spaceId:'bridge',trackId:'route',force:true},502);
     assert.equal((await request(path)).synthesis.statements.length,2,'failed independent review preserves saved findings');
     await sql([{sql:"UPDATE paper_insights SET abstract_text='Changed without original quote' WHERE paper_id IN ('b','c') AND space_id='bridge'"}]);
     const stale=await request(path); assert.equal(stale.synthesis.stale,true); assert.equal(stale.synthesis.canGenerate,false); assert.equal(stale.synthesis.statements.length,0);
+    await request('/api/ask',followup,404);
     const problem=await request('/api/research-problem?spaceId=bridge&trackId=route');
     assert.equal(problem.problemState.evidence.canDraft,false,'withdrawn synthesis must not seed a new research problem');
     const rows=await sql([{sql:'SELECT COUNT(*) AS n FROM paper_evidence_claims'},{sql:'SELECT COUNT(*) AS n FROM paper_reading_progress'},{sql:'SELECT COUNT(*) AS n FROM paper_feedback'}]);

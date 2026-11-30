@@ -3,7 +3,8 @@ import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
 import { sourceClaims, type SourceClaimRow } from "../../../lib/route-research-evidence";
 import { routeVerifiedAbstractClaims } from "../../../lib/verified-abstract-claims";
 import { synthesisPreparation, type SynthesisPreparationPaper } from "../../../lib/synthesis-preparation";
-import { scopedSynthesisGap, RESEARCH_GAP_SCOPE_PROMPT } from "../../../lib/research-gap-scope.mjs";
+import { savedSynthesisFindings } from "../../../lib/saved-synthesis-findings";
+import { RESEARCH_GAP_SCOPE_PROMPT } from "../../../lib/research-gap-scope.mjs";
 import { enqueueResearchGapDiscovery } from "../../../lib/research-gap-discovery";
 import {
   primaryResearchSynthesisGap,
@@ -13,7 +14,6 @@ import {
   sanitizeResearchSynthesisStatements,
   synthesisReviewIds,
   publishableSynthesis,
-  type ResearchSynthesisKind,
   type ResearchSynthesisStatementDraft,
 } from "../../../lib/research-synthesis";
 
@@ -39,18 +39,6 @@ type SynthesisRow = {
   analyzed_at: string | null;
   updated_at: string;
 };
-type StatementRow = {
-  id: string;
-  kind: ResearchSynthesisKind;
-  title_zh: string;
-  title_en: string;
-  text_zh: string;
-  text_en: string;
-  confidence: number;
-  source_claim_ids: string;
-  source_paper_ids: string;
-  position: number;
-};
 type DeepSeekResponse = {
   choices?: Array<{ finish_reason?: string; message?: { content?: string | null } }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
@@ -63,15 +51,6 @@ const WORKSPACE_DAILY_LIMIT = 12;
 
 function clean(value: unknown, limit: number) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
-}
-
-function parseJsonArray(value: string) {
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
-  } catch {
-    return [];
-  }
 }
 
 function parseJsonObject(value: string) {
@@ -199,38 +178,7 @@ async function readState(database: D1Database, spaceId: string, trackId: string)
       fulltext_paper_count, claim_count, model, error, analyzed_at, updated_at
      FROM research_syntheses WHERE space_id = ? AND track_id = ? LIMIT 1`,
   ).bind(spaceId, trackId).first<SynthesisRow>();
-  const statementRows = synthesis ? await database.prepare(
-    `SELECT id, kind, title_zh, title_en, text_zh, text_en, confidence, source_claim_ids,
-      source_paper_ids, position FROM research_synthesis_statements WHERE synthesis_id = ? ORDER BY position`,
-  ).bind(synthesis.id).all<StatementRow>() : { results: [] as StatementRow[] };
-  const claimById = new Map(claims.map((claim) => [claim.claim_id, claim]));
-  const statements = statementRows.results.map((statement) => scopedSynthesisGap({
-    id: statement.id,
-    kind: statement.kind,
-    titleZh: statement.title_zh,
-    titleEn: statement.title_en,
-    textZh: statement.text_zh,
-    textEn: statement.text_en,
-    confidence: statement.confidence,
-    sourcePaperIds: parseJsonArray(statement.source_paper_ids),
-    sources: parseJsonArray(statement.source_claim_ids).flatMap((claimId) => {
-      const claim = claimById.get(claimId);
-      return claim ? [{
-        claimId,
-        paperId: claim.paper_id,
-        title: claim.title,
-        authors: claim.authors,
-        venue: claim.venue,
-        publishedAt: claim.published_at,
-        evidenceQuote: claim.evidence_quote,
-        locator: claim.locator || claim.section_label,
-        sourceUrl: claim.source_url,
-        evidenceLevel: claim.evidence_level,
-      }] : [];
-    }),
-  })).filter((statement) => statement.sources.length > 0
-    && (!["consensus", "disagreement", "method_lineage"].includes(statement.kind)
-      || new Set(statement.sources.map((source) => source.paperId)).size >= 2));
+  const statements = await savedSynthesisFindings(database, synthesis?.id, claims);
   const synthesisStale = Boolean(synthesis?.input_revision && synthesis.input_revision !== revision);
   const sourceEvidenceWithdrawn = synthesisStale && availability.paperCount < 2;
   const primaryGap = primaryResearchSynthesisGap(statements);
@@ -355,7 +303,7 @@ export async function POST(request: Request) {
         RESEARCH_GAP_SCOPE_PROMPT,
         "For each evidence_gap, titleZh/En must name its own short neutral topic (at most 96 characters), not a field-wide absence claim. Each gap has its own sourceClaimIds. Only nextSearchQuery targets the strongest gap; do not reuse that query as every gap's topic.",
         "Use only exact supplied claim IDs. consensus, disagreement, and method_lineage must compare at least two papers. Distinguish a real contradiction from different assumptions, datasets, metrics, regimes, or goals; use qualification when the apparent conflict is conditional. Never treat absence from supplied papers as proof of absence from the field.",
-        "Return 3 to 5 short findings based on the strongest cited evidence. Include research progress (consensus, disagreement, or method_lineage), the applicable conditions (qualification), and a specific evidence_gap. Give each its own sourceClaimIds. Do not fabricate any of these if the available claims do not support it. Use one short sentence per overview and no more than two short sentences in each textZh/textEn. Include distinctions that materially change how the papers should be read. nextSearchQuery must be one concise English scholarly query aimed at the strongest evidence gap, without dates or Boolean syntax.",
+        "Return 3 to 5 short findings based on the strongest cited evidence. Include research progress (consensus, disagreement, or method_lineage), the applicable conditions (qualification), and a specific evidence_gap. Give each its own sourceClaimIds. Do not fabricate any of these if the available claims do not support it. Use two or three concise sentences per overview when supported: describe what the collected papers cover, what they demonstrate and a material limit on comparison. Explicitly narrow the overview when coverage is concentrated. Organize findings by scientific issue, not paper order. In each finding include any conditions essential to interpreting the result in the same text and cite their passages. For single-paper results use qualification and explicitly attribute them to that study. For noncomparable quantities explain the metric or measurement differences locally rather than calling them disagreements. Use evidence_gap for what the current collection still needs to check. Use at most two concise sentences per finding. Include distinctions that materially change how the papers should be read. nextSearchQuery must be one concise English scholarly query aimed at the strongest evidence gap, without dates or Boolean syntax.",
         "Use the exactQuote of each cited claim as the basis for both languages. Preserve the reported metric, units, conditions and uncertainty. Titles and direction descriptions are context only. When papers report different quantities or regimes, describe each separately. Omit any detail that the passages cannot support.",
         `Previous saved synthesis, if any: ${JSON.stringify(previous)}`,
         `Grounded claim records: ${JSON.stringify(current.claims.map((claim) => ({

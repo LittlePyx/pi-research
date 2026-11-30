@@ -186,7 +186,7 @@ test('the route workbench restores legacy task and learning links in focused sub
   const nextCheck=page.getByRole('region',{name:'下一步核查',exact:true});
   await expect(nextCheck.getByRole('button')).toHaveCount(1);
   const tools=page.getByRole('navigation',{name:'路线工具',exact:true});
-  await expect(page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'论文证据小结',exact:true})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'研究进展',exact:true})).toBeVisible();
   await expect(page.locator('#route-synthesis-details')).toHaveCount(0);
   const reading=page.getByRole('button',{name:'补充基础阅读',exact:true});
   await reading.click();
@@ -216,7 +216,9 @@ test('route summary shows all finding groups and each exposes its sources',async
     locator:'Abstract',sourceUrl:'https://example.test/feedback',evidenceLevel:'abstract',
   };
   const duplicate={...source,claimId:'second-claim',evidenceQuote:'Feedback cost is excluded from the model.'};
-  const statement=(id,kind,title,text)=>({id,kind,titleZh:title,titleEn:title,textZh:text,textEn:text,confidence:80,sources:[source,duplicate]});
+  const later={...source,claimId:'second-paper',paperId:'later-paper',title:'A second feedback model',publishedAt:'2025-03-01',sourceUrl:'https://example.test/later',evidenceLevel:'fulltext',evidenceQuote:'A different feedback model.'};
+  const statement=(id,kind,title,text)=>({id,kind,titleZh:title,titleEn:title,textZh:text,textEn:text,confidence:80,
+    sources:kind==='method_lineage'?[source,duplicate,later]:[source,duplicate]});
   let finishRead;
   const readBlocked=new Promise(resolve=>{finishRead=resolve;});
   await page.route(url=>url.pathname==='/api/research-synthesis',async route=>{
@@ -234,7 +236,7 @@ test('route summary shows all finding groups and each exposes its sources',async
   });
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/problem?space=acceptance-library');
-  const entry=page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'论文证据小结',exact:true});
+  const entry=page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'研究进展',exact:true});
   const evidence=page.getByRole('region',{name:'小结内容',exact:true});
   await entry.click();
   await expect(page).toHaveURL(/routeFocus=judgment/);
@@ -245,29 +247,31 @@ test('route summary shows all finding groups and each exposes its sources',async
   expect((await evidence.boundingBox())?.height).toBeLessThan(150);
   finishRead();
   await expect(evidence.getByText('Pi 整理 · 引用前请核对原文',{exact:true})).toBeVisible();
-  await expect(evidence.getByRole('heading',{name:'路线证据概览',exact:true})).toBeVisible();
+  await expect(evidence.getByRole('heading',{name:'从这些论文看',exact:true})).toBeVisible();
   await expect(evidence.getByText(/反馈条件怎样约束比较？/)).toBeHidden();
   await expect(evidence.getByText('两篇论文的反馈设定不同。',{exact:true})).toBeVisible();
   const version=evidence.getByText('本版补充了反馈开销的适用条件。',{exact:true});
   await expect(version).toBeHidden();
-  const versionToggle=evidence.getByText('小结版本 · 2 篇论文',{exact:true});
+  const versionToggle=evidence.getByText('本次更新',{exact:true});
   await versionToggle.click();
   await expect(version).toBeVisible();
-  await expect(evidence.getByText(/反馈条件怎样约束比较？/)).toBeVisible();
+  await expect(evidence.getByText(/反馈条件怎样约束比较？/)).toHaveCount(0);
   await versionToggle.click();
   await expect(evidence.getByText(/置信度|1%/)).toHaveCount(0);
   const findings=evidence.getByRole('region',{name:'证据判断与来源',exact:true});
-  const progress=findings.getByRole('region',{name:'研究进展',exact:true});
-  const condition=findings.getByRole('region',{name:'适用条件',exact:true});
-  const gap=findings.getByRole('region',{name:'证据缺口',exact:true});
+  const progress=findings.getByRole('region',{name:'主要进展',exact:true});
+  await expect(evidence.getByText('本次引用 2 篇论文 · 2024–2025 · 1 篇核对到正文',{exact:true})).toBeVisible();
+  const condition=progress.getByRole('region',{name:'适用条件',exact:true});
+  const gap=findings.getByRole('region',{name:'还有哪些问题',exact:true});
   await expect(progress.getByRole('heading',{name:'反馈方法的进展',exact:true})).toBeVisible();
-  await expect(condition.getByRole('heading',{name:'理想反馈假设',exact:true})).toBeVisible();
+  await expect(condition.getByRole('heading',{name:/理想反馈假设/})).toBeVisible();
   await expect(gap.getByRole('heading',{name:'反馈开销尚需核实',exact:true})).toBeVisible();
   for(const section of [progress,condition,gap]){
-    await section.getByText('核对出处 · 1 篇论文',{exact:true}).click();
-    await expect(section.getByText(source.evidenceQuote,{exact:true})).toBeVisible();
-    await expect(section.getByText(duplicate.evidenceQuote,{exact:true})).toBeVisible();
-    await expect(section.getByRole('link',{name:source.title,exact:true})).toHaveAttribute('href',source.sourceUrl);
+    const disclosure=section.locator('details.pi-synthesis-source-disclosure').first();
+    await disclosure.locator('summary').click();
+    await expect(disclosure.getByText(source.evidenceQuote,{exact:true})).toBeVisible();
+    await expect(disclosure.getByText(duplicate.evidenceQuote,{exact:true})).toBeVisible();
+    await expect(disclosure.getByRole('link',{name:source.title,exact:true})).toHaveAttribute('href',source.sourceUrl);
   }
   await expect(condition.getByRole('button',{name:'检索相关材料',exact:true})).toHaveCount(0);
   await expect(gap.getByRole('button',{name:'检索相关材料',exact:true})).toBeVisible();
@@ -276,7 +280,7 @@ test('route summary shows all finding groups and each exposes its sources',async
   expect(await evidence.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({path:info.outputPath('route-judgment.png')});
   const explore=evidence.getByRole('navigation',{name:'继续探索这条路线'});
-  await explore.getByRole('button',{name:'继续问 Pi',exact:true}).click();
+  await explore.getByRole('button',{name:'围绕这些论文追问',exact:true}).click();
   const dialog=page.getByRole('dialog').filter({has:page.getByRole('textbox',{name:'向 Pi 提问'})});
   const question=dialog.getByRole('textbox',{name:'向 Pi 提问'});
   await expect(dialog).toContainText('量子编码条件比较');
@@ -289,9 +293,9 @@ test('route summary shows all finding groups and each exposes its sources',async
   await expect(page).toHaveURL(/routeFocus=question/);
   await expect(page.getByRole('textbox',{name:'当前要回答的问题'})).not.toHaveValue('');
   await page.goBack();
-  await expect(evidence.getByRole('heading',{name:'路线证据概览',exact:true})).toBeVisible();
+  await expect(evidence.getByRole('heading',{name:'从这些论文看',exact:true})).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('heading',{name:'论文证据小结',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'研究进展',exact:true})).toBeVisible();
   await page.goBack();
   await expect(entry).toBeVisible();
 });
@@ -356,7 +360,7 @@ test('route figures show both setups and only appear under matching evidence',as
   await expect(start.getByRole('button',{name:'放大原文图 2',exact:true})).toBeVisible();
   await followUp.click();
   await guide.screenshot({path:info.outputPath('aligned-route-figures.png')});
-  await page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'论文证据小结',exact:true}).click();
+  await page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'研究进展',exact:true}).click();
   const evidence=page.getByRole('region',{name:'小结内容',exact:true});
   const findingCard=label=>evidence.locator('.pi-synthesis-finding').filter({
     has:page.getByRole('heading',{name:label,exact:true}),

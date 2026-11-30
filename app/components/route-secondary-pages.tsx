@@ -6,7 +6,7 @@ import { MathText } from "./math-text";
 import "./route-secondary-pages.css";
 
 const pages = {
-  judgment: { zh: "论文证据小结", en: "Paper evidence summary", icon: "document" },
+  judgment: { zh: "研究进展", en: "Research progress", icon: "document" },
   tasks: { zh: "下一步研究", en: "Next research steps", icon: "list" },
   question: { zh: "研究问题", en: "Research question", icon: "question" },
   related: { zh: "延伸路线", en: "Related routes", icon: "route" },
@@ -19,7 +19,7 @@ export function RouteReadingLinks({ locale, onOpen }: {
 }) {
   const zh = locale === "zh";
   const descriptions = {
-    judgment: zh ? "看共同发现、适用条件和论文出处" : "Find shared results, conditions, and citations",
+    judgment: zh ? "看已收录论文的发现、适用条件和待解问题" : "Explore findings, conditions, and open questions in the collected papers",
     tasks: zh ? "查看接下来要查什么，以及已保存的结果" : "See what to check next and review saved results",
   };
   return <nav className="pi-route-reading-links" aria-label={zh ? "阅读与核查" : "Reading and checks"}>
