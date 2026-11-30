@@ -500,7 +500,7 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
         insert("research_tracks",{id:trackId,space_id:spaceId,title_zh:"已部署链路条件",title_en:"Deployed link conditions"}),
         ...claimIds.flatMap((id,index)=>{
           const paperId="summary-paper-"+index,canonicalId="fixture:"+paperId,documentId="doc-"+paperId;
-          const quote=index ? "The second experiment measured generation rate over an active deployed link." : "The first experiment measured detected photon-pair rate over an active deployed link.";
+          const quote=index ? "The second experiment measured generation rate over an active deployed link." : "The first experiment measured detected photon-pair rate over an active deployed link. ".repeat(7)+"The detector had a 60% efficiency.";
           return [
             insert("monitored_papers",{id:paperId,space_id:spaceId,canonical_id:canonicalId,title:paperId,url:"https://example.test/"+paperId,horizon:"years"}),
             insert("research_track_papers",{id:"route-"+paperId,space_id:spaceId,track_id:trackId,canonical_id:canonicalId,title:paperId,role:"background",curation_status:"active"}),
@@ -534,6 +534,7 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.deepEqual(synthesisCalls[1].messages.slice(0,2),synthesisCalls[0].messages);
       assert.match(synthesisCalls[2].messages[0].content,/Independently audit/);
       assert.match(synthesisCalls[0].messages[1].content,/summary-unused-claim/);
+      assert.match(synthesisCalls[0].messages[1].content,/The detector had a 60% efficiency/);
       for (const audit of synthesisCalls.slice(2,4)) {
         assert.equal(audit.thinking.type,"disabled");
         const input=JSON.parse(audit.messages[1].content);
@@ -567,9 +568,27 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
 
       synthesisReplies.push({value:summary},{value:rejected},{value:repaired},{value:rejected});
       const notSaved=await request(url,body,502);
-      assert.equal(notSaved.error,"Synthesis did not pass independent evidence review: statement:1");
+      assert.equal(notSaved.error,"Synthesis did not pass independent evidence review: statement:1\nstatement:1 — The quoted papers use different rate definitions.");
       assert.deepEqual((await request(read)).synthesis.statements,refreshed.statements);
       assert.equal(synthesisCalls.length,14);
+
+      const longer={...summary,statements:[...summary.statements,{...summary.statements[0],kind:"qualification",
+        titleZh:"未核实的外推",titleEn:"Unsupported extrapolation"}],nextSearchQuery:"unsupported extra query"};
+      const threeChecks={verdict:"unsupported",checks:[...supported.checks,
+        {id:"statement:2",verdict:"unsupported",reason:"Extrapolation beyond tested conditions."}]};
+      synthesisReplies.push({value:longer},{value:threeChecks},{value:longer},{value:threeChecks});
+      const narrowed=(await request(url,body)).synthesis;
+      assert.equal(narrowed.status,"ready");
+      assert.deepEqual(narrowed.statements.map(s=>s.titleEn),summary.statements.map(s=>s.titleEn));
+      assert.equal(narrowed.overviewEn,summary.statements[0].textEn);
+      assert.equal(narrowed.nextSearchQuery,"");
+      assert.equal(narrowed.error,null);
+
+      const overviewOnly={verdict:"unsupported",checks:supported.checks.map(c=>c.id==="overview"?{...c,verdict:"unsupported"}:c)};
+      synthesisReplies.push({value:summary},{value:overviewOnly});
+      const grounded=(await request(url,body)).synthesis;
+      assert.equal(grounded.overviewZh,summary.statements[0].textZh);
+      assert.equal(synthesisCalls.length,20);
     });
   } finally { await mf.dispose(); assert.ok(resolve(persist).startsWith(resolve(tmpdir())+sep+'pi-workbook-graph-')); await rm(persist,{recursive:true,force:true}); }
 });

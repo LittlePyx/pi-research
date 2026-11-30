@@ -1976,14 +1976,17 @@ function ResearchSynthesisWorkbench({
   const incomplete = /^(?:Generation returned an incomplete result|Pi returned an incomplete synthesis|Pi returned an incomplete bilingual synthesis)/.test(failure);
   const reviewFailed = /^(?:Source review|Independent synthesis review|Synthesis did not pass independent)/.test(failure);
   const auditIncomplete = failure.startsWith("Source review returned an incomplete result");
-  const unsupportedFields = /^Synthesis did not pass independent evidence review: (.+)$/.exec(failure)?.[1].split(", ");
+  const [failureCode, reviewNote] = failure.split("\n", 2);
+  const unsupportedFields = /^Synthesis did not pass independent evidence review: (.+)$/.exec(failureCode)?.[1].split(", ");
   const reviewLabels: Record<string, string> = zh
     ? { question: "研究问题", overview: "方向概览", changeSummary: "版本说明", nextSearchQuery: "补查建议" }
     : { question: "Research question", overview: "Overview", changeSummary: "Version notes", nextSearchQuery: "Follow-up search" };
-  const reviewDetails = unsupportedFields?.map(id => {
+  const reviewLabel = (id: string) => {
     const statement = /^statement:(\d+)$/.exec(id);
     return statement ? (zh ? `草稿第 ${Number(statement[1]) + 1} 条` : `Draft finding ${Number(statement[1]) + 1}`) : reviewLabels[id] || id;
-  }).join(zh ? "、" : ", ");
+  };
+  const reviewDetails = unsupportedFields?.map(reviewLabel).join(zh ? "、" : ", ");
+  const reason = /^([\w:]+) — (.+)$/.exec(reviewNote || "");
   const timedOut = failure.includes("exceeded the time limit");
   const failureMessage = !synthesis ? (zh ? "暂时无法读取已保存的小结。" : "The saved summary could not load.") :
     incomplete ? (zh ? "模型返回的内容不完整。" : "The model returned an incomplete summary.") :
@@ -2019,7 +2022,7 @@ function ResearchSynthesisWorkbench({
       <details><summary>{zh ? "查看错误详情" : "Error details"}</summary><p>{reviewDetails
         ? (zh ? `${reviewDetails}未通过出处核验。` : `Items that did not pass review: ${reviewDetails}.`)
         : auditIncomplete ? (zh ? "重试后仍未得到覆盖所有条目的核验结果。" : "The retry still did not return a complete review.")
-        : failure}</p></details>
+        : failure}</p>{reason && unsupportedFields?.includes(reason[1]) && <p>{reviewLabel(reason[1])} · {reason[2]}</p>}</details>
     </div>}
     {ready ? <SynthesisReading synthesis={synthesis} locale={locale} figureSpaceId={figureSpaceId} scope={scope} onScanGap={onScanGap} /> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
       <SynthesisPreparation reviewStages={reviewStages} papers={synthesis.preparation || []} available={synthesis.availablePaperCount}

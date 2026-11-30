@@ -393,7 +393,7 @@ test('a failed summary shows the reason beside retry and keeps it after reopenin
     if(route.request().method()==='POST'){
       posts++;
       return route.fulfill({status:502,json:{error:posts===1?'Generation returned an incomplete result after one retry':
-        'Synthesis did not pass independent evidence review: statement:1, overview'}});
+        'Synthesis did not pass independent evidence review: statement:1, overview\nstatement:1 — 引文报告探测速率，无法推出密钥生成速率。'}});
     }
     return route.fulfill({json:{synthesis:{
       status:'error',stale:false,canGenerate:true,availablePaperCount:2,statements:[],
@@ -419,6 +419,7 @@ test('a failed summary shows the reason beside retry and keeps it after reopenin
   await expect(evidence.getByRole('alert')).toHaveText('新版小结仍有内容缺少论文出处支持。');
   await evidence.getByText('查看错误详情',{exact:true}).click();
   await expect(evidence.getByText('草稿第 2 条、方向概览未通过出处核验。',{exact:true})).toBeVisible();
+  await expect(evidence.getByText('草稿第 2 条 · 引文报告探测速率，无法推出密钥生成速率。',{exact:true})).toBeVisible();
 });
 
 test('route management shows only the selected settings, activity or versions section',async({page},info)=>{

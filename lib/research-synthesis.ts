@@ -60,6 +60,42 @@ export type SanitizedResearchSynthesisStatement = {
   sourcePaperIds: string[];
 };
 
+type SynthesisDraft = {
+  questionZh: string; questionEn: string; overviewZh: string; overviewEn: string;
+  changeSummaryZh: string; changeSummaryEn: string; nextSearchQuery: string;
+  statements: SanitizedResearchSynthesisStatement[];
+};
+
+/** Keep only text individually approved in this exact draft's complete bilingual audit. */
+export function publishableSynthesis(draft: SynthesisDraft, rawReview: unknown): SynthesisDraft {
+  const review = readSynthesisReview(rawReview, draft.statements.length);
+  if (!review) throw new Error("Source review returned an incomplete result");
+  const blocked = new Set(review.rejected.map(item => item.id));
+  const statements = draft.statements.filter((_, i) => !blocked.has(`statement:${i}`));
+  const lead = statements.find(statement => statement.kind !== "evidence_gap");
+  if (statements.length < 2 || new Set(statements.flatMap(s => s.sourcePaperIds)).size < 2 || !lead) {
+    if (review.rejected.length) {
+      const issues = review.rejected.map(item => item.id).join(", ");
+      const detail = review.rejected.find(item => item.reason.trim());
+      const note = detail ? "\n" + detail.id + " — " + detail.reason.replace(/\s+/g," ").trim() : "";
+      throw new Error("Synthesis did not pass independent evidence review: " + issues + note);
+    }
+    throw new Error("Pi did not produce enough traceable cross-paper statements");
+  }
+  if (!blocked.size) return draft;
+  const narrowed = statements.length !== draft.statements.length;
+  const replaceOverview = narrowed || blocked.has("overview");
+  // Dropping a finding invalidates dependent prose and discovery instructions.
+  // Reuse a reviewed sentence verbatim, without introducing a new summary claim.
+  return { ...draft, statements, questionZh:"", questionEn:"",
+    overviewZh:replaceOverview ? lead.textZh : draft.overviewZh,
+    overviewEn:replaceOverview ? lead.textEn : draft.overviewEn,
+    changeSummaryZh:narrowed || replaceOverview || blocked.has("changeSummary") ? "" : draft.changeSummaryZh,
+    changeSummaryEn:narrowed || replaceOverview || blocked.has("changeSummary") ? "" : draft.changeSummaryEn,
+    nextSearchQuery:narrowed || blocked.has("nextSearchQuery") ? "" : draft.nextSearchQuery,
+  };
+}
+
 const KINDS = new Set<ResearchSynthesisKind>(["consensus", "disagreement", "qualification", "method_lineage", "evidence_gap"]);
 
 function clean(value: unknown, limit: number) {
