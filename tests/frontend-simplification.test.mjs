@@ -46,7 +46,7 @@ test("route overview cards show one summary and one state-aware action", async (
   const routeCards = await readFile(new URL("../app/components/research-leads.tsx", import.meta.url), "utf8");
   assert.match(routeOverview, /ResearchLeads tracks=/);
   assert.match(routeCards, /routeMaterialState/);
-  assert.match(routeCards, /papers\.length/);
+  assert.match(routeCards, /material\.paperIds\.length/);
   assert.match(routeCards, /aria-label=\{`\$\{zh \? "进入研究："/);
   assert.equal(routeCards.match(/onOpen\(track\)/g)?.length,1);
   assert.doesNotMatch(routeCards, /onLearn\(track\)/);

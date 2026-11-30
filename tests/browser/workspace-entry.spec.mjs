@@ -523,7 +523,7 @@ test('the next research action is styled on first visit and keeps route maintena
   await expect(page).toHaveURL(/#today/);
 });
 
-test('opening Research starts a candidate review and refreshes the route counts',async({page})=>{
+test('opening Research starts a candidate review and refreshes the route counts',async({page},info)=>{
   let completed=false,runs=0;
   await page.route('**/api/research-map',async route=>{
     const response=await route.fetch(),body=await response.json();
@@ -548,11 +548,18 @@ test('opening Research starts a candidate review and refreshes the route counts'
   await page.goto('/#threads?space=acceptance-library');
   const lead=page.getByRole('region',{name:'研究线索'}).getByRole('article')
     .filter({has:page.getByRole('heading',{name:'量子编码条件比较',exact:true})});
+  const entry=lead.getByRole('heading',{name:'量子编码条件比较',exact:true})
+    .getByRole('button',{name:'进入研究：量子编码条件比较',exact:true});
+  await expect(lead.getByRole('button')).toHaveCount(1);
+  await expect(entry).toBeVisible();
+  expect((await entry.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  expect(await lead.evaluate(row=>row.scrollWidth<=row.clientWidth+1)).toBe(true);
   await expect(lead.getByText('1 篇待后台复核',{exact:true})).toBeVisible();
-  await expect(lead.getByText('1 篇候选可手动选用',{exact:true})).toBeVisible();
+  await expect(lead.getByText('1 篇可选论文',{exact:true})).toBeVisible();
+  await lead.screenshot({path:info.outputPath('research-route-row.png')});
   await expect.poll(()=>runs).toBe(1);
   finish();
-  await expect(lead.getByText('1 篇已自动收录',{exact:true})).toBeVisible();
+  await expect(lead.getByText('其中 1 篇自动收录',{exact:true})).toBeVisible();
   await expect(lead.getByText('1 篇待后台复核',{exact:true})).toHaveCount(0);
 });
 
@@ -601,7 +608,7 @@ test('route materials show the exact pending papers and keep old search links us
   const search=page.getByRole('textbox',{name:'查找研究线索',exact:true});
   const quantum=page.getByRole('button',{name:'进入研究：量子编码条件比较',exact:true});
   await back.click();
-  await expect(page.getByText('1 篇候选可手动选用',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText('1 篇可选论文',{exact:true}).first()).toBeVisible();
   await search.fill('量子编码');
   await quantum.click();
   await page.reload();

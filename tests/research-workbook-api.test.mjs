@@ -510,6 +510,10 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
           ];
         }),
       ]);
+      await sql([insert("paper_evidence_claims", {
+        id:"summary-unused-claim",document_id:"doc-summary-paper-0",space_id:spaceId,paper_id:"summary-paper-0",
+        kind:"limitation",grounded:1,claim_en:"The trial lasted one hour.",evidence_quote:"The trial lasted one hour.",locator:"Abstract",
+      })]);
       const url="/api/research-synthesis";
       const read=`${url}?spaceId=${spaceId}&trackId=${trackId}`;
       const body={spaceId,trackId,force:true};
@@ -529,7 +533,14 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.equal(synthesisCalls[1].thinking.type,"disabled");
       assert.deepEqual(synthesisCalls[1].messages.slice(0,2),synthesisCalls[0].messages);
       assert.match(synthesisCalls[2].messages[0].content,/Independently audit/);
-      assert.equal(synthesisCalls[3].thinking.type,"disabled");
+      assert.match(synthesisCalls[0].messages[1].content,/summary-unused-claim/);
+      for (const audit of synthesisCalls.slice(2,4)) {
+        assert.equal(audit.thinking.type,"disabled");
+        const input=JSON.parse(audit.messages[1].content);
+        assert.deepEqual(input.sources.map(source=>source.id).sort(),claimIds);
+        assert.ok(input.sources.every(source=>source.locator==="Abstract"&&source.quote));
+        assert.deepEqual(input.requiredIds,supported.checks.map(check=>check.id));
+      }
 
       synthesisReplies.push({finish:"length"},{finish:"length"});
       assert.match((await request(url,body,502)).error,/^Generation returned an incomplete result/);

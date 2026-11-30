@@ -18,24 +18,26 @@ export function ResearchLeads({ tracks, locale, query, onQuery, onOpen }: {
     {(["core", "support", "explore"] as const).map(role => {
       const group = matching.filter(t => t.userRole === role);
       if (!group.length) return null;
-      return <section key={role}><header><h2>{role === "core" ? (zh ? "主要研究" : "Main research") : role === "support" ? (zh ? "相关方法与工具" : "Related methods & tools") : (zh ? "待探索线索" : "Exploratory leads")}</h2><span>{group.length}</span></header>
+      return <section key={role}><header><h2>{role === "core" ? (zh ? "主要研究" : "Main research") : role === "support" ? (zh ? "相关方法与工具" : "Related methods & tools") : (zh ? "待探索线索" : "Exploratory leads")}</h2><span>{group.length} {zh ? "条路线" : group.length === 1 ? "route" : "routes"}</span></header>
         {group.map(track => {
           const material = routeMaterialState(track);
           const automatic = Math.min(material.pendingConfirmationCount, track.automaticEvidencePendingCount || 0);
           const manual = material.pendingConfirmationCount - automatic;
+          const titleId = `route-lead-title-${track.id}`;
           return <article key={track.id} className="pi-lead-row">
-            <div className="pi-lead-main"><h3><MathText inline>{zh ? track.titleZh : track.titleEn}</MathText></h3>
-              <p><MathText>{zh ? track.summaryZh : track.summaryEn}</MathText></p>
-              <div className="pi-lead-meta">
-                <span>{material.paperIds.length} {zh ? "篇收录材料" : "collected papers"}</span>
-                {!!track.automaticEvidenceConfirmedCount && <span>{track.automaticEvidenceConfirmedCount} {zh ? "篇已自动收录" : "added automatically"}</span>}
-                {automatic > 0 && <span>{automatic} {zh ? "篇待后台复核" : "awaiting automatic review"}</span>}
-                {manual > 0 && <span>{manual} {zh ? "篇候选可手动选用" : "available for manual selection"}</span>}
-                {track.monitoringStatus === "paused" && <span>{zh ? "发现已暂停" : "Discovery paused"}</span>}
-              </div>
-            </div>
-            <div className="pi-lead-reading">
-              <button type="button" className="pi-lead-open" onClick={() => onOpen(track)} aria-label={`${zh ? "进入研究：" : "Open research: "}${zh ? track.titleZh : track.titleEn}`}>{zh ? "进入研究" : "Open research"} <span aria-hidden="true">→</span></button>
+            <h3 aria-labelledby={titleId}><button type="button" className="pi-lead-open" onClick={() => onOpen(track)} aria-label={`${zh ? "进入研究：" : "Open research: "}${zh ? track.titleZh : track.titleEn}`}>
+              <span id={titleId}><MathText inline>{zh ? track.titleZh : track.titleEn}</MathText></span>
+              <span className="pi-lead-arrow" aria-hidden="true">→</span>
+            </button></h3>
+            <p className="pi-lead-summary"><MathText>{zh ? track.summaryZh : track.summaryEn}</MathText></p>
+            <div className="pi-lead-meta">
+              <span className="pi-lead-collection">
+                <strong>{zh ? `已收录 ${material.paperIds.length} 篇` : `${material.paperIds.length} collected`}</strong>
+                {!!track.automaticEvidenceConfirmedCount && <span>{zh ? `其中 ${track.automaticEvidenceConfirmedCount} 篇自动收录` : `(${track.automaticEvidenceConfirmedCount} added automatically)`}</span>}
+              </span>
+              {automatic > 0 && <span>{automatic} {zh ? "篇待后台复核" : "awaiting automatic review"}</span>}
+              {manual > 0 && <span>{manual} {zh ? "篇可选论文" : "available to add"}</span>}
+              {track.monitoringStatus === "paused" && <span>{zh ? "发现已暂停" : "Discovery paused"}</span>}
             </div>
           </article>;
         })}
