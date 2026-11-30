@@ -21,7 +21,7 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
  try{
   await call('/api/task-brief?spaceId=s');
   const migration=await readFile(new URL('../drizzle/0070_task_brief_snapshots.sql',import.meta.url),'utf8');await sql(migration.split('--> statement-breakpoint').map(sql=>({sql})));
-  await sql([insert('research_spaces',{id:'s',owner_user_id:'anonymous:task-brief-fixture-owner',name:'Fixture',member_name:'Fixture'}),insert('research_spaces',{id:'other',owner_user_id:'anonymous:other-owner',name:'Other',member_name:'Other'}),...['old','new'].map((id,i)=>insert('monitor_scan_jobs',{id,space_id:'s',started_at:`2026-10-13 0${i+1}:00:00`,work_queue_json:JSON.stringify({frozenQueryPlan:{queries:{days:['recent coding'],months:['source assumptions'],years:['foundations']},problemQueries:{problemId:'problem-frozen'}}})})),insert('monitored_papers',{id:'p',space_id:'s',canonical_id:candidate.canonicalId,title:candidate.title,authors:'Fixture',venue:'Fixture',url:candidate.url,horizon:'years'}),insert('paper_insights',{paper_id:'p',space_id:'s',abstract_text:candidate.abstractText,llm_recommended:1,analysis_source:'deepseek'}),insert('paper_reading_progress',{id:'note',space_id:'s',paper_id:'p',status:'reading',note:'User note stays untouched'})]);
+  await sql([insert('research_spaces',{id:'s',owner_user_id:'anonymous:task-brief-fixture-owner',name:'Fixture',member_name:'Fixture'}),insert('research_spaces',{id:'other',owner_user_id:'anonymous:other-owner',name:'Other',member_name:'Other'}),...['old','new'].map((id,i)=>insert('monitor_scan_jobs',{id,space_id:'s',started_at:`2026-10-13 0${i+1}:00:00`,work_queue_json:JSON.stringify({frozenQueryPlan:{queries:{days:['recent coding'],months:['source assumptions'],years:['foundations']},problemQueries:{problemId:'problem-frozen'}}})})),insert('monitored_papers',{id:'p',space_id:'s',canonical_id:candidate.canonicalId,title:candidate.title,authors:'Fixture',venue:'Fixture',doi:candidate.doi,url:candidate.url,horizon:'years'}),insert('paper_insights',{paper_id:'p',space_id:'s',abstract_text:candidate.abstractText,llm_recommended:1,analysis_source:'deepseek'}),insert('paper_reading_progress',{id:'note',space_id:'s',paper_id:'p',status:'reading',note:'User note stays untouched'})]);
   assert.equal((await call('/capture',input)).status,200);
   await sql([{sql:"INSERT INTO paper_thumbnails(paper_key,state,metadata_json,image) VALUES('doi:10.fixture/p','ready',?,X'01')",
    values:[JSON.stringify({label:'1',caption:'System diagram',sourceUrl:'https://example.test/p#fig1'})]}]);
@@ -42,9 +42,15 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
   assert.deepEqual(latest.archive.changes,{added:0,removed:1});
   const earlier=await archive(original.snapshotId);
   assert.equal(earlier.brief.records[0].selected,true,'changed reading eligibility never removes a published paper');
-  assert.equal(earlier.brief.covers.p.url,'/api/library-thumbnail?spaceId=s&paperId=p');
-  assert.equal(earlier.brief.covers.p.caption,'System diagram');
-  assert.deepEqual(latest.brief.covers,{});
+  assert.equal(earlier.brief.covers,undefined,'the edition returns without looking up figures');
+  const coverPath='/api/library-thumbnail?spaceId=s&coverId=p&coverId=missing';
+  const response=await call(coverPath);
+  assert.equal(response.status,200,await response.clone().text());
+  const covers=(await response.json()).covers;
+  assert.deepEqual(Object.keys(covers),['p']);
+  assert.equal(covers.p.url,'/api/library-thumbnail?spaceId=s&paperId=p');
+  assert.equal(covers.p.caption,'System diagram');
+  assert.deepEqual((await (await call(coverPath,null,'other-owner-000000000000')).json()).covers,{});
   assert.equal(earlier.brief.records[0].review.whyReadEn,'Original rationale');
   assert.equal(earlier.archive.editions.length,2,'same-day issues remain independent');
   assert.equal((await get('')).job.id,'new');assert.equal((await get('')).summary.metrics.recommended,0);assert.equal((await get('')).records[0].selected,false);

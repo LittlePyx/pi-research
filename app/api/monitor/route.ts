@@ -1,8 +1,5 @@
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import {comparisonEligibility} from '../../../lib/comparison-eligibility';
-import {readSavedPaperCovers} from '../../../lib/paper-thumbnail';
-import {isMetropolitanFibrePaper} from '../../../lib/editorial-paper-figure';
-import {supplementaryReading} from '../../../lib/supplementary-reading.mjs';
 import {prepareLegacyEditionPreservation,prepareTaskBriefCapture} from '../../../lib/task-brief';
 import {librarySearchWhere,librarySearchOrder,libraryUserStateSql} from '../../../lib/library-search.mjs';
 import {paperUserStateView} from '../../../lib/paper-user-state.mjs';
@@ -5502,13 +5499,6 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
     updatedAt: dailyBriefRow.updated_at,
   } : null;
   const todaySelectedPapers = selected.map(paper => toPaper(paper, now));
-  const dailyBriefIds = new Set(dailyBrief?.paperIds || []);
-  const todayCovers = focusPaperId ? undefined : await readSavedPaperCovers(database, space.id, [
-    ...todaySelectedPapers,
-    ...supplementaryReading(historyPapers, [], 18),
-    ...historyPapers.filter(paper => dailyBriefIds.has(paper.id) ||
-      paper.qualityStage === "recommended" && isMetropolitanFibrePaper(paper.doi, paper.url)),
-  ]).catch(() => undefined);
   const weeklyReview = weeklyReviewRow ? {
     weekKey: weeklyReviewRow.week_key,
     status: weeklyReviewRow.status,
@@ -5859,7 +5849,6 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
       },
       suggestedAuthors,
       papers: todaySelectedPapers,
-      todayCovers,
       savedCandidatePapers,
       historyPapers,
       historyCounts: {

@@ -131,7 +131,9 @@ test('Today groups all remaining selections and unread recommendations with orig
  const papers=[first,...Array.from({length:5},(_,index)=>({id:'issue-extra-'+index,title:'入选论文 '+(index+2),url:first.url})),last];
  const secondCover=savedCover.replace(first.id,papers[1].id);
  const secondFigure={...savedFigure,url:secondCover,originalUrl:secondCover+'&variant=pdf',caption:'第二张已保存的主推图'};
- const issue={snapshotId:'reading-list-issue',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},scope:{problemId:null},covers:{[first.id]:savedFigure,[papers[1].id]:secondFigure},
+ const coverRead=Promise.withResolvers();
+ const fullImage=Promise.withResolvers();
+ const issue={snapshotId:'reading-list-issue',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},scope:{problemId:null},
   summary:{briefDate:'2026-10-21'},records:papers.map(paper=>({paperId:paper.id,title:paper.title,selected:true,
    ...(paper.id===first.id?{review:{contributionZh:'对照两种测量误差界。',readingFocusZh:'对照两种测量误差界。'}}:{}),
    signalZh:'比较不同设定下的误差界。',venue:'Fixture Journal',publishedAt:'2026-10-01',url:paper.url,
@@ -151,10 +153,20 @@ test('Today groups all remaining selections and unread recommendations with orig
  const citationLabel='引用了关注论文《Continuous entanglement distribution over deployed fibre with round-trip timing and correlated phase stabilization》';
  const citedByLabel='被关注论文《Independent verification of cavity coupling》引用';
  const noImageTitle='没有配图的未读推荐';
- await page.route(url=>url.pathname==='/api/library-thumbnail',route=>
-  new URL(route.request().url()).searchParams.has('variant')?
-   route.fulfill({path:'public/brief-demo/fitzke-star-qkd-figure-1.png',contentType:'image/png'}):
-   route.fulfill({path:'public/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',contentType:'image/webp'}));
+ await page.route(url=>url.pathname==='/api/library-thumbnail',async route=>{
+  const query=new URL(route.request().url()).searchParams;
+  if(query.has('coverId')){
+   await coverRead.promise;
+   const covers={[first.id]:savedFigure,[papers[1].id]:secondFigure,
+    'earlier-unread':{...savedFigure,url:priorCover,originalUrl:priorCover+'&variant=pdf'}};
+   return route.fulfill({json:{covers:Object.fromEntries(query.getAll('coverId').flatMap(id=>covers[id]?[[id,covers[id]]]:[]))}});
+  }
+  if(query.has('variant')){
+   if(query.get('paperId')===first.id)await fullImage.promise;
+   return route.fulfill({path:'public/brief-demo/fitzke-star-qkd-figure-1.png',contentType:'image/png'});
+  }
+  return route.fulfill({path:'public/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',contentType:'image/webp'});
+ });
  await page.route(url=>url.pathname==='/api/paper-figure',route=>{
   const query=new URL(route.request().url()).searchParams;
   const id=query.get('paperId');
@@ -181,12 +193,12 @@ test('Today groups all remaining selections and unread recommendations with orig
    headlineZh:'旧简报标题',overviewZh:'旧简报内容',signalsZh:[],signalsEn:[],readingPlanZh:[],readingPlanEn:[],
    paperIds:[first.id,prior.id],metrics:{}};
   return route.fulfill({response,json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt:new Date().toISOString(),qualityQueue:null,scanJob:null,
-   dailyBrief,todayCovers:{[prior.id]:{...savedFigure,url:priorCover,originalUrl:priorCover+'&variant=pdf'}},historyPapers:[prior,withoutImage,...body.monitor.historyPapers],
+   dailyBrief,historyPapers:[prior,withoutImage,...body.monitor.historyPapers],
    notifications:[{id:'alert-one',kind:'must_read',createdAt:'2026-10-21T08:00:00Z',titleZh:'一篇论文值得优先读',
     bodyZh:'这篇论文直接关联当前问题。',actionView:'today',readAt:null}]}}});
  });
  await page.goto('/__acceptance/start');
- await page.goto('/#today?space=acceptance-library');
+ await page.goto('/#today?space=acceptance-library',{waitUntil:'domcontentloaded'});
  const feature=page.getByRole('region',{name:'本期主推',exact:true});
  const recommendations=page.getByRole('region',{name:'更多推荐',exact:true});
  const remainder=recommendations.getByRole('region',{name:'本期其他入选',exact:true});
@@ -202,6 +214,15 @@ test('Today groups all remaining selections and unread recommendations with orig
  expect((await feature.boundingBox()).y-(await header.boundingBox()).y).toBeLessThan(230);
  const story=feature.getByRole('article').first();
  const cover=story.getByRole('img',{name:'已保存的快报主图'});
+ try{
+  await expect(cover).toHaveCount(0);
+  await expect(story.getByRole('button',{name:first.title,exact:true})).toBeEnabled();
+ }finally{coverRead.resolve()}
+ try{
+  await expect(cover).toHaveAttribute('src',savedCover);
+  await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+  await expect(header.getByRole('link',{name:/更多推荐/})).toBeEnabled();
+ }finally{fullImage.resolve()}
  await expect(cover).toHaveAttribute('src',savedFigure.originalUrl);
  await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBe(800);
  const secondary=feature.getByRole('img',{name:secondFigure.caption,exact:true});

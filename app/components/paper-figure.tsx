@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
 import {MathText} from './math-text';
+import {enqueueTodayFigure} from './today-figures';
 import {plainMathText} from '../../lib/math-text';
 import {figureDoi} from '../../lib/editorial-paper-figure';
 import {guideFigureSource,guideOriginals} from '../../lib/route-guide-figures';
@@ -39,10 +40,12 @@ function FigureSourceLink({item,zh}:{item:PaperFigureLink;zh:boolean}) {
  </a>;
 }
 
-function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,onUnavailable,readingCaption}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean;thumbnail?:boolean;links?:PaperFigureLink[];onUnavailable?:()=>void;readingCaption?:string}) {
+function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progressive=false,links,onUnavailable,readingCaption}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean;thumbnail?:boolean;progressive?:boolean;links?:PaperFigureLink[];onUnavailable?:()=>void;readingCaption?:string}) {
  const zh=locale==='zh';
  const [failed,setFailed]=useState<number[]>([]),[retry,setRetry]=useState(0),[enlarged,setEnlarged]=useState(false);
  const [previewFailed,setPreviewFailed]=useState(false);
+ const [loadedPreview,setLoadedPreview]=useState<string>();
+ const [decodedOriginal,setDecodedOriginal]=useState<string>();
  const [failedOriginal,setFailedOriginal]=useState<string>();
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
  const title=figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
@@ -57,19 +60,32 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,o
  const previewUrl=!previewFailed&&localPreview?localPreview:figure.url;
  const originalUrl=figure.originalUrl&&asset(figure.originalUrl)?figure.originalUrl:figure.url;
  const fullSizePreview=!detail&&!thumbnail&&images.length===1&&originalUrl!==previewUrl&&originalUrl!==failedOriginal;
+ const displayOriginal=fullSizePreview&&(!progressive||decodedOriginal===originalUrl||previewFailed);
  const unavailable=failed.length===images.length;
+ useEffect(()=>{
+  if(!progressive||!fullSizePreview||previewFailed||loadedPreview!==previewUrl)return;
+  const image=new Image();
+  image.referrerPolicy='no-referrer';
+  image.fetchPriority='low';
+  image.src=originalUrl;
+  let current=true;
+  void image.decode().then(()=>{if(current)setDecodedOriginal(originalUrl)}).catch(()=>undefined);
+  return()=>{current=false};
+ },[progressive,fullSizePreview,previewFailed,loadedPreview,previewUrl,originalUrl]);
  useEffect(()=>{if(unavailable)onUnavailable?.()},[unavailable,onUnavailable]);
  const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
   {images.map((preview,index)=>{
-   const url=index>0?preview:inDialog||fullSizePreview?originalUrl:previewUrl;
+   const url=index>0?preview:inDialog||displayOriginal?originalUrl:previewUrl;
    return failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
    {zh?'分图未加载':'Panel unavailable'} · {index+1}
   </span>:<img key={index+':'+retry} src={retry&&!url.startsWith('data:')?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
    alt={images.length===1?plainMathText(caption)||title:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
    loading={!inDialog&&lazy?'lazy':undefined} decoding="async"
+   fetchPriority={progressive&&!inDialog&&displayOriginal?'low':undefined}
+   onLoad={progressive&&!inDialog&&!displayOriginal&&fullSizePreview?()=>setLoadedPreview(previewUrl):undefined}
    onError={inDialog?undefined:()=>{
-    if(fullSizePreview)setFailedOriginal(originalUrl);
-    else if(url===localPreview)setPreviewFailed(true);
+    if(displayOriginal)setFailedOriginal(originalUrl);
+    else if(url===localPreview||progressive&&fullSizePreview)setPreviewFailed(true);
     else setFailed(current=>current.includes(index)?current:[...current,index]);
    }}/>;
   })}
@@ -252,29 +268,32 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
  </section>;
 }
 
-function PdfRecoveredFigure({pdf,endpoint,locale,detail,thumbnail}:{pdf:PaperFigurePdf;endpoint:string;locale:'zh'|'en';detail:boolean;thumbnail:boolean}){
+function PdfRecoveredFigure({pdf,endpoint,locale,detail,thumbnail,today}:{pdf:PaperFigurePdf;endpoint:string;today:boolean;locale:'zh'|'en';detail:boolean;thumbnail:boolean}){
  const [recovered,setRecovered]=useState<Figure|null|undefined>(undefined);
  const [attempt,setAttempt]=useState(0);
  useEffect(()=>{
   const abort=new AbortController();
   let retryTimer:ReturnType<typeof setTimeout>|undefined;
   const recover=(allowRetry:boolean)=>{
-   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20_000)]);
-   import('../../lib/paper-pdf-crop').then(async module=>{
-    const figure=await module.cropPaperPdf(endpoint,pdf,signal);
-    if(abort.signal.aborted)return;
-    setRecovered(figure);
-    if(figure)void module.persistPaperPdfCrop(endpoint,pdf,figure,AbortSignal.timeout(12000)).catch(()=>undefined);
-   })
-    .catch(()=>{
+   const run=()=>{
+    const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20_000)]);
+    return import('../../lib/paper-pdf-crop').then(async module=>{
+     const figure=await module.cropPaperPdf(endpoint,pdf,signal);
+     if(abort.signal.aborted)return;
+     setRecovered(figure);
+     if(figure)void module.persistPaperPdfCrop(endpoint,pdf,figure,AbortSignal.timeout(12000)).catch(()=>undefined);
+    }).catch(()=>{
      if(abort.signal.aborted)return;
      if(allowRetry)retryTimer=setTimeout(()=>recover(false),1500);
      else setRecovered(null);
     });
+   };
+   if(today)enqueueTodayFigure(abort.signal,run);
+   else void run();
   };
   recover(detail);
   return()=>{abort.abort();clearTimeout(retryTimer)};
- },[endpoint,pdf,detail,attempt]);
+ },[endpoint,pdf,detail,attempt,today]);
  if(recovered)return <OriginalFigure figure={recovered} locale={locale} detail={detail} thumbnail={thumbnail}/>;
  if(thumbnail)return null;
  const zh=locale==='zh';
@@ -286,11 +305,11 @@ function PdfRecoveredFigure({pdf,endpoint,locale,detail,thumbnail}:{pdf:PaperFig
  </div>;
 }
 
-export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=false,thumbnail=false,originalUrl,initial,savedCover}:{
- spaceId:string;paperId:string;demo:boolean;locale:'zh'|'en';detail?:boolean;defer?:boolean;thumbnail?:boolean;originalUrl?:string;initial?:PaperFigureResult|null;savedCover?:Figure;
+export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=false,thumbnail=false,today=false,coversReady=true,originalUrl,initial,savedCover}:{
+ spaceId:string;paperId:string;demo:boolean;locale:'zh'|'en';detail?:boolean;defer?:boolean;thumbnail?:boolean;today?:boolean;coversReady?:boolean;originalUrl?:string;initial?:PaperFigureResult|null;savedCover?:Figure;
 }) {
  const [loaded,setLoaded]=useState<PaperFigureResult|null>(null),[retry,setRetry]=useState(0);
- const [visible,setVisible]=useState(!defer||detail);
+ const [visible,setVisible]=useState(detail||!defer&&!today);
  const [savedCoverFailed,setSavedCoverFailed]=useState(false);
  const [failedCovers,setFailedCovers]=useState<string[]>([]);
  const [openFallback,setOpenFallback]=useState(false);
@@ -300,26 +319,25 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  const result:PaperFigureResult|null|undefined=preview?{status:'available',figure:preview}:
   loaded?.status==='unavailable'&&initial?.status==='source_only'?initial:loaded??initial;
  const known=Boolean(preview||initial?.status==='no_figure'||initial?.figure&&(initial.moreFigures?.length||!detail&&initial.figure.method!=='pdf_crop'));
- const lookupReady=detail||!defer||visible;
+ const lookupReady=detail||!defer&&!today||visible;
  const complete=Boolean(initial?.figure);
  useEffect(()=>{
   if(lookupReady||demo||known||!placeholder.current)return;
   if(typeof IntersectionObserver==='undefined'){setVisible(true);return}
   const observer=new IntersectionObserver(entries=>{
    if(entries.some(entry=>entry.isIntersecting)){setVisible(true);observer.disconnect()}
-  },{rootMargin:'800px'});
+  },{rootMargin:today?'160px 0px':'800px'});
   observer.observe(placeholder.current);
   return()=>observer.disconnect();
- },[lookupReady,demo,known]);
+ },[lookupReady,demo,known,today]);
  useEffect(()=>{
-  if(demo||known||!lookupReady)return;
+  if(demo||known||!lookupReady||!coversReady)return;
   const abort=new AbortController();
-  const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
   let recovery:ReturnType<typeof setTimeout>|undefined;
   const tryAgain=(delay:number)=>{
    if(!retry)recovery=setTimeout(()=>setRetry(value=>value+1),delay);
   };
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'12',...(detail?{gallery:'1'}:{thumbnail:'1'}),...(openFallback?{tier:'open'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
+  const run=()=>workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'12',...(detail?{gallery:'1'}:{thumbnail:'1'}),...(openFallback?{tier:'open'}:{}),...(retry?{retry:'1'}:{})}),{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]),cache:retry?'reload':'default'})
    .then(async response=>response.ok?response.json():[408,425,429].includes(response.status)||response.status>=500?{retryAfterMs:1500}:null)
    .then(data=>{
     if(abort.signal.aborted)return;
@@ -335,15 +353,17 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
     else if(!complete)setLoaded(current=>current?.status==='no_figure'?current:{status:'unavailable',figure:null});
     tryAgain(1500);
    });
+  if(today)enqueueTodayFigure(abort.signal,run);
+  else void run();
   return()=>{abort.abort();clearTimeout(recovery)};
- },[spaceId,paperId,demo,known,retry,detail,lookupReady,complete,openFallback]);
+ },[spaceId,paperId,demo,known,retry,detail,lookupReady,complete,openFallback,coversReady,today]);
 
  const zh=locale==='zh';
  const tryOpen=!known&&!demo&&!openFallback&&result?.figure?.version==='published'?()=>setOpenFallback(true):undefined;
  const recoverImage=preview?()=>{setSavedCoverFailed(true);setVisible(true);setRetry(1)}:
   result?.figure&&storedThumbnail(result.figure.url)?()=>{if(!retry)setRetry(1)}:
   tryOpen||(openFallback&&!openChecked?undefined:result?.pdf?()=>setCropFallback(true):undefined);
- if((!thumbnail||lookupReady)&&result?.pdf&&(!result.figure||cropFallback))return <PdfRecoveredFigure pdf={result.pdf} locale={locale} detail={detail} thumbnail={thumbnail}
+ if((!today||coversReady&&lookupReady)&&(!thumbnail||lookupReady)&&result?.pdf&&(!result.figure||cropFallback))return <PdfRecoveredFigure pdf={result.pdf} locale={locale} detail={detail} thumbnail={thumbnail} today={today}
   endpoint={'/api/paper-figure?'+new URLSearchParams({spaceId,paperId,pdf:'1',...(openFallback?{tier:'open'}:{})})}/>;
  if(result?.figure){
   const figures=[result.figure,...result.moreFigures||[]];
@@ -352,7 +372,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
    const next=covers.find(item=>!failedCovers.includes(figureKey(item)));
    const cover=next||covers[covers.length-1];
    const key=figureKey(cover);
-   return <OriginalFigure key={key} figure={cover} locale={locale} detail={false} thumbnail={thumbnail} lazy={defer||thumbnail} links={result.linkedFigures}
+   return <OriginalFigure key={key} figure={cover} locale={locale} detail={false} thumbnail={thumbnail} progressive={today} lazy={defer||thumbnail} links={result.linkedFigures}
     onUnavailable={recoverImage||((!openFallback||openChecked)&&next?()=>setFailedCovers(current=>current.includes(key)?current:[...current,key]):undefined)}/>;
   }
   if(figures.length===1)return <OriginalFigure key={figureKey(result.figure)} figure={result.figure} locale={locale} detail links={result.linkedFigures} onUnavailable={recoverImage}/>;

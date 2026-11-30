@@ -1,10 +1,10 @@
 'use client';
-import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {lazy,Suspense,useEffect,useRef,useState,type ReactNode} from 'react';
 import { workspaceFetch as fetch } from '../../lib/workspace-request';
 import {DigestOverview,type DigestOverviewData} from './digest-overview';
 import {MathText} from './math-text';
 import './research-entry.css';
-import {PaperFigure} from './paper-figure';
+import type {PaperFigure as SavedCover} from '../../lib/paper-figure';
 import {editorialPaperFigure} from '../../lib/editorial-paper-figure';
 import type {TaskBriefView} from '../../lib/task-brief';
 import {TaskBriefEvidence} from './task-brief-evidence';
@@ -12,6 +12,8 @@ import {publishedBriefReading,taskBriefReading} from '../../lib/task-brief-prese
 import {ProblemDiscovery} from './problem-discovery';
 import {ResearchBulletin} from './research-bulletin';
 import {quantumEditorial} from '../../lib/quantum-experiment-preview.mjs';
+
+const PaperFigure=lazy(()=>import('./paper-figure').then(module=>({default:module.PaperFigure})));
 
 type Goal = {id:string;trackId:string;question:string;status:string;monitoringStatus:string};
 type Reading = {id:string;title:string;whyZh:string;whyEn:string;focusZh:string;focusEn:string;checkZh:string;checkEn:string;contributionZh?:string;contributionEn?:string};
@@ -34,7 +36,7 @@ function checkedResult(value:unknown, requireGoal=false):Result {
  if(data.papers.some(p=>!p||typeof p.id!=='string'||typeof p.title!=='string'))throw Error('Invalid reading response');
  return data;
 }
-export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations}: {
+export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations,todayCovers}: {
  spaceId:string;spaceName?:string;fieldDescription?:string;locale:'zh'|'en';demo:boolean;refreshKey:string;scanStatus:string;blocked:string;
  onDiscover:()=>void;onRead:(id:string,task?:{trackId:string;question:string})=>void;onRoute:(id:string)=>void;onSaved:()=>void;onReadingList:(ids:string[])=>void;
  resume:{id:string;title:string;readingNote:string}|null;onProgress:()=>void;
@@ -43,7 +45,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  searchPapers?:{id:string;researchProblemId?:string}[];
  taskBrief?:TaskBriefView|null;taskBriefError?:boolean;retryTaskBrief?:()=>void;overview?:DigestOverviewData|null;onLibrary?:()=>void;discoveryNoticeVisible?:boolean;
  mode?:"home"|"reading"|"discovery";fallbackPapers?:Reading[];onFeaturedReadings?:(ids:string[])=>void;
- published?:boolean;archived?:boolean;briefLoading?:boolean;unreadRecommendations?:ReactNode;
+ published?:boolean;archived?:boolean;briefLoading?:boolean;unreadRecommendations?:ReactNode;todayCovers?:{covers?:Record<string,SavedCover>;ready:boolean};
 }) {
  const zh=locale==='zh';
  const [result,setResult]=useState<Result|null>(null),[editing,setEditing]=useState(false),[question,setQuestion]=useState(''),[seed,setSeed]=useState('');
@@ -159,8 +161,9 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  };
  const readingFigure=(id:string,defer=false,thumbnail=false)=>{
   const meta=metadataFor(id);
-  return <PaperFigure key={spaceId+":"+id} spaceId={spaceId} paperId={id} demo={demo} locale={locale}
-   defer={defer} thumbnail={thumbnail} savedCover={currentBrief?.covers?.[id]} initial={editorialPaperFigure(meta?.doi,meta?.url)} originalUrl={meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined}/>;
+  return <Suspense fallback={null}><PaperFigure key={spaceId+":"+id} spaceId={spaceId} paperId={id} demo={demo} locale={locale}
+   defer={defer} thumbnail={thumbnail} today={mode==='home'} coversReady={todayCovers?.ready}
+   savedCover={todayCovers?.covers?.[id]||currentBrief?.covers?.[id]} initial={editorialPaperFigure(meta?.doi,meta?.url)} originalUrl={meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined}/></Suspense>;
  };
  const showEditionRecommendations=(published||!readError)&&moreReadings.length>0;
  const spotlightIds=new Set(digestPapers.map(p=>p.id));

@@ -1,7 +1,7 @@
-import { getApiUser, getDatabase, getRuntimeEnv } from "../../../db/repository";
+import { ensureSchema, getApiUser, getDatabase, getRuntimeEnv } from "../../../db/repository";
 import { readCachedPaperFigureReferences } from "../../../lib/paper-figure-lookup";
 import { preparePaperThumbnail, type ThumbnailPaper } from "../../../lib/prepare-paper-thumbnail";
-import { paperThumbnailKey, pdfCropKey, rasterImageContentType, reusableThumbnailUrl } from "../../../lib/paper-thumbnail";
+import { paperThumbnailKey, pdfCropKey, rasterImageContentType, readSavedPaperCovers, reusableThumbnailUrl } from "../../../lib/paper-thumbnail";
 
 export async function GET(request: Request) {
   const user = getApiUser(request);
@@ -9,6 +9,19 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const spaceId = params.get("spaceId") || "", paperId = params.get("paperId") || "";
   const db = getDatabase();
+  const coverIds = params.getAll("coverId");
+  if (coverIds.length) {
+    if (!spaceId || coverIds.length > 40 || coverIds.some(id => !id || id.length > 256)) {
+      return Response.json({ error: "Invalid cover list" }, { status: 400 });
+    }
+    await ensureSchema(db);
+    const { results } = await db.prepare(`SELECT p.id,p.url,p.doi,p.canonical_id AS canonicalId
+      FROM monitored_papers p JOIN research_spaces s ON s.id=p.space_id
+      WHERE p.space_id=? AND s.owner_user_id=? AND p.id IN (SELECT value FROM json_each(?))`)
+      .bind(spaceId, user.userId, JSON.stringify(coverIds)).all<ThumbnailPaper>();
+    const covers = await readSavedPaperCovers(db, spaceId, results);
+    return Response.json({ covers }, { headers: { "Cache-Control": "private, no-store" } });
+  }
   const paper = await db.prepare(`SELECT p.id,p.doi,p.url,p.title,p.authors,p.canonical_id AS canonicalId FROM monitored_papers p
     JOIN research_spaces s ON s.id=p.space_id WHERE p.id=? AND p.space_id=? AND s.owner_user_id=?`)
     .bind(paperId, spaceId, user.userId).first<ThumbnailPaper&{title:string;authors:string}>();
