@@ -511,7 +511,7 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
         }),
       ]);
       await sql([insert("paper_evidence_claims", {
-        id:"summary-unused-claim",document_id:"doc-summary-paper-0",space_id:spaceId,paper_id:"summary-paper-0",
+        id:"summary-unused-claim",document_id:"doc-summary-paper-0",space_id:spaceId,paper_id:"summary-paper-0",position:1,
         kind:"limitation",grounded:1,claim_en:"The trial lasted one hour.",evidence_quote:"The trial lasted one hour.",locator:"Abstract",
       })]);
       const url="/api/research-synthesis";
