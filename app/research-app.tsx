@@ -2001,7 +2001,7 @@ function ResearchSynthesisWorkbench({
         "See what the papers agree on, which conditions matter, and what evidence is missing. Each finding links to its sources."}</p>}
       {awaitingSummary && <button type="button" className="pi-route-control" onClick={onRetryRead}>{zh ? "刷新进度" : "Refresh progress"}</button>}
       {synthesis?.canGenerate && !stage && !awaitingSummary && !failure && <button type="button" className="pi-route-control" onClick={onRefresh}>
-        {ready ? (zh ? "更新小结" : "Update summary") : (zh ? "生成论文小结" : "Summarize papers")}
+        {ready ? (zh ? "更新" : "Update") : (zh ? "生成论文小结" : "Summarize papers")}
       </button>}
     </div>
     {stage && <p className="pi-route-inline-status" role="status"><InterfaceIcon name="loading" />
