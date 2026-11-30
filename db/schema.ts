@@ -1360,6 +1360,12 @@ export const researchPaperEdges = sqliteTable(
   ],
 );
 
+export const researchPaperEdgeSources = sqliteTable("research_paper_edge_sources", {
+  edgeId:text("edge_id").primaryKey().references(()=>researchPaperEdges.id,{onDelete:"cascade"}),
+  sharedCount:integer("shared_count").notNull(),
+  worksJson:text("works_json").notNull(),
+});
+
 export const researchPaperNetworkStates = sqliteTable(
   "research_paper_network_states",
   {

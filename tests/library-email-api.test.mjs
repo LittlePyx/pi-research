@@ -67,6 +67,40 @@ test('library, route collections, graph checks and opted-in email delivery isola
     assert.equal(routeOnly.libraryPaperId,null);
     assert.deepEqual(routeOnly.items.map(item=>[item.title,item.kind,item.provider]),[['External citing work','citation','OpenAlex']]);
     await call('/api/library-graph?spaceId=mine&routePaperId=rp-only',null,404,'other-library-owner-0002');
+    const relationship=(id,kind)=>({canonicalId:'doi:10.1234/'+id,title:id,url:'https://doi.org/10.1234/'+id,year:'2022',kind,provider:'Semantic Scholar'});
+    const items=[relationship('common','reference'),relationship('later','citation')];
+    const profile=JSON.stringify({items});
+    await sql([
+      {sql:"UPDATE library_graph_checks SET result_json=? WHERE paper_id='p0'",values:[profile]},
+      ins('library_graph_checks',{paper_id:'p2',space_id:'mine',status:'ready',checked_at:'2026-09-15',result_json:profile}),
+      ins('library_graph_checks',{paper_id:'p3',space_id:'mine',status:'ready',checked_at:'2026-09-15',result_json:JSON.stringify({items:[items[0],{...items[1],kind:'reference'}]})}),
+    ]);
+    const similarity=await call('/api/library-graph?spaceId=mine&paperId=p0&mode=similarity');
+    assert.equal(similarity.scanned,2);assert.equal(similarity.eligible,2);assert.equal(similarity.originStatus,'ready');
+    assert.deepEqual(similarity.map.papers.map(p=>p.id),['p2']);
+    assert.deepEqual(similarity.map.edges[0].evidence.map(item=>item.kind),['reference','citation']);
+    assert.deepEqual(similarity.map.reading.derivative[0].paperIds,['p0','p2']);
+    assert.equal(graphCalls,2,'reading a similarity projection only uses stored records');
+    const missing=await call('/api/library-graph?spaceId=mine&paperId=p4&mode=similarity');
+    assert.equal(missing.originStatus,'pending');assert.equal(missing.originHasLinks,false);
+    await sql([ins('research_tracks',{id:'graph-nomination',space_id:'mine',title_en:'Graph nominations',title_zh:'图谱候选'})]);
+    const nominate=(id,status=200,owner)=>call('/api/paper-discovery',{spaceId:'mine',paperId:'p0',trackId:'graph-nomination',id,action:'library-candidate'},status,owner);
+    await nominate('p2',404,'other-library-owner-0002');
+    await nominate('p3',409);
+    assert.deepEqual(await nominate('p2'),{saved:true,paperId:'p2'});
+    assert.deepEqual(await nominate('p2'),{saved:true,paperId:'p2'});
+    const [written,formalNodes]=await sql([{sql:"SELECT rationale_en,status FROM research_map_evidence_proposals WHERE track_id='graph-nomination'"},{sql:"SELECT count(*) AS n FROM research_track_papers WHERE track_id='graph-nomination'"}]);
+    assert.equal(written.results.length,1);assert.equal(written.results[0].status,'pending');assert.match(written.results[0].rationale_en,/doi:10\.1234\/p0/);
+    assert.equal(formalNodes.results[0].n,0);
+    const candidatesView=await call('/api/library-catalog?spaceId=mine&trackId=graph-nomination&view=route-materials&group=pending');
+    assert.deepEqual(candidatesView.items.map(item=>item.id),['p2']);
+    assert.match(candidatesView.items[0].proposalRationaleEn,/shared references/);
+    await sql([{sql:"UPDATE research_map_evidence_proposals SET status='dismissed' WHERE track_id='graph-nomination'"}]);
+    assert.deepEqual(await nominate('p2'),{saved:false,paperId:'p2'});
+    assert.deepEqual(await nominate('p0'),{saved:true,paperId:'p0'});
+    await sql([ins('research_route_library',{id:'graph-exclusion',space_id:'mine',track_id:'graph-nomination',paper_id:'p0',status:'excluded',category:'related'})]);
+    assert.deepEqual(await nominate('p0'),{saved:false,paperId:'p0'});
+    await sql([{sql:"DELETE FROM research_tracks WHERE id='graph-nomination'"}]);
     const email=await call('/api/email-subscription?spaceId=mine');assert.equal(email.configured,true);assert.equal(email.subscription,null);await call('/api/email-subscription?spaceId=other',null,404);
     await call('/api/email-subscription',{spaceId:'mine',action:'save',email:'reader@example.test',enabled:true},409);assert.equal(messages.length,0);
     await call('/api/email-subscription',{spaceId:'mine',action:'request-code',email:'reader@example.test',sendTime:'10:00'});assert.equal(messages.length,1);

@@ -175,6 +175,65 @@ test('a library paper opens its citation network first and keeps the starting po
   await page.getByRole('button',{name:'← 返回论文库',exact:true}).click();
   await expect(query(page)).toHaveValue('erasure');
 });
+test('similarity explorer opens underlying papers and preserves the selection between graph and list',async({page},info)=>{
+  await page.goto('/__acceptance/start');
+  const space=new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('space');
+  await page.goto('/#threads?'+new URLSearchParams({space,graph:sample.sources[0].id,graphFrom:'library',graphMode:'similarity',libraryFocus:sample.sources[0].id}));
+  const panel=page.getByRole('region',{name:'相似论文网络',exact:true});
+  const title=sample.sources[1].title;
+  await panel.getByRole('button',{name:title,exact:true}).click();
+  const detail=panel.getByRole('region',{name:'相似关系详情'});
+  await detail.getByText('两篇都引用了',{exact:true}).click();
+  await expect(detail.locator('.sim-evidence[open] li').first()).toBeVisible();
+  const common=panel.getByRole('button',{name:/^共同基础文献/});
+  await common.click();
+  const reading=panel.locator('.sim-reading');
+  await reading.locator('summary').first().click();
+  await reading.getByRole('button',{name:title,exact:true}).first().click();
+  await expect(detail).toContainText(title);
+  if(info.project.name==='mobile'){
+    await panel.getByRole('button',{name:'展开图谱',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'相似关系图'});
+    await expectCenteredDialog(dialog);
+    await dialog.getByRole('button',{name:sample.sources[0].title,exact:true}).click();
+    await expect(dialog.getByRole('region',{name:'相似关系详情'})).toContainText('当前起点');
+    await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+    await expect(dialog).toHaveCount(0);
+  }else{
+    await panel.getByRole('button',{name:'查看列表',exact:true}).click();
+    await expect(panel.getByRole('button',{name:title,exact:true})).toHaveAttribute('aria-pressed','true');
+    await panel.getByRole('button',{name:'查看图谱',exact:true}).click();
+  }
+  await panel.scrollIntoViewIfNeeded();
+  await panel.screenshot({path:info.outputPath('similarity-evidence.png')});
+  const widths=await panel.evaluate(el=>[el.clientWidth,el.scrollWidth]);
+  expect(widths[1]).toBeLessThanOrEqual(widths[0]+1);
+});
+test('external paper opens a sourced graph without importing and returns to its recommendations',async({page})=>{
+  const external={id:'a'.repeat(40),canonicalId:'doi:10.1234/external',title:'External origin fixture',authors:'Source Author',year:'2025',url:'https://doi.org/10.1234/external',external:true};
+  const peer={id:sample.sources[1].id,canonicalId:'doi:10.1234/local',title:sample.sources[1].title,authors:'Library Author',year:'2023',url:'https://doi.org/10.1234/local'};
+  const actions=[];
+  await page.route('**/api/paper-discovery',async route=>{
+    const body=route.request().postDataJSON();actions.push(body.action);
+    const result=body.action==='discover'?{papers:[external],status:'ready',checkedAt:1,originTitle:'Local seed',tracks:[]}:
+      {map:{origin:external,papers:[peer],edges:[{from:external.id,to:peer.id,weight:.7,source:'Semantic Scholar',references:2}]},
+       status:'sampled',references:50,citations:0,scanned:2,originHasLinks:true,limit:768};
+    await route.fulfill({json:result});
+  });
+  await page.goto('/__acceptance/start');
+  const space=new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('space');
+  await page.goto('/#threads?'+new URLSearchParams({space,graph:sample.sources[0].id,graphFrom:'library',graphMode:'similarity',libraryFocus:sample.sources[0].id}));
+  await page.getByRole('button',{name:'查找外部论文',exact:true}).click();
+  await page.getByRole('button',{name:/External origin fixture/}).click();
+  await page.getByRole('button',{name:'查看共同文献图谱',exact:true}).click();
+  const graph=page.getByRole('region',{name:'外部论文的共同文献图谱'});
+  await expect(graph).toContainText('每个方向取前 50 条记录');
+  await graph.getByRole('button',{name:peer.title,exact:true}).click();
+  await expect(graph.getByRole('region',{name:'相似关系详情'})).toContainText('共享 2 篇参考文献');
+  await graph.getByRole('button',{name:'返回外部推荐',exact:true}).click();
+  await expect(page.getByRole('button',{name:'查看共同文献图谱',exact:true})).toBeVisible();
+  expect(actions).toEqual(['discover','evidence']);
+});
 test('graph comparison preserves two papers, the question and the selected similarity after returning',async({page},info)=>{
   await page.goto('/__acceptance/start');
   const origin=page.locator('[data-library-paper]').filter({has:page.getByRole('heading',{name:sample.sources[0].title,exact:true})});

@@ -5,7 +5,14 @@ import type { GraphMode, GraphScope, WorkspaceLocation } from "../../lib/workspa
 
 type UpdateWorkspaceHash = (patch: Partial<WorkspaceLocation>, history?: "push" | "replace") => void;
 
-export function usePaperNetworkNavigation(updateWorkspaceHash: UpdateWorkspaceHash) {
+export function usePaperNetworkNavigation(updateWorkspaceHash: UpdateWorkspaceHash, userId: string, spaceId: string) {
+  const preferenceKey = JSON.stringify(['pi-library-graph-mode',userId,spaceId]);
+  const libraryMode = (intent?: GraphMode): GraphMode => {
+    try {
+      if(intent) localStorage.setItem(preferenceKey,intent);
+      return intent || (localStorage.getItem(preferenceKey)==='similarity'?'similarity':'citations');
+    } catch { return intent || 'citations'; }
+  };
   const [surface, setSurfaceState] = useState<"library" | "routes">("library");
   const [mode, setModeState] = useState<GraphMode>("citations");
   const [scope, setScopeState] = useState<GraphScope>("all");
@@ -19,10 +26,11 @@ export function usePaperNetworkNavigation(updateWorkspaceHash: UpdateWorkspaceHa
   }, [updateWorkspaceHash]);
 
   const changeMode = useCallback((next: GraphMode) => {
+    if(surface==='library') { try { localStorage.setItem(preferenceKey,next); } catch { /* The current tab still remembers the mode. */ } }
     setModeState(next);
     setScopeState("all");
     updateWorkspaceHash({ graphMode: next, graphScope: undefined }, "push");
-  }, [updateWorkspaceHash]);
+  }, [surface,preferenceKey,updateWorkspaceHash]);
 
   const changeScope = useCallback((next: GraphScope) => {
     setScopeState(next);
@@ -46,6 +54,7 @@ export function usePaperNetworkNavigation(updateWorkspaceHash: UpdateWorkspaceHa
       graphFocus: undefined,
       graphScope: undefined,
       libraryNeighbor: undefined,
+      graphSecond: undefined,
     }, "push");
   }, [mode, updateWorkspaceHash]);
 
@@ -65,6 +74,7 @@ export function usePaperNetworkNavigation(updateWorkspaceHash: UpdateWorkspaceHa
     trackId,
     focusId,
     compareTrack,
+    libraryMode,
     setCompareTrack,
     changeCompareTrack,
     setSurface: setSurfaceState,

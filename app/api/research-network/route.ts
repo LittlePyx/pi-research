@@ -23,6 +23,7 @@ import {
   relationOffsetsForExpansion,
   shouldUseOpenAlexFallback,
   similarityStatusForEdgeCount,
+  scholarlyReferenceProfiles, sharedReferenceEvidence, type ScholarlyReference,
   verifiedRelationFallbackEdge,
   verifiedSeedCoverage,
 } from "../../../lib/research-network";
@@ -115,7 +116,7 @@ type SemanticScholarPaper = {
   year?: number | null;
   citationCount?: number | null;
   publicationTypes?: string[] | null;
-  references?: Array<{ paperId?: string; externalIds?: { DOI?: string; ArXiv?: string } | null }> | null;
+  references?: ScholarlyReference[] | null;
 };
 type SemanticScholarRelation = {
   citedPaper?: SemanticScholarPaper | null;
@@ -995,30 +996,17 @@ async function buildSimilarityEdges(seeds: ResearchNetworkSeed[], candidates: Re
   const uniqueNodes = Array.from(new Map(nodes.map((node) => [node.canonicalId, node])).values());
   if (uniqueNodes.length < 2) return [] as ResearchNetworkSimilarityEdge[];
   const endpoint = new URL("https://api.semanticscholar.org/graph/v1/paper/batch");
-  endpoint.searchParams.set("fields", "paperId,externalIds,references.paperId,references.externalIds");
+  endpoint.searchParams.set("fields", "paperId,externalIds,references.paperId,references.externalIds,references.title,references.url,references.year");
   const response = await semanticScholarFetch(endpoint, { method: "POST", body: JSON.stringify({ ids: uniqueNodes.map((node) => node.identifier) }) }, budget,
     `similarity:${uniqueNodes.map((node) => node.canonicalId).sort().join(",")}`);
   if (!response.ok) throw new Error(`Semantic Scholar similarity lookup returned ${response.status}`);
   const records = await response.json() as Array<SemanticScholarPaper | null>;
-  const references = new Map<string, Set<string>>();
-  records.forEach((record, index) => {
-    const node = uniqueNodes[index];
-    if (!node) return;
-    const keys = new Set<string>();
-    for (const reference of record?.references || []) {
-      const doi = cleanText(reference.externalIds?.DOI).toLocaleLowerCase();
-      const key = doi ? `doi:${doi}` : reference.paperId ? `s2:${reference.paperId}` : "";
-      if (key) keys.add(key);
-    }
-    references.set(node.canonicalId, keys);
-  });
+  const references = scholarlyReferenceProfiles(records);
   const ranked: Array<ResearchNetworkSimilarityEdge & { rank: number }> = [];
   for (let left = 0; left < uniqueNodes.length; left += 1) for (let right = left + 1; right < uniqueNodes.length; right += 1) {
-    const leftReferences = references.get(uniqueNodes[left].canonicalId) || new Set<string>();
-    const rightReferences = references.get(uniqueNodes[right].canonicalId) || new Set<string>();
-    if (!leftReferences.size || !rightReferences.size) continue;
-    let shared = 0;
-    for (const key of leftReferences) if (rightReferences.has(key)) shared += 1;
+    const leftReferences=references[left], rightReferences=references[right];
+    if (!leftReferences?.size || !rightReferences?.size) continue;
+    const {shared,evidence}=sharedReferenceEvidence(leftReferences,rightReferences);
     if (!shared) continue;
     const coupling = shared / Math.sqrt(leftReferences.size * rightReferences.size);
     if (coupling < 0.02) continue;
@@ -1027,6 +1015,7 @@ async function buildSimilarityEdges(seeds: ResearchNetworkSeed[], candidates: Re
       targetCanonicalId: uniqueNodes[right].canonicalId,
       weight: Math.max(18, Math.min(100, Math.round(coupling * 100))),
       sharedReferences: shared,
+      evidence,
       kind: "bibliographic_coupling",
       renderAs: "similarity",
       fallback: false,
@@ -1043,6 +1032,7 @@ async function buildSimilarityEdges(seeds: ResearchNetworkSeed[], candidates: Re
       targetCanonicalId: edge.targetCanonicalId,
       weight: edge.weight,
       sharedReferences: edge.sharedReferences,
+      evidence:edge.evidence,
       kind: edge.kind,
       renderAs: edge.renderAs,
       fallback: edge.fallback,

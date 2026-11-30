@@ -223,6 +223,7 @@ function externalNetworkEdges(nodes: NetworkPaperNode[], candidates: NetworkPape
       relationKind: coupling ? "bibliographic_coupling" : "verified_discovery",
       relationshipZh: coupling ? `共享 ${relation.sharedReferences} 篇可核验参考文献。` : "数据库确认两篇论文存在引用发现关系；这不代表文献耦合强度。",
       relationshipEn: coupling ? `${relation.sharedReferences} verified references in common.` : "A database-verified citation relation supports discovery here; it is not a bibliographic-coupling score.",
+      ...(coupling ? { sharedReferences:relation.sharedReferences, evidence:relation.evidence } : {}),
       confidence: clampNetworkStrength(relation.weight),
       evidenceSource: relation.evidenceSource || "semantic-scholar",
     });

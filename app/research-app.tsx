@@ -2377,7 +2377,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [workbookPaperFocus, setWorkbookPaperFocus] = useState("");
   const [comparisonPractice, setComparisonPractice] = useState<WorkspaceLocation | null>(null);
   const [workbookRefreshKey, setWorkbookRefreshKey] = useState(0);
-  const [libraryViewState,setLibraryViewState]=useState<{query:string;scope:'related'|'all';page:number;focusId:string;neighbor?:string;display?:'list'}>({query:"",scope:"related",page:1,focusId:""});
+  const [libraryViewState,setLibraryViewState]=useState<{query:string;scope:'related'|'all';page:number;focusId:string;secondId?:string;neighbor?:string;display?:'list'}>({query:"",scope:"related",page:1,focusId:""});
   const { workbookScrollRef, navigationScroll, inspectorReturnHash, restoredLocation: restoredLocationRef, navigationRevision, requestLocationRestore, updateWorkspaceHash, rememberCurrentLocation } = useWorkspaceNavigation(activeSpaceId, user.userId);
   const [navigationIssue, setNavigationIssue] = useState<"space" | "missing" | "paper" | null>(null);
   const [requestedLocation, setRequestedLocation] = useState<WorkspaceLocation | null>(null);
@@ -2392,7 +2392,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [libraryGraphPaperId, setLibraryGraphPaperId] = useState("");
   const [graphReturnView, setGraphReturnView] = useState<"threads" | "library" | "thread-detail">("threads");
   const [recoveryFocusRequested, setRecoveryFocusRequested] = useState(false);
-  const paperNetworkNavigation = usePaperNetworkNavigation(updateWorkspaceHash);
+  const paperNetworkNavigation = usePaperNetworkNavigation(updateWorkspaceHash,user.userId,activeSpaceId);
   const restorePaperNetworkNavigation = paperNetworkNavigation.restore;
   const graphSurface = paperNetworkNavigation.surface;
   const paperNetworkMode = paperNetworkNavigation.mode;
@@ -3308,7 +3308,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     setPaperPanel(location.paperPanel||"reading");
     setRecoveryFocusRequested(location.focus === "recovery");
     if(location.view==='memory')restoreMemoryView({...location,space:activeSpace.id});
-    if(location.view==='library'||location.view==='thread-detail'||location.view==='threads'&&Boolean(location.graph))setLibraryViewState({query:location.libraryQuery||'',scope:location.libraryScope||'related',page:location.libraryPage||1,focusId:location.libraryFocus||'',neighbor:location.libraryNeighbor,display:location.libraryDisplay});
+    if(location.view==='library'||location.view==='thread-detail'||location.view==='threads'&&Boolean(location.graph))setLibraryViewState({query:location.libraryQuery||'',scope:location.libraryScope||'related',page:location.libraryPage||1,focusId:location.libraryFocus||'',secondId:location.graphSecond,neighbor:location.libraryNeighbor,display:location.libraryDisplay});
     if(location.view==='library')restoreLibraryLocation({...location,space:activeSpace.id});
     if (location.graph) { setResearchMapMode("papers"); setLibraryGraphPaperId(location.graph === "all" ? "" : location.graph); setGraphReturnView(location.graphFrom || "threads");restorePaperNetworkNavigation(location);setGraphDetailsOpen(false); }
     else if (location.view === "threads") {setResearchMapMode("directions");setSelectedNetworkPaperId(null);}
@@ -3849,6 +3849,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       graphTrack:next==='threads'&&researchMapMode==='papers'?paperNetworkTrackId:undefined,
       graphFocus:next==='threads'&&researchMapMode==='papers'?selectedNetworkPaperId||undefined:undefined,
       graphCompareTrack:next==='threads'&&researchMapMode==='papers'?graphCompareTrack||undefined:undefined,
+      graphSecond:next==='threads'&&researchMapMode==='papers'&&graphSurface==='library'?libraryViewState.secondId:undefined,
       libraryNeighbor:next==='threads'&&researchMapMode==='papers'?libraryViewState.neighbor:undefined,
       libraryDisplay:next==='threads'&&researchMapMode==='papers'?libraryViewState.display:undefined,
       libraryQuery:next==='library'?librarySearch||undefined:next==='thread-detail'||next==='threads'&&researchMapMode==='papers'?libraryViewState.query||undefined:undefined,
@@ -5986,18 +5987,18 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 {researchMap.tracks.map(track=><option key={track.id} value={track.id}>{plainMathText(locale==="zh"?track.titleZh:track.titleEn)}</option>)}
               </select>
             </label>}
-            {researchMapMode === "papers" && graphSurface==="library" && <LibraryComparisonControls graph spaceId={activeSpace.id} trackId={graphCompareTrack} locale={locale} selection={graphComparisonSelection} onTrack={paperNetworkNavigation.changeCompareTrack} onResearch={()=>navigatePrimary("threads")} />}
             {researchMapMode === "papers" && graphSurface === "library" && <DeferredWorkspacePanel locale={locale}>
               <LibraryExplorer spaceId={activeSpace.id} locale={locale} active={view==="threads"}
                 graphMode={paperNetworkMode} onGraphMode={changeNetworkMode} onLibrary={openLibraryForExploration}
                 controlledSelection={graphCompareTrack?graphComparisonSelection:undefined}
-                location={{focusId:libraryViewState.focusId||libraryGraphPaperId||undefined,neighbor:libraryViewState.neighbor,display:libraryViewState.display}}
+                location={{focusId:libraryViewState.focusId||libraryGraphPaperId||undefined,secondId:libraryViewState.secondId,neighbor:libraryViewState.neighbor,display:libraryViewState.display}}
                 onStateChange={(state,history)=>{
                   setLibraryViewState(current=>({...current,...state,focusId:"focusId" in state?state.focusId||"":current.focusId}));
                   updateWorkspaceHash({ ...("focusId" in state?{libraryFocus:state.focusId}:{}),
-                    ...("neighbor" in state?{libraryNeighbor:state.neighbor}:{}),...("display" in state?{libraryDisplay:state.display}:{}) },history);
+                    ...("secondId" in state?{graphSecond:state.secondId}:{}),...("neighbor" in state?{libraryNeighbor:state.neighbor}:{}),...("display" in state?{libraryDisplay:state.display}:{}) },history);
                 }} onOpen={id => void openRoutePaper(id,"threads")} />
             </DeferredWorkspacePanel>}
+            {researchMapMode === "papers" && graphSurface==="library" && <LibraryComparisonControls graph spaceId={activeSpace.id} trackId={graphCompareTrack} locale={locale} selection={graphComparisonSelection} onTrack={paperNetworkNavigation.changeCompareTrack} onResearch={()=>navigatePrimary("threads")} />}
             {view==="threads" && researchMapMode==="papers" && graphCompareTrack && currentGraphTask.papers.length>0 &&
               <RouteSelectionBar userId={user.userId} spaceId={activeSpace.id} trackId={graphCompareTrack} locale={locale} selection={graphComparisonSelection} requireQuestion
                 onMaterials={()=>document.querySelector('.pi-library-citation-start, .pi-route-evidence-map, .pi-library-explorer')?.scrollIntoView({block:'start'})}
@@ -6319,15 +6320,16 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               updateWorkspaceHash({ libraryQuery: undefined, libraryFilter: undefined, libraryStage: undefined, libraryInbox: undefined, libraryTag: undefined, libraryPage: undefined }, "push");
             }}
             onOpen={openMonitorPaper}
-            onExploreGraph={(paper) => {
+            onExploreGraph={(paper,intent) => {
+              const mode=paperNetworkNavigation.libraryMode(intent);
               setLibraryGraphPaperId(paper.id);
-              setLibraryViewState(current=>({...current,focusId:paper.id,neighbor:undefined,display:undefined}));
+              setLibraryViewState(current=>({...current,focusId:paper.id,secondId:undefined,neighbor:undefined,display:undefined}));
               paperNetworkNavigation.setCompareTrack(libraryComparisonTrackId||'');
               setGraphSurface("library");
-              setPaperNetworkMode("citations");
+              setPaperNetworkMode(mode);
               setGraphReturnView("library");
               setResearchMapMode("papers");
-              navigate("threads", workbookTrackId, { graph: paper.id, graphMode: "citations", graphSurface: undefined, graphFrom: "library", graphCompareTrack:libraryComparisonTrackId||undefined, libraryFocus: paper.id, libraryNeighbor:undefined,libraryDisplay:undefined,returnTo: window.location.hash });
+              navigate("threads", workbookTrackId, { graph: paper.id, graphMode: mode, graphSecond:undefined, graphSurface: undefined, graphFrom: "library", graphCompareTrack:libraryComparisonTrackId||undefined, libraryFocus: paper.id, libraryNeighbor:undefined,libraryDisplay:undefined,returnTo: window.location.hash });
             }}
             onReadingStatus={(paper, status) => void updateReadingProgress(paper, status)}
             onRelevant={(paper) => requestPaperDecision(paper, "relevant")}

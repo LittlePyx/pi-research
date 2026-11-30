@@ -1,7 +1,7 @@
 import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
 import {refreshLibraryGraph} from '../../../lib/library-graph-refresh';
 import {emptyLibraryGraph,graphIdentifier,type LibraryGraphResult,type LibraryGraphNeighbor,type RouteCitationSnapshot} from '../../../lib/library-graph';
-import {buildCitationSimilarity,citationProfile,type ProfiledPaper,type LibrarySimilaritySnapshot} from '../../../lib/library-similarity';
+import {savedLibrarySimilarity} from '../../../lib/library-similarity-projection';
 
 type LibraryGraphPaper={id:string;canonical_id:string;doi:string|null;title:string;authors:string;published_at:string|null;url:string};
 async function context(request:Request,spaceId:string,paperId:string) {
@@ -70,37 +70,6 @@ async function routeCitations(request:Request,spaceId:string,routePaperId:string
   };
   return Response.json(result,{headers:{'Cache-Control':'private, no-store'}});
 }
-const similarityScanLimit=240;
-const cachedPaper=(paper:LibraryGraphPaper,links:ProfiledPaper['links']):ProfiledPaper=>({id:paper.id,canonicalId:paper.canonical_id,title:paper.title,authors:paper.authors,year:paper.published_at?.slice(0,4)||'',url:paper.url,links});
-const savedLinks=(value:string|undefined):ProfiledPaper['links']=>{
-  try{const result=JSON.parse(value||'{}');return Array.isArray(result.items)?result.items:[];}catch{return [];}
-};
-
-async function similarity(db:D1Database,spaceId:string,paper:LibraryGraphPaper):Promise<LibrarySimilaritySnapshot>{
-  const saved=await db.prepare('SELECT result_json FROM library_graph_checks WHERE space_id=? AND paper_id=?').bind(spaceId,paper.id).first<{result_json:string}>();
-  const origin=cachedPaper(paper,savedLinks(saved?.result_json));
-  const profile=citationProfile(origin.links);
-  const originHasLinks=Boolean(profile.references.size||profile.citing.size);
-  if(!originHasLinks)return {map:buildCitationSimilarity(origin,[]),scanned:0,limit:similarityScanLimit,originHasLinks};
-  const recent=`SELECT paper_id,result_json FROM library_graph_checks
-    WHERE space_id=? AND paper_id<>? AND checked_at IS NOT NULL AND json_valid(result_json)
-    ORDER BY checked_at DESC,paper_id LIMIT ?`;
-  const scope=[spaceId,paper.id,similarityScanLimit];
-  const [count,rows]=await Promise.all([
-    db.prepare(`SELECT count(*) n FROM (${recent})`).bind(...scope).first<{n:number}>(),
-    db.prepare(`WITH recent AS (${recent}), overlaps AS (
-      SELECT r.paper_id,COUNT(DISTINCT (j.value->>'$.kind') || ':' || lower(j.value->>'$.canonicalId')) AS shared
-      FROM recent r JOIN json_each(r.result_json,'$.items') j
-      WHERE ((j.value->>'$.kind')='reference' AND lower(j.value->>'$.canonicalId') IN (SELECT value FROM json_each(?)))
-         OR ((j.value->>'$.kind')='citation' AND lower(j.value->>'$.canonicalId') IN (SELECT value FROM json_each(?)))
-      GROUP BY r.paper_id HAVING shared>=2 ORDER BY shared DESC,r.paper_id LIMIT 24
-    ) SELECT p.id,p.canonical_id,p.doi,p.title,p.authors,p.published_at,p.url,r.result_json
-      FROM overlaps m JOIN recent r ON r.paper_id=m.paper_id JOIN monitored_papers p ON p.id=m.paper_id AND p.space_id=?`)
-      .bind(...scope,JSON.stringify([...profile.references.keys()]),JSON.stringify([...profile.citing.keys()]),spaceId).all<LibraryGraphPaper&{result_json:string}>(),
-  ]);
-  return {map:buildCitationSimilarity(origin,rows.results.map(row=>cachedPaper(row,savedLinks(row.result_json)))),scanned:count?.n||0,limit:similarityScanLimit,originHasLinks};
-}
-
 export async function GET(request:Request) {
   const u=new URL(request.url),s=u.searchParams.get('spaceId')||'',p=u.searchParams.get('paperId')||'';
   const routePaper=u.searchParams.get('routePaperId');
@@ -108,7 +77,7 @@ export async function GET(request:Request) {
   const c=await context(request,s,p);
   if(!c)return Response.json({error:'Paper not found'},{status:404});
   const headers={'Cache-Control':'private, no-store'};
-  if(u.searchParams.get('mode')==='similarity')return Response.json(await similarity(c.db,s,c.paper),{headers});
+  if(u.searchParams.get('mode')==='similarity')return Response.json(await savedLibrarySimilarity(c.db,s,c.paper),{headers});
   return Response.json({...await projection(c.db,s,p),focusTitle:c.paper.title,focusCanonicalId:c.paper.canonical_id},{headers});
 }
 export async function POST(request:Request) {

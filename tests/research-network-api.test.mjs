@@ -15,6 +15,7 @@ import {
   relationOffsetsForExpansion,
   shouldUseOpenAlexFallback,
   similarityStatusForEdgeCount,
+  scholarlyReferenceProfiles, sharedReferenceEvidence,
   verifiedRelationFallbackEdge,
   verifiedSeedCoverage,
 } from "../lib/research-network.ts";
@@ -31,6 +32,42 @@ const migrationPath = new URL("../drizzle/0022_bright_kat_farrell.sql", import.m
 const continuationMigrationPath = new URL("../drizzle/0023_lethal_unicorn.sql", import.meta.url);
 const throttleMigrationPath = new URL("../drizzle/0024_dry_nitro.sql", import.meta.url);
 const openAlexCursorMigrationPath = new URL("../drizzle/0025_chilly_mariko_yashida.sql", import.meta.url);
+
+test('route batches match verified aliases, retain linked examples and count each distinct paper once',()=>{
+  const s2='a'.repeat(40),arxiv='2101.00001',doi='10.1000/KNOWN';
+  const [a,b,c]=scholarlyReferenceProfiles([
+    {references:[{paperId:s2,externalIds:{DOI:doi,ArXiv:arxiv}}, {paperId:s2,externalIds:{ArXiv:arxiv}},
+      {paperId:'b'.repeat(40),title:'Another paper'}]},
+    {references:[{paperId:s2,title:'Known reference',year:2021}, {paperId:'b'.repeat(40)}, {paperId:s2}]},
+    {references:[{externalIds:{ArXiv:arxiv},title:'Known reference'}]},
+  ]);
+  const result=sharedReferenceEvidence(a,b);
+  assert.equal(result.shared,2);
+  assert.equal(result.evidence[0].title,'Known reference');
+  assert.equal(result.evidence[0].url,'https://doi.org/10.1000/known');
+  assert.equal(result.evidence[1].url,'https://www.semanticscholar.org/paper/'+'b'.repeat(40));
+  assert.equal(sharedReferenceEvidence(a,c).shared,1);
+  const [one,two,ambiguous]=scholarlyReferenceProfiles([
+    {references:[{paperId:s2,externalIds:{DOI:'10.1000/a'}}]},
+    {references:[{paperId:s2,externalIds:{DOI:'10.1000/b'}}]},
+    {references:[{paperId:s2}]},
+  ]);
+  assert.equal(sharedReferenceEvidence(one,two).shared,0);
+  assert.equal(sharedReferenceEvidence(one,ambiguous).shared,0);
+});
+
+test('named route-edge sources preserve count-only rows and follow replaced edges',async()=>{
+  const db=new DatabaseSync(':memory:');
+  const migration=await readFile(new URL('../drizzle/0074_route_edge_sources.sql',import.meta.url),'utf8');
+  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE research_paper_edges(id TEXT PRIMARY KEY); INSERT INTO research_paper_edges VALUES ('legacy'),('checked');");
+  db.exec(migration);db.exec(migration);
+  db.prepare('INSERT INTO research_paper_edge_sources VALUES(?,?,?)').run('checked',3,'[{"canonicalId":"doi:10.1000/a"}]');
+  assert.equal(db.prepare('SELECT s.works_json FROM research_paper_edges e LEFT JOIN research_paper_edge_sources s ON e.id=s.edge_id WHERE e.id=?').get('legacy').works_json,null);
+  assert.equal(db.prepare('SELECT shared_count FROM research_paper_edge_sources').get().shared_count,3);
+  db.exec("DELETE FROM research_paper_edges WHERE id='checked'");
+  assert.equal(db.prepare('SELECT count(*) AS n FROM research_paper_edge_sources').get().n,0);
+  db.close();
+});
 
 test("research-network expansion uses verified external relations, cache, and coupling", async () => {
   const route = await readFile(routePath, "utf8");

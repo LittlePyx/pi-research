@@ -85,7 +85,7 @@ type PrimaryLibraryProps<Paper extends LibraryPaper> = {
   onTag: (tag: LibraryTag) => void;
   onClearAll: () => void;
   onOpen: (paper: Paper) => void;
-  onExploreGraph: (paper: Paper) => void;
+  onExploreGraph: (paper: Paper, mode?: 'similarity') => void;
   onReadingStatus: (paper: Paper, status: ReadingStatus) => void;
   onRelevant: (paper: Paper) => void;
   onLater: (paper: Paper) => void;
@@ -213,8 +213,9 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
           <div className="pi-library-paper-content" data-comparison={comparing}>
             {comparing&&<label className="pi-library-compare-toggle" title={compareHint}>
               <input type="checkbox" aria-label={`${locale==="zh"?"选择比较":"Select for comparison"} ${paper.title}`}
-                aria-description={compareHint} checked={selectedForComparison} disabled={!selectedForComparison&&!canCompare}
+                aria-describedby={compareHint?managementId+'-comparison-hint':undefined} checked={selectedForComparison} disabled={!selectedForComparison&&!canCompare}
                 onChange={()=>{if(paper.canonicalId)props.comparisonSelection?.toggle({canonicalId:paper.canonicalId,title:paper.title});}}/>
+              {compareHint&&<span id={managementId+'-comparison-hint'} className="v2-sr-only">{compareHint}</span>}
             </label>}
             <button className="v2-library-paper-main" type="button" onClick={openPaper}><h2><MathText inline>{paper.title}</MathText></h2><p className="v2-library-paper-meta">{paper.authors} · {paper.venue} · {formatPaperDate(paper.publishedAt, locale)}</p><div className="v2-library-paper-flags"><span className={`v2-history-state ${paper.userState}`}>{paper.userState === "unseen" ? labels.unseen : paper.userState === "accepted" ? labels.accepted : paper.userState === "dismissed" ? labels.ignored : paper.userState === "snoozed" ? labels.snoozed : labels.seenPending}</span><span className={`v2-tier-badge ${paper.qualityStage === "recommended" ? paper.recommendationTier || "browse" : paper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{paper.qualityStage === "recommended" ? recommendationTierLabel(paper.recommendationTier || "browse", locale) : paper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(paper, locale) : archiveQualityStagePresentation(paper.qualityStage, locale).label}</span><span>{readingStatusLabel(paper.readingStatus || "unread", locale)}</span></div></button>
           </div>
@@ -234,6 +235,7 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
           </div>}
           <div className="pi-library-management" id={managementId} hidden={!managing} role="group" aria-label={locale === "zh" ? "论文管理操作" : "Paper management actions"}>
             <button type="button" onClick={() => {rememberReading(paper.id);props.onExploreGraph(paper);}}>{locale === "zh" ? "在图谱中探索" : "Explore in graph"}</button>
+            <button type="button" onClick={() => {rememberReading(paper.id);props.onExploreGraph(paper,'similarity');}}>{locale === "zh" ? "找相似论文" : "Find similar papers"}</button>
             <select disabled={props.readingSaving} value={paper.readingStatus || "unread"} onChange={(event) => props.onReadingStatus(paper, event.target.value as ReadingStatus)} aria-label={locale === "zh" ? "阅读状态" : "Reading status"}>{(["unread", "queued", "reading", "read", "mastered", "cited"] as ReadingStatus[]).map((status) => <option value={status} key={status}>{readingStatusLabel(status, locale)}</option>)}</select>
             {!["accepted", "dismissed"].includes(paper.userState) ? <>
               <button type="button" onClick={() => props.onRelevant(paper)}>✓ {labels.relevant}</button>

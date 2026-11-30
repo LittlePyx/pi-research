@@ -1,3 +1,5 @@
+import { scholarlyReferenceProfiles, sharedReferenceEvidence, type ScholarlyReference } from "../../../lib/research-network";
+import { schemaInitializer } from "../../../lib/schema-initialization";
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import { BACKGROUND_ROLE_UPDATE_SQL, ROUTE_ROLE_EVIDENCE_PROMPT } from "../../../lib/route-role-evidence";
 import { recoverPaperAbstract } from "../../../lib/abstract-recovery";
@@ -107,6 +109,16 @@ type TrackPaperRow = {
   curation_evidence_json: string;
   curation_updated_at: string | null;
 };
+const ensureEdgeSources=schemaInitializer(async database=>{
+  await database.prepare(`CREATE TABLE IF NOT EXISTS research_paper_edge_sources (
+    edge_id TEXT PRIMARY KEY NOT NULL REFERENCES research_paper_edges(id) ON DELETE CASCADE,
+    shared_count INTEGER NOT NULL, works_json TEXT NOT NULL CHECK(json_valid(works_json) AND json_type(works_json)='array')
+  )`).run();
+},'research-edge-sources-v1');
+const paperEdgeRead=`SELECT e.id, e.source_paper_id, e.target_paper_id, e.kind, e.relation_kind, e.relationship_zh,
+  e.relationship_en, e.confidence, e.evidence_source, s.shared_count, s.works_json
+  FROM research_paper_edges e LEFT JOIN research_paper_edge_sources s ON s.edge_id=e.id WHERE e.space_id=?`;
+
 type PaperEdgeRow = {
   id: string;
   source_paper_id: string;
@@ -117,6 +129,8 @@ type PaperEdgeRow = {
   relationship_en: string;
   confidence: number;
   evidence_source: string;
+  shared_count?: number|null;
+  works_json?: string|null;
 };
 type PaperNetworkStateRow = {
   status: "idle" | "building" | "ready" | "partial" | "error";
@@ -398,7 +412,7 @@ type PaperNetworkEdgeDraft = {
 type SemanticScholarPaper = {
   paperId?: string;
   externalIds?: { DOI?: string } | null;
-  references?: Array<{ paperId?: string; externalIds?: { DOI?: string } | null }> | null;
+  references?: ScholarlyReference[] | null;
 };
 type DeepSeekResponse = {
   choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null; reasoning_content?: string | null } }>;
@@ -1507,6 +1521,7 @@ function toPaperEdge(row: PaperEdgeRow): ResearchPaperEdge {
     relationshipZh: row.relationship_zh,
     relationshipEn: row.relationship_en,
     confidence: row.confidence,
+    ...(row.shared_count && row.works_json ? {sharedReferences:row.shared_count,evidence:JSON.parse(row.works_json)} : {}),
     evidenceSource: row.evidence_source,
   };
 }
@@ -1536,7 +1551,7 @@ async function fetchScholarlyEdges(database: D1Database, spaceId: string, papers
   const eligible = papers.filter((paper) => paper.doi).slice(0, NETWORK_PAPER_LIMIT);
   if (eligible.length < 2) return { edges: [] as Array<Omit<ResearchPaperEdge, "id">>, coveredPaperIds: [] as string[] };
   const endpoint = new URL("https://api.semanticscholar.org/graph/v1/paper/batch");
-  endpoint.searchParams.set("fields", "paperId,externalIds,references.paperId,references.externalIds");
+  endpoint.searchParams.set("fields", "paperId,externalIds,references.paperId,references.externalIds,references.title,references.url,references.year");
   const options: RequestInit = {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
@@ -1553,18 +1568,16 @@ async function fetchScholarlyEdges(database: D1Database, spaceId: string, papers
   if (!response.ok) throw new Error(`Semantic Scholar returned ${response.status}`);
   const results = await response.json() as Array<SemanticScholarPaper | null>;
   const doiToPaperId = new Map(eligible.map((paper) => [paper.doi!.toLocaleLowerCase(), paper.id]));
-  const referencesByPaper = new Map<string, Set<string>>();
+  const referencesByPaper = scholarlyReferenceProfiles(results);
   const coveredPaperIds: string[] = [];
   const unique = new Map<string, Omit<ResearchPaperEdge, "id">>();
   results.forEach((result, index) => {
     const source = eligible[index];
     if (!source || !result?.references) return;
     coveredPaperIds.push(source.id);
-    const referenceKeys = new Set<string>();
     for (const reference of result.references) {
+      if (!reference) continue;
       const doi = reference.externalIds?.DOI?.trim().toLocaleLowerCase();
-      const referenceKey = doi ? `doi:${doi}` : reference.paperId ? `s2:${reference.paperId}` : "";
-      if (referenceKey) referenceKeys.add(referenceKey);
       const targetPaperId = doi ? doiToPaperId.get(doi) : null;
       if (!targetPaperId || targetPaperId === source.id) continue;
       const key = source.id + ":" + targetPaperId;
@@ -1580,19 +1593,17 @@ async function fetchScholarlyEdges(database: D1Database, spaceId: string, papers
       });
       if (unique.size >= 60) break;
     }
-    referencesByPaper.set(source.id, referenceKeys);
   });
   const similarityCandidates: Array<{ edge: Omit<ResearchPaperEdge, "id">; score: number }> = [];
   for (let leftIndex = 0; leftIndex < eligible.length; leftIndex += 1) {
     const left = eligible[leftIndex];
-    const leftReferences = referencesByPaper.get(left.id) || new Set<string>();
-    if (leftReferences.size < 2) continue;
+    const leftReferences = referencesByPaper[leftIndex];
+    if (!leftReferences || leftReferences.size < 2) continue;
     for (let rightIndex = leftIndex + 1; rightIndex < eligible.length; rightIndex += 1) {
       const right = eligible[rightIndex];
-      const rightReferences = referencesByPaper.get(right.id) || new Set<string>();
-      if (rightReferences.size < 2) continue;
-      let shared = 0;
-      for (const key of leftReferences) if (rightReferences.has(key)) shared += 1;
+      const rightReferences = referencesByPaper[rightIndex];
+      if (!rightReferences || rightReferences.size < 2) continue;
+      const {shared,evidence}=sharedReferenceEvidence(leftReferences,rightReferences);
       if (shared < 2) continue;
       const coupling = shared / Math.sqrt(leftReferences.size * rightReferences.size);
       if (coupling < 0.055) continue;
@@ -1604,6 +1615,7 @@ async function fetchScholarlyEdges(database: D1Database, spaceId: string, papers
           targetPaperId: right.id,
           kind: "similarity",
           relationKind: "bibliographic_coupling",
+          sharedReferences:shared,evidence,
           relationshipZh: `两篇论文共享 ${shared} 篇可核验参考文献，呈现较强的文献耦合关系。`,
           relationshipEn: `The papers share ${shared} verifiable references, indicating a meaningful bibliographic-coupling relationship.`,
           confidence,
@@ -1758,6 +1770,11 @@ async function replacePaperNetworkEdges(
          confidence = excluded.confidence, evidence_source = excluded.evidence_source`,
     ).bind(crypto.randomUUID(), spaceId, edge.sourcePaperId, edge.targetPaperId, edge.kind, edge.relationKind,
       edge.relationshipZh, edge.relationshipEn, edge.confidence, edge.evidenceSource));
+    if (edge.sharedReferences && edge.evidence?.length) {
+      statements.push(database.prepare(`INSERT OR REPLACE INTO research_paper_edge_sources(edge_id,shared_count,works_json)
+        SELECT id,?,? FROM research_paper_edges WHERE space_id=? AND source_paper_id=? AND target_paper_id=? AND kind=? AND relation_kind=?`)
+        .bind(edge.sharedReferences,JSON.stringify(edge.evidence),spaceId,edge.sourcePaperId,edge.targetPaperId,edge.kind,edge.relationKind));
+    }
   }
   if (statements.length) await database.batch(statements);
 }
@@ -1830,11 +1847,10 @@ async function rebuildPaperNetwork(
       nextCursor: selection.nextCursor,
     };
   }
-  const existingRows = await database.prepare(
-    "SELECT id, source_paper_id, target_paper_id, kind, relation_kind, relationship_zh, relationship_en, confidence, evidence_source FROM research_paper_edges WHERE space_id = ?",
-  ).bind(space.id).all<PaperEdgeRow>();
+  await ensureEdgeSources(database);
+  const existingRows = await database.prepare(paperEdgeRead).bind(space.id).all<PaperEdgeRow>();
   const availablePaperIds = new Set(papers.map((paper) => paper.id));
-  const cachedEdges = existingRows.results
+  const cachedEdges: Array<Omit<ResearchPaperEdge, "id">> = existingRows.results
     .filter((edge) => availablePaperIds.has(edge.source_paper_id) && availablePaperIds.has(edge.target_paper_id))
     .map((row) => {
       const edge = toPaperEdge(row);
@@ -1846,7 +1862,7 @@ async function rebuildPaperNetwork(
         relationshipZh: edge.relationshipZh,
         relationshipEn: edge.relationshipEn,
         confidence: edge.confidence,
-        evidenceSource: edge.evidenceSource,
+        evidenceSource: edge.evidenceSource, sharedReferences:edge.sharedReferences, evidence:edge.evidence,
       } satisfies Omit<ResearchPaperEdge, "id">;
     });
   const previousSources = stored.sources;
@@ -2191,7 +2207,7 @@ async function decideResearchRouteEvolution(
 async function readMap(database: D1Database, spaceId: string, extra: Record<string, unknown> = {}, seedBaselines = true) {
   const tracksResult = await database.prepare("SELECT id, title_zh, title_en, summary_zh, summary_en, search_queries, expansion_count, build_status, build_attempt_count, build_source_status_json, build_error, build_retry_at, user_role, monitoring_status, depth_score, support_score, interaction_score, intelligence_json, intelligence_model, intelligence_updated_at, intelligence_status, intelligence_attempt_count, intelligence_error, intelligence_retry_at, intelligence_lock_token, intelligence_lock_expires_at, intelligence_refresh_requested_at, updated_at FROM research_tracks WHERE space_id = ? ORDER BY position, created_at").bind(spaceId).all<TrackRow>();
   if (!tracksResult.results.length) return { ...emptyResearchMapState(), ...extra };
-  await ensureRouteMaintenanceSchema(database);
+  await Promise.all([ensureRouteMaintenanceSchema(database),ensureEdgeSources(database)]);
   if (seedBaselines) await ensureResearchRouteBaselines(database, spaceId);
   const [papersResult, edgesResult, paperEdgesResult, paperNetworkState, evidenceCountsResult, latestChangesResult, reviewQueueCountsResult, gapDiscoveryResult, discoveryEffectsResult, routePortfolioCounts, routeRevisionsResult, routeEffectivenessResult, routeExperimentResult] = await Promise.all([
     database.prepare(
@@ -2210,7 +2226,7 @@ async function readMap(database: D1Database, spaceId: string, extra: Record<stri
       .bind(spaceId).all<TrackPaperRow>(),
     database.prepare("SELECT id, source_track_id, target_track_id, kind, relationship_zh, relationship_en, strength FROM research_track_edges WHERE space_id = ? ORDER BY strength DESC, created_at")
       .bind(spaceId).all<TrackEdgeRow>(),
-    database.prepare("SELECT id, source_paper_id, target_paper_id, kind, relation_kind, relationship_zh, relationship_en, confidence, evidence_source FROM research_paper_edges WHERE space_id = ? ORDER BY kind, confidence DESC, created_at")
+    database.prepare(paperEdgeRead+" ORDER BY e.kind,e.confidence DESC,e.created_at")
       .bind(spaceId).all<PaperEdgeRow>(),
     database.prepare("SELECT status, built_paper_count, model, sources_json, error, updated_at FROM research_paper_network_states WHERE space_id = ? LIMIT 1")
       .bind(spaceId).first<PaperNetworkStateRow>(),

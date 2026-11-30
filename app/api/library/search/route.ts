@@ -1,5 +1,6 @@
 import {ensureSchema,getApiUser,getDatabase} from '../../../../db/repository';
 import {readLibraryPage} from '../../monitor/route';
+import {searchGraphOrigins} from '../../../../lib/search-graph-origins';
 import {librarySearchOptions} from '../../../../lib/library-search.mjs';
 import {attachPaperThumbnails,libraryThumbnailUrl,reusableThumbnailUrl,thumbnailMetadata} from '../../../../lib/paper-thumbnail';
 import {readCachedPaperFigureReferences} from '../../../../lib/paper-figure-lookup';
@@ -9,6 +10,7 @@ export async function GET(request:Request) {
  let options;try{options=librarySearchOptions(params)}catch{return Response.json({error:'Invalid offset'},{status:400})}
  const db=getDatabase();await ensureSchema(db);
  if(!await db.prepare('SELECT id FROM research_spaces WHERE id=? AND owner_user_id=?').bind(spaceId,user.userId).first())return Response.json({error:'Space not found'},{status:404});
+ if(params.get('purpose')==='graph-origin')return Response.json({papers:await searchGraphOrigins(db,spaceId,options.q)},{headers:{'Cache-Control':'private, no-store'}});
  const loaded=await readLibraryPage(db,spaceId,options);
  const saved=await attachPaperThumbnails(db,spaceId,loaded.papers).catch(()=>loaded.papers);
  const references=await readCachedPaperFigureReferences(db,saved.filter(paper=>!('thumbnail' in paper))).catch(()=>null);
