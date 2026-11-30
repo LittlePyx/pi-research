@@ -162,14 +162,16 @@ test('the route workbench restores legacy task and learning links in focused sub
   const panels=page.getByRole('navigation',{name:'路线工作台'});
   await expect(panels.getByRole('button')).toHaveText(['材料','阅读指南']);
   await panels.getByRole('button',{name:'阅读指南',exact:true}).click();
-  await page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'核查任务与记录',exact:true}).click();
+  const nextSteps=page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'下一步研究',exact:true});
+  await expect(nextSteps).toContainText('查看接下来要查什么，以及已保存的结果');
+  await nextSteps.click();
   await expect(page).toHaveURL(/#thread\/acceptance-quantum\/problem\?.*routeFocus=tasks/);
   const action=page.locator('#route-current-research-action');
   await expect(action).toContainText('核对反馈约束');
   await expect(action).toBeFocused();
   await expect(panels).toHaveCount(0);
   await page.goto('/#thread/acceptance-quantum/agenda?space=acceptance-library');
-  await expect(page.getByRole('heading',{name:'核查任务与记录',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'下一步研究',exact:true})).toBeVisible();
   await expect(action).toBeFocused();
   await expect(page.locator('#route-research-actions')).toContainText('Preserve qualifications');
   await page.getByRole('button',{name:'编辑研究问题',exact:true}).click();

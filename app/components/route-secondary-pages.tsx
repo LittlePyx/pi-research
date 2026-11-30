@@ -7,7 +7,7 @@ import "./route-secondary-pages.css";
 
 const pages = {
   judgment: { zh: "论文证据小结", en: "Paper evidence summary", icon: "document" },
-  tasks: { zh: "核查任务与记录", en: "Checks and history", icon: "list" },
+  tasks: { zh: "下一步研究", en: "Next research steps", icon: "list" },
   question: { zh: "研究问题", en: "Research question", icon: "question" },
   related: { zh: "延伸路线", en: "Related routes", icon: "route" },
   manage: { zh: "管理路线", en: "Manage route", icon: "settings" },
@@ -20,7 +20,7 @@ export function RouteReadingLinks({ locale, onOpen }: {
   const zh = locale === "zh";
   const descriptions = {
     judgment: zh ? "看共同发现、适用条件和论文出处" : "Find shared results, conditions, and citations",
-    tasks: zh ? "继续核对，查看已经记下的结果" : "Continue checks and see recorded results",
+    tasks: zh ? "查看接下来要查什么，以及已保存的结果" : "See what to check next and review saved results",
   };
   return <nav className="pi-route-reading-links" aria-label={zh ? "阅读与核查" : "Reading and checks"}>
     {(["judgment", "tasks"] as const).map(page => <button type="button" key={page} onClick={() => onOpen(page)} aria-label={pages[page][locale]}>
