@@ -392,7 +392,8 @@ test('a failed summary shows the reason beside retry and keeps it after reopenin
   await page.route(url=>url.pathname==='/api/research-synthesis',async route=>{
     if(route.request().method()==='POST'){
       posts++;
-      return route.fulfill({status:502,json:{error:'Generation returned an incomplete result after one retry'}});
+      return route.fulfill({status:502,json:{error:posts===1?'Generation returned an incomplete result after one retry':
+        'Synthesis did not pass independent evidence review: statement:1, overview'}});
     }
     return route.fulfill({json:{synthesis:{
       status:'error',stale:false,canGenerate:true,availablePaperCount:2,statements:[],
@@ -414,6 +415,10 @@ test('a failed summary shows the reason beside retry and keeps it after reopenin
   await page.reload();
   await expect(evidence.getByRole('alert')).toHaveText('模型返回的内容不完整。');
   expect(posts).toBe(1);
+  await retry.click();
+  await expect(evidence.getByRole('alert')).toHaveText('新版小结仍有内容缺少论文出处支持。');
+  await evidence.getByText('查看错误详情',{exact:true}).click();
+  await expect(evidence.getByText('草稿第 2 条、方向概览未通过出处核验。',{exact:true})).toBeVisible();
 });
 
 test('route management shows only the selected settings, activity or versions section',async({page},info)=>{

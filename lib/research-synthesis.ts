@@ -2,14 +2,33 @@ import { scopedSynthesisGap } from "./research-gap-scope.mjs";
 
 export type ResearchSynthesisKind = "consensus" | "disagreement" | "qualification" | "method_lineage" | "evidence_gap";
 
-/** The reviewer must cover every field; a single unsupported finding blocks publication. */
+type SynthesisReviewCheck = { id: string; verdict: "supported" | "unsupported"; reason: string };
+
+export function synthesisReviewIds(statementCount: number) {
+  return ["question", "overview", "changeSummary", "nextSearchQuery", ...Array.from({ length: statementCount }, (_, i) => `statement:${i}`)];
+}
+
+/** A usable audit uniquely covers every field and agrees with its own overall verdict. */
+export function readSynthesisReview(raw: unknown, statementCount: number) {
+  const review = raw as { verdict?: unknown; checks?: unknown } | null;
+  const expected = new Set(synthesisReviewIds(statementCount));
+  if (!Array.isArray(review?.checks) || review.checks.length !== expected.size) return null;
+  const rejected: SynthesisReviewCheck[] = [];
+  for (const check of review.checks as Array<Partial<SynthesisReviewCheck> | null>) {
+    if (!check || typeof check.id !== "string" || !expected.delete(check.id)) return null;
+    if (check.verdict === "unsupported") {
+      rejected.push({ id: check.id, verdict: check.verdict, reason: typeof check.reason === "string" ? check.reason.slice(0, 280) : "" });
+    } else if (check.verdict !== "supported") return null;
+  }
+  if (review.verdict !== (rejected.length ? "unsupported" : "supported")) return null;
+  return { rejected };
+}
+
 export function validateSynthesisReview(raw: unknown, statementCount: number) {
-  const review = raw as { verdict?: string; checks?: Array<{ id?: string; verdict?: string }> } | null;
-  const expected = ["question", "overview", "changeSummary", "nextSearchQuery", ...Array.from({ length: statementCount }, (_, i) => `statement:${i}`)];
-  if (review?.verdict !== "supported" || !Array.isArray(review.checks) || review.checks.length !== expected.length
-    || new Set(review.checks.map(c => c.id)).size !== expected.length
-    || expected.some(id => !review.checks!.some(c => c.id === id && c.verdict === "supported"))) {
-    throw new Error("Synthesis did not pass independent evidence review");
+  const review = readSynthesisReview(raw, statementCount);
+  if (!review) throw new Error("Source review returned an incomplete result");
+  if (review.rejected.length) {
+    throw new Error("Synthesis did not pass independent evidence review: " + review.rejected.map(check => check.id).join(", "));
   }
 }
 

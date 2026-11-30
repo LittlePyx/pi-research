@@ -492,7 +492,7 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       state = (await post({ action: "prepare", paperIds: workbookSources.map(s => s.id) })).workbook;
       assert.equal(state.stale, true); assert.equal(state.content, null);
     });
-    await t.test("a truncated paper summary retries once, passes independent review, and preserves saved findings if a later run fails", async () => {
+    await t.test("paper summaries retry incomplete audits, repair rejected claims, and retain the prior version on failure", async () => {
       const spaceId="summary-fixture",trackId="evidence";
       const claimIds=["summary-claim-a","summary-claim-b"];
       await sql([
@@ -519,7 +519,8 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
         {kind:"qualification",titleZh:"速率口径有别",titleEn:"Different rate definitions",textZh:"探测速率与生成速率应分别解读。",textEn:"Interpret detection and generation rates separately.",sourceClaimIds:claimIds,confidence:60},
       ]};
       const supported={verdict:"supported",checks:["question","overview","changeSummary","nextSearchQuery","statement:0","statement:1"].map(id=>({id,verdict:"supported"}))};
-      synthesisReplies.push({finish:"length",text:'{"statements":['},{value:summary},{text:" "},{value:supported});
+      synthesisReplies.push({finish:"length",text:'{"statements":['},{value:summary},
+        {value:{...supported,checks:supported.checks.slice(1)}},{value:supported});
       const saved=(await request(url,body)).synthesis;
       assert.equal(saved.status,"ready");
       assert.equal(saved.statements.length,2);
@@ -538,10 +539,26 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.deepEqual(retained.statements,saved.statements);
       assert.equal(synthesisCalls.length,6);
 
-      synthesisReplies.push({value:summary},{value:{...supported,verdict:"unsupported"}});
-      assert.match((await request(url,body,502)).error,/did not pass independent evidence review/);
-      assert.deepEqual((await request(read)).synthesis.statements,saved.statements);
-      assert.equal(synthesisCalls.length,8);
+      const rejected={verdict:"unsupported",checks:supported.checks.map(c=>c.id==="statement:1"
+        ? {...c,verdict:"unsupported",reason:"The quoted papers use different rate definitions."} : c)};
+      const repaired={...summary,statements:[summary.statements[0],{...summary.statements[1],
+        textZh:"应区分探测到的光子对速率与生成速率。",textEn:"Distinguish detected photon-pair rate from generation rate."}]};
+      synthesisReplies.push({value:summary},{value:rejected},{value:repaired},{value:supported});
+      const refreshed=(await request(url,body)).synthesis;
+      assert.equal(refreshed.status,"ready");
+      assert.equal(refreshed.statements[1].textEn,repaired.statements[1].textEn);
+      assert.deepEqual(refreshed.statements[1].sources.map(source=>source.claimId),claimIds);
+      const revisionInput=JSON.parse(synthesisCalls[8].messages[2].content);
+      assert.deepEqual(revisionInput.rejected.map(check=>check.id),["statement:1"]);
+      const finalAuditInput=JSON.parse(synthesisCalls[9].messages[1].content);
+      assert.equal(finalAuditInput.draft.statements[1].textEn,repaired.statements[1].textEn);
+      assert.deepEqual(finalAuditInput.requiredIds,supported.checks.map(check=>check.id));
+
+      synthesisReplies.push({value:summary},{value:rejected},{value:repaired},{value:rejected});
+      const notSaved=await request(url,body,502);
+      assert.equal(notSaved.error,"Synthesis did not pass independent evidence review: statement:1");
+      assert.deepEqual((await request(read)).synthesis.statements,refreshed.statements);
+      assert.equal(synthesisCalls.length,14);
     });
   } finally { await mf.dispose(); assert.ok(resolve(persist).startsWith(resolve(tmpdir())+sep+'pi-workbook-graph-')); await rm(persist,{recursive:true,force:true}); }
 });
