@@ -207,7 +207,7 @@ test('the route workbench restores legacy task and learning links in focused sub
   await expect(page).toHaveURL(/#thread\/acceptance-other\/evidence/);
 });
 
-test('route assessment reads only the selected judgment and groups its sources',async({page},info)=>{
+test('route summary shows all finding groups and each exposes its sources',async({page},info)=>{
   const source={
     claimId:'claim-for-check',paperId:'paper-for-check',title:'Feedback-assisted quantum communication',
     authors:'A. Researcher',venue:'arXiv',publishedAt:'2024-01-01',evidenceQuote:'The measurement assumes ideal feedback.',
@@ -224,6 +224,7 @@ test('route assessment reads only the selected judgment and groups its sources',
     questionZh:'反馈条件怎样约束比较？',overviewZh:'两篇论文的反馈设定不同。',changeSummaryZh:'本版补充了反馈开销的适用条件。',
     nextSearchQuery:'erasure channel feedback',nextSearchSourceStatementId:'feedback-gap',
     statements:[
+      statement('progress','method_lineage','反馈方法的进展','两种方法处理了不同任务。'),
       statement('conditions','qualification','理想反馈假设','需要区分是否假设理想反馈。'),
       statement('feedback-gap','evidence_gap','反馈开销尚需核实','摘要没有报告反馈开销。'),
     ],
@@ -254,22 +255,22 @@ test('route assessment reads only the selected judgment and groups its sources',
   await versionToggle.click();
   await expect(evidence.getByText(/置信度|1%/)).toHaveCount(0);
   const findings=evidence.getByRole('region',{name:'证据判断与来源',exact:true});
-  const selected=findings.locator('.pi-synthesis-finding');
-  await expect(selected).toHaveCount(1);
-  await expect(selected.getByRole('heading',{name:'理想反馈假设',exact:true})).toBeVisible();
-  await expect(selected.getByRole('button',{name:'检索相关材料',exact:true})).toHaveCount(0);
-  await selected.getByText('核对出处 · 1 篇论文',{exact:true}).click();
-  await expect(selected.getByText(source.evidenceQuote,{exact:true})).toBeVisible();
-  await expect(selected.getByText(duplicate.evidenceQuote,{exact:true})).toBeVisible();
-  await expect(selected.getByRole('heading',{name:source.title,exact:true})).toHaveCount(1);
-  await expect(selected.getByRole('link',{name:'打开来源 ↗',exact:true}).first()).toHaveAttribute('href',source.sourceUrl);
-  const choose=findings.getByRole('combobox',{name:'选择判断',exact:true});
-  if(await choose.isVisible()) await choose.selectOption('feedback-gap');
-  else await findings.getByRole('button',{name:/反馈开销尚需核实/}).click();
-  await expect(selected.getByRole('heading',{name:'反馈开销尚需核实',exact:true})).toBeVisible();
-  await expect(selected.getByRole('button',{name:'检索相关材料',exact:true})).toBeVisible();
-  await selected.getByText('查看检索式',{exact:true}).click();
-  await expect(selected.locator('code')).toHaveText('erasure channel feedback');
+  const progress=findings.getByRole('region',{name:'研究进展',exact:true});
+  const condition=findings.getByRole('region',{name:'适用条件',exact:true});
+  const gap=findings.getByRole('region',{name:'证据缺口',exact:true});
+  await expect(progress.getByRole('heading',{name:'反馈方法的进展',exact:true})).toBeVisible();
+  await expect(condition.getByRole('heading',{name:'理想反馈假设',exact:true})).toBeVisible();
+  await expect(gap.getByRole('heading',{name:'反馈开销尚需核实',exact:true})).toBeVisible();
+  for(const section of [progress,condition,gap]){
+    await section.getByText('核对出处 · 1 篇论文',{exact:true}).click();
+    await expect(section.getByText(source.evidenceQuote,{exact:true})).toBeVisible();
+    await expect(section.getByText(duplicate.evidenceQuote,{exact:true})).toBeVisible();
+    await expect(section.getByRole('link',{name:source.title,exact:true})).toHaveAttribute('href',source.sourceUrl);
+  }
+  await expect(condition.getByRole('button',{name:'检索相关材料',exact:true})).toHaveCount(0);
+  await expect(gap.getByRole('button',{name:'检索相关材料',exact:true})).toBeVisible();
+  await gap.getByText('查看检索式',{exact:true}).click();
+  await expect(gap.locator('code')).toHaveText('erasure channel feedback');
   expect(await evidence.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({path:info.outputPath('route-judgment.png')});
   const explore=evidence.getByRole('navigation',{name:'继续探索这条路线'});
@@ -355,35 +356,32 @@ test('route figures show both setups and only appear under matching evidence',as
   await guide.screenshot({path:info.outputPath('aligned-route-figures.png')});
   await page.getByRole('navigation',{name:'阅读与核查',exact:true}).getByRole('button',{name:'论文证据小结',exact:true}).click();
   const evidence=page.getByRole('region',{name:'小结内容',exact:true});
-  const selected=evidence.locator('.pi-synthesis-finding');
-  const select=async(id,label)=>{
-    const choose=evidence.getByRole('combobox',{name:'选择判断',exact:true});
-    if(await choose.isVisible())await choose.selectOption(id);
-    else await evidence.getByRole('button',{name:new RegExp(label)}).click();
-    await expect(selected.getByRole('heading',{name:label,exact:true})).toBeVisible();
-  };
-  const openSource=()=>selected.getByText('核对出处 · 1 篇论文',{exact:true}).click();
-  await expect(selected.getByRole('heading',{name:'跨境链路长期运行',exact:true})).toBeVisible();
+  const findingCard=label=>evidence.locator('.pi-synthesis-finding').filter({
+    has:page.getByRole('heading',{name:label,exact:true}),
+  });
+  const openSource=card=>card.getByText('核对出处 · 1 篇论文',{exact:true}).click();
+  const figureButton=card=>card.getByRole('button',{name:'放大原文图 2',exact:true});
+  const run=findingCard('跨境链路长期运行');
+  await expect(run).toBeVisible();
   expect(reads).toEqual([]);
-  await openSource();
-  await expect(selected.getByText(/114 ps 符合窗/)).toBeVisible();
-  const openFigure=selected.getByRole('button',{name:'放大原文图 2',exact:true});
-  await openFigure.click();
+  await openSource(run);
+  await expect(run.getByText(/114 ps 符合窗/)).toBeVisible();
+  await figureButton(run).click();
   const dialog=page.getByRole('dialog',{name:'原文图 2',exact:true});
   await expectCenteredDialog(dialog);
   await expect.poll(()=>dialog.getByRole('img').evaluate(image=>image.naturalWidth)).toBe(1994);
   await expect(dialog.getByRole('link',{name:'查看原论文图注',exact:true})).toHaveAttribute('href',figure.sourceUrl);
   await dialog.getByRole('button',{name:'关闭图片',exact:true}).click();
-  await select('window','误码率的测量条件');
-  await openSource();
-  await expect(openFigure).toBeVisible();
-  await select('other-edition','另一版的测量条件');
-  await openSource();
+  const window=findingCard('误码率的测量条件');
+  await openSource(window);
+  await expect(figureButton(window)).toBeVisible();
+  const other=findingCard('另一版的测量条件');
+  await openSource(other);
   await expect.poll(()=>reads.length).toBe(3);
-  await expect(openFigure).toHaveCount(0);
-  await select('unlinked','缺少图号的证据');
-  await openSource();
-  await expect(openFigure).toHaveCount(0);
+  await expect(figureButton(other)).toHaveCount(0);
+  const unlinked=findingCard('缺少图号的证据');
+  await openSource(unlinked);
+  await expect(figureButton(unlinked)).toHaveCount(0);
   expect(reads).toEqual(Array(3).fill({method:'GET',saved:'1'}));
 });
 

@@ -103,7 +103,7 @@ async function requestSynthesisJson(
           messages: compact ? [...messages, {
             role: "user",
             content: phase === "Generation"
-              ? "Return one complete compact JSON object with exactly 2 concise, traceable statements. Keep the required bilingual fields."
+              ? "Return one complete compact JSON object with three concise, traceable statements covering progress, conditions, and an evidence gap. Keep the required bilingual fields."
               : "Return one complete compact JSON object. Cover every required ID and keep each reason to one short phrase.",
           }] : messages,
           thinking: { type: compact ? "disabled" : "enabled" },
@@ -346,7 +346,7 @@ export async function POST(request: Request) {
         RESEARCH_GAP_SCOPE_PROMPT,
         "For each evidence_gap, titleZh/En must name its own short neutral topic (at most 96 characters), not a field-wide absence claim. Each gap has its own sourceClaimIds. Only nextSearchQuery targets the strongest gap; do not reuse that query as every gap's topic.",
         "Use only exact supplied claim IDs. consensus, disagreement, and method_lineage must compare at least two papers. Distinguish a real contradiction from different assumptions, datasets, metrics, regimes, or goals; use qualification when the apparent conflict is conditional. Never treat absence from supplied papers as proof of absence from the field.",
-        "Return 2 to 4 short findings based on the strongest cited evidence. Use one short sentence per overview and no more than two short sentences in each textZh/textEn. Include distinctions that materially change how the papers should be read. nextSearchQuery must be one concise English scholarly query aimed at the strongest evidence gap, without dates or Boolean syntax.",
+        "Return 3 to 5 short findings based on the strongest cited evidence. Include research progress (consensus, disagreement, or method_lineage), the applicable conditions (qualification), and a specific evidence_gap. Give each its own sourceClaimIds. Do not fabricate any of these if the available claims do not support it. Use one short sentence per overview and no more than two short sentences in each textZh/textEn. Include distinctions that materially change how the papers should be read. nextSearchQuery must be one concise English scholarly query aimed at the strongest evidence gap, without dates or Boolean syntax.",
         "Every factual statement must be traceable through sourceClaimIds to the supplied exact quote and locator. Your cross-paper conclusion is synthesis, not a quote from any one paper. Lower confidence when evidence is abstract-only or source coverage is thin.",
         `Previous saved synthesis, if any: ${JSON.stringify(previous)}`,
         `Grounded claim records: ${JSON.stringify(current.claims.map((claim) => ({

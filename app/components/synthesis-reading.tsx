@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { plainMathText } from "../../lib/math-text";
 import { MathText } from "./math-text";
 import { RoutePaperFigure } from "./paper-figure";
 import "./synthesis-reading.css";
@@ -40,7 +39,9 @@ export function SynthesisSourceDetails({ sources, locale, figureSpaceId }: { sou
     <summary>{zh ? `核对出处 · ${byPaper.size} 篇论文` : `Check sources · ${byPaper.size} papers`}</summary>
     <div className="pi-synthesis-source-list">{Array.from(byPaper.values(), ([paper, ...otherExcerpts]) =>
       <article key={paper.paperId}>
-        <h4><MathText inline>{paper.title}</MathText></h4>
+        <h4>{/^https?:\/\//i.test(paper.sourceUrl)
+          ? <a href={paper.sourceUrl} target="_blank" rel="noreferrer"><MathText inline>{paper.title}</MathText></a>
+          : <MathText inline>{paper.title}</MathText>}</h4>
         <p className="pi-synthesis-bibliography">{[paper.venue, paper.publishedAt?.slice(0, 4)].filter(Boolean).join(" · ")}</p>
         {[paper, ...otherExcerpts].map(source => {
           const reference = expanded && figureSpaceId ? excerptFigure(source, zh) : undefined;
@@ -66,16 +67,17 @@ export function SynthesisReading({ synthesis: s, locale, figureSpaceId, scope, o
   synthesis: SynthesisReadingData; locale: "zh" | "en"; figureSpaceId?: string; scope: string; onScanGap: () => void;
 }) {
   const zh = locale === "zh";
-  const [selected, setSelected] = useState("");
-  const active = s.statements.find(item => item.id === selected) || s.statements[0];
-  if (!active) return null;
   const previousFocus = zh ? s.questionZh : s.questionEn;
   const overview = zh ? s.overviewZh : s.overviewEn;
   const changeSummary = zh ? s.changeSummaryZh : s.changeSummaryEn;
-  const labels: Record<string, string> = zh ?
-    { consensus: "共同结论", disagreement: "分歧", qualification: "适用条件", method_lineage: "方法联系", evidence_gap: "证据缺口" } :
-    { consensus: "Shared findings", disagreement: "Disagreement", qualification: "Conditions", method_lineage: "Method connections", evidence_gap: "Evidence gap" };
-  const statementTitle = (item: Statement) => zh ? item.titleZh : item.titleEn;
+  const groups = [
+    { id: "progress", title: zh ? "研究进展" : "Research progress",
+      findings: s.statements.filter(item => item.kind !== "qualification" && item.kind !== "evidence_gap") },
+    { id: "conditions", title: zh ? "适用条件" : "Conditions",
+      findings: s.statements.filter(item => item.kind === "qualification") },
+    { id: "gaps", title: zh ? "证据缺口" : "Evidence gaps",
+      findings: s.statements.filter(item => item.kind === "evidence_gap") },
+  ];
   const next = s.statements.find(item => item.id === s.nextSearchSourceStatementId && item.kind === "evidence_gap");
   const search = s.nextSearchQuery && <div className="pi-synthesis-next-step">
     <button type="button" className="pi-route-control" disabled={s.stale} onClick={onScanGap}>{zh ? "检索相关材料" : "Search related material"}</button>
@@ -89,30 +91,19 @@ export function SynthesisReading({ synthesis: s, locale, figureSpaceId, scope, o
       {overview && <p><MathText>{overview}</MathText></p>}
       {scope && <p className="pi-synthesis-scope"><MathText>{scope}</MathText></p>}
     </section>
-    <section className="pi-synthesis-findings" aria-label={zh ? "证据判断与来源" : "Findings and sources"} data-multiple={s.statements.length > 1}>
-      {s.statements.length > 1 && <>
-        <div className="pi-synthesis-picker" role="group" aria-label={zh ? "选择判断" : "Choose a finding"}>
-          {s.statements.map(item => <button type="button" key={item.id} aria-pressed={active.id === item.id} onClick={() => setSelected(item.id)}>
-            <small>{labels[item.kind] || item.kind}</small>
-            <MathText inline>{statementTitle(item)}</MathText>
-          </button>)}
-        </div>
-        <label className="pi-synthesis-select">{zh ? "选择判断" : "Choose a finding"}
-          <select value={active.id} onChange={event => setSelected(event.target.value)}>
-            {s.statements.map(item => <option key={item.id} value={item.id}>{labels[item.kind] || item.kind} · {plainMathText(statementTitle(item))}</option>)}
-          </select>
-        </label>
-      </>}
-      <article className="pi-synthesis-finding" key={active.id}>
-        <p className="pi-synthesis-kind">{labels[active.kind] || active.kind}</p>
-        <h3><MathText inline>{statementTitle(active)}</MathText></h3>
-        <div className="pi-synthesis-finding-body">
-          <p><MathText>{zh ? active.textZh : active.textEn}</MathText></p>
-          {active.sources.length > 0 && <SynthesisSourceDetails sources={active.sources} locale={locale} figureSpaceId={figureSpaceId} />}
-          {active.id === next?.id && search}
-        </div>
-      </article>
-    </section>
+    <div className="pi-synthesis-findings" role="region" aria-label={zh ? "证据判断与来源" : "Findings and sources"}>
+      {groups.map(group => <section className="pi-synthesis-group" key={group.id} aria-labelledby={"synthesis-" + group.id}>
+        <h2 id={"synthesis-" + group.id}>{group.title}</h2>
+        {group.findings.length ? group.findings.map(item => <article className="pi-synthesis-finding" key={item.id}>
+          <h3><MathText inline>{zh ? item.titleZh : item.titleEn}</MathText></h3>
+          <div className="pi-synthesis-finding-body">
+            <p><MathText>{zh ? item.textZh : item.textEn}</MathText></p>
+            {item.sources.length > 0 && <SynthesisSourceDetails sources={item.sources} locale={locale} figureSpaceId={figureSpaceId} />}
+            {item.id === next?.id && search}
+          </div>
+        </article>) : <p className="pi-synthesis-group-empty">{zh ? "本版小结暂无这一类条目。" : "This version has no findings in this section."}</p>}
+      </section>)}
+    </div>
     {!next && search && <details className="pi-synthesis-context"><summary>{zh ? "补查依据" : "Find additional evidence"}</summary>{search}</details>}
     <footer className="pi-synthesis-meta">
       {changeSummary || previousFocus ? <details className="pi-synthesis-context">

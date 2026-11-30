@@ -1215,9 +1215,6 @@ function confirmedRouteEvidenceCount(track: ResearchTrack) {
   return (track as ResearchTrack & { confirmedEvidenceCount?: number }).confirmedEvidenceCount ?? track.papers.length;
 }
 
-function pendingRouteEvidenceCount(track: ResearchTrack) {
-  return (track as ResearchTrack & { pendingEvidenceCount?: number }).pendingEvidenceCount ?? 0;
-}
 
 type RouteQualityPipeline = {
   queued: number;
@@ -1518,31 +1515,6 @@ function routePaperCurationSourceLabel(paper: ResearchTrackPaper, locale: Locale
   if (paper.curationSource === "user_evidence_confirmation") return locale === "zh" ? "用户证据确认" : "User evidence confirmation";
   if (paper.curationSource === "user_network_acceptance") return locale === "zh" ? "引用网络确认" : "Citation-network confirmation";
   return locale === "zh" ? "路线人工复核" : "Route curation review";
-}
-
-function directionHeatLabel(level: ResearchTrack["heatLevel"], locale: Locale) {
-  const labels: Record<ResearchTrack["heatLevel"], Localized> = {
-    hot: { zh: "高热", en: "Hot" },
-    rising: { zh: "升温", en: "Rising" },
-    steady: { zh: "稳定", en: "Steady" },
-    quiet: { zh: "低频", en: "Quiet" },
-  };
-  return labels[level][locale];
-}
-
-function directionHeatTitle(track: ResearchTrack, locale: Locale) {
-  return locale === "zh"
-    ? `当前发现热度 ${track.heatScore}；近 6 个月发现 ${track.recentPaperCount} 篇代表论文。基于 Pi 当前扫描范围，不代表全领域绝对排名。`
-    : `Discovery heat ${track.heatScore}; ${track.recentPaperCount} representative papers found in the last six months. Based on Pi's current discovery scope, not an absolute field ranking.`;
-}
-
-function researchTrackBuildSummary(track: ResearchTrack, locale: Locale) {
-  if (track.buildStatus === "queued") return locale === "zh" ? "等待首次补充" : "Awaiting first evidence pass";
-  if (track.buildStatus === "retryable") return locale === "zh" ? "来源或模型暂不可用 · 等待重试" : "Source or model unavailable · retry pending";
-  if (track.buildStatus === "empty") return locale === "zh" ? "健康来源暂未找到可见证据" : "No visible evidence from healthy sources yet";
-  if (track.buildStatus === "failed") return locale === "zh" ? "本轮来源不可用 · 可稍后重试" : "Sources unavailable in this run · retry later";
-  const evidenceCounts = `${confirmedRouteEvidenceCount(track)} ${locale === "zh" ? "篇已确认纳入" : "confirmed in route"} · ${track.papers.length} ${locale === "zh" ? "篇代表作" : "representatives"}${pendingRouteEvidenceCount(track) ? ` · ${pendingRouteEvidenceCount(track)} ${locale === "zh" ? "待确认" : "pending"}` : ""}`;
-  return track.buildStatus === "partial" ? `${locale === "zh" ? "部分可用" : "Partially available"} · ${evidenceCounts}` : evidenceCounts;
 }
 
 function timeValue(value: string | null | undefined) {
@@ -2534,7 +2506,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [openingLearningResourceId, setOpeningLearningResourceId] = useState<string | null>(null);
   const [notificationsExpanded, setNotificationsExpanded] = useState(false);
   const [snapshotDraft, setSnapshotDraft] = useState<SnapshotDraft | null>(null);
-  useEffect(() => setSnapshotDraft(null), [activeSpaceId]);
+  if (snapshotDraft && snapshotDraft.spaceId !== activeSpaceId) setSnapshotDraft(null);
   const [researchImports, setResearchImports] = useState<ResearchImportRecord[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   const [importSourceKind, setImportSourceKind] = useState<ImportSourceKind>("chat");
@@ -5590,6 +5562,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       }}
       onTasks={()=>setResearchRouteTab("problem","tasks")}
       onCompare={context=>openWorkbook(thread.id,context)}
+      // eslint-disable-next-line react-hooks/refs -- The callback runs after the user clicks.
       onResume={(id,check)=>resumeRouteComparison(thread.id,id,check)}/>
   </DeferredWorkspacePanel>;
   const renderRouteSubview = (thread: ResearchTrack, page: ResearchRouteSubview) => {
@@ -5604,12 +5577,14 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
           synthesis={researchSynthesis} stage={researchSynthesisStage} error={researchSynthesisError} locale={locale} figureSpaceId={demo ? undefined : activeSpace.id}
           scope={zh ? thread.summaryZh : thread.summaryEn}
           savedQuestion={researchProblemState?.problem?.status === "active" ? researchProblemState.problem.question : undefined}
+          // eslint-disable-next-line react-hooks/refs -- The callback runs after the user clicks.
           onAsk={() => askAboutResearchRoute(thread, "follow-up")} onEditQuestion={() => open("question")}
           reviewStages={Object.fromEntries(historyPapers.map(paper => [paper.id, paper.qualityStage]))}
           onMaterials={() => setResearchRouteTab("evidence")} onPaper={id => void openRoutePaper(id)}
           onRefresh={() => void refreshResearchSynthesis(thread)} onRetryRead={() => setSynthesisReadRevision(value => value + 1)}
           onScanGap={() => void scanResearchRouteGap(thread)} />
         {saved?.decision && <RouteSavedJudgment saved={saved} locale={locale}
+          // eslint-disable-next-line react-hooks/refs -- The callback runs after the user clicks.
           onOpen={() => openWorkbook(thread.id, undefined, undefined, saved.id, { workbookPanel: "evidence" })} />}
       </div>;
     } else if (page === "tasks" || page === "question") {
@@ -6394,7 +6369,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               const focus = step.guidanceStatus === "grounded" && step.resources.some(resource => learningResourcePaperId(resource) === selectedMonitorPaper.id) ? (locale === "zh" ? step.readFocusZh : step.readFocusEn) : "";
               return <aside className="pi-paper-study-context"><span>{activeLearningState.path.target} / <MathText inline>{locale === "zh" ? step.titleZh : step.titleEn}</MathText></span>{focus && <p><strong>{locale === "zh" ? "本次阅读重点：" : "Reading focus: "}</strong><MathText inline>{focus}</MathText></p>}<button type="button" onClick={() => navigate("learn")}>{locale === "zh" ? "返回学习阶段" : "Return to stage"} →</button></aside>;
             })()}
-            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions"><a className="v2-original-link" href={paperSourceUrl || "#"} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{t.openOriginal} ↗</a><button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions" key={selectedMonitorPaper.id} {...paperActions.details}><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div className="pi-action-list" onClick={event=>{if(event.target instanceof Element&&event.target.closest("button:not([disabled])"))paperActions.close(true)}}>{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => returnPaperToInbox(selectedMonitorPaper)}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "relevant")}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => saveFeedback(selectedMonitorPaper, "later")}>◷ {t.readLater}</button><button type="button" onClick={() => requestPaperDecision(selectedMonitorPaper, "not_relevant")}>× {t.notRelevant}</button>{!demo&&<button type="button" onClick={() => sharePaperSnapshot(selectedMonitorPaper)}>{t.sharePaper}</button>}</div></details></div></div>
+            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions"><a className="v2-original-link" href={paperSourceUrl || "#"} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{t.openOriginal} ↗</a><button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions" key={selectedMonitorPaper.id} {...paperActions.details}><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div className="pi-action-list">{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => { paperActions.close(true); returnPaperToInbox(selectedMonitorPaper); }}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "relevant"); }}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => { paperActions.close(true); saveFeedback(selectedMonitorPaper, "later"); }}>◷ {t.readLater}</button><button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "not_relevant"); }}>× {t.notRelevant}</button>{!demo&&<button type="button" onClick={() => { paperActions.close(true); sharePaperSnapshot(selectedMonitorPaper); }}>{t.sharePaper}</button>}</div></details></div></div>
             <div className="v2-paper-detail-grid">
               <div className="pi-paper-panel" hidden={paperPanel!=="reading"}>
                 <section className="pi-paper-overview" aria-labelledby="pi-paper-overview-title">
