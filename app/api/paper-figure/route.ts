@@ -1,6 +1,7 @@
 import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
 import {fetchExternalSource} from '../../../lib/external-source-throttle';
 import {figureArxivId,selectPaperFigures} from '../../../lib/paper-figure';
+import {guideOriginals} from '../../../lib/route-guide-figures';
 import {lookupFigures,paperFigureIdentity,readCachedPaperFigureCatalog,unavailableFigure} from '../../../lib/paper-figure-lookup';
 import {PDF_CROP_BYTES,PDF_THUMBNAIL_BYTES,pdfCropKey,readPaperThumbnailMetadata,savedPaperCover} from '../../../lib/paper-thumbnail';
 
@@ -54,15 +55,16 @@ export async function GET(request:Request) {
    readCachedPaperFigureCatalog(db,paper).catch(()=>[]),
   ]);
   const cover=stored&&savedPaperCover(stored,spaceId,paper);
-  const known=[editorial?.figure,...(editorial?.moreFigures||[]),...cached].filter(item=>item!=null);
+  const known=[...guideOriginals(editorial),...cached.flatMap(guideOriginals)];
   const matching=cover&&known.find(item=>item.sourceUrl===cover.sourceUrl&&item.label===cover.label&&item.version===cover.version);
   const saved=cover&&{...matching,...cover,caption:cover.caption||matching?.caption||'',captionEn:cover.captionEn||matching?.captionEn,
    originalUrl:cover.originalUrl||matching?.originalUrl||matching?.url};
   const candidates=saved?[saved,...known]:known;
   const [figure,...moreFigures]=candidates.filter((item,index)=>candidates.findIndex(other=>
    other.sourceUrl===item.sourceUrl&&other.label===item.label&&other.version===item.version)===index);
-  return Response.json(figure?{status:'available',figure,moreFigures}:unavailableFigure,
-   {headers:{'Cache-Control':figure?'private, max-age=300':'private, no-cache'}});
+  const linkedFigures=[...(editorial?.linkedFigures||[]),...cached.flatMap(result=>result.linkedFigures||[])];
+  return Response.json({status:figure?'available':linkedFigures.length?'source_only':'unavailable',figure:figure||null,moreFigures,linkedFigures},
+   {headers:{'Cache-Control':figure||linkedFigures.length?'private, max-age=300':'private, no-cache'}});
  }
  if(!open&&!pdfRequest&&!params.has('retry')&&!editorial?.figure){
   const stored=await readPaperThumbnailMetadata(db,spaceId,[paper]).catch(()=>null);

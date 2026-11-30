@@ -62,12 +62,14 @@ export function SynthesisSourceDetails({ sources, locale, figureSpaceId }: { sou
   </details>;
 }
 
-export function SynthesisReading({ synthesis: s, locale, figureSpaceId, onScanGap }: { synthesis: SynthesisReadingData; locale: "zh" | "en"; figureSpaceId?: string; onScanGap: () => void }) {
+export function SynthesisReading({ synthesis: s, locale, figureSpaceId, scope, onScanGap }: {
+  synthesis: SynthesisReadingData; locale: "zh" | "en"; figureSpaceId?: string; scope: string; onScanGap: () => void;
+}) {
   const zh = locale === "zh";
   const [selected, setSelected] = useState("");
   const active = s.statements.find(item => item.id === selected) || s.statements[0];
   if (!active) return null;
-  const question = zh ? s.questionZh : s.questionEn;
+  const previousFocus = zh ? s.questionZh : s.questionEn;
   const overview = zh ? s.overviewZh : s.overviewEn;
   const changeSummary = zh ? s.changeSummaryZh : s.changeSummaryEn;
   const labels: Record<string, string> = zh ?
@@ -82,10 +84,11 @@ export function SynthesisReading({ synthesis: s, locale, figureSpaceId, onScanGa
 
   return <div className="pi-synthesis-reading">
     {s.stale && <p className="pi-route-inline-notice" role="status">{zh ? "材料已变化，请按当前证据重新核对上一版判断。" : "Materials changed. Review the previous findings against current evidence."}</p>}
-    {(question || overview) && <div className="pi-synthesis-overview">
-      {question && <h2><MathText inline>{question}</MathText></h2>}
+    <section className="pi-synthesis-overview" aria-labelledby="synthesis-overview-title">
+      <h2 id="synthesis-overview-title">{zh ? "路线证据概览" : "Evidence across this route"}</h2>
       {overview && <p><MathText>{overview}</MathText></p>}
-    </div>}
+      {scope && <p className="pi-synthesis-scope"><MathText>{scope}</MathText></p>}
+    </section>
     <section className="pi-synthesis-findings" aria-label={zh ? "证据判断与来源" : "Findings and sources"} data-multiple={s.statements.length > 1}>
       {s.statements.length > 1 && <>
         <div className="pi-synthesis-picker" role="group" aria-label={zh ? "选择判断" : "Choose a finding"}>
@@ -112,9 +115,11 @@ export function SynthesisReading({ synthesis: s, locale, figureSpaceId, onScanGa
     </section>
     {!next && search && <details className="pi-synthesis-context"><summary>{zh ? "补查依据" : "Find additional evidence"}</summary>{search}</details>}
     <footer className="pi-synthesis-meta">
-      {changeSummary ? <details className="pi-synthesis-context">
+      {changeSummary || previousFocus ? <details className="pi-synthesis-context">
         <summary>{zh ? `小结版本 · ${s.sourcePaperCount} 篇论文` : `Summary version · ${s.sourcePaperCount} papers`}</summary>
-        <p><MathText>{changeSummary}</MathText></p>
+        {changeSummary && <p><MathText>{changeSummary}</MathText></p>}
+        {previousFocus && <p><strong>{zh ? "上一版小结的切入点（Pi 生成）" : "Focus chosen by Pi for the previous summary"}</strong><br />
+          <MathText inline>{previousFocus}</MathText></p>}
       </details> : <span>{zh ? `综合 ${s.sourcePaperCount} 篇论文` : `Based on ${s.sourcePaperCount} papers`}</span>}
       <span>{zh ? "Pi 整理 · 引用前请核对原文" : "Summarized by Pi · Check original sources before citing"}</span>
     </footer>

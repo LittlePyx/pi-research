@@ -6,6 +6,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from '../lib/editorial-paper-figure.ts';
 import {naturePaperFigures} from '../lib/nature-paper-figure.ts';
+import {guideFigureLabels,guideFigureSource,guideOriginals} from '../lib/route-guide-figures.ts';
+import {quantumWorkspaceRoutes} from '../lib/quantum-workspace.ts';
 import {quantumEditorial,quantumPapers} from '../lib/quantum-experiment-preview.mjs';
 import {quantumCommunicationPapers,quantumMemoryPapers,quantumTimingPapers} from '../lib/quantum-experiment-additions.mjs';
 const built=await build({entryPoints:['lib/paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
@@ -839,4 +841,29 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(downloaded.status,200);
  assert.match(await downloaded.text(),/^%PDF-/);
  sqlite.close();
+});
+
+test('reading guides cover each cited figure in both languages across the seeded routes',()=>{
+  assert.deepEqual(guideFigureLabels('图 2A、图 2B–D 和图 3–5'),['2','3','4','5']);
+  assert.deepEqual(guideFigureLabels('Figs. 2–4 and Supplementary Fig. S2'),['2','3','4','S2']);
+  assert.deepEqual(guideFigureLabels('图 1 看 129 公里和 119 公里'),['1']);
+  for(const route of quantumWorkspaceRoutes){
+    let cited=0;
+    for(const paper of route.papers){
+      const labels=guideFigureLabels(paper.focus);
+      assert.deepEqual(guideFigureLabels(paper.focusEn),labels,paper.title);
+      const entry=editorialPaperFigure(paper.doi);
+      for(const label of labels){
+        cited++;
+        const original=guideOriginals(entry).find(item=>item.label===label);
+        if(original?.url.startsWith('/brief-demo/')){
+          assert.ok(readFileSync(new URL('../public'+original.url,import.meta.url)).length>1000,paper.title+' Figure '+label);
+        }else{
+          const link=original?.sourceUrl||guideFigureSource(label,paper.doi,'https://doi.org/'+paper.doi,entry?.linkedFigures?.find(item=>item.label===label));
+          assert.match(link,/\/figures\/\d+$|#(?:[A-Za-z0-9_]\S*)$/i,paper.title+' Figure '+label);
+        }
+      }
+    }
+    assert.ok(cited>=2,route.titleEn);
+  }
 });

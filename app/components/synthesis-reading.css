@@ -9,6 +9,13 @@
 .pi-synthesis-overview h2 { margin: 0; max-width: 72ch; color: #263e59; font-size: clamp(1rem, 2vw, 1.175rem); line-height: 1.55; }
 .pi-synthesis-overview p { margin: 0; max-width: 78ch; color: #3b5068; line-height: 1.7; }
 .pi-synthesis-overview h2 + p { margin-top: 6px; }
+.pi-synthesis-overview p.pi-synthesis-scope { color: #52647b; font-size: .875rem; margin-top: 8px; }
+.pi-synthesis-actions {
+  display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center;
+  border-top: 1px solid #e1e7ee; margin-top: 16px; padding-top: 10px;
+}
+.pi-synthesis-actions > p { flex-basis: 100%; margin: 0; color: #455b72; font-size: .875rem; line-height: 1.6; }
+.pi-synthesis-actions .pi-route-text-action { min-height: 44px; }
 .pi-synthesis-findings { min-width: 0; }
 .pi-synthesis-findings[data-multiple="true"] {
   display: grid;

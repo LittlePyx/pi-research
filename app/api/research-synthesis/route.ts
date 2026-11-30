@@ -340,7 +340,8 @@ export async function POST(request: Request) {
       { role: "user", content: [
         `Research direction: ${context.track.title_zh} / ${context.track.title_en}`,
         `Direction scope: ${context.track.summary_zh} / ${context.track.summary_en}`,
-        "Return a JSON object with keys questionZh, questionEn, overviewZh, overviewEn, changeSummaryZh, changeSummaryEn, nextSearchQuery, confidence, and statements.",
+        "Return a JSON object with keys overviewZh, overviewEn, changeSummaryZh, changeSummaryEn, nextSearchQuery, confidence, and statements.",
+        "Start with a declarative overview of the available evidence across this research direction. Cover its most important subtopics where the supplied papers support them. Do not frame the synthesis as an answer to a single question or imply a comprehensive survey of the field.",
         "Each statement must contain kind=consensus|disagreement|qualification|method_lineage|evidence_gap, titleZh/En, textZh/En, confidence, sourceClaimIds.",
         RESEARCH_GAP_SCOPE_PROMPT,
         "For each evidence_gap, titleZh/En must name its own short neutral topic (at most 96 characters), not a field-wide absence claim. Each gap has its own sourceClaimIds. Only nextSearchQuery targets the strongest gap; do not reuse that query as every gap's topic.",
@@ -362,11 +363,11 @@ export async function POST(request: Request) {
       Array.isArray(parsed.statements) ? parsed.statements as ResearchSynthesisStatementDraft[] : [], claimSources,
     );
     if (statements.length < 2) throw new Error("Pi did not produce enough traceable cross-paper statements");
-    const questionZh = clean(parsed.questionZh, 260);
-    const questionEn = clean(parsed.questionEn, 360);
+    const questionZh = "";
+    const questionEn = "";
     const overviewZh = clean(parsed.overviewZh, 1200);
     const overviewEn = clean(parsed.overviewEn, 1600);
-    if (!questionZh || !questionEn || !overviewZh || !overviewEn) throw new Error("Pi returned an incomplete bilingual synthesis");
+    if (!overviewZh || !overviewEn) throw new Error("Pi returned an incomplete bilingual synthesis");
     const changeSummaryZh = clean(parsed.changeSummaryZh, 520);
     const changeSummaryEn = clean(parsed.changeSummaryEn, 720);
     const nextSearchQuery = researchSynthesisDiscoveryQuery(parsed.nextSearchQuery, statements);

@@ -4,6 +4,7 @@ import {workspaceFetch} from '../../lib/workspace-request';
 import {MathText} from './math-text';
 import {plainMathText} from '../../lib/math-text';
 import {figureDoi} from '../../lib/editorial-paper-figure';
+import {guideFigureSource,guideOriginals} from '../../lib/route-guide-figures';
 import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,figureArxivId,localFigureThumbnailUrl,type PaperFigure as Figure,type PaperFigureLink,type PaperFigureResult,type PaperFigurePdf} from '../../lib/paper-figure';
 
 const https=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\//i.test(value);
@@ -113,30 +114,76 @@ function figureSourceIdentity(url:string){
  return doi||url.split(/[?#]/)[0].replace(/\/$/,'');
 }
 
-export function RoutePaperFigure({spaceId,paperId,initial,reference,locale,readingCue}:{
- spaceId?:string;paperId?:string;initial?:Figure|null;reference?:{label:string;sourceUrl:string};locale:'zh'|'en';readingCue?:string;
-}){
- const [figures,setFigures]=useState<Figure[]>([]);
+function useRouteFigureResult(spaceId?:string,paperId?:string,lookup=false){
+ const key=spaceId&&paperId?[spaceId,paperId,lookup].join(":"):"";
+ const [saved,setSaved]=useState<{key:string;result:PaperFigureResult}>();
  useEffect(()=>{
-  if(!spaceId||!paperId||initial)return;
+  if(!spaceId||!paperId)return;
   const controller=new AbortController();
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,saved:'1'}),{signal:controller.signal})
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,...(lookup?{gallery:'1',v:'12'}:{saved:'1'})}),{signal:controller.signal})
    .then(response=>response.ok?response.json():null)
    .then(data=>{
-    if(controller.signal.aborted)return;
-    const {figure,moreFigures}=readFigureResult(data);
-    if(figure)setFigures([figure,...(moreFigures||[])]);
+    if(!controller.signal.aborted)setSaved({key,result:readFigureResult(data)});
    }).catch(()=>undefined);
   return()=>controller.abort();
- },[spaceId,paperId,initial]);
- const identity=reference&&figureSourceIdentity(reference.sourceUrl);
- const figure=initial||(reference?figures.find(item=>item.label?.toLowerCase()===reference.label.toLowerCase()&&identity&&
-  figureSourceIdentity(item.sourceUrl)===identity):figures[0]);
- if(!figure)return null;
+ },[spaceId,paperId,key,lookup]);
+ return saved?.key===key?saved.result:undefined;
+}
+
+function RouteOriginal({figure,locale,readingCue}:{figure:Figure;locale:'zh'|'en';readingCue?:string}){
  return <div className="pi-route-original-figure">
   <OriginalFigure key={figureKey(figure)} figure={figure} locale={locale} detail={false} lazy
    readingCaption={readingCue||figure[locale==='zh'?'caption':'captionEn']||figure.caption}/>
  </div>;
+}
+
+export function RoutePaperFigure({spaceId,paperId,reference,locale,readingCue}:{
+ spaceId?:string;paperId?:string;reference:{label:string;sourceUrl:string};locale:'zh'|'en';readingCue?:string;
+}){
+ const saved=useRouteFigureResult(spaceId,paperId);
+ const identity=figureSourceIdentity(reference.sourceUrl);
+ const figure=guideOriginals(saved).find(item=>item.label?.toUpperCase()===reference.label.toUpperCase()&&identity&&
+  figureSourceIdentity(item.sourceUrl)===identity);
+ return figure?<RouteOriginal figure={figure} locale={locale} readingCue={readingCue}/>:null;
+}
+
+export function RouteGuidePaperFigures({spaceId,paperId,doi,url,initial,labels,locale,cues,showCover}:{
+ spaceId?:string;paperId?:string;doi:string|null;url:string;initial?:PaperFigureResult|null;labels:string[];
+ locale:'zh'|'en';cues?:Record<string,{text:string;name?:string}>;showCover:boolean;
+}){
+ const zh=locale==='zh';
+ const curated=guideOriginals(initial);
+ const missing=labels.length?labels.some(label=>!curated.some(item=>item.label?.toUpperCase()===label)):showCover&&!curated.length;
+ const saved=useRouteFigureResult(missing?spaceId:undefined,paperId);
+ const arxiv=figureArxivId(url,figureDoi(doi,url));
+ const samePublication=(item:Figure)=>arxiv?
+  item.version==='preprint'&&figureArxivId(item.sourceUrl,figureDoi(null,item.sourceUrl))===arxiv:
+  item.version==='published'||figureSourceIdentity(item.sourceUrl)===figureSourceIdentity(url);
+ const available=[...curated,...guideOriginals(saved).filter(samePublication)];
+ const links=[...(initial?.linkedFigures||[]),...(saved?.linkedFigures||[])];
+ const needsLookup=saved&&initial?.status!=='source_only'&&labels.some(label=>
+  !available.some(item=>item.label?.toUpperCase()===label)&&!links.some(item=>item.label.toUpperCase()===label));
+ const lookedUp=useRouteFigureResult(needsLookup?spaceId:undefined,paperId,true);
+ const catalog=[...available,...guideOriginals(lookedUp).filter(samePublication)];
+ if(!labels.length){
+  const cover=curated[0]||guideOriginals(saved)[0];
+  return showCover&&cover?<RouteOriginal figure={cover} locale={locale}/>:null;
+ }
+ return <div className="pi-guide-figures">{labels.map((label,index)=>{
+  const figure=catalog.find(item=>item.label?.toUpperCase()===label);
+  const cue=cues?.[label];
+  const title=(zh?'图 ':'Fig. ')+label;
+  if(figure){
+   const original=<RouteOriginal figure={figure} locale={locale} readingCue={cue?.text}/>;
+   return index===0?<div key={label}>{original}</div>:<details key={label} className="pi-assessment-followup-figure">
+    <summary>{title}{cue?.name?' · '+cue.name:''}</summary>{original}
+   </details>;
+  }
+  const exact=[...links,...(lookedUp?.linkedFigures||[])].find(item=>item.label.toUpperCase()===label);
+  const source=guideFigureSource(label,doi,url,exact);
+  return source?<a key={label} className="pi-assessment-figure-source" target="_blank" rel="noreferrer"
+   href={source}>{zh?'到原文查看'+title:'View '+title+' at the source'} ↗</a>:null;
+ })}</div>;
 }
 
 function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figure[];locale:'zh'|'en';onPrimaryUnavailable?:()=>void}) {

@@ -51,10 +51,11 @@
   grid-auto-rows: minmax(0, 1fr);
 }
 .pi-assessment-paper-grid .pi-route-original-figure button img { height: 100%; min-height: 0; max-height: 100%; }
+.pi-guide-figures { display: grid; gap: 8px; }
+.pi-assessment-figure-source { justify-self: start; padding-block: 7px; }
 .pi-assessment-figure-source, .pi-assessment-followup-figure > summary {
   color: #2c527d; font-size: .875rem; line-height: 1.5; cursor: pointer;
 }
-.pi-assessment-followup-figure { margin-top: 9px; }
 .pi-assessment-followup-figure > summary { padding-block: 8px; }
 .pi-assessment-followup-figure .pi-route-original-figure button > .pi-figure-images { height: auto; grid-auto-rows: auto; }
 .pi-assessment-followup-figure .pi-route-original-figure button img { height: auto; max-height: 220px; }

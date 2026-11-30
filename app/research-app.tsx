@@ -1977,10 +1977,15 @@ async function requestPaperNetworkBuildPhase(spaceId: string, phase: Exclude<Pap
 }
 
 function ResearchSynthesisWorkbench({
-  synthesis, stage, error, locale, figureSpaceId, onRefresh, onRetryRead, onScanGap, onPaper, onMaterials, reviewStages,
+  synthesis, stage, error, locale, figureSpaceId, scope, savedQuestion, onAsk, onEditQuestion,
+  onRefresh, onRetryRead, onScanGap, onPaper, onMaterials, reviewStages,
 }: {
   synthesis: ResearchSynthesis | null;
   figureSpaceId?: string;
+  scope: string;
+  savedQuestion?: string;
+  onAsk: () => void;
+  onEditQuestion: () => void;
   stage: "reading" | "generating" | null;
   error: string;
   locale: Locale;
@@ -2029,11 +2034,17 @@ function ResearchSynthesisWorkbench({
       </div>
       <details><summary>{zh ? "查看错误详情" : "Error details"}</summary><p>{failure}</p></details>
     </div>}
-    {ready ? <SynthesisReading synthesis={synthesis} locale={locale} figureSpaceId={figureSpaceId} onScanGap={onScanGap} /> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
+    {ready ? <SynthesisReading synthesis={synthesis} locale={locale} figureSpaceId={figureSpaceId} scope={scope} onScanGap={onScanGap} /> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
       <SynthesisPreparation reviewStages={reviewStages} papers={synthesis.preparation || []} available={synthesis.availablePaperCount}
         locale={locale} onPaper={onPaper} onMaterials={onMaterials} /> :
       !failure && <p className="pi-route-inline-status">{zh ? "尚未生成小结。" : "No summary has been generated yet."}</p>)}
     {!synthesis && !stage && !failure && <p className="pi-route-inline-status">{zh ? "暂无已保存的小结。" : "There is no saved summary yet."}</p>}
+    {stage !== "reading" && <nav className="pi-synthesis-actions" aria-label={zh ? "继续探索这条路线" : "Explore this route further"}>
+      {savedQuestion && <p><strong>{zh ? "我的研究问题" : "My research question"}</strong> · <MathText inline>{savedQuestion}</MathText></p>}
+      <button type="button" className="pi-route-control" onClick={onAsk}>{zh ? "继续问 Pi" : "Ask Pi a follow-up"}</button>
+      <button type="button" className="pi-route-text-action" onClick={onEditQuestion}>{savedQuestion ?
+        (zh ? "编辑我的研究问题" : "Edit my research question") : (zh ? "设置我的研究问题" : "Set my research question")}</button>
+    </nav>}
   </section>;
 }
 
@@ -3561,7 +3572,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
           : data.problemState.problem?.status === "active" && data.problemState.evidence.canAssess
             && (!data.problemState.assessment || data.problemState.assessment.stale) ? "assess" : null;
         const attemptKey = `${spaceId}:${trackId}:${autoAction || "none"}:${data.problemState.problem?.updatedAt || "new"}:${data.problemState.evidence.synthesisRevision}`;
-        if (researchRouteTab !== "problem" || !autoAction || researchProblemAutoAttemptRef.current.has(attemptKey)) return;
+        if (researchRouteTab !== "problem" || routeFocus === "judgment" || !autoAction || researchProblemAutoAttemptRef.current.has(attemptKey)) return;
         researchProblemAutoAttemptRef.current.add(attemptKey);
         setResearchProblemAction(autoAction);
         const generatedResponse = await fetch("/api/research-problem", {
@@ -3579,7 +3590,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     };
     void run();
     return () => { cancelled = true; };
-  }, [activeSpace.id, locale, researchRouteTab, selectedThread, view]);
+  }, [activeSpace.id, locale, researchRouteTab, routeFocus, selectedThread, view]);
 
   useEffect(()=>{
     if(view!=="learn"||comparisonPractice||!learningTargetTrackId)return;
@@ -4904,7 +4915,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     setAskOpen(true);
   };
 
-  const askAboutResearchRoute = (thread: ResearchTrack, focus: "assessment" | "gap" | "agenda" = "assessment") => {
+  const askAboutResearchRoute = (thread: ResearchTrack, focus: "assessment" | "gap" | "agenda" | "follow-up" = "assessment") => {
     askRequest.current++;
     setAsking(false);
     setAskContext({trackId:thread.id});
@@ -4916,7 +4927,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       : focus === "agenda"
         ? (locale === "zh" ? `请把“${title}”当前的关键机会、观察信号和证据缺口拆成一个可执行的研究议程，并明确每一步应核对哪些论文证据。` : `Turn the current opportunity, watch signal, and evidence gap for “${title}” into an actionable research agenda with paper evidence to verify at every step.`)
         : (locale === "zh" ? `请基于“${title}”路线中的真实论文解释当前判断、关键机会和主要不确定性，并明确区分已确认纳入的论文、路线参考材料与已完成书目和摘要证据核对的推荐。` : `Explain the current assessment, key opportunity, and main uncertainty for “${title}” using its real papers, separating confirmed route papers, route reference material, and recommendations that passed bibliographic and abstract evidence checks.`);
-    setQuestion(focusPrompt);
+    setQuestion(focus === "follow-up" ? "" : focusPrompt);
     setAskOpen(true);
   };
 
@@ -5591,6 +5602,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       content = <div id="route-synthesis-details">
         <ResearchSynthesisWorkbench
           synthesis={researchSynthesis} stage={researchSynthesisStage} error={researchSynthesisError} locale={locale} figureSpaceId={demo ? undefined : activeSpace.id}
+          scope={zh ? thread.summaryZh : thread.summaryEn}
+          savedQuestion={researchProblemState?.problem?.status === "active" ? researchProblemState.problem.question : undefined}
+          onAsk={() => askAboutResearchRoute(thread, "follow-up")} onEditQuestion={() => open("question")}
           reviewStages={Object.fromEntries(historyPapers.map(paper => [paper.id, paper.qualityStage]))}
           onMaterials={() => setResearchRouteTab("evidence")} onPaper={id => void openRoutePaper(id)}
           onRefresh={() => void refreshResearchSynthesis(thread)} onRetryRead={() => setSynthesisReadRevision(value => value + 1)}

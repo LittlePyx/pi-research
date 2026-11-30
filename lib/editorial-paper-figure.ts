@@ -326,6 +326,23 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
       caption:"完整实验装置和网络结构",captionEn:"Complete experimental setup and network diagram",
     }],
   };
+  if(normalizedDoi==="10.1038/s41467-024-54691-3"){
+    const original=quantumEditorial(normalizedDoi)?.image;
+    if(original){
+      const source="https://www.nature.com/articles/s41467-024-54691-3/figures/";
+      const [figure,...moreFigures]=[
+        ["2",original.alt,original.altEn],
+        ["1","单侧原子–光子链路，以及成功信号如何返回量子存储器。","The demonstrated atom–photon link and the herald return to the memory."],
+        ["3","280 个时间模式的发射与预告信号到达时间。","Emission and remote heralding times for 280 temporal modes."],
+        ["4","收到预告后立即读出，存储时长固定。","Readout follows the herald immediately, with a fixed storage time."],
+        ["5","在预先指定的时刻读出，存储时长随预告时刻变化。","Readout occurs at a scheduled time, so storage time varies with the herald."],
+      ].map(([label,caption,captionEn]):PaperFigure=>({
+        url:"/brief-demo/multiplexed-atom-photon-figure-"+label+".png",label,caption,captionEn,
+        credit:original.credit,license:"by/4.0",version:"published",sourceUrl:source+label,
+      }));
+      return {status:"available",figure,moreFigures};
+    }
+  }
   const editorial = quantumEditorial(normalizedDoi);
   if (!editorial) return null;
   if (editorial.publisherFigures) {

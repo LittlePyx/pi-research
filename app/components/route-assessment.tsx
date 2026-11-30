@@ -3,7 +3,8 @@
 import type { ReactNode } from "react";
 import type { GraphTaskContext } from "../../lib/graph-task";
 import { editorialPaperFigure } from "../../lib/editorial-paper-figure";
-import { RoutePaperFigure } from "./paper-figure";
+import { guideFigureLabels } from "../../lib/route-guide-figures";
+import { RouteGuidePaperFigures } from "./paper-figure";
 import { quantumEditorial } from "../../lib/quantum-experiment-preview.mjs";
 import { focusWorkspaceSection } from "../../lib/workspace-section-navigation";
 import type { ResearchTrack } from "../../lib/research-map";
@@ -38,23 +39,20 @@ export function RouteAssessment({ track, locale, figureSpaceId, question, overvi
     const doi = paper.doi?.toLowerCase();
     const isStart = doi === deployedFibrePair[0];
     const isComparison = doi === deployedFibrePair[1];
-    const focus = zh ? editorial?.focus : editorial?.readingExcerpt?.locatorEn;
-    const figureLabel = isStart || isComparison ? "1" :
-      editorial?.focus?.match(/图\s*(S?\d+)\b/i)?.[1]?.toUpperCase();
-    const originals = editorialPaperFigure(paper.doi, paper.url);
-    const figures = [originals?.figure, ...(originals?.moreFigures || [])];
+    const focus = zh ? editorial?.focus : editorial?.focusEn;
+    const reason = (zh ? paper.rationaleZh : paper.rationaleEn) || (zh ? editorial?.reason : editorial?.readingExcerpt?.contextEn);
+    const cues: Record<string, { text: string; name?: string }> | undefined = isStart ? {
+      "1": { text: zh ? "从维也纳的光源往两边看，找到通向两座接收站的 129 公里与 119 公里光纤。" :
+        "Trace the 129 km and 119 km fibers from the source in Vienna to the two receiver stations." },
+      "2": { name: zh ? "长时间运行" : "Long-term operation",
+        text: zh ? "沿时间轴看误码率何时上升，再核对偏振校准前后的符合计数。" :
+          "Follow the error rate over time, then check the coincidence counts before and after polarization alignment." },
+    } : isComparison ? { "1": { text: zh ? "从两端发送站沿光纤追到中间接收站，对照经典服务链路和量子链路。" :
+      "Trace both transmitters to the central receiver and compare the service and quantum fibers." } } : undefined;
     return [{ ...paper, paperId: material?.paperId || history.get(canonical),
-      eligible: material?.eligibility === "eligible",
-      reason: (zh ? paper.rationaleZh : paper.rationaleEn) || (zh ? editorial?.reason : editorial?.readingExcerpt?.contextEn),
-      focus: isStart || isComparison ? undefined : focus,
-      figureLabel,
-      figure: figureLabel ? figures.find(item => item?.label === figureLabel) : originals?.figure,
-      figureLink: originals?.linkedFigures?.find(item => item.label === figureLabel),
-      followUpFigure: isStart ? figures.find(item => item?.label === "2") : undefined,
-      cue: isStart ? (zh ? "从维也纳的光源往两边看，找到通向两座接收站的 129 公里与 119 公里光纤。" :
-        "Trace the 129 km and 119 km fibers from the source in Vienna to the two receiver stations.") :
-        isComparison ? (zh ? "从两端发送站沿光纤追到中间接收站，对照经典服务链路和量子链路。" :
-          "Trace both transmitters to the central receiver and compare the service and quantum fibers.") : undefined }];
+      eligible: material?.eligibility === "eligible", reason,
+      focus: cues ? undefined : focus, labels: guideFigureLabels(focus, reason),
+      originals: editorialPaperFigure(paper.doi, paper.url), cues }];
   });
   const suggestedQuestion = hasDeployedPair ? (zh ? "几项在用光纤实验报告的速率，在哪些条件下可以直接比较？" :
     "Under what conditions can the rates reported by deployed-fibre experiments be compared?") :
@@ -101,19 +99,8 @@ export function RouteAssessment({ track, locale, figureSpaceId, question, overvi
         {(paper.venue || paper.publishedAt) && <p className="pi-assessment-byline">{[paper.venue, paper.publishedAt?.slice(0, 4)].filter(Boolean).join(" · ")}</p>}
         {paper.reason && <p><MathText inline>{paper.reason}</MathText></p>}
         {paper.focus && <p className="pi-assessment-focus"><MathText inline>{paper.focus}</MathText></p>}</header>
-        <div>
-          {(index === 0 || paper.figureLabel) && <RoutePaperFigure spaceId={figureSpaceId} paperId={paper.paperId} locale={locale}
-            initial={paper.figure} readingCue={paper.cue}
-            reference={paper.figureLabel ? { label: paper.figureLabel, sourceUrl: paper.doi ? "https://doi.org/" + paper.doi : paper.url } : undefined} />}
-          {!paper.figure && paper.figureLink && <a className="pi-assessment-figure-source" target="_blank" rel="noreferrer"
-            href={paper.figureLink.sourceUrl}>{zh ? "到原文查看图 " : "View original figure "}{paper.figureLink.label} ↗</a>}
-          {paper.followUpFigure && <details className="pi-assessment-followup-figure">
-            <summary>{zh ? "图 2 · 长时间运行" : "Fig. 2 · Long-term operation"}</summary>
-            <RoutePaperFigure initial={paper.followUpFigure} locale={locale}
-              readingCue={zh ? "沿时间轴看误码率何时上升，再核对偏振校准前后的符合计数。" :
-                "Follow the error rate over time, then check the coincidence counts before and after polarization alignment."} />
-          </details>}
-        </div>
+        <div><RouteGuidePaperFigures spaceId={figureSpaceId} paperId={paper.paperId} doi={paper.doi} url={paper.url}
+          initial={paper.originals} labels={paper.labels} locale={locale} cues={paper.cues} showCover={index === 0} /></div>
       </article>)}</div> : <p className="pi-assessment-empty">{zh ? "路线收录材料后，这里会给出起读论文和对照论文。" : "Starting and comparison papers appear here as this route collects material."}</p>}
       {!guide.length && <button type="button" className="pi-assessment-secondary" onClick={onMaterials}>{zh ? "查看路线材料" : "Browse route materials"}</button>}
     </section>
