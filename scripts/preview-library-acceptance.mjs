@@ -48,6 +48,12 @@ return app.fetch(r,e,c)}}`},...modules],outboundService:async request=>{
   const body=await request.json();
   if(body.messages?.length===1&&body.messages[0].content==='Reply OK.')return Response.json({choices:[{finish_reason:'stop',message:{content:'OK'}}]});
   const input=JSON.parse(body.messages?.[1]?.content||'{}');
+  if(body.messages?.[0]?.content?.startsWith('Help a reader design a literature research route.')){
+    const result=body.messages[0].content.includes('JSON {routes:')?{routes:[{title:'现场量子存储',question:'现场光纤链路中的量子存储节点如何比较？',reason:input.confirmedUnderstanding,firstStep:'比较两项实验的存储时间。',queries:['fiber quantum memory']}]}:
+      input.refinements?.length?{understanding:input.refinements.at(-1),suggestion:'先比较存储节点。',question:'',options:[]}:
+      {understanding:input.description,suggestion:'可以先选阅读目标。',question:'想先了解什么？',options:['先看全貌','跟踪实验']};
+    return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:1,completion_tokens:1}});
+  }
   if(!input.requiredCheckIds&&!input.contract?.dimensions&&!input.correction)return new Response('Unrelated model work disabled in browser acceptance',{status:503});
   if(input.requiredCheckIds){
     counts.review++;

@@ -11,7 +11,7 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const goal={id:'question-one',trackId:'entry-one',question:'What assumptions govern finite blocklength compression?',status:'active',monitoringStatus:'active'};
 function harness(){
  const cells=[],requests=[],effects=[];let index=0,tree,saved=0,discovered=0;
- const hooks={useState(initial){const i=index++;cells[i]??={value:initial};return[cells[i].value,v=>{cells[i].value=typeof v==='function'?v(cells[i].value):v}]},
+ const hooks={lazy:()=>()=>null,useState(initial){const i=index++;cells[i]??={value:initial};return[cells[i].value,v=>{cells[i].value=typeof v==='function'?v(cells[i].value):v}]},
   useRef(initial){const i=index++;cells[i]??={current:initial};return cells[i]},
   useEffect(fn,deps){const i=index++,old=cells[i];if(!old||deps.some((v,n)=>v!==old.deps[n])){effects.push(()=>{old?.cleanup?.();cells[i]={deps,cleanup:fn()}})}}};
  const mod={exports:{}};

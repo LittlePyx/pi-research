@@ -6,13 +6,13 @@ import {WorkspaceAccess} from './workspace-access';
 import {SpaceManagementList,type ManagedSpace} from './space-management-list';
 
 type Space={id:string;name:string;memberName:string;description:string;accent:string};
-export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpaces=[],onRestored,demo=false,returnHash=''}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;onCreated:(space:Space)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean;returnHash?:string}){
+export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpaces=[],onRestored,demo=false,returnHash=''}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;onCreated:(space:Space,seeded?:boolean)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean;returnHash?:string}){
  const zh=locale==='zh',[name,setName]=useState(''),[description,setDescription]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[intent,setIntent]=useState<'create'|'recover'|'deleted'>(demo?'deleted':returnHash?'recover':'create');
  const locked=session?.mode==='locked';
- const create=async(e:FormEvent|null,quantum=false)=>{e?.preventDefault();if(busy||!quantum&&(!name.trim()||!description.trim()))return;setBusy(true);setError('');
+ const create=async(e:FormEvent|null,quantum=false)=>{e?.preventDefault();if(busy||!quantum&&!name.trim())return;setBusy(true);setError('');
   try{const r=await workspaceFetch('/api/spaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...(quantum?{template:'quantum-experiments'}:{name,description}),preferredLocale:locale}),signal:AbortSignal.timeout(20000)});const data=await r.json() as {space?:Space};if(!r.ok||!data.space?.id)throw Error();
    if(quantum){const url=new URL(window.location.href);url.searchParams.delete('space-template');window.history.replaceState(window.history.state,'',url);}
-   onCreated(data.space)
+   onCreated(data.space,quantum)
   }catch{
    // A response can fail after the insert committed. Reconcile before offering another insert.
    const r=quantum?null:await workspaceFetch('/api/spaces',{signal:AbortSignal.timeout(10000)}).catch(()=>null);const data=r?.ok?await r.json().catch(()=>null) as {spaces?:Space[]}|null:null;
@@ -28,10 +28,10 @@ export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpace
     {!locked&&<nav className="pi-welcome-intent" aria-label={zh?'开始方式':'Get started'}>{!demo&&<><button type="button" aria-pressed={intent==='create'} disabled={busy} onClick={()=>setIntent('create')}>{zh?'创建研究空间':'Create a space'}</button><button type="button" aria-pressed={intent==='recover'} disabled={busy} onClick={()=>setIntent('recover')}>{zh?'恢复工作区':'Recover workspace'}</button></>}{deletedSpaces.length>0&&<button type="button" aria-pressed={intent==='deleted'} disabled={busy} onClick={()=>setIntent('deleted')}>{zh?'已删除':'Deleted'} ({deletedSpaces.length})</button>}</nav>}
     {!locked&&!demo&&<form hidden={intent!=='create'} onSubmit={e=>void create(e)}>
      <label>{zh?'空间名称':'Space name'}<input required maxLength={80} autoComplete="off" value={name} onChange={e=>setName(e.target.value)} placeholder={zh?'例如：信息论':'e.g. Information theory'}/></label>
-     <label>{zh?'研究方向':'Research direction'}<textarea required maxLength={300} value={description} onChange={e=>setDescription(e.target.value)} placeholder={zh?'你关注什么领域，或想解决什么问题？':'What field or question are you exploring?'}/></label>
+     <label>{zh?'研究方向（选填）':'Research direction (optional)'}<textarea maxLength={300} value={description} onChange={e=>setDescription(e.target.value)} placeholder={zh?'你关注什么领域，或想解决什么问题？':'What field or question are you exploring?'}/></label>
      <p className="pi-welcome-form-note">{zh?'Pi 会围绕这个方向发现文献，整理阅读线索。':'Pi will discover papers and reading leads around this direction.'}</p>
      {error&&<p role="alert">{error}</p>}
-     <button type="submit" disabled={busy||!name.trim()||!description.trim()}>{busy?(zh?'正在创建…':'Creating…'):(zh?'创建并进入空间':'Create & enter space')}</button>
+     <button type="submit" disabled={busy||!name.trim()}>{busy?(zh?'正在创建…':'Creating…'):(zh?'创建并进入空间':'Create & enter space')}</button>
     </form>}
     {!locked&&!demo&&intent==='create'&&<div className="pi-quantum-template">
       <p>{zh?'从量子实验论文和阅读线索开始。':'Start with curated quantum experiments and reading notes.'}</p>

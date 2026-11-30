@@ -10,7 +10,7 @@ const pages = {
   tasks: { zh: "下一步研究", en: "Next research steps", icon: "list" },
   question: { zh: "研究问题", en: "Research question", icon: "question" },
   related: { zh: "延伸路线", en: "Related routes", icon: "route" },
-  manage: { zh: "管理路线", en: "Manage route", icon: "settings" },
+  manage: { zh: "调整路线", en: "Adjust route", icon: "settings" },
 } satisfies Record<ResearchRouteSubview, { zh: string; en: string; icon: InterfaceIconName }>;
 
 export function RouteReadingLinks({ locale, onOpen }: {

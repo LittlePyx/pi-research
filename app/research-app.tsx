@@ -136,6 +136,9 @@ const ResearchWorkbook = lazy(() => import("./components/research-workbook").the
 const RouteReferenceViews = lazy(() => import("./components/route-reference-views").then(module => ({ default: module.RouteReferenceViews })));
 const RouteStart = lazy(() => import("./components/route-start").then(module => ({ default: module.RouteStart })));
 const RouteAssessment = lazy(() => import("./components/route-assessment").then(module => ({ default: module.RouteAssessment })));
+const RouteDesigner = lazy(() => import("./components/route-designer").then(module => ({default:module.RouteDesigner})));
+const ReadingBranch = lazy(() => import("./components/route-designer").then(module => ({default:module.ReadingBranch})));
+const RevisionInvitation = lazy(() => import("./components/route-revision-invite").then(module => ({default:module.RevisionInvitation})));
 const RouteEvolutionWorkbench = lazy(() => import("./components/route-evolution-workbench").then(module => ({ default: module.RouteEvolutionWorkbench })));
 
 function DeferredWorkspacePanel({ locale, children, loadingLabel }: { locale: "zh" | "en"; children: ReactNode; loadingLabel?: string }) {
@@ -2328,6 +2331,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [spaceDialog, setSpaceDialog] = useState(false);
   const [creatingSpace, setCreatingSpace] = useState(false);
   const [spaceCreateError, setSpaceCreateError] = useState("");
+  const [designInvitation,setDesignInvitation]=useState("");
   const [newSpace, setNewSpace] = useState({ name: "", memberName: "", description: "" });
   const [selectedMonitorPaper, setSelectedMonitorPaper] = useState<MonitorPaper | null>(null);
   const updateOpenedPaperReviewStage = useCallback((paperId: string, qualityStage: "queued") => {
@@ -3911,6 +3915,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
   const navigatePrimary = (next: View) => {
     if (next === "threads") {
+      setDesignInvitation("");
       setGraphReturnView("threads");
       setResearchMapMode("directions");
       navigate(next, undefined, { graph: undefined, graphFrom: undefined });
@@ -4015,6 +4020,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         }
       }
       switchSpace(data.space);
+      if(!quantum)setDesignInvitation(data.space.id);
     } catch {
       const refreshed = await fetch('/api/spaces', { signal: AbortSignal.timeout(10_000) }).catch(() => null);
       const data = refreshed?.ok ? await refreshed.json().catch(() => null) as { spaces?: Space[] } | null : null;
@@ -5572,7 +5578,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   if(!workspaceReady&&!workspaceLoadFailed)return <main className="pi-workspace-welcome"><header><div className="pi-welcome-brand"><span className="pi-welcome-mark" aria-hidden="true"/><strong>Pi Research</strong></div></header><section className="pi-welcome-layout" role="status"><div className="pi-welcome-heading"><h1>{locale==='zh'?'正在读取你的工作区':'Loading your workspace'}</h1><p>{locale==='zh'?'先核对访问身份与已有空间。':'Checking workspace access and saved spaces.'}</p></div></section></main>;
   const link=typeof window==="undefined"?null:readWorkspaceLocation(window.location.hash);
   const recoveryHash=!demo&&link?.view==="today"&&link.space?workspaceHash(link):"";
-  if(workspaceReady&&workspaceEmpty)return <WorkspaceWelcome locale={locale} onLocale={setLocale} session={workspaceSession} demo={demo} returnHash={recoveryHash} deletedSpaces={deletedSpaces} onRestored={space=>changeSpaceList(space,false)} onCreated={space=>{setSpaces(current=>[...current,space]);setWorkspaceEmpty(false);switchSpace(space)}}/>;
+  if(workspaceReady&&workspaceEmpty)return <WorkspaceWelcome locale={locale} onLocale={setLocale} session={workspaceSession} demo={demo} returnHash={recoveryHash} deletedSpaces={deletedSpaces} onRestored={space=>changeSpaceList(space,false)} onCreated={(space,seeded)=>{setSpaces(current=>[...current,space]);setWorkspaceEmpty(false);switchSpace(space);if(!seeded)setDesignInvitation(space.id)}}/>;
   const linkedSpace=navigationIssue==="space"?spaces.find(space=>space.id===requestedLocation?.space):undefined;
   const renderRouteTask = (thread: ResearchTrack, compact = false) => <DeferredWorkspacePanel locale={locale}>
     <RouteStart key={thread.id} task={routeComparison} selection={routeSelection} locale={locale} compact={compact}
@@ -5763,6 +5769,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         {view === "today" && (
           <main className={`v2-page v2-today pi-editorial-today pi-focus-today pi-today-${todaySurface}`}>
 
+            {todaySurface==="home"&&designInvitation===activeSpace.id&&<aside className="pi-route-invite">
+              <div><strong>{locale==="zh"?"研究空间已创建":"Workspace created"}</strong><p>{activeSpace.name}</p></div>
+              <div><button onClick={()=>{setDesignInvitation("");navigatePrimary("threads")}}>{locale==="zh"?"设计第一条研究路线":"Design your first research route"}</button>
+              <button onClick={()=>setDesignInvitation("")}>{locale==="zh"?"先逛逛":"Explore first"}</button></div>
+            </aside>}
             {todaySurface!=="home"&&monitorReadNotice}
             <section className="pi-home-heading">
               <div className="pi-today-heading-copy">
@@ -5817,6 +5828,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             </section>
 
             {todaySurface==="home"&&(demo||workspaceLoadFailed||monitorLoadFailed)&&monitorReadNotice}
+            {!demo&&!workspaceLoadFailed&&todaySurface==="home"&&!todayEdition&&!activeSpace.id.startsWith("local-")&&!activeSpace.id.startsWith("space-")&&
+              <Suspense fallback={null}><RevisionInvitation key={activeSpace.id} spaceId={activeSpace.id} locale={locale}
+                onReview={id=>navigate("thread-detail",undefined,{id,space:activeSpace.id,tab:"problem",routeFocus:"manage"})}/></Suspense>}
             {!workspaceLoadFailed && (todaySurface==="home"||todaySurface==="discovery"&&activeSpaceSupportsLearning) && <DeferredWorkspacePanel locale={locale} loadingLabel={todaySurface==="home"&&!demo?(locale==="zh"?"正在读取已发布快报…":"Loading the published edition…"):undefined}><ResearchEntry unreadRecommendations={unreadRecommendations} todayCovers={todayCovers} published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={todaySurface==="home"&&taskBriefState.loading} discoveryNoticeVisible={showTodayDiscoveryStatus} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={todaySurface==="home"?taskBriefState.brief:null} taskBriefError={todaySurface==="home"&&taskBriefState.error} retryTaskBrief={monitorLoadFailed?undefined:taskBriefState.reload} overview={todaySurface==="home"&&taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={historyPapers} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.status}:${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
             {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&!resumePaper&&<TodayContinuation key={`${user.userId}:${activeSpace.id}`} userId={user.userId} spaceId={activeSpace.id} locale={locale} showUnavailable={!monitorLoadFailed&&!taskBriefState.error} onResume={hash=>{navigationScroll.current.set(window.location.hash,window.scrollY);window.location.hash=hash;setMobileNav(false);}}/>}
 
@@ -6011,6 +6025,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               <strong>{mapReadIssue === "busy" ? (locale === "zh" ? "研究数据暂时繁忙" : "Research storage is busy") : (locale === "zh" ? "研究路线暂未载入" : "Research routes could not load")}</strong>
               <button type="button" onClick={() => setMapReadRevision(value => value + 1)}>{locale === "zh" ? "重试读取路线" : "Retry loading routes"}</button>
             </section>}
+            {!demo && view==="threads" && researchMapMode==="directions" && !mapReadIssue && mapReadSpaceId===activeSpace.id &&
+              <DeferredWorkspacePanel locale={locale}><RouteDesigner key={user.userId+":"+activeSpace.id} userId={user.userId} spaceId={activeSpace.id}
+                first={!researchMap.tracks.length} name={activeSpace.name} description={activeSpace.description} locale={locale}
+                onCreated={id=>{setMapReadRevision(v=>v+1);void openResearchQuestion(id)}} /></DeferredWorkspacePanel>}
             {mapLoading && mapReadSpaceId !== activeSpace.id ? (
               <section className="v2-map-loading" role="status"><InterfaceIcon name="loading" className="pi-state-mark" /><strong>{locale === "zh" ? "正在读取研究路线…" : "Loading research routes…"}</strong></section>
             ) : researchMap.tracks.length ? (
@@ -6112,7 +6130,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   </>}
                 </section>}
               </>
-            ) : mapReadIssue ? null : <section className="v2-map-empty"><InterfaceIcon name="route" className="pi-state-mark" />
+            ) : mapReadIssue || (!demo && researchMapMode==="directions") ? null : <section className="v2-map-empty"><InterfaceIcon name="route" className="pi-state-mark" />
               <h2>{locale === "zh" ? "还没有研究路线" : "No research routes yet"}</h2>
               <p>{locale === "zh" ? "从一个研究问题开始，也可以按当前研究空间生成路线。" : "Start from a research question or generate routes for this workspace."}</p>
               <button type="button" onClick={() => navigatePrimary("today")}>{locale === "zh" ? "从研究问题开始" : "Start with a question"}</button>
@@ -6135,6 +6153,17 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   <p className="pi-route-scope"><MathText inline>{locale==="zh"?selectedThread.summaryZh:selectedThread.summaryEn}</MathText></p>}
               </header>
 
+              {selectedThread.routeRevisions?.find(revision=>revision.status==="proposed")&&<aside className="pi-route-invite">
+                <div><strong>{locale==="zh"?"有一项路线调整建议":"A route change is ready to review"}</strong>
+                  <p>{selectedThread.routeRevisions.find(revision=>revision.status==="proposed")?.[locale==="zh"?"rationaleZh":"rationaleEn"]}</p></div>
+                <button onClick={()=>setResearchRouteTab(researchRouteTab,"manage")}>{locale==="zh"?"查看建议":"Review suggestion"}</button>
+              </aside>}
+              {!demo && researchRouteTab==="problem" && <Suspense fallback={null}><ReadingBranch key={activeSpace.id+":"+selectedThread.id}
+                spaceId={activeSpace.id} userId={user.userId} trackId={selectedThread.id} locale={locale}
+                name={locale==="zh"?selectedThread.titleZh:selectedThread.titleEn}
+                papers={historyPapers.filter(p=>["read","mastered","cited"].includes(p.readingStatus)&&p.canonicalId&&
+                  selectedThread.papers.some(entry=>entry.curationStatus!=="deactivated"&&entry.canonicalId.toLowerCase()===p.canonicalId!.toLowerCase()))}
+                onCreated={id=>{setMapReadRevision(v=>v+1);void openResearchQuestion(id)}}/></Suspense>}
               {researchRouteTab==="evidence"&&renderRouteTask(selectedThread)}
               <nav className="v2-route-workspace-tabs pi-route-navigation" aria-label={locale === "zh" ? "路线工作台" : "Route workspace"}>
                 {(["evidence","problem"] as const).map(tab=><button type="button" aria-current={researchRouteTab===tab?"page":undefined}
@@ -6489,7 +6518,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 <button type="button" disabled={creatingSpace} onClick={()=>void submitSpace(null,true)}>{locale==="zh"?"添加「量子物理实验」空间":"Add Quantum Physics Experiments"}</button>
               </div>}
               <div><label><span>{t.spaceName}</span><input required value={newSpace.name} onChange={(event) => setNewSpace((current) => ({ ...current, name: event.target.value }))} placeholder={locale === "zh" ? "例如：量子信息" : "e.g. Quantum Information"} /></label><label><span>{t.memberName}</span><input value={newSpace.memberName} onChange={(event) => setNewSpace((current) => ({ ...current, memberName: event.target.value }))} placeholder={user.displayName} /></label></div>
-              <label><span>{t.spaceScope}</span><textarea value={newSpace.description} onChange={(event) => setNewSpace((current) => ({ ...current, description: event.target.value }))} placeholder={locale === "zh" ? "这个空间只关注哪些具体问题？" : "Which specific questions belong in this space?"} /></label>
+              <label><span>{t.spaceScope}</span><textarea value={newSpace.description} onChange={(event) => setNewSpace((current) => ({ ...current, description: event.target.value }))} placeholder={locale === "zh" ? "可以先写一个大领域，也可以写具体问题" : "Start with a broad topic or a specific question."} /></label>
               <div className="v2-form-actions"><button type="button" onClick={() => setSpaceDialog(false)}>{t.cancel}</button><button type="submit" title={demo ? "请返回正式工作区创建空间" : undefined} disabled={demo || creatingSpace || !newSpace.name.trim()}>{creatingSpace ? t.creating : t.create} →</button></div>
             </form>
           </div>

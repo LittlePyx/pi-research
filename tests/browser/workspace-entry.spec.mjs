@@ -94,9 +94,39 @@ test('a new visitor can enter Research with an empty space and recover from busy
   await expect(page.getByRole('heading',{name:'研究路线',exact:true})).toBeVisible();
   await expect(page.getByRole('alert').filter({hasText:'研究数据暂时繁忙'})).toBeVisible();
   await page.getByRole('button',{name:'重试读取路线'}).click();
-  await expect(page.getByRole('heading',{name:'还没有研究路线'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'生成研究路线',exact:true})).toBeEnabled();
+  await expect(page.getByRole('heading',{name:'你想研究什么？'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'帮我梳理方向',exact:true})).toBeEnabled();
   expect(mapWrites).toEqual([]);
+});
+
+test('research design resumes, refines the goal and saves only the approved route',async({page})=>{
+  await page.goto('/');
+  await page.getByRole('textbox',{name:'空间名称'}).fill('量子');
+  await page.getByRole('button',{name:'创建并进入空间',exact:true}).click();
+  await page.getByRole('button',{name:'先逛逛',exact:true}).click();
+  await research(page);
+  const panel=page.getByRole('region',{name:'设计研究路线',exact:true});
+  await panel.getByRole('button',{name:'暂时不设计'}).click();
+  await page.reload();
+  await page.getByRole('button',{name:'设计第一条研究路线',exact:true}).click();
+  await panel.getByRole('button',{name:'帮我梳理方向'}).click();
+  await panel.getByRole('button',{name:'先看全貌'}).click();
+  await panel.getByLabel('补充或纠正').fill('其实我想了解现场光纤链路的量子存储节点');
+  await panel.getByRole('button',{name:'按补充重新整理'}).click();
+  await expect(panel.getByLabel('你想做的事 · 可修改')).toHaveValue(/存储节点/);
+  await panel.getByRole('button',{name:'稍后继续'}).click();
+  await page.reload();
+  await page.getByRole('button',{name:'继续设计路线'}).click();
+  await panel.getByLabel('你想做的事 · 可修改').fill('我关注光纤存储实验的存储时间');
+  await panel.getByRole('button',{name:'按这个理解推荐路线'}).click();
+  await expect(panel.getByRole('radio')).toBeChecked();
+  await expect(panel.getByText('比较两项实验的存储时间。',{exact:false})).toBeVisible();
+  const space=new URLSearchParams(page.url().split('?').at(-1)).get('space')||await page.evaluate(()=>localStorage.getItem('pi-active-space'));
+  const read=async()=>await (await page.request.get('/api/research-map?spaceId='+space)).json();
+  expect((await read()).tracks).toHaveLength(0);
+  await panel.getByRole('button',{name:'采用这条路线'}).click();
+  await expect(page.getByRole('heading',{name:'现场量子存储',exact:true})).toBeVisible();
+  expect((await read()).tracks.map(t=>t.titleZh)).toEqual(['现场量子存储']);
 });
 
 test('a missing old research script reloads once while preserving the selected library context',async({page})=>{
@@ -459,9 +489,9 @@ test('a failed summary shows the reason beside retry and keeps it after reopenin
 test('route management shows only the selected settings, activity or versions section',async({page},info)=>{
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&materialQuery=erasure');
-  await page.getByRole('navigation',{name:'路线工具',exact:true}).getByRole('button',{name:/^管理路线/}).click();
+  await page.getByRole('navigation',{name:'路线工具',exact:true}).getByRole('button',{name:/^调整路线/}).click();
   await expect(page).toHaveURL(/routeFocus=manage/);
-  await expect(page.getByRole('heading',{name:'管理路线',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'调整路线',exact:true})).toBeVisible();
   const options=page.getByRole('group',{name:'管理内容',exact:true});
   await options.getByRole('button',{name:'设置',exact:true}).click();
   await expect(page.getByRole('heading',{name:'路线定位',exact:true})).toBeVisible();

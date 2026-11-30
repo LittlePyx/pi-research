@@ -1,3 +1,4 @@
+import { readRouteChoice } from "../../../lib/route-design";
 import { ensureSchema, getApiUser, getDatabase } from '../../../db/repository';
 import { researchStartDigest, START_ELIGIBLE } from '../../../lib/research-start';
 
@@ -54,7 +55,9 @@ export async function POST(request: Request) {
   const spaceId = typeof body.spaceId === 'string' ? body.spaceId : '';
   const db = await owned(request, spaceId);
   if (!db) return Response.json({error:'Space not found'}, {status:404});
-  const digest = await researchStartDigest([spaceId, question.toLowerCase(), seed.toLowerCase()]);
+  const design = readRouteChoice(body.design);
+  if (body.design !== undefined && (!design || design.question !== question)) return Response.json({error:"Invalid route choice"},{status:400});
+  const digest = await researchStartDigest([spaceId, question.toLowerCase(), seed.toLowerCase(), ...(design ? [design.title.toLowerCase()] : [])]);
   const trackId = 'entry-' + digest, id = 'question-' + digest;
   const existing = await db.prepare(`SELECT p.status,t.monitoring_status AS monitoringStatus FROM research_problems p
     JOIN research_tracks t ON t.id=p.track_id AND t.space_id=p.space_id WHERE p.id=? AND p.space_id=?`).bind(id,spaceId).first<{status:string;monitoringStatus:string}>();
@@ -64,12 +67,12 @@ export async function POST(request: Request) {
   await db.batch([
     db.prepare(`INSERT OR IGNORE INTO research_tracks(id,space_id,title_zh,title_en,summary_zh,summary_en,search_queries,position,expansion_count,build_status,user_role)
       VALUES(?,?,?,?,?,?,?,COALESCE((SELECT MAX(position)+1 FROM research_tracks WHERE space_id=?),0),-1,'queued','core')`)
-      .bind(trackId,spaceId,question,question,'用户确认的研究问题，材料待检索核对。','User-confirmed question; materials need discovery and verification.',JSON.stringify([question.slice(0,200)]),spaceId),
+      .bind(trackId,spaceId,design?.title || question,design?.title || question,design?.reason || '用户确认的研究问题，材料待检索核对。',design?.reason || 'User-confirmed question; materials need discovery and verification.',JSON.stringify(design?.queries || [question.slice(0,200)]),spaceId),
     db.prepare(`INSERT OR IGNORE INTO research_problems(id,space_id,track_id,status,working_language,question,objective,scope,success_criteria,stage,model,confirmed_at,created_at)
       VALUES(?,?,?,'active',?,?,?, ?,?,'literature','user-entry-v1',CURRENT_TIMESTAMP,strftime('%Y-%m-%d %H:%M:%f','now'))`)
       .bind(id,spaceId,trackId,body.locale === 'en' ? 'en' : 'zh',question,
-        'Find and check literature relevant to the confirmed question.',
-        question + (seed ? '\nUser-provided starting paper (unverified): ' + seed : ''),
+        design?.firstStep || 'Find and check literature relevant to the confirmed question.',
+        (design && typeof body.understanding==='string' ? body.understanding.trim().slice(0,700) || question : question) + (seed ? '\nUser-provided starting paper (unverified): ' + seed : ''),
         'Identify useful papers and compare their assumptions, methods and limitations against the question.'),
     ...(removed ? [
       db.prepare("UPDATE research_problems SET created_at=strftime('%Y-%m-%d %H:%M:%f','now') WHERE id=? AND space_id=?").bind(id,spaceId),

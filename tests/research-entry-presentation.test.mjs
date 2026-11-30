@@ -12,7 +12,9 @@ const compile=name=>ts.transpileModule(readFileSync(new URL('../app/components/'
 }).outputText;
 const code=compile('research-entry'), bulletin={};
 const mathText={MathText:({children})=>children};
-new Function('require','exports',compile('research-bulletin'))(name=>name==='./math-text'?mathText:name.endsWith('.css')?{}:require(name),bulletin);
+const readingTools={};
+new Function('require','exports',compile('bulletin-reading-tools'))(name=>name==='./interface-icon'?{InterfaceIcon:()=>null}:require(name),readingTools);
+new Function('require','exports',compile('research-bulletin'))(name=>name==='./math-text'?mathText:name==='./bulletin-reading-tools'?readingTools:name.endsWith('.css')?{}:require(name),bulletin);
 function render(result,resume,excludedReadingIds=[],demo=true,mode="reading",fallbackPapers=[],extra={}){
  let stateIndex=0;
  const mod={exports:{}};
@@ -85,9 +87,9 @@ test('home papers show saved relevance, reading guidance and task-bound evidence
  const taskBrief={snapshotId:'frozen',summary:{briefDate:'2026-10-16'},records,scope:{problemId:'g'},currentStates:[{paperId:'A',recommended:true,readingStatus:'unread',feedback:null}]};
  const html=render({goal,papers:[]},null,[],false,'home',[],{taskBrief});
  assert.match(html,/Why read/);assert.match(html,/Relevant to the actual question/);assert.match(html,/Start with/);assert.match(html,/Check the channel assumptions/);assert.match(html,/A saved result/);assert.match(html,/Abstract does not establish a common scale/);
- assert.match(html,/<\/details><button class="pi-bulletin-evidence"[^>]+aria-expanded="false">Abstract evidence<\/button>/);
+ assert.match(html,/<button class="pi-bulletin-evidence"[^>]+aria-expanded="false">Abstract evidence<\/button>/);
  assert.doesNotMatch(html,/View abstract evidence|pi-bulletin-actions/);
- assert.match(html,/<details class="pi-bulletin-reading-guide"><summary>/);
+ assert.match(html,/<button class="pi-bulletin-guide-toggle"[^>]+aria-expanded="false"/);
  const fallback=render({goal:null,papers:[]},null,[],false,'home',[{...paper('Legacy'),whyEn:'',focusEn:''}]);
  assert.doesNotMatch(fallback,/Why read|No saved reading rationale/);
  assert.match(fallback,/Saved check/);
