@@ -109,7 +109,7 @@ test("route reads and proposals establish baselines before version evaluation", 
   const proposer = api.slice(api.indexOf("async function proposeResearchRouteEvolution"), api.indexOf("async function decideResearchRouteEvolution"));
   const reader = api.slice(api.indexOf("async function readMap"), api.indexOf("export async function GET"));
   assert.ok(proposer.indexOf("await ensureResearchRouteBaselines(database, space.id)") < proposer.indexOf("routeEvolutionBasis(database, space.id, track)"));
-  assert.ok(reader.indexOf("await ensureResearchRouteBaselines(database, spaceId)") < reader.indexOf("Promise.all"));
+  assert.ok(reader.indexOf("await ensureResearchRouteBaselines(database, spaceId)") < reader.indexOf("const [papersResult"));
   assert.match(api, /INSERT INTO research_route_revisions[\s\S]*COALESCE\(MAX\(version\), 0\) \+ 1/);
 });
 
@@ -151,11 +151,11 @@ test("an identified evidence gap becomes a direct, freshness-safe discovery acti
   }), null);
 });
 
-test("route workspace keeps secondary links after the active work", async () => {
+test("route workspace keeps its section navigation available before all working views", async () => {
   const ui = await readFile(uiUrl, "utf8");
   const detail = ui.slice(ui.indexOf('{(view === "thread-detail"'), ui.indexOf('{(view === "learn"'));
-  assert.ok(detail.indexOf("renderRouteTask(selectedThread)") < detail.indexOf('className="v2-route-workspace-tabs pi-route-navigation"'));
-  assert.ok(detail.indexOf("<RouteAssessment") < detail.indexOf("<RouteSecondaryLinks"));
+  assert.ok(detail.includes('className="pi-route-sections"'));
+  assert.ok(detail.indexOf("<RouteSecondaryLinks") < detail.indexOf("renderRouteSubview(selectedThread, routeSubview)"));
   assert.match(detail, /routeSubview \? renderRouteSubview\(selectedThread, routeSubview\)/);
   assert.match(ui, /function routeManagementAttention[\s\S]*\["retryable", "degraded"\]\.includes\(researchRouteOperationalStatus\(track\)\)/);
 });
@@ -170,5 +170,5 @@ test("checks and judgments keep evidence attached to the selected item", async (
 
   const reading = await readFile(new URL("../app/components/synthesis-reading.tsx", import.meta.url), "utf8");
   assert.match(reading, /item\.id === s\.nextSearchSourceStatementId && item\.kind === "evidence_gap"/);
-  assert.match(reading, /SynthesisSourceDetails sources=\{active\.sources\}[\s\S]*active\.id === next\?\.id && search/);
+  assert.match(reading, /SynthesisSourceDetails sources=\{item\.sources\}[\s\S]*item\.id === next\?\.id && search/);
 });

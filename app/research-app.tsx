@@ -68,7 +68,7 @@ import "./paper-workspace.css";
 import "./comparison-workspace.css";
 import "./memory-workspace.css";
 import { SynthesisReading } from "./components/synthesis-reading";
-import { RouteReadingLinks, RouteSavedJudgment, RouteSecondaryLinks, RouteSecondaryPage } from "./components/route-secondary-pages";
+import { RouteSavedJudgment, RouteSecondaryLinks, RouteSecondaryPage } from "./components/route-secondary-pages";
 import "./components/problem-reading.css";
 import "./components/learning-planning.css";
 import { SynthesisPreparation } from "./components/synthesis-preparation";
@@ -1930,15 +1930,36 @@ async function extractMaterialText(file: File) {
   throw new Error("Unsupported file type");
 }
 
-async function readResearchMapState(spaceId: string, signal = AbortSignal.timeout(20_000)) {
-  const response = await fetch("/api/research-map", {
-    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ spaceId, action: "read" }), signal,
-  });
-  if (!response.ok) {
-    if (response.status === 503) throw new Error("workspace_busy");
-    throw new Error("research map unavailable");
+async function readResearchMapState(spaceId: string, signal = AbortSignal.timeout(35_000)) {
+  for (let attempt=0; ; attempt++) {
+    const timeout=AbortSignal.timeout(attempt ? 20_000 : 12_000);
+    let retryDelay=450;
+    try {
+      const response=await fetch("/api/research-map",{
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ spaceId, action: "read" }),
+        signal:AbortSignal.any([signal,timeout]),cache:"no-store",
+      });
+      if (!response.ok) {
+        if ([429,500,502,503,504].includes(response.status)) {
+          const after=response.headers.get("Retry-After");
+          if(after) retryDelay=Math.max(retryDelay, Number.isFinite(Number(after)) ? Number(after)*1000 : Date.parse(after)-Date.now());
+          throw new Error("workspace_busy");
+        }
+        throw new Error([401,403,404].includes(response.status) ? "workspace_access" : "research_map_unavailable");
+      }
+      const data=await response.json() as ResearchMapState;
+      if (!Array.isArray(data?.tracks)) throw new Error("research_map_unavailable");
+      return data;
+    } catch(error) {
+      if(signal.aborted) throw error;
+      if(attempt || retryDelay>4000 || !(timeout.aborted || error instanceof TypeError || error instanceof Error && error.message==="workspace_busy")) {
+        if(timeout.aborted) throw new Error("workspace_timeout");
+        throw error;
+      }
+      await new Promise(resolve=>setTimeout(resolve,retryDelay));
+      signal.throwIfAborted();
+    }
   }
-  return await response.json() as ResearchMapState;
 }
 
 async function requestPaperNetworkBuildPhase(spaceId: string, phase: Exclude<PaperNetworkBuildPhase, null>, force: boolean) {
@@ -2437,7 +2458,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const researchNetworkDecisionRequestsRef = useRef(new Map<string, number>());
   const [mapLoading, setMapLoading] = useState(false);
   const [mapAction, setMapAction] = useState<string | null>(null);
-  const [mapReadIssue, setMapReadIssue] = useState<"busy" | "unavailable" | null>(null);
+  const [mapReadIssue, setMapReadIssue] = useState<"busy" | "timeout" | "access" | "unavailable" | null>(null);
   const [mapReadRevision, setMapReadRevision] = useState(0);
   const lastMapRead = useRef({ spaceId: "", loadedAt: 0, revision: -1 });
   const [learningState, setLearningState] = useState<LearningPathState>({ path: null, suggestedTarget: "", availablePaperCount: 0, waitingQualityCount: 0, model: "deepseek-flash" });
@@ -3464,7 +3485,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     const request = new AbortController();
     setMapLoading(true);
     setMapReadIssue(null);
-    void readResearchMapState(spaceId, AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]))
+    void readResearchMapState(spaceId, request.signal)
       .then(data => {
         if (request.signal.aborted) return;
         lastMapRead.current = {spaceId,loadedAt:Date.now(),revision:mapReadRevision};
@@ -3473,7 +3494,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         setSelectedThread(current => data.tracks.find(track => track.id === current?.id) || data.tracks[0] || null);
       })
       .catch(error => {
-        if (!request.signal.aborted) setMapReadIssue(error instanceof Error && error.message === "workspace_busy" ? "busy" : "unavailable");
+        if (!request.signal.aborted) setMapReadIssue(error instanceof Error
+          ? error.message==="workspace_busy" ? "busy" : error.message==="workspace_timeout" ? "timeout" :
+            error.message==="workspace_access" ? "access" : "unavailable" : "unavailable");
       })
       .finally(() => { if (!request.signal.aborted) setMapLoading(false); });
     return () => request.abort();
@@ -5583,6 +5606,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const recoveryHash=!demo&&link?.view==="today"&&link.space?workspaceHash(link):"";
   if(workspaceReady&&workspaceEmpty)return <WorkspaceWelcome locale={locale} onLocale={setLocale} session={workspaceSession} demo={demo} returnHash={recoveryHash} deletedSpaces={deletedSpaces} onRestored={space=>changeSpaceList(space,false)} onCreated={(space,seeded)=>{setSpaces(current=>[...current,space]);setWorkspaceEmpty(false);switchSpace(space);if(!seeded)setDesignInvitation(space.id)}}/>;
   const linkedSpace=navigationIssue==="space"?spaces.find(space=>space.id===requestedLocation?.space):undefined;
+  const mapReadNotice = mapReadIssue && <section className="pi-content-loading" role="alert">
+              <strong>{mapReadIssue === "busy" ? (locale === "zh" ? "研究数据暂时繁忙" : "Research storage is busy") : mapReadIssue==="timeout" ? (locale==="zh"?"读取路线超时":"Loading routes timed out") : mapReadIssue==="access" ? (locale==="zh"?"当前会话无法读取这个空间":"This session cannot access this space") : (locale === "zh" ? "研究路线暂未载入" : "Research routes could not load")}</strong>
+              <button type="button" onClick={() => setMapReadRevision(value => value + 1)}>{locale === "zh" ? "重试读取路线" : "Retry loading routes"}</button>
+            </section>;
   const renderRouteTask = (thread: ResearchTrack, compact = false) => <DeferredWorkspacePanel locale={locale}>
     <RouteStart key={thread.id} task={routeComparison} selection={routeSelection} locale={locale} compact={compact}
       question={researchProblemState?.problem?.status==="active"?researchProblemState.problem.question:undefined}
@@ -5598,7 +5625,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   </DeferredWorkspacePanel>;
   const renderRouteSubview = (thread: ResearchTrack, page: ResearchRouteSubview) => {
     const zh = locale === "zh";
-    const assessment = researchRouteTab === "problem";
+
     const saved = routeComparison.overview?.savedJudgment;
     const open = (next: ResearchRouteSubview) => setResearchRouteTab("problem", next);
     let content: ReactNode;
@@ -5703,8 +5730,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             onPaper={id=>void openRoutePaper(id,"thread-detail")} onPropose={() => void proposeResearchRouteEvolution(thread)} onDecision={(id, decision) => void decideResearchRouteEvolution(thread, id, decision)} />
         </DeferredWorkspacePanel>} />;
     }
-    return <RouteSecondaryPage page={page} route={zh ? thread.titleZh : thread.titleEn} assessment={assessment}
-      locale={locale} onBack={() => setResearchRouteTab(researchRouteTab)}>{content}</RouteSecondaryPage>;
+    return <RouteSecondaryPage page={page} locale={locale}>{content}</RouteSecondaryPage>;
   };
   return (
     <div className="v2-app pi-workspace pi-product">
@@ -6024,10 +6050,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 onResume={id=>openWorkbook(graphCompareTrack,undefined,{view:"threads",hash:window.location.hash},id)} />
             }
             <section className="pi-route-graph-legacy" hidden={researchMapMode === "papers" && graphSurface !== "routes"}>
-            {mapReadIssue && <section className="pi-content-loading" role="alert">
-              <strong>{mapReadIssue === "busy" ? (locale === "zh" ? "研究数据暂时繁忙" : "Research storage is busy") : (locale === "zh" ? "研究路线暂未载入" : "Research routes could not load")}</strong>
-              <button type="button" onClick={() => setMapReadRevision(value => value + 1)}>{locale === "zh" ? "重试读取路线" : "Retry loading routes"}</button>
-            </section>}
+            {mapReadNotice}
             {!demo && view==="threads" && researchMapMode==="directions" && !mapReadIssue && mapReadSpaceId===activeSpace.id &&
               <DeferredWorkspacePanel locale={locale}><RouteDesigner key={user.userId+":"+activeSpace.id} userId={user.userId} spaceId={activeSpace.id}
                 first={!researchMap.tracks.length} name={activeSpace.name} description={activeSpace.description} locale={locale}
@@ -6147,8 +6170,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         {routeSelectionTrackId && (view === "paper-detail" && paperReturnView === "thread-detail") && <RouteSelectionBar userId={user.userId} showSavedWithoutSelection={false} onResumeDraft={draft=>openWorkbook(routeSelectionTrackId,draft,{view:"thread-detail",hash:readWorkspaceLocation(window.location.hash).returnTo||window.location.hash})} onResume={id=>openWorkbook(routeSelectionTrackId,undefined,{view:"thread-detail",hash:readWorkspaceLocation(window.location.hash).returnTo||window.location.hash},id)} key={`${user.userId}:${activeSpace.id}:${routeSelectionTrackId}:${view}`} spaceId={activeSpace.id} trackId={routeSelectionTrackId} locale={locale} selection={routeSelection} onMaterials={()=>navigate("thread-detail")} onCompare={()=>{const location=readWorkspaceLocation(window.location.hash);const origin=view==="paper-detail"?location.returnTo:window.location.hash;openWorkbook(routeSelectionTrackId,routeSelection.value,{view:"thread-detail",hash:origin||workspaceHash({view:"thread-detail",space:activeSpace.id,id:routeSelectionTrackId,tab:"evidence"})});}} />}
         {(view === "thread-detail" || view === "paper-detail" && paperReturnView === "thread-detail" || view === "workbook" && workbookReturnView === "thread-detail" || view === "paper-detail" && paperReturnView === "workbook" && workbookReturnView === "thread-detail") && (
           <main hidden={view !== "thread-detail"} className="v2-page v2-detail-page v2-map-detail v2-route-workspace">
-            {!routeSubview && <button className="v2-back" type="button" onClick={() => navigatePrimary("threads")}>← {locale === "zh" ? "返回路线列表" : "Back to research routes"}</button>}
-            {selectedThread ? routeSubview ? renderRouteSubview(selectedThread, routeSubview) : <>
+            <button className="v2-back" type="button" onClick={() => navigatePrimary("threads")}>← {locale === "zh" ? "返回路线列表" : "Back to research routes"}</button>
+            {selectedThread ? <>
               <header className="v2-route-workspace-head">
                 <p className="v2-kicker">{defaultSpaceName(activeSpace.name, locale)}</p>
                 <h1><MathText inline>{locale==="zh"?selectedThread.titleZh:selectedThread.titleEn}</MathText></h1>
@@ -6156,24 +6179,27 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   <p className="pi-route-scope"><MathText inline>{locale==="zh"?selectedThread.summaryZh:selectedThread.summaryEn}</MathText></p>}
               </header>
 
-              {selectedThread.routeRevisions?.find(revision=>revision.status==="proposed")&&<aside className="pi-route-invite">
-                <div><strong>{locale==="zh"?"有一项路线调整建议":"A route change is ready to review"}</strong>
-                  <p>{selectedThread.routeRevisions.find(revision=>revision.status==="proposed")?.[locale==="zh"?"rationaleZh":"rationaleEn"]}</p></div>
-                <button onClick={()=>setResearchRouteTab(researchRouteTab,"manage")}>{locale==="zh"?"查看建议":"Review suggestion"}</button>
-              </aside>}
-              {!demo && researchRouteTab==="problem" && <Suspense fallback={null}><ReadingBranch key={activeSpace.id+":"+selectedThread.id}
-                spaceId={activeSpace.id} userId={user.userId} trackId={selectedThread.id} locale={locale}
-                name={locale==="zh"?selectedThread.titleZh:selectedThread.titleEn}
-                papers={historyPapers.filter(p=>["read","mastered","cited"].includes(p.readingStatus)&&p.canonicalId&&
-                  selectedThread.papers.some(entry=>entry.curationStatus!=="deactivated"&&entry.canonicalId.toLowerCase()===p.canonicalId!.toLowerCase()))}
-                onCreated={id=>{setMapReadRevision(v=>v+1);void openResearchQuestion(id)}}/></Suspense>}
+              <div className="pi-route-surface-bar">
+                <nav className="pi-route-sections" aria-label={locale==="zh"?"路线工作台":"Route workspace"}>
+                  {(["evidence","problem","judgment","tasks"] as const).map(item=>{
+                    const selected=routeSubview ? routeSubview===item || routeSubview==="question" && item==="tasks" : researchRouteTab===item;
+                    const label=item==="evidence" ? (locale==="zh"?"材料":"Materials") : item==="problem" ? (locale==="zh"?"阅读指南":"Reading guide")
+                      : item==="judgment" ? (locale==="zh"?"研究进展":"Research progress") : (locale==="zh"?"下一步研究":"Next steps");
+                    return <button type="button" key={item} aria-current={selected?"page":undefined}
+                      onClick={()=>{if(item==="evidence"||item==="problem")setResearchRouteTab(item);else setResearchRouteTab("problem",item)}}>{label}</button>;
+                  })}
+                </nav>
+              <RouteSecondaryLinks active={routeSubview} locale={locale}
+                attention={routeManagementAttention(selectedThread, locale)}
+                related={researchMap.edges.some(edge => {
+                  const other = edge.sourceTrackId === selectedThread.id ? edge.targetTrackId :
+                    edge.targetTrackId === selectedThread.id ? edge.sourceTrackId : null;
+                  return other && other !== selectedThread.id && researchMap.tracks.some(track => track.id === other);
+                })}
+                onOpen={page => setResearchRouteTab(researchRouteTab, page)} />
+              </div>
+              {routeSubview ? renderRouteSubview(selectedThread, routeSubview) : <>
               {researchRouteTab==="evidence"&&renderRouteTask(selectedThread)}
-              <nav className="v2-route-workspace-tabs pi-route-navigation" aria-label={locale === "zh" ? "路线工作台" : "Route workspace"}>
-                {(["evidence","problem"] as const).map(tab=><button type="button" aria-current={researchRouteTab===tab?"page":undefined}
-                  className={researchRouteTab===tab?"active":""} key={tab} onClick={()=>{if(researchRouteTab!==tab)setResearchRouteTab(tab);}}>
-                  <strong>{tab==="evidence"?(locale==="zh"?"材料":"Materials"):(locale==="zh"?"阅读指南":"Reading guide")}</strong>
-                </button>)}
-              </nav>
               {researchRouteTab==="problem"&&<DeferredWorkspacePanel locale={locale}><RouteAssessment key={selectedThread.id}
                 track={selectedThread} locale={locale} figureSpaceId={demo ? undefined : activeSpace.id} history={routeReadingPaperIds}
                 question={researchProblemState?.problem?.status==="active"?researchProblemState.problem.question:undefined}
@@ -6182,7 +6208,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 onPaper={(id,question)=>void openRoutePaper(id,"thread-detail",{trackId:selectedThread.id,question})}
                 onMaterials={()=>setResearchRouteTab("evidence")} onReadBasics={()=>openRouteLearningPath(selectedThread)}
                 onEditQuestion={()=>setResearchRouteTab("problem","question")}
-                readingLinks={<RouteReadingLinks locale={locale} onOpen={page=>setResearchRouteTab("problem",page)} />}
                 onCompare={context=>openWorkbook(selectedThread.id,context)}
                 onResume={(id,check)=>openWorkbook(selectedThread.id,undefined,undefined,id,{workbookPanel:check?"task":"evidence"})} onRetry={routeComparison.retry}>
                 {(activeResearchTask||routeSelection.value.papers.length>0||routeComparison.draft)?renderRouteTask(selectedThread,true):null}
@@ -6247,15 +6272,15 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               </section>}
 
 
-              <RouteSecondaryLinks locale={locale}
-                attention={routeManagementAttention(selectedThread, locale)}
-                related={researchMap.edges.some(edge => {
-                  const other = edge.sourceTrackId === selectedThread.id ? edge.targetTrackId :
-                    edge.targetTrackId === selectedThread.id ? edge.sourceTrackId : null;
-                  return other && other !== selectedThread.id && researchMap.tracks.some(track => track.id === other);
-                })}
-                onOpen={page => setResearchRouteTab(researchRouteTab, page)} />
-            </> : <section className="v2-map-loading"><InterfaceIcon name="loading" className="pi-state-mark" /><div><strong>{locale === "zh" ? "正在载入研究路线" : "Loading the research route"}</strong></div></section>}
+              {!demo && researchRouteTab==="problem" && <Suspense fallback={null}><ReadingBranch key={activeSpace.id+":"+selectedThread.id}
+                spaceId={activeSpace.id} userId={user.userId} trackId={selectedThread.id} locale={locale}
+                name={locale==="zh"?selectedThread.titleZh:selectedThread.titleEn}
+                papers={historyPapers.filter(p=>["read","mastered","cited"].includes(p.readingStatus)&&p.canonicalId&&
+                  selectedThread.papers.some(entry=>entry.curationStatus!=="deactivated"&&entry.canonicalId.toLowerCase()===p.canonicalId!.toLowerCase()))}
+                onCreated={id=>{setMapReadRevision(v=>v+1);void openResearchQuestion(id)}}/></Suspense>}
+              </>}
+
+            </> : mapReadIssue ? mapReadNotice : <section className="v2-map-loading"><InterfaceIcon name="loading" className="pi-state-mark" /><div><strong>{locale === "zh" ? "正在载入研究路线" : "Loading the research route"}</strong></div></section>}
           </main>
         )}
 

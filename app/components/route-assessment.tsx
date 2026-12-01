@@ -16,13 +16,13 @@ import "./route-assessment.css";
 const deployedFibrePair = ["10.1038/s41467-022-33919-0", "10.1038/s41586-025-08801-w"];
 
 export function RouteAssessment({ track, locale, figureSpaceId, question, overview, continuation, failed, history, synthesis,
-  onPaper, onMaterials, onReadBasics, onEditQuestion, onCompare, onResume, onRetry, readingLinks, children }: {
+  onPaper, onMaterials, onReadBasics, onEditQuestion, onCompare, onResume, onRetry, children }: {
   track: ResearchTrack; locale: "zh" | "en"; figureSpaceId?: string; question?: string; overview?: RouteOverview | null;
   continuation?: RouteComparison; failed: boolean; history: ReadonlyMap<string, string>;
   synthesis: SynthesisReadingData | null;
   onPaper: (id: string, question: string) => void; onMaterials: () => void; onReadBasics: () => void; onEditQuestion: () => void;
   onCompare: (task: GraphTaskContext) => void; onResume: (id: string, check: boolean) => void; onRetry: () => void;
-  readingLinks: ReactNode; children?: ReactNode;
+  children?: ReactNode;
 }) {
   const zh = locale === "zh";
   const deployedPapers = deployedFibrePair.map(doi => track.papers.find(paper => paper.doi?.toLowerCase() === doi));
@@ -120,6 +120,5 @@ export function RouteAssessment({ track, locale, figureSpaceId, question, overvi
         {failed && !children && <p role="status"><button type="button" className="pi-assessment-secondary" onClick={onRetry}>{zh ? "重试读取比较记录" : "Retry comparison records"}</button></p>}
       </div>
     </section>
-    {readingLinks}
   </div>;
 }

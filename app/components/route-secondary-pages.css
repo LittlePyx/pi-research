@@ -1,40 +1,24 @@
-.v2-route-workspace .pi-route-secondary-links {
-  display: grid;
-  margin-top: 20px;
-  border-block: 1px solid var(--route-line, #e3e6eb);
+.pi-route-surface-bar {
+  display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center;
+  gap:4px 20px; padding-block:4px; margin:12px 0 20px; border-block:1px solid #dce4ed;
 }
-.v2-route-workspace .pi-route-secondary-links button {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: center;
-  min-height: 48px;
-  padding: 10px 4px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: #304a68;
-  text-align: start;
-  font: inherit;
-  font-size: .9375rem;
+.pi-route-sections,.pi-route-surface-bar .pi-route-secondary-links {display:flex; flex-wrap:wrap; gap:3px; align-items:center;}
+.pi-route-surface-bar button {
+  border:0; background:transparent; color:#41576e; border-radius:6px; font:inherit;
+  font-size:.96rem; line-height:1.45; padding:8px 12px; min-height:42px; cursor:pointer;
 }
-.v2-route-workspace .pi-route-secondary-links button + button { border-block-start: 1px solid var(--route-line, #e3e6eb); }
-.v2-route-workspace .pi-route-secondary-links button:hover { background: #f5f8fc; }
-.pi-route-secondary-links .pi-icon { width: 18px; height: 18px; color: #58718f; }
-.v2-route-workspace .pi-route-secondary-links button:has(small) { grid-template-columns: 20px minmax(0, 1fr) auto auto; }
-.pi-route-secondary-links small { color: #805623; font-size: .8125rem; font-weight: 500; }
-.pi-route-link-chevron { width: 7px; height: 7px; border-block-start: 1.5px solid; border-inline-end: 1.5px solid; transform: rotate(45deg); margin-inline: 3px 7px; }
-.pi-route-reading-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.v2-route-workspace .pi-route-reading-links button {
-  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px;
-  min-height: 62px; padding: 10px 12px; border: 1px solid #dee6ef; border-radius: 8px;
-  background: #fff; color: #2e4a6b; text-align: start;
+.pi-route-surface-bar button[aria-current=page] {color:#204c81;background:#edf3fa;font-weight:650;}
+.pi-route-surface-bar button:hover {background:#f2f5f9;}
+.pi-route-surface-bar button:focus-visible {outline:2px solid #33669b;outline-offset:-2px;}
+.pi-route-surface-bar .pi-route-secondary-links button {display:inline-flex;align-items:center;gap:6px;font-size:.88rem;}
+.pi-route-secondary-links .pi-icon {width:16px;height:16px;}
+.pi-route-secondary-links small {color:#795324;}
+.pi-route-secondary-page > h2 {font:inherit;font-size:1.25rem;font-weight:650;margin:0 0 1rem;}
+@media (max-width:600px) {
+  .pi-route-sections {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;}
+  .pi-route-sections button {padding:7px 2px;}
+  .pi-route-surface-bar .pi-route-secondary-links button {padding:5px 8px;}
 }
-.v2-route-workspace .pi-route-reading-links button:hover { background: #f3f7fc; border-color: #c5d4e7; }
-.pi-route-reading-links strong { display: block; font-size: .9375rem; font-weight: 650; }
-.pi-route-reading-links small { display: block; margin-top: 3px; color: #516983; font-size: .8125rem; line-height: 1.4; }
-.pi-route-reading-links .pi-icon { width: 18px; height: 18px; }
-
 .pi-route-secondary-page { max-width: 1050px; margin-inline: auto; padding-bottom: 24px; min-width: 0; overflow-wrap: anywhere; }
 .pi-route-subpage-head { margin: 4px 0 20px; padding-bottom: 14px; border-bottom: 1px solid var(--route-line, #e3e6eb); }
 .pi-route-subpage-head p { margin: 0 0 5px; color: #52647b; font-size: .875rem; }
