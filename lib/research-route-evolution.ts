@@ -64,6 +64,27 @@ export type ResearchRouteEvolutionDraft = {
   sourceStatementIds?: string[];
 };
 
+// Apply the same scope principle to a first route and to later evidence reviews.
+export const routeScopeGuidance = "Center a route on one recognizable subject and a recurring question that several papers can answer under different conditions. A field label alone needs a focus. A single paper, apparatus, numerical setting or exact search string belongs in the first reading task or a query. Keep multiple approaches eligible. Prefer stable scope over renaming.";
+
+export type RouteScopeReview = {
+  decision?: "retain" | "refine";
+  currentScope?: "balanced" | "too_broad" | "too_narrow";
+  comparison?: string;
+  examples?: {paperId?: string; condition?: string}[];
+};
+
+export function supportsScopeChange(review: RouteScopeReview, cited: string[]) {
+  if (review.decision !== "refine" || !["balanced","too_broad","too_narrow"].includes(review.currentScope || "")
+    || !cleanText(review.comparison, 400) || !Array.isArray(review.examples)) return false;
+  const examples = review.examples.flatMap(example => {
+    if (!example || typeof example.paperId !== "string" || !cited.includes(example.paperId)) return [];
+    const condition = cleanText(example.condition, 240).toLowerCase();
+    return condition ? [{paperId:example.paperId,condition}] : [];
+  });
+  return examples.some(a => examples.some(b => a.paperId !== b.paperId && a.condition !== b.condition));
+}
+
 export type ResearchRouteEvolutionBasis = {
   trackId: string;
   titleZh: string;
@@ -147,7 +168,7 @@ export function researchRouteEvolutionInputRevision(basis: ResearchRouteEvolutio
     ...evidence,
     ...statements,
   ];
-  return `route-evolution-v1:${evidence.length}:${statements.length}:${stableHash(fields)}`;
+  return `route-evolution-v2:${evidence.length}:${statements.length}:${stableHash(fields)}`;
 }
 
 export function sanitizeResearchRouteEvolution(

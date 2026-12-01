@@ -507,10 +507,11 @@ async function runScheduledResearchRouteEvolution(env: Env, ctx: ExecutionContex
   const state = await response.json().catch(() => ({})) as {
     error?: string;
     routeEvolutionProposed?: boolean;
+    routeScopeRetained?: boolean;
     routeEvolutionRevisionId?: string;
     cached?: boolean;
   };
-  const noMaterialChange = response.status === 422;
+  const noMaterialChange = response.status === 422 || (response.ok && state.routeScopeRetained === true);
   const outcome = response.ok && state.routeEvolutionProposed ? "success"
     : noMaterialChange ? "info" : response.ok ? "info" : "degraded";
   const status = response.ok && state.routeEvolutionProposed ? "proposed"

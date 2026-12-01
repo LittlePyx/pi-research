@@ -16,7 +16,7 @@ const iconSource = await readFile(new URL("../app/components/interface-icon.tsx"
 new Function("require", "module", "exports", ts.transpileModule(iconSource, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText)(require, icons, icons.exports);
-new Function("require", "module", "exports", compiled)((name) => name === "./interface-icon" ? icons.exports : name === './math-text' ? { MathText: ({ children }) => children } : require(name), componentModule, componentModule.exports);
+new Function("require", "module", "exports", compiled)((name) => name.endsWith(".css") ? {} : name === "./interface-icon" ? icons.exports : name === './math-text' ? { MathText: ({ children }) => children } : require(name), componentModule, componentModule.exports);
 const { RouteEvolutionWorkbench } = componentModule.exports;
 
 function revision(status, version) {
@@ -75,7 +75,15 @@ test("English rendering retains the same confirmation boundary and history", () 
   assert.match(html, /Confirmed paper evidence/);
   assert.match(html, /Pi cross-paper synthesis \(inferred\)/);
   assert.match(html, /Route version history/);
-  assert.match(html, /Only confirmation replaces the formal route definition/);
+  assert.match(html, /Apply suggestion/);
   assert.equal(buttons.length, 3);
   assert.doesNotMatch(source, /\bfetch\(|localStorage|useEffect/);
+});
+
+test("earlier suggestions can be reassessed or dismissed before adoption",()=>{
+  const old={...revision("proposed",2),inputRevision:"route-evolution-v1:old"};
+  const {html,buttons}=render({track:{id:"track",confirmedEvidenceCount:2,routeRevisions:[old]}});
+  assert.match(html,/重新评估范围/);
+  assert.doesNotMatch(html,/采用这项调整|提案置信度/);
+  assert.equal(buttons.length,2);
 });

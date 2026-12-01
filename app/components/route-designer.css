@@ -8,3 +8,16 @@
 .pi-designer p{line-height:1.65;margin:.65rem 0}.pi-design-options{margin:.9rem 0}.pi-design-routes{display:grid;gap:.55rem;margin:.8rem 0}.pi-designer .pi-design-choice{display:flex;align-items:flex-start;gap:.65rem;border:1px solid #d7e1ec;border-radius:.6rem;padding:.9rem;cursor:pointer}
 .pi-design-choice:has(input:checked){background:#f3f7fb;border-color:#8ca7c6}.pi-design-choice span span,.pi-design-choice span strong,.pi-design-choice small{display:block;line-height:1.5}.pi-design-choice span span{font-weight:400;margin-top:.3rem}.pi-design-choice small{color:#426186}
 .pi-design-entry{margin:.75rem 0}.pi-route-invite p{margin:.2rem 0}
+
+.pi-designer { max-width: 52rem; border-color: #d7e1ec; padding: clamp(1rem, 3vw, 2rem); }
+.pi-designer > header { align-items: baseline; padding-bottom: .85rem; border-bottom: 1px solid #dce4ed; }
+.pi-designer > header > button { border: 0; background: transparent; color: #52667c; margin: 0; }
+.pi-designer :is(textarea,input:not([type=radio])) { line-height: 1.6; font-size: 1rem; background: #fcfdff; }
+.pi-designer fieldset { margin-top: 1.2rem; }
+.pi-designer :is(button,textarea,input):focus-visible { outline: 2px solid #346eae; outline-offset: 2px; }
+.pi-designer button,.pi-design-entry button { min-height: 42px; }
+.pi-design-options button { border-radius: 1.2rem; padding-inline: 1rem; }
+.pi-designer .pi-design-choice { padding: 1rem; align-items: baseline; }
+.pi-design-choice strong { font-size: 1.12rem; }
+.pi-design-choice small { margin-bottom: .25rem; }
+@media (max-width: 600px) { .pi-designer { margin-inline: 0; } .pi-designer fieldset > button { margin-block: .3rem; } }

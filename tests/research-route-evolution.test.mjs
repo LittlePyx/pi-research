@@ -6,6 +6,7 @@ import {
   researchRouteEvolutionDecisionAllowed,
   researchRouteEvolutionInputRevision,
   safeResearchRouteQuery,
+  supportsScopeChange,
   SCHEDULED_RESEARCH_ROUTE_EVOLUTION_SQL,
   sanitizeResearchRouteEvolution,
 } from "../lib/research-route-evolution.ts";
@@ -204,4 +205,12 @@ test("the route workbench keeps proposals provisional and labels inference separ
   assert.match(ui, /RouteEvolutionWorkbench track=\{thread\}/);
   assert.match(css, /@media \(max-width: 720px\)[\s\S]*\.v2-route-evolution-diff \{ grid-template-columns: 1fr; \}/);
   assert.doesNotMatch(css, /\.v2-route-evolution[^\n]*display:\s*none/);
+});
+
+test("a change of scope needs a shared comparison and distinct cited papers and conditions",()=>{
+  const review={decision:"refine",currentScope:"too_broad",comparison:"coexistence",examples:[{paperId:"a",condition:"deployed fiber"},{paperId:"b",condition:"lab fiber"}]};
+  assert.equal(supportsScopeChange(review,["a","b"]),true);
+  assert.equal(supportsScopeChange(review,["a"]),false);
+  assert.equal(supportsScopeChange({...review,decision:"retain"},["a","b"]),false);
+  assert.equal(supportsScopeChange({...review,examples:[review.examples[0],{...review.examples[1],condition:"deployed fiber"}]},["a","b"]),false);
 });

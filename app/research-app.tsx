@@ -4999,11 +4999,14 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ spaceId: activeSpace.id, trackId: thread.id, action: "propose-evolution" }),
       });
-      const data = await response.json() as ResearchMapState & { error?: string };
+      const data = await response.json() as ResearchMapState & { error?: string; routeScopeRetained?: boolean; cached?: boolean };
       if (!response.ok) throw new Error(data.error || "route evolution proposal failed");
       setResearchMap(data);
       setSelectedThread(data.tracks.find((item) => item.id === thread.id) || null);
-      setToast(locale === "zh" ? "路线演化提案已生成；确认前不会改变正式路线" : "Route evolution proposal created; the formal route is unchanged until confirmation");
+      setToast(data.routeScopeRetained
+        ? (locale==="zh"?"建议保留当前路线，现有论文尚不足以支持改变研究范围。":"Keep the current route. The papers do not yet support a change of scope.")
+        : data.cached ? (locale==="zh"?"当前建议已涵盖最新依据。":"The current suggestion covers the latest evidence.")
+        : (locale==="zh"?"调整建议已生成，确认前不会改变正式路线。":"The suggestion is ready for your review."));
     } catch (error) {
       setToast(error instanceof Error ? error.message : (locale === "zh" ? "当前证据还无法形成可靠的路线变化" : "The current evidence cannot support a reliable route change yet"));
     } finally {
@@ -5697,7 +5700,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         </>}
         versions={<DeferredWorkspacePanel locale={locale}>
           <RouteEvolutionWorkbench track={thread} locale={locale} action={mapAction} formatNotificationTime={formatNotificationTime}
-            onPropose={() => void proposeResearchRouteEvolution(thread)} onDecision={(id, decision) => void decideResearchRouteEvolution(thread, id, decision)} />
+            onPaper={id=>void openRoutePaper(id,"thread-detail")} onPropose={() => void proposeResearchRouteEvolution(thread)} onDecision={(id, decision) => void decideResearchRouteEvolution(thread, id, decision)} />
         </DeferredWorkspacePanel>} />;
     }
     return <RouteSecondaryPage page={page} route={zh ? thread.titleZh : thread.titleEn} assessment={assessment}

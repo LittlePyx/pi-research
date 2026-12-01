@@ -486,6 +486,35 @@ test('a failed summary shows the reason beside retry and keeps it after reopenin
   await expect(evidence.getByText('草稿第 2 条 · 引文报告探测速率，无法推出密钥生成速率。',{exact:true})).toBeVisible();
 });
 
+test('scope review puts the decision ahead of expandable evidence and searches',async({page},info)=>{
+  await page.route(url=>url.pathname==='/api/research-map',async route=>{
+    const response=await route.fetch(), data=await response.json();
+    const track=data.tracks?.find(item=>item.id==='acceptance-quantum');
+    if(track) track.routeRevisions=[{
+      id:'scope-preview',status:'proposed',version:2,inputRevision:'route-evolution-v2:test',confidence:1,
+      previousTitleZh:'量子通信与纠缠分发',previousSummaryZh:'对照多种平台的光纤通信实验。',previousSearchQueries:['fiber entanglement'],
+      titleZh:'光纤链路上的纠缠分发',summaryZh:'比较不同实验在链路长度、分发速率和保真度上的取舍。',
+      rationaleZh:'两项实验使用不同平台，均报告了链路损耗，可以按传输条件对照结果。',
+      searchQueries:['entanglement distribution optical fiber'],sourcePapers:[{paperId:'a',title:'Fiber entanglement experiment',venue:'Nature'}],
+      sourceStatements:[{statementId:'s',titleZh:'适用条件',textZh:'比较时需要区分不同的速率口径。'}],
+    },...(track.routeRevisions||[]).filter(item=>item.status!=='proposed')];
+    await route.fulfill({response,json:data});
+  });
+  await page.goto('/__acceptance/start');
+  await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&routeFocus=manage');
+  await page.getByRole('group',{name:'管理内容'}).getByRole('button',{name:'版本',exact:true}).click();
+  const review=page.locator('.pi-scope-review');
+  await expect(review.getByRole('heading',{name:'光纤链路上的纠缠分发'})).toBeVisible();
+  await expect(review.getByRole('button',{name:'采用这项调整'})).toBeVisible();
+  const paper=review.getByRole('button',{name:'Fiber entanglement experiment'});
+  await expect(paper).toBeHidden();
+  await review.locator('summary').filter({hasText:'已确认论文证据'}).click();
+  await expect(paper).toBeVisible();
+  await review.locator('summary').filter({hasText:'已确认论文证据'}).click();
+  expect(await review.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  await review.screenshot({path:info.outputPath('route-scope.png')});
+});
+
 test('route management shows only the selected settings, activity or versions section',async({page},info)=>{
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&materialQuery=erasure');
