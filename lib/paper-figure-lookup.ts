@@ -34,17 +34,43 @@ function temporaryFigureStatus(status:number){
  return status===408||status===425||status===429||status>=500;
 }
 
-async function relatedPreprint(db:FigureDatabase,doi:string,title:string,authors:string,signal:AbortSignal) {
+type CrossrefFigureRecord = {
+ DOI?:string;
+ author?:{given?:string;family?:string}[];
+ relation?:{'has-preprint'?:{id?:string;'id-type'?:string;'asserted-by'?:string}[]};
+ license?:{URL?:string;'content-version'?:string}[];
+ link?:{URL?:string;'content-version'?:string}[];
+};
+
+async function crossrefFigureRecord(db:FigureDatabase,doi:string,signal:AbortSignal) {
  const response=await fetchExternalSource('https://api.crossref.org/works/'+encodeURIComponent(doi),
   {redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(2300)]),headers:{Accept:'application/json'}},{database:db,sourceKey:'crossref',maxRetries:0,maxInlineWaitMs:500})
   .catch(()=>null);
- const data=JSON.parse(response?await boundedFigureHtml(response,'application/json')||'{}':'{}') as {
-  message?:{DOI?:string;author?:{given?:string;family?:string}[];relation?:{'has-preprint'?:{id?:string;'id-type'?:string;'asserted-by'?:string}[]}};
- };
- const relations=data.message?.DOI?.toLowerCase()===doi?data.message.relation?.['has-preprint']:undefined;
+ const data=JSON.parse(response?await boundedFigureHtml(response,'application/json')||'{}':'{}') as {message?:CrossrefFigureRecord};
+ return data.message?.DOI?.toLowerCase()===doi?data.message:undefined;
+}
+
+function opticaPublishedPdf(record?:CrossrefFigureRecord):string|undefined {
+ if(!record?.DOI?.startsWith('10.1364/')||!Array.isArray(record.license)||!Array.isArray(record.link))return;
+ const open=record.license.some(item=>item?.['content-version']==='vor'&&
+  /^(?:https?:\/\/doi\.org\/10\.1364\/OA_License_v2#VOR-OA|https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?)$/i.test(item.URL||''));
+ if(!open)return;
+ for(const item of record.link){
+  if(item?.['content-version']!=='vor'||!item.URL||!URL.canParse(item.URL))continue;
+  const url=new URL(item.URL);
+  if(url.origin!=='https://opg.optica.org'||url.username||url.password||!/^\/(?:[a-z]+\/)?viewmedia\.cfm$/i.test(url.pathname))continue;
+  const params=new URLSearchParams(url.search.toLowerCase());
+  const uri=params.get('uri')||'';
+  if(params.get('seq')==='0'&&/^[a-z][a-z0-9]*-\d+-\d+-[a-z0-9]+$/.test(uri))
+   return 'https://opg.optica.org/viewmedia.cfm?URI='+uri+'&seq=0';
+ }
+}
+
+async function relatedPreprint(db:FigureDatabase,doi:string,title:string,authors:string,signal:AbortSignal,record?:CrossrefFigureRecord) {
+ const relations=record?.relation?.['has-preprint'];
  const ids=Array.isArray(relations)?[...new Set(relations.filter(item=>item?.['id-type']==='doi'&&typeof item.id==='string').map(item=>figureArxivId('',item.id!)).filter(Boolean))]:[];
  if(ids.length===1)return {id:ids[0],confirmed:Boolean(relations?.some(row=>row?.['asserted-by']==='subject'&&row.id&&figureArxivId('',row.id)===ids[0]))};
- const publisherAuthor=data.message?.DOI?.toLowerCase()===doi?data.message.author?.[0]:undefined;
+ const publisherAuthor=record?.author?.[0];
  const name=publisherAuthor?.given&&publisherAuthor.family?publisherAuthor.given+' '+publisherAuthor.family:authors;
  const indexedPreprint=await openAlexPreprint(db,doi,signal).catch(()=>null);
  if(indexedPreprint||!name.trim())return indexedPreprint;
@@ -89,10 +115,15 @@ async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:Figur
      url.includes('fullTextXML')?'europe-pmc-figure-fulltext':'europe-pmc-figure-search',maxRetries:0,maxInlineWaitMs:500})).catch(lookupFailure);
   return natureRetry&&!publisher.figure?{...publisher,retryAfterMs:Math.max(natureRetry,publisher.retryAfterMs||0)}:publisher;
  })();
+ let opticaSource:string|undefined;
  const openPreprint=(async()=>{
   const verified=verifiedPreprintFigures(journalDoi);
   if(verified)return verified;
-  const related=knownPreprint||(journalDoi?await relatedPreprint(db,journalDoi,title,authors,signal):null);
+  if(knownPreprint)return findPreprint(db,knownPreprint.id,title,signal,knownPreprint.confirmed,authors);
+  if(!journalDoi)return unavailableFigure;
+  const record=await crossrefFigureRecord(db,journalDoi,signal).catch(()=>undefined);
+  opticaSource=opticaPublishedPdf(record);
+  const related=await relatedPreprint(db,journalDoi,title,authors,signal,record);
   return related?findPreprint(db,related.id,title,signal,related.confirmed,authors):unavailableFigure;
  })().catch(lookupFailure);
  const [published,preprint]=await Promise.all([openPublisher,openPreprint]);
@@ -103,6 +134,7 @@ async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:Figur
  const retryAfterMs=Math.max(directAps.retryAfterMs||0,published.retryAfterMs||0,preprint.retryAfterMs||0)||undefined;
  const fallback=preprint.status==='source_only'?preprint:directAps.status==='source_only'?directAps:
   preprint.status==='unavailable'||published.status==='source_only'?published:preprint;
+ if(fallback.status==='unavailable'&&opticaSource)return {status:'source_only',figure:null,sourceUrl:opticaSource,sourceNote:'public_pdf',retryAfterMs};
  return {...fallback,retryAfterMs};
 }
 

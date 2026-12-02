@@ -10,6 +10,7 @@ export type PaperFigureResult={
  moreFigures?:PaperFigure[];
  sourceUrl?:string;
  linkedFigures?:PaperFigureLink[];
+ alternateFullTextUrl?:string;
  sourceNote?:'subscription'|'reuse'|'public_pdf';
  retryAfterMs?:number;
  pdf?:PaperFigurePdf;

@@ -563,6 +563,12 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const editorial=quantumPapers[0];
  const opticaTitle='High-dimensional Hong–Ou–Mandel interference of twisted photons in a photonic chip';
  const opticaDoi='10.1364/prj.601824';
+ const timeTransferDoi='10.1364/oe.536691';
+ const opticaPdf='https://opg.optica.org/viewmedia.cfm?URI=oe-32-25-43805&seq=0';
+ const opticaFixture='10.1364/oe.fixture';
+ for(const doi of [timeTransferDoi,opticaFixture,opticaFixture+'-closed',opticaFixture+'-wrong-host'])
+  sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s','Time transfer',?,?)").run(doi,'https://doi.org/'+doi,doi);
+
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('curated','s',?,?,?)").run(editorial.title,'https://doi.org/'+editorial.doi,editorial.doi);
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('theory','s',?,?,?)").run(theoryTitle,'https://doi.org/'+theoryDoi,theoryDoi);
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('text-only','s','A real paper','https://doi.org/10.1103/text-only-test','10.1103/text-only-test')").run();
@@ -652,6 +658,12 @@ test('owned paper lookup gates external fetching, caches known images, and block
   );
   if(url.startsWith('https://www.ebi.ac.uk/'))return new Response(null,{status:503});
   if(url.startsWith('https://link.aps.org/')&&url.endsWith('130.090803'))return new Response(null,{status:503});
+  if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).includes(opticaFixture)){
+   const doi=decodeURIComponent(url).split('/works/')[1];
+   return Response.json({message:{DOI:doi,
+    license:doi.endsWith('-closed')?[]:[{'content-version':'vor',URL:'https://doi.org/10.1364/OA_License_v2#VOR-OA'}],
+    link:[{'content-version':'vor',URL:doi.endsWith('-wrong-host')?opticaPdf.replace('opg.optica.org','example.org'):opticaPdf}]}});
+  }
   if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).endsWith(opticaDoi)){
    opticaLookups++;
    return Response.json({message:{DOI:opticaDoi,relation:{'has-preprint':[{'id-type':'doi',id:'10.48550/arXiv.2401.54327'}]}}});
@@ -840,6 +852,19 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const downloaded=await get(new Request('https://site/api/paper-figure?spaceId=s&paperId=pdf-only&pdf=1',{headers:{'x-user':'owner'}}));
  assert.equal(downloaded.status,200);
  assert.match(await downloaded.text(),/^%PDF-/);
+ const timeTransfer=await (await get(request('owner','s',timeTransferDoi,true))).json();
+ assert.equal(timeTransfer.status,'source_only');
+ assert.equal(timeTransfer.sourceUrl,opticaPdf);
+ assert.deepEqual(timeTransfer.linkedFigures.map(item=>[item.label,new URL(item.sourceUrl).hash]),
+  ['3','4','6','6','8','8'].map((page,i)=>[String(i+1),'#page='+page]));
+ const generic=await (await get(request('owner','s',opticaFixture,true))).json();
+ assert.equal(generic.sourceNote,'public_pdf');
+ assert.equal(generic.sourceUrl,opticaPdf);
+ assert.equal(generic.pdf,undefined);
+ for(const suffix of ['-closed','-wrong-host']){
+  const other=await (await get(request('owner','s',opticaFixture+suffix,true))).json();
+  assert.notEqual(other.sourceNote,'public_pdf');
+ }
  sqlite.close();
 });
 

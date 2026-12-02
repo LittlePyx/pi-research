@@ -16,7 +16,7 @@ const figureKey=(figure:Figure)=>[figure.sourceUrl,figure.label,figure.version,i
 
 function readFigureResult(value:unknown):PaperFigureResult {
  if(!value||typeof value!=='object')return {status:'unavailable',figure:null};
- const {figure,moreFigures,status,sourceUrl,sourceNote,linkedFigures,retryAfterMs,pdf}=value as Partial<PaperFigureResult>;
+ const {figure,moreFigures,status,sourceUrl,sourceNote,linkedFigures,alternateFullTextUrl,retryAfterMs,pdf}=value as Partial<PaperFigureResult>;
  const valid=(item:Figure|null|undefined):item is Figure=>Boolean(item&&asset(item.url)&&typeof item.caption==='string'&&https(item.sourceUrl)&&
   [item.label,item.credit,item.captionEn].every(text=>text===undefined||typeof text==='string')&&
   (item.additionalUrls===undefined||Array.isArray(item.additionalUrls)&&item.additionalUrls.every(asset)));
@@ -24,6 +24,7 @@ function readFigureResult(value:unknown):PaperFigureResult {
  return {status:raw.length?'available':status==='no_figure'||status==='source_only'?status:'unavailable',
   figure:raw[0]||null,moreFigures:raw.slice(1),sourceUrl:https(sourceUrl)?sourceUrl:undefined,
   sourceNote:sourceNote==='subscription'||sourceNote==='reuse'||sourceNote==='public_pdf'?sourceNote:undefined,
+  alternateFullTextUrl:https(alternateFullTextUrl)?alternateFullTextUrl:undefined,
   retryAfterMs:typeof retryAfterMs==='number'&&retryAfterMs>=1000&&retryAfterMs<=300_000?retryAfterMs:undefined,
   pdf:pdf&&https(pdf.url)&&(pdf.sourceUrl===undefined||https(pdf.sourceUrl))&&typeof pdf.credit==='string'&&
    (pdf.version==='published'||pdf.version==='preprint')&&Array.isArray(pdf.figures)&&pdf.figures.length<=4&&
@@ -397,7 +398,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   }
   if(figures.length===1)return <OriginalFigure key={figureKey(result.figure)} figure={result.figure} locale={locale} detail links={result.linkedFigures} onUnavailable={recoverImage}/>;
   return <div className="pi-paper-figures">
-   {result.linkedFigures?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
+   {result.linkedFigures?.map(item=><FigureSourceLink key={item.label+'|'+item.sourceUrl} item={item} zh={zh}/>)}
    <PaperFigureGallery key={figures.map(figureKey).join('\n')} figures={figures} locale={locale} onPrimaryUnavailable={recoverImage}/>
   </div>;
  }
@@ -425,8 +426,9 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
    <strong>{zh?'出版方 PDF 图表':'Figures in the publisher PDF'}</strong>
    {checkingAlternatives&&<p role="status">{zh?'正在查找其他可展示的图源…':'Looking for another source of the original figures…'}</p>}
    <div className="pi-public-figure-links">
-    {guides?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
-    {detail&&<a href={source} target="_blank" rel="noreferrer">{zh?'打开公开全文 PDF':'Open the public PDF'} ↗</a>}
+    {guides?.map(item=><FigureSourceLink key={item.label+'|'+item.sourceUrl} item={item} zh={zh}/>)}
+    {(detail||!guides?.length)&&<a href={source} target="_blank" rel="noreferrer">{zh?'打开公开全文 PDF':'Open the public PDF'} ↗</a>}
+    {detail&&result.alternateFullTextUrl&&<a href={result.alternateFullTextUrl} target="_blank" rel="noreferrer">{zh?'在线阅读全文与图表':'Read the full text and figures online'} ↗</a>}
     {retryLookup}
    </div>
   </div>;
@@ -435,7 +437,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
   {detail&&<><strong>{zh?'论文配图':'Paper figures'}</strong>
    <p>{loading?(zh?'正在查找论文原图…':'Looking up the original figures…'):checkingAlternatives?(zh?'正在查找其他可展示的图源…':'Looking for another source of the original figures…'):noFigure?(zh?'已核对的全文版本无配图。':'The checked full-text version has no figures.'):sourceOnly?sourceMessage:(zh?'暂未取得可在此展示的原文图。':'No displayable original figures could be retrieved.')}</p></>}
   {detail&&sourceOnly&&Boolean(result?.linkedFigures?.length)
-   ?result?.linkedFigures?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)
+   ?result?.linkedFigures?.map(item=><FigureSourceLink key={item.label+'|'+item.sourceUrl} item={item} zh={zh}/>)
    :source&&<a href={source} target="_blank" rel="noreferrer">{noFigure?(zh?'查看已核对的全文':'Open the checked full text'):result?.sourceNote==='subscription'?(zh?'打开期刊页（需订阅）':'Open journal (subscription)'):(zh?'到原文查看图表':'Check figures in the paper')}</a>}
   {retryLookup}
  </div>;

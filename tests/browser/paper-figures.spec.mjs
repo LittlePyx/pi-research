@@ -273,6 +273,28 @@ for(const [title,doi,arxiv,anchor] of [
   'https://arxiv.org/html/'+arxiv+'v1#'+anchor);
 });
 
+test('the 250 km time-transfer paper keeps six numbered source links through a lookup outage and reload',async({page})=>{
+ const doi='10.1364/OE.536691';
+ await page.route(url=>url.pathname==='/api/monitor'&&url.searchParams.get('paperId')===paper.id,async route=>{
+  const response=await route.fetch(),body=await response.json();
+  const replace=item=>item.id===paper.id?{...item,title:'Quantum two-way time transfer over a 250 km direct fiber-optic link',doi,url:'https://doi.org/'+doi}:item;
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,
+   papers:body.monitor.papers?.map(replace),historyPapers:body.monitor.historyPapers?.map(replace)}}});
+ });
+ await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===paper.id,
+  route=>route.fulfill({status:503,json:{status:'unavailable'}}));
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ const sources=page.locator('.pi-public-figure-links');
+ for(const reload of [false,true]){
+  if(reload)await page.reload();
+  await expect(sources.getByRole('link',{name:/^图 [1-6] ·/})).toHaveCount(6);
+  await expect(sources.getByRole('link',{name:/^图 4 ·/})).toHaveAttribute('href',/oe-32-25-43805&seq=0#page=6$/);
+  await expect(sources.getByRole('link',{name:/^图 6 ·/})).toHaveAttribute('href',/#page=8$/);
+  await expect(sources.getByRole('link',{name:'在线阅读全文与图表'})).toHaveAttribute('href',/researchgate.net\/publication\/385716258_/);
+ }
+});
+
 test('the Duan–Kimble arXiv record shows the formal loading diagram without calling the figure API',async({page})=>{
  const title='The Duan-Kimble cavity-atom quantum memory loading scheme revisited';
  const doi='10.48550/arXiv.2406.12201',url='https://arxiv.org/abs/2406.12201';
