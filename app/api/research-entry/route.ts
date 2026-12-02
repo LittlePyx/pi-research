@@ -67,13 +67,13 @@ export async function POST(request: Request) {
   await db.batch([
     db.prepare(`INSERT OR IGNORE INTO research_tracks(id,space_id,title_zh,title_en,summary_zh,summary_en,search_queries,position,expansion_count,build_status,user_role)
       VALUES(?,?,?,?,?,?,?,COALESCE((SELECT MAX(position)+1 FROM research_tracks WHERE space_id=?),0),-1,'queued','core')`)
-      .bind(trackId,spaceId,design?.title || question,design?.title || question,design?.reason || '用户确认的研究问题，材料待检索核对。',design?.reason || 'User-confirmed question; materials need discovery and verification.',JSON.stringify(design?.queries || [question.slice(0,200)]),spaceId),
+      .bind(trackId,spaceId,design?.title || question,design?.title || question,design?.question || '用户确认的研究问题，材料待检索核对。',design?.question || 'User-confirmed question; materials need discovery and verification.',JSON.stringify(design?.queries || [question.slice(0,200)]),spaceId),
     db.prepare(`INSERT OR IGNORE INTO research_problems(id,space_id,track_id,status,working_language,question,objective,scope,success_criteria,stage,model,confirmed_at,created_at)
       VALUES(?,?,?,'active',?,?,?, ?,?,'literature','user-entry-v1',CURRENT_TIMESTAMP,strftime('%Y-%m-%d %H:%M:%f','now'))`)
       .bind(id,spaceId,trackId,body.locale === 'en' ? 'en' : 'zh',question,
         design?.firstStep || 'Find and check literature relevant to the confirmed question.',
         (design && typeof body.understanding==='string' ? body.understanding.trim().slice(0,700) || question : question) + (seed ? '\nUser-provided starting paper (unverified): ' + seed : ''),
-        'Identify useful papers and compare their assumptions, methods and limitations against the question.'),
+        body.locale === 'en' ? 'Identify relevant findings, the conditions they apply to, and what remains open.' : '记录相关研究进展、适用条件，以及仍待解答的问题。'),
     ...(removed ? [
       db.prepare("UPDATE research_problems SET created_at=strftime('%Y-%m-%d %H:%M:%f','now') WHERE id=? AND space_id=?").bind(id,spaceId),
       db.prepare("UPDATE research_problems SET status='active',updated_at=CURRENT_TIMESTAMP WHERE id=? AND space_id=?").bind(id,spaceId),

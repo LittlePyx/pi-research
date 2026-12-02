@@ -510,10 +510,10 @@ test('scope review puts the decision ahead of expandable evidence and searches',
     const response=await route.fetch(), data=await response.json();
     const track=data.tracks?.find(item=>item.id==='acceptance-quantum');
     if(track) track.routeRevisions=[{
-      id:'scope-preview',status:'proposed',version:2,inputRevision:'route-evolution-v2:test',confidence:1,
+      id:'scope-preview',status:'proposed',version:2,inputRevision:'route-evolution-v3:test',confidence:1,
       previousTitleZh:'量子通信与纠缠分发',previousSummaryZh:'对照多种平台的光纤通信实验。',previousSearchQueries:['fiber entanglement'],
-      titleZh:'光纤链路上的纠缠分发',summaryZh:'比较不同实验在链路长度、分发速率和保真度上的取舍。',
-      rationaleZh:'两项实验使用不同平台，均报告了链路损耗，可以按传输条件对照结果。',
+      titleZh:'光纤链路上的纠缠分发',summaryZh:'跟踪光纤通信链路上纠缠的产生、传输与分发。',
+      rationaleZh:'多篇相关工作都研究纠缠分发，按传输介质限定范围可以过滤偏题结果。',
       searchQueries:['entanglement distribution optical fiber'],sourcePapers:[{paperId:'a',title:'Fiber entanglement experiment',venue:'Nature'}],
       sourceStatements:[{statementId:'s',titleZh:'适用条件',textZh:'比较时需要区分不同的速率口径。'}],
     },...(track.routeRevisions||[]).filter(item=>item.status!=='proposed')];
@@ -532,6 +532,26 @@ test('scope review puts the decision ahead of expandable evidence and searches',
   await review.locator('summary').filter({hasText:'已确认论文证据'}).click();
   expect(await review.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
   await review.screenshot({path:info.outputPath('route-scope.png')});
+});
+
+test('old comparison suggestions stay folded behind the current route on both screen sizes',async({page})=>{
+  await page.route(url=>url.pathname==='/api/research-map',async route=>{
+    const response=await route.fetch(), data=await response.json();
+    const track=data.tracks?.find(item=>item.id==='acceptance-quantum');
+    if(track) track.routeRevisions=[{id:'old',status:'proposed',version:3,inputRevision:'route-evolution-v2:old',
+      titleZh:'物质节点与光子源方案对比',summaryZh:'实验平台对比',rationaleZh:'旧版说明'}];
+    await route.fulfill({response,json:data});
+  });
+  await page.goto('/__acceptance/start');
+  await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&routeFocus=manage');
+  await page.getByRole('group',{name:'管理内容'}).getByRole('button',{name:'版本',exact:true}).click();
+  const review=page.locator('.pi-scope-review');
+  await expect(review.getByRole('button',{name:'重新评估范围'})).toBeVisible();
+  await expect(review.getByRole('button',{name:'采用这项调整'})).toHaveCount(0);
+  const comparison=review.getByText('物质节点与光子源方案对比',{exact:true});
+  await expect(comparison).toBeHidden();
+  await review.locator('summary').filter({hasText:'查看旧建议'}).click();
+  await expect(comparison).toBeVisible();
 });
 
 test('route management shows only the selected settings, activity or versions section',async({page},info)=>{

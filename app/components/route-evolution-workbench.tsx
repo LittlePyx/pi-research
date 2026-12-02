@@ -3,7 +3,7 @@
 import "./route-scope-review.css";
 import {MathText} from "./math-text";
 import type { ResearchTrack } from "../../lib/research-map";
-import { InterfaceIcon } from "./interface-icon";
+import { routeScopeRevisionPrefix } from "../../lib/research-route-evolution";
 
 type Locale = "zh" | "en";
 
@@ -41,7 +41,7 @@ export function RouteEvolutionWorkbench({
         ? (locale === "zh" ? "历史版本" : "Historical version")
         : (locale === "zh" ? "待确认" : "Awaiting confirmation");
   const zh = locale === "zh";
-  const legacy = Boolean(proposed?.inputRevision && !proposed.inputRevision.startsWith("route-evolution-v2:"));
+  const legacy = Boolean(proposed && !proposed.inputRevision?.startsWith(routeScopeRevisionPrefix));
   const draftTitle = proposed && (zh ? proposed.titleZh : proposed.titleEn);
   return <section className="v2-route-evolution pi-scope-review">
     <div className="pi-scope-heading">
@@ -51,10 +51,22 @@ export function RouteEvolutionWorkbench({
           : legacy ? (zh ? "重新评估范围" : "Reassess scope") : (zh ? "评估当前范围" : "Review scope")}
       </button>
     </div>
-    {proposed ? <article className="pi-scope-draft">
+    {proposed && legacy ? <article className="pi-scope-draft">
       <div className="pi-scope-lead">
-        <span className="pi-scope-meta">{legacy ? (zh ? "早期建议 · 待重新评估" : "Earlier suggestion · reassessment needed") :
-          (zh ? "待你确认" : "Awaiting your decision")} · v{proposed.version}</span>
+        <span className="pi-scope-meta">{zh ? "当前路线" : "Current direction"}</span>
+        <h3><MathText inline>{zh ? track.titleZh : track.titleEn}</MathText></h3>
+        <p>{zh ? "旧建议需要重新评估。你可以继续沿当前方向阅读。" : "The earlier suggestion needs reassessment. You can continue reading in this direction."}</p>
+      </div>
+      <div className="pi-scope-details"><details>
+        <summary>{zh ? "查看旧建议" : "View earlier suggestion"} · v{proposed.version}</summary>
+        <h4><MathText inline>{draftTitle}</MathText></h4>
+        <p><MathText>{zh ? proposed.summaryZh : proposed.summaryEn}</MathText></p>
+        <p><MathText>{zh ? proposed.rationaleZh : proposed.rationaleEn}</MathText></p>
+      </details></div>
+      <div className="pi-scope-actions"><button type="button" className="pi-scope-secondary" onClick={()=>onDecision(proposed.id,"dismiss")} disabled={busy}>{zh ? "保持现状" : "Keep current route"}</button></div>
+    </article> : proposed ? <article className="pi-scope-draft">
+      <div className="pi-scope-lead">
+        <span className="pi-scope-meta">{zh ? "待你确认" : "Awaiting your decision"} · v{proposed.version}</span>
         <h3><MathText inline>{draftTitle}</MathText></h3>
         <p><MathText>{zh ? proposed.summaryZh : proposed.summaryEn}</MathText></p>
       </div>
@@ -66,8 +78,7 @@ export function RouteEvolutionWorkbench({
         <p><MathText>{zh ? proposed.rationaleZh : proposed.rationaleEn}</MathText></p></section>
       <div className="pi-scope-actions">
         <button type="button" className="pi-scope-secondary" onClick={()=>onDecision(proposed.id,"dismiss")} disabled={busy}>{zh ? "保持现状" : "Keep current route"}</button>
-        {legacy ? <span>{zh ? "重新评估后可采用新建议。" : "Reassess before adopting a new suggestion."}</span> :
-        <button className="pi-scope-primary" type="button" onClick={()=>onDecision(proposed.id,"confirm")} disabled={busy}>{zh ? "采用这项调整" : "Apply suggestion"}</button>}
+        <button className="pi-scope-primary" type="button" onClick={()=>onDecision(proposed.id,"confirm")} disabled={busy}>{zh ? "采用这项调整" : "Apply suggestion"}</button>
       </div>
       <div className="pi-scope-details">
         <details><summary>{zh ? "已确认论文证据" : "Confirmed paper evidence"} <small>{proposed.sourcePapers.length}</small></summary>
@@ -87,7 +98,7 @@ export function RouteEvolutionWorkbench({
       </div>
     </article> : <div className="pi-scope-empty"><strong>{track.confirmedEvidenceCount ? (zh ? "当前没有待采用的建议" : "No pending suggestion") :
         (zh ? "还没有足够的正式证据" : "More verified evidence is needed")}</strong>
-      <p>{zh ? "当多篇论文提供可对照的条件时，可以评估是否值得调整路线范围。" : "Review the scope when papers offer different conditions to compare."}</p></div>}
+      <p>{zh ? "如果经常收到偏题论文，或漏掉想跟踪的一类工作，可以评估路线范围。" : "Review the scope if unrelated papers keep appearing or a relevant area is missing."}</p></div>}
     {effectiveness && <details className="pi-scope-outcomes"><summary>{zh ? "采用后的效果" : "Results after adoption"}</summary><section className={`v2-route-effectiveness ${effectiveness.verdict}`}>
       <header><div><small>{locale === "zh" ? `v${effectiveness.version} · 正式版本成效` : `v${effectiveness.version} · FORMAL VERSION OUTCOME`}</small><strong>{effectiveness.verdict === "retain" ? (locale === "zh" ? "建议保留当前版本" : "Retain the current version") : effectiveness.verdict === "reconsider" ? (locale === "zh" ? "建议人工考虑上一版本" : "Consider the prior version") : (locale === "zh" ? "继续观察，不下结论" : "Keep observing")}</strong></div></header>
       <div className="v2-route-effectiveness-window"><span>{locale === "zh" ? "观察窗口" : "Observation window"}</span><time>{formatNotificationTime(effectiveness.windowStartedAt, locale)}</time><i>→</i><time>{effectiveness.windowEndedAt ? formatNotificationTime(effectiveness.windowEndedAt, locale) : (locale === "zh" ? "现在" : "now")}</time></div>

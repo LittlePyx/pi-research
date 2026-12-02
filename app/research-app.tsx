@@ -1,4 +1,5 @@
 "use client";
+import { routeScopeRevisionPrefix } from "../lib/research-route-evolution";
 import {plainMathText} from "../lib/math-text";
 import './workspace-access.css';
 import {WorkspaceWelcome} from './components/workspace-welcome';
@@ -1478,7 +1479,7 @@ function RouteDiscoveryLoop({ track, locale }: { track: ResearchTrack; locale: L
 }
 
 function routeManagementAttention(track: ResearchTrack, locale: Locale) {
-  if ((track.routeRevisions || []).some(revision => revision.status === "proposed")) return locale === "zh" ? "版本待确认" : "Version pending";
+  if ((track.routeRevisions || []).some(revision => revision.status === "proposed" && revision.inputRevision?.startsWith(routeScopeRevisionPrefix))) return locale === "zh" ? "版本待确认" : "Version pending";
   if (track.monitoringStatus === "paused") return locale === "zh" ? "已暂停" : "Paused";
   if (["retryable", "degraded"].includes(researchRouteOperationalStatus(track))) return locale === "zh" ? "运行待恢复" : "Recovery needed";
   return "";
@@ -1493,7 +1494,7 @@ function RouteManagementWorkspace({ track, locale, settings, activity, versions 
 }) {
   const zh = locale === "zh";
   const [section, setSection] = useState<"settings" | "activity" | "versions">(() => {
-    if ((track.routeRevisions || []).some(revision => revision.status === "proposed")) return "versions";
+    if ((track.routeRevisions || []).some(revision => revision.status === "proposed" && revision.inputRevision?.startsWith(routeScopeRevisionPrefix))) return "versions";
     if (track.monitoringStatus !== "paused" && ["retryable", "degraded"].includes(researchRouteOperationalStatus(track))) return "activity";
     return "settings";
   });

@@ -76,5 +76,13 @@ test('Question entry persists an owned idempotent problem and exposes only verif
   await sql([{sql:"UPDATE research_tracks SET monitoring_status='paused' WHERE id=?",values:[first.goal.trackId]}]);
   await request('/api/research-entry',body,409);
   assert.equal((await sql([{sql:'SELECT monitoring_status FROM research_tracks WHERE id=?',values:[first.goal.trackId]}]))[0].results[0].monitoring_status,'paused');
+  const question = 'How is entanglement distributed in real communication networks?';
+  const design = {title:'Entanglement distribution', question, reason:'Matches an interest in network experiments.',
+    firstStep:'Compare photon and memory experiments in two selected papers.', queries:['entanglement distribution networks']};
+  const guided = await request('/api/research-entry', {spaceId:'entry', locale:'en', question, design});
+  const [saved] = await sql([{sql:'SELECT t.summary_en, p.objective, p.success_criteria FROM research_tracks t JOIN research_problems p ON p.track_id=t.id WHERE p.id=?', values:[guided.goal.id]}]);
+  assert.equal(saved.results[0].summary_en, question);
+  assert.equal(saved.results[0].objective, design.firstStep);
+  assert.match(saved.results[0].success_criteria, /relevant findings/);
  } finally {await mf.dispose()}
 });

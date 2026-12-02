@@ -207,10 +207,27 @@ test("the route workbench keeps proposals provisional and labels inference separ
   assert.doesNotMatch(css, /\.v2-route-evolution[^\n]*display:\s*none/);
 });
 
-test("a change of scope needs a shared comparison and distinct cited papers and conditions",()=>{
-  const review={decision:"refine",currentScope:"too_broad",comparison:"coexistence",examples:[{paperId:"a",condition:"deployed fiber"},{paperId:"b",condition:"lab fiber"}]};
-  assert.equal(supportsScopeChange(review,["a","b"]),true);
-  assert.equal(supportsScopeChange(review,["a"]),false);
-  assert.equal(supportsScopeChange({...review,decision:"retain"},["a","b"]),false);
-  assert.equal(supportsScopeChange({...review,examples:[review.examples[0],{...review.examples[1],condition:"deployed fiber"}]},["a","b"]),false);
+test("a scope change identifies a literature boundary supported by separate, traceable papers", () => {
+  const review = {decision:"refine", currentScope:"too_narrow", boundaryChange:"Include work on network nodes",
+    examples:[{paperId:"a", relevance:"network node"}, {paperId:"b", relevance:"network node"}]};
+  assert.equal(supportsScopeChange(review, ["a","b"]), true);
+  assert.equal(supportsScopeChange({...review, currentScope:"too_broad"}, ["a","b"]), true);
+  assert.equal(supportsScopeChange(review, ["a"]), false);
+  assert.equal(supportsScopeChange({...review, examples:[review.examples[0],review.examples[0]]}, ["a","b"]), false);
+  assert.equal(supportsScopeChange({...review, currentScope:"balanced"}, ["a","b"]), false);
+  assert.equal(supportsScopeChange({...review, boundaryChange:"", comparison:"compare protocols"}, ["a","b"]), false);
+});
+
+test("a head-to-head reading task or a measured result cannot replace a general route", () => {
+  const current = basis();
+  const proposal = {...current, titleZh:"网络中的纠缠分发", titleEn:"Entanglement distribution in networks",
+    summaryZh:"跟踪纠缠如何在通信网络中产生和分发。", summaryEn:"Follow the distribution of entanglement in communication networks.",
+    sourcePaperIds:["a","b"], rationaleZh:"覆盖节点", rationaleEn:"Includes network nodes."};
+  const sanitize = (draft, base=current) => sanitizeResearchRouteEvolution(draft, base, new Set(["a","b"]), new Set());
+  assert.ok(sanitize(proposal));
+  const compare = {...proposal, titleZh:"物质节点与光子源方案对比", titleEn:"Comparison of matter nodes and photon sources"};
+  assert.equal(sanitize(compare), null);
+  assert.ok(sanitize(compare, {...current,titleZh:"量子网络方案比较"}));
+  assert.equal(sanitize({...proposal,summaryZh:"跟踪城域网的纠缠分发，并核对 546 Hz 与 2.03 bit/s。"}), null);
+  assert.equal(sanitize({...proposal,summaryZh:proposal.summaryZh.repeat(10)}), null);
 });
