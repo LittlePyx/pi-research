@@ -586,22 +586,43 @@ test('the route list toggles discovery in place and stays in sync with route mat
   await page.goto('/#threads?space=acceptance-library');
   const list=page.getByRole('region',{name:'研究线索'});
   const row=list.locator('.pi-lead-row').filter({has:page.getByRole('button',{name:'进入研究：量子编码条件比较'})});
-  const toggle=row.getByRole('switch',{name:'自动发现新论文 · 量子编码条件比较'});
+  const toggle=row.getByRole('switch',{name:'纳入每日扫描 · 量子编码条件比较'});
   const group=row.locator('..');
   await expect(toggle).toBeChecked();
+  await toggle.focus();
+  await expect(row.getByRole('tooltip')).toBeVisible();
+  await expect(toggle).toHaveAccessibleDescription(/关闭后，仍可/);
+  await toggle.press('Escape');
+  await expect(row.getByRole('tooltip')).toBeHidden();
+  if (await page.evaluate(()=>matchMedia('(hover:hover)').matches)) {
+    await toggle.hover();
+    await expect(row.getByRole('tooltip')).toBeVisible();
+  }
   const enabled=await group.getByRole('switch',{checked:true}).count();
   await toggle.press('Space');
   await expect(toggle).not.toBeChecked();
-  await expect(group.locator('header')).toContainText(`${enabled-1} 条已开启自动发现`);
+  await expect(group.locator('header')).toContainText(`${enabled-1} 条已纳入每日扫描`);
   await expect(page).toHaveURL(/#threads\?/);
   await page.reload();
   await expect(toggle).not.toBeChecked();
   const filter=list.getByRole('textbox',{name:'查找研究线索'});
   await filter.fill('量子编码');
   await row.getByRole('button',{name:'进入研究：量子编码条件比较'}).click();
-  await expect(page.getByRole('switch',{name:'自动发现新论文',exact:true})).not.toBeChecked();
+  await expect(page.getByRole('switch',{name:'纳入每日扫描',exact:true})).not.toBeChecked();
   await page.getByRole('button',{name:'补充论文',exact:true}).click();
-  await expect(page.getByRole('button',{name:'按路线查找新论文'})).toBeDisabled();
+  const searchOnce=page.getByRole('button',{name:'按路线查找一次'});
+  await expect(searchOnce).toBeEnabled();
+  const requestBody={spaceId:'acceptance-library',trackId:'acceptance-quantum',action:'expand'};
+  const background=await page.request.post('/api/research-map',{data:requestBody});
+  expect(background.status()).toBe(409);
+  const searchResponse=page.waitForResponse(response=>response.url().endsWith('/api/research-map')
+    && response.request().method()==='POST' && response.request().postDataJSON()?.oneOff===true);
+  await searchOnce.click();
+  const result=await searchResponse;
+  expect(result.status(),await result.text()).toBe(200);
+  const state=await result.json();
+  expect(state.tracks.find(track=>track.id===requestBody.trackId)?.monitoringStatus).toBe('paused');
+  await expect(page.getByRole('switch',{name:'纳入每日扫描',exact:true})).not.toBeChecked();
   await expect(page.getByRole('button',{name:'从论文库补充'})).toBeEnabled();
   await expect(page.getByRole('button',{name:'在 arXiv 搜索'})).toBeEnabled();
   await page.getByRole('button',{name:/返回路线列表/}).click();
@@ -621,7 +642,7 @@ test('the route list toggles discovery in place and stays in sync with route mat
 test('discovery is directly controllable and activity stays secondary to route adjustments',async({page},info)=>{
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&materialQuery=erasure');
-  const toggle=page.getByRole('switch',{name:'自动发现新论文'});
+  const toggle=page.getByRole('switch',{name:'纳入每日扫描'});
   await expect(toggle).toBeChecked();
   await toggle.click();
   await expect(toggle).not.toBeChecked();
@@ -635,7 +656,7 @@ test('discovery is directly controllable and activity stays secondary to route a
   await expect(page.getByRole('heading',{name:'路线调整建议',exact:true})).toBeVisible();
   await expect(page.getByRole('group',{name:'管理内容'})).toHaveCount(0);
   const records=page.locator('.pi-route-records');
-  await records.locator('summary').first().click();
+  if (!await records.evaluate(el=>el.open)) await records.locator('summary').first().click();
   await expect(records.getByText('自动整理详情',{exact:false}).first()).toBeVisible();
   await expect(records.getByText('四条发现通道共同服务今日推荐')).toHaveCount(0);
   await expect(records.locator('.v2-route-discovery-loop,.v2-route-pipeline')).toHaveCount(0);
@@ -643,13 +664,13 @@ test('discovery is directly controllable and activity stays secondary to route a
   await page.getByRole('navigation',{name:'路线工作台'}).getByRole('button',{name:'材料',exact:true}).click();
   await expect(page).toHaveURL(/materialQuery=erasure/);
   await page.getByRole('button',{name:'补充论文',exact:true}).click();
-  const find=page.getByRole('button',{name:'按路线查找新论文'});
+  const find=page.getByRole('button',{name:'按路线查找一次'});
   await expect(find).toBeEnabled();
   await page.route(url=>url.pathname==='/api/research-map', route=>route.request().method()==='GET'
     ? route.continue() : route.fulfill({status:503,json:{error:'unavailable'}}));
   await toggle.click();
   await expect(toggle).toBeChecked();
-  await expect(page.getByRole('alert').filter({hasText:'自动发现设置未能保存'})).toBeVisible();
+  await expect(page.getByRole('alert').filter({hasText:'每日扫描设置未能保存'})).toBeVisible();
   await find.click();
   const toast=page.locator('.v2-toast');
   await expect(toast.getByRole('alert')).toBeVisible();

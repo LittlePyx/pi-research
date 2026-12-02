@@ -21,7 +21,7 @@ export function ResearchLeads({ tracks, locale, query, onQuery, onOpen, discover
       const group = matching.filter(t => t.userRole === role);
       if (!group.length) return null;
       const enabled = group.filter(track => track.monitoringStatus !== "paused").length;
-      return <section key={role}><header><h2>{role === "core" ? (zh ? "主要研究" : "Main research") : role === "support" ? (zh ? "相关方法与工具" : "Related methods & tools") : (zh ? "待探索线索" : "Exploratory leads")}</h2><span>{group.length} {zh ? "条路线" : group.length === 1 ? "route" : "routes"}{discoveryControl && (zh ? ` · ${enabled} 条已开启自动发现` : ` · ${enabled} with auto discovery on`)}</span></header>
+      return <section key={role}><header><h2>{role === "core" ? (zh ? "主要研究" : "Main research") : role === "support" ? (zh ? "相关方法与工具" : "Related methods & tools") : (zh ? "待探索线索" : "Exploratory leads")}</h2><span>{group.length} {zh ? "条路线" : group.length === 1 ? "route" : "routes"}{discoveryControl && (zh ? ` · ${enabled} 条已纳入每日扫描` : ` · ${enabled} in the daily scan`)}</span></header>
         {group.map(track => {
           const material = routeMaterialState(track);
           const automatic = Math.min(material.pendingConfirmationCount, track.automaticEvidencePendingCount || 0);
@@ -40,7 +40,7 @@ export function ResearchLeads({ tracks, locale, query, onQuery, onOpen, discover
               </span>
               {automatic > 0 && <span>{automatic} {zh ? "篇待后台复核" : "awaiting automatic review"}</span>}
               {manual > 0 && <span>{manual} {zh ? "篇可选论文" : "available to add"}</span>}
-              {discoveryControl ? discoveryControl(track) : track.monitoringStatus === "paused" && <span>{zh ? "发现已暂停" : "Discovery paused"}</span>}
+              {discoveryControl ? discoveryControl(track) : track.monitoringStatus === "paused" && <span>{zh ? "未纳入每日扫描" : "Excluded from daily scan"}</span>}
             </div>
           </article>;
         })}

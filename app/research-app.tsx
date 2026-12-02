@@ -4903,7 +4903,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       setSelectedThread(current => current?.id === thread.id ? data.tracks.find(item => item.id === thread.id) || current : current);
     } catch {
       if (paperNetworkSpaceRef.current !== activeSpace.id) return;
-      setRouteNotice({spaceId:activeSpace.id, trackId:thread.id, area:"monitoring", error:true, message:locale === "zh" ? "自动发现设置未能保存，请重试。" : "Could not save automatic discovery. Try again."});
+      setRouteNotice({spaceId:activeSpace.id, trackId:thread.id, area:"monitoring", error:true, message:locale === "zh" ? "每日扫描设置未能保存，请重试。" : "Could not save the daily scan setting. Try again."});
     } finally {
       if (paperNetworkSpaceRef.current === activeSpace.id) setMapAction(null);
     }
@@ -4995,27 +4995,31 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   };
 
   const expandResearchTrack = async (thread: ResearchTrack) => {
-    if (thread.monitoringStatus === "paused" || mapAction || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
+    if (mapAction || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
     setMapAction(thread.id);
     const isInitialFill = ["queued", "retryable", "empty", "failed"].includes(thread.buildStatus);
     try {
       const response = await fetch("/api/research-map", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spaceId: activeSpace.id, action: isInitialFill ? "hydrate" : "expand", trackId: thread.id, force: ["empty", "failed"].includes(thread.buildStatus) }),
+        body: JSON.stringify({ spaceId: activeSpace.id, action: isInitialFill ? "hydrate" : "expand", trackId: thread.id, oneOff: true, force: isInitialFill }),
       });
-      const data = await response.json() as ResearchMapState & { reviewQueuedCount?: number; error?: string };
+      const data = await response.json() as ResearchMapState & { reviewQueuedCount?: number; addedCount?: number; routeSourceStatuses?: {status:string}[]; error?: string };
       if (!response.ok) throw new Error(data.error || "expand failed");
+      if (paperNetworkSpaceRef.current !== activeSpace.id) return;
       setResearchMap(data);
       const updated = data.tracks.find((item) => item.id === thread.id) || null;
-      setSelectedThread(updated);
-      setToast(locale === "zh"
-        ? (data.reviewQueuedCount ? `已找到 ${data.reviewQueuedCount} 篇候选，将在下一次质量评估中审阅` : "本轮没有新的候选进入质量队列，探索位置已保存")
-        : (data.reviewQueuedCount ? `${data.reviewQueuedCount} candidates will be reviewed in the next quality pass` : "No new candidate entered the quality queue; the exploration position was saved"));
+      setSelectedThread(current => current?.id === thread.id ? updated || current : current);
+      const zh = locale === "zh";
+      if (data.reviewQueuedCount) setToast(zh ? `找到 ${data.reviewQueuedCount} 篇待评估论文。` : `${data.reviewQueuedCount} papers queued for review.`);
+      else if (data.addedCount) setToast(zh ? `已补充 ${data.addedCount} 篇路线材料。` : `Added ${data.addedCount} papers to this route.`);
+      else if (data.routeSourceStatuses?.some(source => source.status === "failed")) setToast({tone:"error", message:zh ? "部分来源暂不可用，本次未找到新论文，可稍后再查。" : "Some sources were unavailable. No new papers were found. Try again later."});
+      else setToast(zh ? "查找完成，本次没有新论文。" : "Search complete. No new papers this time.");
     } catch {
-      setToast({tone:"error", message:locale === "zh" ? "继续挖掘失败，请稍后重试" : "Could not continue mining this direction"});
+      if (paperNetworkSpaceRef.current !== activeSpace.id) return;
+      setToast({tone:"error", message:locale === "zh" ? "本次查找未完成，请稍后再试。" : "Could not finish this search. Try again."});
     } finally {
-      setMapAction(null);
+      if (paperNetworkSpaceRef.current === activeSpace.id) setMapAction(null);
     }
   };
 
@@ -5023,14 +5027,14 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     const hasQuery = origin === "problem"
       ? Boolean(researchProblemState?.assessment?.nextSearchQuery && !researchProblemState.assessment.stale)
       : Boolean((researchSynthesis && selectedThread?.id === thread.id ? researchSynthesis.nextSearchQuery : "") || thread.intelligence?.nextSearchQuery);
-    if (thread.monitoringStatus === "paused" || mapAction || !hasQuery
+    if (mapAction || !hasQuery
       || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
     setMapAction(`${origin}:${thread.id}`);
     try {
       const response = await fetch("/api/research-map", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spaceId: activeSpace.id, action: origin === "problem" ? "expand-problem" : "expand-gap", trackId: thread.id }),
+        body: JSON.stringify({ spaceId: activeSpace.id, action: origin === "problem" ? "expand-problem" : "expand-gap", trackId: thread.id, oneOff: true }),
       });
       const data = await response.json() as ResearchMapState & {
         reviewQueuedCount?: number;
@@ -5039,8 +5043,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         error?: string;
       };
       if (!response.ok) throw new Error(data.error || `${origin} expansion failed`);
+      if (paperNetworkSpaceRef.current !== activeSpace.id) return;
       setResearchMap(data);
-      setSelectedThread(data.tracks.find((item) => item.id === thread.id) || thread);
+      setSelectedThread(current => current?.id === thread.id ? data.tracks.find(item => item.id === thread.id) || current : current);
       const queued = data.reviewQueuedCount || 0;
       const degraded = Boolean(data.routeBuildDegraded || data.routeSourceStatuses?.some((source) => source.status === "failed"));
       setToast(degraded
@@ -5059,11 +5064,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             ? (queued ? `沿缺口发现的 ${queued} 篇候选已进入共享质量队列，将在下一轮审阅` : "健康来源已完成检索，本轮没有新的缺口候选；检索位置已保存")
             : (queued ? `${queued} gap candidates entered the shared queue for the next review pass` : "Healthy sources completed the search with no new gap candidates; the search position was saved"));
     } catch {
+      if (paperNetworkSpaceRef.current !== activeSpace.id) return;
       setToast(origin === "problem"
         ? (locale === "zh" ? "研究问题扫描暂时未完成，请先保留当前研判" : "The research-problem scan could not finish; the assessment remains saved")
         : (locale === "zh" ? "证据缺口扫描暂时未完成，请稍后重试" : "The evidence-gap scan could not finish just now"));
     } finally {
-      setMapAction(null);
+      if (paperNetworkSpaceRef.current === activeSpace.id) setMapAction(null);
     }
   };
 
@@ -5527,18 +5533,23 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     const zh = locale === "zh";
     const active = track.monitoringStatus !== "paused";
     const saving = mapAction === `monitoring:${track.id}`;
-    const label = zh ? "自动发现新论文" : "Automatically discover papers";
+    const label = zh ? "纳入每日扫描" : "Include in daily scan";
+    const hintId = `scan-help-${inList ? "list" : "detail"}-${track.id}`;
     const notice = routeNotice?.area === "monitoring" && routeNotice.spaceId === activeSpace.id && routeNotice.trackId === track.id ? routeNotice : null;
     return <div className="pi-discovery-control">
       <button type="button" className="pi-discovery-switch" role="switch"
         aria-label={inList ? `${label} · ${zh ? track.titleZh : track.titleEn}` : label}
         aria-checked={active} aria-busy={saving || undefined} disabled={Boolean(mapAction)}
-        title={zh ? "按路线在后台持续查找新论文" : "Find new papers for this route in the background"}
+        aria-describedby={hintId}
+        onKeyDown={event => { if (event.key === "Escape") event.currentTarget.dataset.hideHint = "true"; }}
+        onPointerEnter={event => { delete event.currentTarget.dataset.hideHint; }}
+        onFocus={event => { delete event.currentTarget.dataset.hideHint; }}
         onClick={() => void setResearchDirectionMonitoring(track, active ? "paused" : "active")}>
-        <span>{zh ? "自动发现" : "Auto discovery"}</span>
-        <span className="pi-switch-state">{saving ? (zh ? "保存中" : "Saving") : active ? (zh ? "已开启" : "On") : (zh ? "已暂停" : "Paused")}</span>
+        <span>{label}</span>
+        <span className="pi-switch-state">{saving ? (zh ? "保存中" : "Saving") : active ? (zh ? "已开启" : "On") : (zh ? "已关闭" : "Off")}</span>
         <i aria-hidden="true" />
       </button>
+      <span className="pi-scan-hint" id={hintId} role="tooltip">{zh ? "开启后，每日扫描会按这条路线找论文。关闭后，仍可在「补充论文」中手动查一次。" : "Include this route when scanning for papers each day. When off, you can still run a one-time search under Add papers."}</span>
       {notice && <p role="alert" className="pi-route-inline-notice">{notice.message}</p>}
     </div>;
   };
@@ -5586,7 +5597,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       content = <div className="pi-route-manage-content">
           <section className="pi-route-manage-setting">
             <div><h2>{zh ? "路线定位" : "Route role"}</h2>
-              <p>{zh ? "影响自动发现的频率与推荐优先级。" : "Sets the frequency and priority of automatic discovery."}</p></div>
+              <p>{zh ? "影响每日扫描查找这条路线的频率与推荐优先级。" : "Sets the priority and frequency of this route in daily scans."}</p></div>
             <div className="pi-route-role-options" role="group" aria-label={zh ? "设置方向定位" : "Set direction role"}>
               {(["core", "support", "explore"] as ResearchDirectionRole[]).map(role =>
                 <button type="button" key={role} aria-pressed={thread.userRole === role} disabled={Boolean(mapAction)}
@@ -6117,11 +6128,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 <div id="route-materials-supplement" className="pi-materials-supplement-body"
                   key={activeSpace.id+":"+selectedThread.id} hidden={!materialLocation.materialSearch}>
                     {!demo && <p>{selectedThread.monitoringStatus === "paused"
-                      ? (locale === "zh" ? "自动发现已暂停。仍可从论文库选入论文，或去 arXiv 搜索。" : "Auto discovery is paused. You can still add papers from the library or search arXiv.")
+                      ? (locale === "zh" ? "这条路线未纳入每日扫描。手动查找只运行一次。" : "This route is outside the daily scan. A manual search runs once.")
                       : (locale === "zh" ? "从论文库选入论文、去 arXiv 搜索，或让 Pi 现在按路线查找一次。" : "Add papers from the library, search arXiv, or ask Pi to search this route once now.")}</p>}
                     {!demo && <button type="button" className="pi-material-library-link"
-                      disabled={Boolean(mapAction) || selectedThread.monitoringStatus === "paused"} onClick={() => void expandResearchTrack(selectedThread)}>
-                      <InterfaceIcon name="search" />{mapAction === selectedThread.id ? (locale === "zh" ? "正在查找…" : "Searching…") : (locale === "zh" ? "按路线查找新论文" : "Find papers for this route")}
+                      disabled={Boolean(mapAction)} onClick={() => void expandResearchTrack(selectedThread)}>
+                      <InterfaceIcon name="search" />{mapAction === selectedThread.id ? (locale === "zh" ? "正在查找…" : "Searching…") : (locale === "zh" ? "按路线查找一次" : "Search this route once")}
                     </button>}
                     <button type="button" className="pi-material-library-link" onClick={()=>collectFromLibrary(selectedThread.id)}>
                       <InterfaceIcon name="library" />{locale === "zh" ? "从论文库补充" : "Add from the library"}
@@ -6141,7 +6152,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                       <p><MathText>{locale==="zh"?selectedThread.intelligence.evidenceGapZh:selectedThread.intelligence.evidenceGapEn}</MathText></p>
                       <code>{selectedThread.intelligence.nextSearchQuery}</code>
                       {selectedThread.gapDiscovery&&<ResearchGapDiscoveryStatus track={selectedThread} locale={locale}/>}
-                      <button type="button" onClick={()=>void scanResearchRouteGap(selectedThread)} disabled={Boolean(mapAction||selectedThread.monitoringStatus==="paused")}>
+                      <button type="button" onClick={()=>void scanResearchRouteGap(selectedThread)} disabled={Boolean(mapAction)}>
                         {mapAction==="gap:"+selectedThread.id?(locale==="zh"?"正在检索…":"Searching…"):(locale==="zh"?"检索并送入评估":"Search and queue for review")}
                       </button>
                     </details>}

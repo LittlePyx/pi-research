@@ -2607,7 +2607,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const payload = await request.json() as { spaceId?: string; description?: string; understanding?: string; locale?: string; refinements?: string[]; action?: "design-review" | "design-recommend" | "read" | "initialize" | "hydrate" | "expand" | "expand-gap" | "expand-problem" | "expand-action" | "expand-auto-gap" | "interpret" | "advance-intelligence" | "structure" | "activity" | "network" | "reconcile" | "curate-paper" | "audit-precision" | "propose-evolution"; trackId?: string; paperId?: string; curationStatus?: ResearchTrackPaperCurationStatus; curationReasonCode?: ResearchTrackPaperCurationReasonCode; actionRunId?: string; gapJobId?: string; gapJobToken?: string; activityKind?: "paper_opened" | "track_opened"; force?: boolean; networkPhase?: PaperNetworkBuildPhase };
+    const payload = await request.json() as { spaceId?: string; description?: string; understanding?: string; locale?: string; refinements?: string[]; action?: "design-review" | "design-recommend" | "read" | "initialize" | "hydrate" | "expand" | "expand-gap" | "expand-problem" | "expand-action" | "expand-auto-gap" | "interpret" | "advance-intelligence" | "structure" | "activity" | "network" | "reconcile" | "curate-paper" | "audit-precision" | "propose-evolution"; trackId?: string; paperId?: string; curationStatus?: ResearchTrackPaperCurationStatus; curationReasonCode?: ResearchTrackPaperCurationReasonCode; actionRunId?: string; gapJobId?: string; gapJobToken?: string; activityKind?: "paper_opened" | "track_opened"; force?: boolean; oneOff?: boolean; networkPhase?: PaperNetworkBuildPhase };
     const spaceId = payload.spaceId?.trim() || "";
     if (!spaceId) return Response.json({ error: "spaceId is required" }, { status: 400 });
     const context = await ownedSpace(request, spaceId);
@@ -2753,8 +2753,10 @@ export async function POST(request: Request) {
       "SELECT id, title_zh, title_en, summary_zh, summary_en, search_queries, expansion_count, build_status, build_attempt_count, build_source_status_json, build_error, build_retry_at, user_role, monitoring_status, depth_score, support_score, interaction_score, intelligence_json, intelligence_model, intelligence_updated_at, intelligence_status, intelligence_attempt_count, intelligence_error, intelligence_retry_at, intelligence_lock_token, intelligence_lock_expires_at, intelligence_refresh_requested_at, updated_at FROM research_tracks WHERE id = ? AND space_id = ? LIMIT 1",
     ).bind(trackId, space.id).first<TrackRow>();
     if (!track) return Response.json({ error: "Research direction not found" }, { status: 404 });
-    if (track.monitoring_status === "paused" && ["hydrate", "expand", "expand-gap", "expand-problem", "expand-action", "expand-auto-gap"].includes(payload.action || "")) {
-      return Response.json({ error: "This research direction is paused. Resume it before starting new discovery." }, { status: 409 });
+    const manualSearch = payload.oneOff === true && !scheduledRetry &&
+      (hydrating || payload.action === "expand" || gapExpanding || problemExpanding);
+    if (track.monitoring_status === "paused" && !manualSearch) {
+      return Response.json({ error: "This route is excluded from scheduled discovery." }, { status: 409 });
     }
     if (hydrating && track.build_status === "ready") return Response.json(await readMap(database, space.id, { cached: true, addedCount: 0 }));
     if (hydrating && !unboundedDevelopmentRetries()
@@ -2762,6 +2764,10 @@ export async function POST(request: Request) {
       return Response.json(await readMap(database, space.id, { cached: true, addedCount: 0, retryLimitReached: true }));
     }
     const queries = parseJsonArray(track.search_queries);
+    if (manualSearch && !queries.length) {
+      const topic = track.title_en?.trim() || track.title_zh?.trim();
+      if (topic) queries.push(topic);
+    }
     if (!queries.length) throw new Error("This direction has no usable discovery queries");
     const synthesisGap = gapExpanding ? await database.prepare(
       "SELECT next_search_query FROM research_syntheses WHERE space_id = ? AND track_id = ? AND status IN ('ready', 'partial') AND next_search_query != '' LIMIT 1",
