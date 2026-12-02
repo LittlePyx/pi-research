@@ -581,6 +581,43 @@ test('old comparison suggestions stay folded behind the current route on both sc
   await expect(comparison).toBeVisible();
 });
 
+test('the route list toggles discovery in place and stays in sync with route materials',async({page})=>{
+  await page.goto('/__acceptance/start');
+  await page.goto('/#threads?space=acceptance-library');
+  const list=page.getByRole('region',{name:'研究线索'});
+  const row=list.locator('.pi-lead-row').filter({has:page.getByRole('button',{name:'进入研究：量子编码条件比较'})});
+  const toggle=row.getByRole('switch',{name:'自动发现新论文 · 量子编码条件比较'});
+  const group=row.locator('..');
+  await expect(toggle).toBeChecked();
+  const enabled=await group.getByRole('switch',{checked:true}).count();
+  await toggle.press('Space');
+  await expect(toggle).not.toBeChecked();
+  await expect(group.locator('header')).toContainText(`${enabled-1} 条已开启自动发现`);
+  await expect(page).toHaveURL(/#threads\?/);
+  await page.reload();
+  await expect(toggle).not.toBeChecked();
+  const filter=list.getByRole('textbox',{name:'查找研究线索'});
+  await filter.fill('量子编码');
+  await row.getByRole('button',{name:'进入研究：量子编码条件比较'}).click();
+  await expect(page.getByRole('switch',{name:'自动发现新论文',exact:true})).not.toBeChecked();
+  await page.getByRole('button',{name:'补充论文',exact:true}).click();
+  await expect(page.getByRole('button',{name:'按路线查找新论文'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'从论文库补充'})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'在 arXiv 搜索'})).toBeEnabled();
+  await page.getByRole('button',{name:/返回路线列表/}).click();
+  await expect(toggle).not.toBeChecked();
+  await page.route('**/api/research-map',route=>route.request().method()==='PATCH'
+    ? route.fulfill({status:503,json:{error:'unavailable'}}) : route.continue());
+  await toggle.click();
+  await expect(row.getByRole('alert')).toContainText('未能保存');
+  await expect(toggle).not.toBeChecked();
+  await page.unroute('**/api/research-map');
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  await expect(page).toHaveURL(/#threads\?/);
+});
+
 test('discovery is directly controllable and activity stays secondary to route adjustments',async({page},info)=>{
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&materialQuery=erasure');

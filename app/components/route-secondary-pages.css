@@ -57,9 +57,16 @@
 
 .pi-route-head-meta { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 16px; margin-bottom:6px; }
 .v2-app.pi-workspace .v2-route-workspace-head .pi-route-head-meta .v2-kicker { margin:0; }
-.v2-route-workspace .pi-discovery-switch {
+.v2-app .pi-discovery-switch {
   display:inline-flex; align-items:center; gap:8px; min-height:44px; padding:6px 4px 6px 8px;
   border:0; border-radius:6px; background:transparent; color:#344a61; font:550 .9375rem/1.5 var(--ui-font,system-ui); cursor:pointer;
+}
+.pi-discovery-control { max-inline-size:100%; min-width:0; }
+.v2-app.pi-workspace .pi-lead-meta:has(.pi-discovery-control) { align-items:center; }
+.pi-lead-meta .pi-discovery-control { margin-inline-start:auto; }
+@media (max-width:600px) {
+  .pi-lead-meta .pi-discovery-control { flex-basis:100%; margin-inline-start:0; }
+  .pi-lead-meta .pi-discovery-switch { padding-inline-start:0; }
 }
 .pi-discovery-switch .pi-switch-state { font-size:.875rem; font-weight:400; color:#526579; }
 .pi-discovery-switch i { display:flex; align-items:center; padding:3px; width:32px; height:19px; box-sizing:border-box; background:#687687; border-radius:20px; }

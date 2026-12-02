@@ -1,11 +1,13 @@
 "use client";
+import type { ReactNode } from "react";
 import type { ResearchTrack } from "../../lib/research-map";
 import { routeMaterialState } from "../../lib/route-material-state";
 import { MathText } from "./math-text";
 import "./research-workspace.css";
 
-export function ResearchLeads({ tracks, locale, query, onQuery, onOpen }: {
+export function ResearchLeads({ tracks, locale, query, onQuery, onOpen, discoveryControl }: {
   tracks: ResearchTrack[]; locale: "zh" | "en";
+  discoveryControl?: (track: ResearchTrack) => ReactNode;
   query: string;
   onQuery: (value: string) => void;
   onOpen: (track: ResearchTrack) => void;
@@ -18,7 +20,8 @@ export function ResearchLeads({ tracks, locale, query, onQuery, onOpen }: {
     {(["core", "support", "explore"] as const).map(role => {
       const group = matching.filter(t => t.userRole === role);
       if (!group.length) return null;
-      return <section key={role}><header><h2>{role === "core" ? (zh ? "主要研究" : "Main research") : role === "support" ? (zh ? "相关方法与工具" : "Related methods & tools") : (zh ? "待探索线索" : "Exploratory leads")}</h2><span>{group.length} {zh ? "条路线" : group.length === 1 ? "route" : "routes"}</span></header>
+      const enabled = group.filter(track => track.monitoringStatus !== "paused").length;
+      return <section key={role}><header><h2>{role === "core" ? (zh ? "主要研究" : "Main research") : role === "support" ? (zh ? "相关方法与工具" : "Related methods & tools") : (zh ? "待探索线索" : "Exploratory leads")}</h2><span>{group.length} {zh ? "条路线" : group.length === 1 ? "route" : "routes"}{discoveryControl && (zh ? ` · ${enabled} 条已开启自动发现` : ` · ${enabled} with auto discovery on`)}</span></header>
         {group.map(track => {
           const material = routeMaterialState(track);
           const automatic = Math.min(material.pendingConfirmationCount, track.automaticEvidencePendingCount || 0);
@@ -37,7 +40,7 @@ export function ResearchLeads({ tracks, locale, query, onQuery, onOpen }: {
               </span>
               {automatic > 0 && <span>{automatic} {zh ? "篇待后台复核" : "awaiting automatic review"}</span>}
               {manual > 0 && <span>{manual} {zh ? "篇可选论文" : "available to add"}</span>}
-              {track.monitoringStatus === "paused" && <span>{zh ? "发现已暂停" : "Discovery paused"}</span>}
+              {discoveryControl ? discoveryControl(track) : track.monitoringStatus === "paused" && <span>{zh ? "发现已暂停" : "Discovery paused"}</span>}
             </div>
           </article>;
         })}

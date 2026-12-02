@@ -4985,9 +4985,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       setResearchMap(data);
       setSelectedThread(current => current?.id === thread.id ? data.tracks.find(item => item.id === thread.id) || current : current);
     } catch {
+      if (paperNetworkSpaceRef.current !== activeSpace.id) return;
       setRouteNotice({spaceId:activeSpace.id, trackId:thread.id, area:"monitoring", error:true, message:locale === "zh" ? "自动发现设置未能保存，请重试。" : "Could not save automatic discovery. Try again."});
     } finally {
-      setMapAction(null);
+      if (paperNetworkSpaceRef.current === activeSpace.id) setMapAction(null);
     }
   };
 
@@ -5605,6 +5606,25 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       onResume={(id,check)=>resumeRouteComparison(thread.id,id,check)}/>
   </DeferredWorkspacePanel>;
   const currentRouteNotice = routeNotice?.spaceId === activeSpace.id && routeNotice.trackId === selectedThread?.id ? routeNotice : null;
+  const renderDiscoverySwitch = (track: ResearchTrack, inList = false) => {
+    const zh = locale === "zh";
+    const active = track.monitoringStatus !== "paused";
+    const saving = mapAction === `monitoring:${track.id}`;
+    const label = zh ? "自动发现新论文" : "Automatically discover papers";
+    const notice = routeNotice?.area === "monitoring" && routeNotice.spaceId === activeSpace.id && routeNotice.trackId === track.id ? routeNotice : null;
+    return <div className="pi-discovery-control">
+      <button type="button" className="pi-discovery-switch" role="switch"
+        aria-label={inList ? `${label} · ${zh ? track.titleZh : track.titleEn}` : label}
+        aria-checked={active} aria-busy={saving || undefined} disabled={Boolean(mapAction)}
+        title={zh ? "按路线在后台持续查找新论文" : "Find new papers for this route in the background"}
+        onClick={() => void setResearchDirectionMonitoring(track, active ? "paused" : "active")}>
+        <span>{zh ? "自动发现" : "Auto discovery"}</span>
+        <span className="pi-switch-state">{saving ? (zh ? "保存中" : "Saving") : active ? (zh ? "已开启" : "On") : (zh ? "已暂停" : "Paused")}</span>
+        <i aria-hidden="true" />
+      </button>
+      {notice && <p role="alert" className="pi-route-inline-notice">{notice.message}</p>}
+    </div>;
+  };
   const renderRouteSubview = (thread: ResearchTrack, page: ResearchRouteSubview) => {
     const zh = locale === "zh";
 
@@ -6009,7 +6029,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             ) : researchMap.tracks.length ? (
               <>
                 {researchMapMode === "directions" ? <>
-                  <DeferredWorkspacePanel locale={locale}><ResearchLeads tracks={researchMap.tracks} locale={locale} query={selectedRouteQuery} onQuery={changeRouteListFilter} onOpen={openThread} /></DeferredWorkspacePanel>
+                  <DeferredWorkspacePanel locale={locale}><ResearchLeads tracks={researchMap.tracks} locale={locale} query={selectedRouteQuery} onQuery={changeRouteListFilter} onOpen={openThread} discoveryControl={demo ? undefined : track => renderDiscoverySwitch(track, true)} /></DeferredWorkspacePanel>
 
                   {routeAttention && routeAttentionTrack
                     ? <RoutePortfolioOverview attentionKind={routeAttention.kind} attentionTrack={routeAttentionTrack} locale={locale}
@@ -6124,18 +6144,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               <header className="v2-route-workspace-head">
                 <div className="pi-route-head-meta">
                   <p className="v2-kicker">{defaultSpaceName(activeSpace.name, locale)}</p>
-                  {!demo && <button type="button" className="pi-discovery-switch" role="switch"
-                    aria-label={locale === "zh" ? "自动发现新论文" : "Automatically discover papers"}
-                    aria-checked={selectedThread.monitoringStatus !== "paused"} disabled={Boolean(mapAction)}
-                    aria-busy={mapAction === `monitoring:${selectedThread.id}` || undefined}
-                    onClick={() => void setResearchDirectionMonitoring(selectedThread, selectedThread.monitoringStatus === "paused" ? "active" : "paused")}>
-                    <span>{locale === "zh" ? "自动发现" : "Auto discovery"}</span>
-                    <span className="pi-switch-state">{mapAction === `monitoring:${selectedThread.id}` ? (locale === "zh" ? "保存中" : "Saving") :
-                      selectedThread.monitoringStatus === "paused" ? (locale === "zh" ? "已暂停" : "Paused") : (locale === "zh" ? "已开启" : "On")}</span>
-                    <i aria-hidden="true" />
-                  </button>}
+                  {!demo && renderDiscoverySwitch(selectedThread)}
                 </div>
-                {currentRouteNotice?.area === "monitoring" && <p role="alert" className="pi-route-inline-notice">{currentRouteNotice.message}</p>}
                 <h1><MathText inline>{locale==="zh"?selectedThread.titleZh:selectedThread.titleEn}</MathText></h1>
                 {(locale==="zh"?selectedThread.summaryZh:selectedThread.summaryEn)&&
                   <p className="pi-route-scope"><MathText inline>{locale==="zh"?selectedThread.summaryZh:selectedThread.summaryEn}</MathText></p>}
@@ -6190,6 +6200,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 </header>
                 <div id="route-materials-supplement" className="pi-materials-supplement-body"
                   key={activeSpace.id+":"+selectedThread.id} hidden={!materialLocation.materialSearch}>
+                    {!demo && <p>{selectedThread.monitoringStatus === "paused"
+                      ? (locale === "zh" ? "自动发现已暂停。仍可从论文库选入论文，或去 arXiv 搜索。" : "Auto discovery is paused. You can still add papers from the library or search arXiv.")
+                      : (locale === "zh" ? "从论文库选入论文、去 arXiv 搜索，或让 Pi 现在按路线查找一次。" : "Add papers from the library, search arXiv, or ask Pi to search this route once now.")}</p>}
                     {!demo && <button type="button" className="pi-material-library-link"
                       disabled={Boolean(mapAction) || selectedThread.monitoringStatus === "paused"} onClick={() => void expandResearchTrack(selectedThread)}>
                       <InterfaceIcon name="search" />{mapAction === selectedThread.id ? (locale === "zh" ? "正在查找…" : "Searching…") : (locale === "zh" ? "按路线查找新论文" : "Find papers for this route")}
