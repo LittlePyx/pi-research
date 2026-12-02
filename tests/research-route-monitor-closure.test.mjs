@@ -26,15 +26,8 @@ test("route, gap, synthesis, and citation-network discoveries share the daily qu
   assert.match(mapRoute, /RESEARCH_ROUTE_REVIEW_QUEUE_COUNTS_SQL/);
   assert.match(mapRoute, /RESEARCH_ROUTE_DISCOVERY_EFFECT_SQL/);
   assert.match(queue, /dismissed\.feedback = 'not_relevant'/);
-  assert.match(app, /const pipeline = routeQualityPipeline\(track\)/);
-  assert.match(app, /pipeline\.queued \+ pipeline\.reviewing/);
+  assert.doesNotMatch(app, /RouteDiscoveryLoop|RoutePipelineFunnel/);
   assert.match(app, /ResearchGapDiscoveryStatus/);
-  assert.match(app, /queuedForReviewCount/);
-  assert.match(app, /reviewingForReviewCount/);
-  assert.match(app, /recommendedCandidateCount/);
-  assert.match(app, /RouteDiscoveryLoop/);
-  assert.match(app, /前沿追踪/);
-  assert.match(app, /奠基补齐/);
   assert.match(app, /证据缺口/);
   assert.match(app, /研究综合/);
   assert.match(app, /引用网络/);

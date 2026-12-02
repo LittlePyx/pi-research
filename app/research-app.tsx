@@ -79,7 +79,7 @@ import "./product-design.css";
 import type { WorkbookSource, WorkbookState } from "../lib/research-workbook";
 import { learningBrowseStep, canChangeLearningStep, nextReadableLearningStep } from "../lib/learning-browse";
 import type { ImportSourceKind, ResearchImportRecord, ResearchProfileAnalysis } from "../lib/research-profile";
-import { emptyResearchMapState, researchRouteLearningSignal, researchRouteOperationalStatus, selectResearchRouteAttention, type ResearchDirectionRole, type ResearchMapState, type ResearchRouteAttentionKind, type ResearchTrack, type ResearchTrackPaper } from "../lib/research-map";
+import { emptyResearchMapState, researchRouteOperationalStatus, selectResearchRouteAttention, type ResearchDirectionRole, type ResearchMapState, type ResearchRouteAttentionKind, type ResearchTrack, type ResearchTrackPaper } from "../lib/research-map";
 import { learningDiscoveryDelay, learningPathResultMessage, learningResourcePaperId, type LearningPathState, type LearningPathStep, type LearningResource } from "../lib/learning-path";
 import { monitorScanCompletionLabel, shouldWakeLearningQualityQueue } from "../lib/monitor-quality-queue.mjs";
 import { isDatabaseVerifiedCitationEdge, isVerifiableSimilarityNeighborEdge, paperNetworkEdgeKey, selectMultiOriginCandidates, selectVerifiableOneHopEdges, type MultiOriginIntent } from "../lib/paper-network";
@@ -1216,35 +1216,6 @@ function directionRoleLabel(role: ResearchDirectionRole, locale: Locale) {
   return labels[role][locale];
 }
 
-function confirmedRouteEvidenceCount(track: ResearchTrack) {
-  return (track as ResearchTrack & { confirmedEvidenceCount?: number }).confirmedEvidenceCount ?? track.papers.length;
-}
-
-
-type RouteQualityPipeline = {
-  queued: number;
-  reviewing: number;
-  recommended: number;
-  hasCounts: boolean;
-  lastQueuedAt: string | null;
-};
-
-function routeQualityPipeline(track: ResearchTrack): RouteQualityPipeline {
-  const value = track as ResearchTrack & {
-    queuedForReviewCount?: number;
-    reviewingForReviewCount?: number;
-    recommendedCandidateCount?: number;
-    lastQueuedAt?: string | null;
-  };
-  return {
-    queued: Math.max(0, value.queuedForReviewCount ?? 0),
-    reviewing: Math.max(0, value.reviewingForReviewCount ?? 0),
-    recommended: Math.max(0, value.recommendedCandidateCount ?? 0),
-    hasCounts: [value.queuedForReviewCount, value.reviewingForReviewCount, value.recommendedCandidateCount].some((count) => typeof count === "number"),
-    lastQueuedAt: value.lastQueuedAt || null,
-  };
-}
-
 function routeDiscoveryKindLabel(paper: MonitorPaper, locale: Locale) {
   const labels: Record<RouteDiscoveryKind | RouteDiscoveryType, Localized> = {
     route_foundation: { zh: "奠基文献", en: "Foundation" },
@@ -1360,44 +1331,6 @@ function monitorPaperHorizonLabel(paper: MonitorPaper, locale: Locale) {
   return "";
 }
 
-function RouteOperationalBadge({ track, locale }: { track: ResearchTrack; locale: Locale }) {
-  const status = researchRouteOperationalStatus(track);
-  const labels = {
-    paused: { zh: "已暂停自动发现", en: "Automatic discovery paused" },
-    retryable: { zh: "等待可靠来源补齐", en: "Awaiting source recovery" },
-    degraded: { zh: "部分可用，保留现有证据", en: "Partially available; evidence retained" },
-    learning: { zh: "质量队列与路线学习中", en: "Quality review and route learning" },
-    healthy: { zh: "持续供稿", en: "Continuously supplying" },
-    scheduled: { zh: "等待下一轮", en: "Scheduled for next cycle" },
-  } satisfies Record<ReturnType<typeof researchRouteOperationalStatus>, Localized>;
-  return <span className={`v2-route-operational ${status}`}><i />{labels[status][locale]}</span>;
-}
-
-function RoutePipelineFunnel({ track, locale }: { track: ResearchTrack; locale: Locale }) {
-  const pipeline = routeQualityPipeline(track);
-  const stages = [
-    { key: "discovered", label: locale === "zh" ? "发现" : "Found", count: track.discoveryEffect.discoveredCount },
-    { key: "queue", label: locale === "zh" ? "队列中" : "In queue", count: pipeline.queued + pipeline.reviewing },
-    { key: "reviewed", label: locale === "zh" ? "已深评" : "Reviewed", count: track.discoveryEffect.deepReviewedCount },
-    { key: "recommended", label: locale === "zh" ? "已推荐" : "Recommended", count: track.discoveryEffect.recommendedCount },
-    { key: "confirmed", label: locale === "zh" ? "已确认" : "Confirmed", count: confirmedRouteEvidenceCount(track) },
-  ];
-  return <div className="v2-route-pipeline" aria-label={locale === "zh" ? "本路线发现到正式证据漏斗" : "This route's discovery-to-evidence funnel"}>{stages.map((stage, index) => <span className={stage.key} key={stage.key}><small>{String(index + 1).padStart(2, "0")} · {stage.label}</small><strong>{stage.count}</strong>{index < stages.length - 1 && <i>→</i>}</span>)}</div>;
-}
-
-function RouteLearningNote({ track, locale }: { track: ResearchTrack; locale: Locale }) {
-  const signal = researchRouteLearningSignal(track);
-  const copy = {
-    paused: { zh: "自动扫描已停；历史节点、候选和反馈全部保留，恢复后继续参与排序。", en: "Automatic scans are stopped. Historical nodes, candidates, and feedback remain and rejoin ranking after resume." },
-    reinforcing: { zh: "已有接受或完成阅读的结果作为正向证据，正在参与这条路线下一轮检索排序。", en: "Accepted or completed-reading outcomes now provide positive evidence for this route's next query ranking." },
-    awaiting_feedback: { zh: "通过质量评估的论文正在等待路线核对。依据充分的直接相关论文会自动收录。", en: "Papers passed quality review and await a route check. Directly relevant papers with sufficient evidence are added automatically." },
-    rebalancing: { zh: "多篇候选进入深评但尚未通过，下一轮会降低相似低产分支，同时保留有限探索。", en: "Several candidates reached deep review without passing, so similar low-yield branches are down-ranked while bounded exploration remains." },
-    observing: { zh: "已有发现或候选进入质量流程；样本尚少，当前保持中性探索。", en: "Discoveries have entered the quality flow; the sample is still small, so exploration remains neutral." },
-    neutral: { zh: "还没有足够结果改变路线预算；下一轮按当前主攻、辅助或探索定位运行。", en: "There are not enough outcomes to change route budget; the next cycle follows its current core, support, or explore role." },
-  } satisfies Record<ReturnType<typeof researchRouteLearningSignal>, Localized>;
-  return <p className={`v2-route-learning-note ${signal}`}><InterfaceIcon name="route" /><strong>{locale === "zh" ? "路线学习" : "Route learning"}</strong><small>{copy[signal][locale]}</small></p>;
-}
-
 function ResearchGapDiscoveryStatus({ track, locale }: { track: ResearchTrack; locale: Locale }) {
   const job = track.gapDiscovery;
   const status = job?.status || "pending";
@@ -1459,36 +1392,20 @@ function RoutePortfolioOverview({ attentionKind, attentionTrack, locale, onActio
   </section>;
 }
 
-function RouteDiscoveryLoop({ track, locale }: { track: ResearchTrack; locale: Locale }) {
-  const effect = track.discoveryEffect;
-  const taskLabels = {
-    frontier: locale === "zh" ? "前沿追踪" : "Frontier",
-    foundation: locale === "zh" ? "奠基补齐" : "Foundations",
-    gap: locale === "zh" ? "证据缺口" : "Evidence gaps",
-    network: locale === "zh" ? "引用网络" : "Citation network",
-  };
-  const tasks = (Object.keys(taskLabels) as Array<keyof typeof taskLabels>).map((key) => ({ key, label: taskLabels[key], ...effect.tasks[key] }));
-  return <section className={`v2-route-discovery-loop ${track.monitoringStatus}`}>
-    <header><div><small>{locale === "zh" ? "路线自动供稿" : "AUTOMATIC ROUTE DISCOVERY"}</small><strong>{track.monitoringStatus === "paused" ? (locale === "zh" ? "自动发现已暂停，历史与队列继续保留" : "Automatic discovery is paused; history and queue remain") : (locale === "zh" ? "四条发现通道共同服务今日推荐" : "Four discovery channels feed Today's recommendations")}</strong></div><RouteOperationalBadge track={track} locale={locale} />{effect.lastScannedAt && <time>{locale === "zh" ? "最近扫描 " : "Last scan "}{formatNotificationTime(effect.lastScannedAt, locale)}</time>}</header>
-    <div className="v2-route-discovery-tasks">{tasks.map((task) => <span className={task.status} key={task.key}><i /> <strong>{task.label}</strong><small>{task.attempts > 0 ? (locale === "zh" ? `${task.attempts} 轮` : `${task.attempts} runs`) : (locale === "zh" ? "下轮启用" : "Starts next scan")}</small></span>)}</div>
-    <RoutePipelineFunnel track={track} locale={locale} />
-    <dl><div><dt>{locale === "zh" ? "路线发现" : "Discovered"}</dt><dd>{effect.discoveredCount}</dd></div><div><dt>{locale === "zh" ? "进入深评" : "Deep reviewed"}</dt><dd>{effect.deepReviewedCount}<small>{effect.discoveredCount ? `${effect.deepReviewRate}%` : "—"}</small></dd></div><div><dt>{locale === "zh" ? "推到今日" : "Recommended"}</dt><dd>{effect.recommendedCount}<small>{effect.deepReviewedCount ? `${effect.recommendationRate}%` : "—"}</small></dd></div><div><dt>{locale === "zh" ? "你已接受" : "Accepted"}</dt><dd>{effect.acceptedCount}<small>{effect.recommendedCount ? `${effect.acceptanceRate}%` : "—"}</small></dd></div></dl>
-    <RouteLearningNote track={track} locale={locale} />
-    <footer><span>{locale === "zh" ? "你的“适合 / 不相关 / 已掌握 / 稍后”会分别调整这条路线和四类发现通道的下一轮预算。" : "Useful, not relevant, mastered, and later feedback separately tune this route and its four channel budgets."}</span>{track.monitoringStatus !== "paused" && effect.staleDays !== null && effect.staleDays >= 7 && <b>{locale === "zh" ? `${effect.staleDays} 天未获得新扫描，下一轮优先补充` : `No new scan for ${effect.staleDays} days; prioritized next`}</b>}</footer>
-  </section>;
-}
-
 function routeManagementAttention(track: ResearchTrack, locale: Locale) {
   if ((track.routeRevisions || []).some(revision => revision.status === "proposed" && revision.inputRevision?.startsWith(routeScopeRevisionPrefix))) return locale === "zh" ? "版本待确认" : "Version pending";
   if (["retryable", "degraded"].includes(researchRouteOperationalStatus(track))) return locale === "zh" ? "运行待恢复" : "Recovery needed";
   return "";
 }
 
-function RouteDiscoveryRecords({ locale, needsAttention, children }: { locale: Locale; needsAttention: boolean; children: ReactNode }) {
+function RouteDiscoveryRecords({ locale, needsAttention, lastScan, children }: { locale: Locale; needsAttention: boolean; lastScan?: string | null; children: ReactNode }) {
   const [open, setOpen] = useState(needsAttention);
   return <details className="pi-route-records" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{locale === "zh" ? "发现记录" : "Discovery activity"}</summary>
-    {open && <div>{children}</div>}
+    {open && <div>
+      {lastScan && <p className="pi-route-last-scan">{locale === "zh" ? "最近查找论文" : "Last paper search"} · <time dateTime={lastScan}>{formatNotificationTime(lastScan, locale)}</time></p>}
+      {children}
+    </div>}
   </details>;
 }
 
@@ -5681,10 +5598,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               notice={currentRouteNotice?.area === "scope" ? currentRouteNotice : undefined}
               onPaper={id=>void openRoutePaper(id,"thread-detail")} onPropose={() => void proposeResearchRouteEvolution(thread)} onDecision={(id, decision) => void decideResearchRouteEvolution(thread, id, decision)} />
           </DeferredWorkspacePanel>
-          <RouteDiscoveryRecords key={thread.id} locale={locale} needsAttention={["retryable","degraded"].includes(researchRouteOperationalStatus(thread))}>
-            <ResearchMaintenance key={activeSpace.id + thread.id} spaceId={activeSpace.id} trackId={thread.id} locale={locale}
-              onReviewFinished={() => setMapReadRevision(value => value + 1)} />
-            <RouteDiscoveryLoop track={thread} locale={locale} />
+          <RouteDiscoveryRecords key={thread.id} locale={locale} lastScan={thread.discoveryEffect?.lastScannedAt} needsAttention={["retryable","degraded"].includes(researchRouteOperationalStatus(thread))}>
             {selectedThreadChanges.length > 0 && <section>
               <h3>{zh ? "最近动态" : "Recent activity"}</h3>
               <section className="v2-route-change-log">{selectedThreadChanges.map(change => <article key={change.id}>
@@ -5696,6 +5610,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 </div>
               </article>)}</section>
             </section>}
+            <ResearchMaintenance key={activeSpace.id + thread.id} spaceId={activeSpace.id} trackId={thread.id} locale={locale}
+              onReviewFinished={() => setMapReadRevision(value => value + 1)} />
           </RouteDiscoveryRecords>
         </div>;
     }

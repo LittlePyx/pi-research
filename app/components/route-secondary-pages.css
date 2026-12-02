@@ -80,6 +80,7 @@
 .pi-route-records { border-top:1px solid #dde5ee; }
 .pi-route-records > summary { padding:14px 0; font:600 .9375rem/1.6 var(--ui-font,system-ui); color:#415870; cursor:pointer; }
 .pi-route-records > div { display:grid; gap:14px; }
+.pi-route-records .pi-route-last-scan { margin:0; color:#52647b; font-size:.875rem; line-height:1.6; }
 .pi-scope-review > :is(.pi-route-inline-status,.pi-route-inline-notice) { margin:12px clamp(16px,2.5vw,32px); }
 .pi-route-manage-setting { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 18px; padding-block: 14px; border-bottom: 1px solid #e2e8f0; }
 .pi-route-manage-setting h2, .pi-check-current-head h2, .pi-check-empty h2 { margin: 0; color: #25384e; font-size: 1.025rem; }

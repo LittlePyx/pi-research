@@ -637,6 +637,8 @@ test('discovery is directly controllable and activity stays secondary to route a
   const records=page.locator('.pi-route-records');
   await records.locator('summary').first().click();
   await expect(records.getByText('自动整理详情',{exact:false}).first()).toBeVisible();
+  await expect(records.getByText('四条发现通道共同服务今日推荐')).toHaveCount(0);
+  await expect(records.locator('.v2-route-discovery-loop,.v2-route-pipeline')).toHaveCount(0);
   await page.screenshot({path:info.outputPath('route-management.png')});
   await page.getByRole('navigation',{name:'路线工作台'}).getByRole('button',{name:'材料',exact:true}).click();
   await expect(page).toHaveURL(/materialQuery=erasure/);

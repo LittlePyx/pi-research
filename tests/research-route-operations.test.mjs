@@ -118,7 +118,7 @@ test("paused routes leave automatic guidance and confirmed-evidence retrieval wi
   }
 });
 
-test("route management keeps one shared five-stage funnel while route cards stay compact", async () => {
+test("route management shows discovery records without an internal pipeline dashboard", async () => {
   const [client, styles, mapRoute, monitorRoute] = await Promise.all([
     readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
@@ -126,18 +126,10 @@ test("route management keeps one shared five-stage funnel while route cards stay
     readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
   ]);
 
-  assert.equal(client.match(/<RoutePipelineFunnel track=/g)?.length, 1);
-  for (const field of ["discoveredCount", "queued", "reviewing", "deepReviewedCount", "recommendedCount"]) {
-    assert.match(client, new RegExp(field));
-  }
-  assert.match(client, /confirmedRouteEvidenceCount\(track\)/);
-  const routeCards = client.slice(client.indexOf('className="v2-route-grid"'), client.indexOf('view === "thread"'));
-  assert.doesNotMatch(routeCards, /RoutePipelineFunnel|RouteLearningNote|v2-direction-role-control/);
-  assert.match(client, /暂停只停止新发现，不清除任何历史/);
-  assert.match(client, /历史、候选、推荐和阅读记录全部保留/);
-  assert.match(styles, /\.v2-route-pipeline\s*\{[^}]*grid-template-columns:\s*repeat\(5,/);
-  const v72 = styles.split("Pi Research V72")[1] || "";
-  assert.doesNotMatch(v72, /\.v2-route-pipeline[^}]*display:\s*none/);
+  assert.doesNotMatch(client, /RouteDiscoveryLoop|RoutePipelineFunnel|RouteLearningNote|四条发现通道共同服务今日推荐/);
+  assert.doesNotMatch(styles, /\.v2-route-discovery-loop|\.v2-route-pipeline/);
+  assert.match(client, /RouteDiscoveryRecords/);
+  assert.match(client, /setResearchDirectionMonitoring/);
 
   const patchHandler = mapRoute.match(/export async function PATCH[\s\S]*$/)?.[0] || "";
   assert.match(patchHandler, /UPDATE research_tracks SET monitoring_status = \?/);
