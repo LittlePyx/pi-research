@@ -1835,54 +1835,36 @@ main { min-width: 0; }
 .v2-answer > div:last-child { padding-top: 10px; border-top: 1px solid #cad7df; display: flex; align-items: center; gap: 7px; color: #6c8290; font-size: 6px; }
 .v2-answer > div:last-child i { width: 5px; height: 5px; border: 1px solid #6c8290; border-radius: 50%; }
 .v2-mobile-backdrop { display: none; }
-.v2-toast {
+.v2-app .v2-toast {
   position: fixed;
-  right: 24px;
-  bottom: 23px;
+  inset: auto max(20px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) auto;
   z-index: 130;
-  min-height: 42px;
-  padding: 0 15px;
-  border: 1px solid #3b4a40;
-  border-radius: 6px;
-  background: #27342d;
-  box-shadow: 0 12px 28px rgba(25,30,25,.2);
-  color: white;
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-size: 8px;
-  animation: toast-in .2s ease-out;
-}
-.v2-toast span { width: 16px; height: 16px; border-radius: 50%; background: #66806e; display: grid; place-items: center; font-size: 7px; }
-.v2-toast[data-tone="success"] {
-  inset: auto max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) auto;
-  inline-size: max-content;
-  max-inline-size: calc(100% - 32px);
-  padding: 8px 13px 8px 10px;
-  border-color: #dce5e0;
-  border-radius: 9px;
-  background: #fff;
-  box-shadow: 0 3px 16px #172b4114;
-  color: #25352f;
-  font: 550 14px/1.45 var(--font-geist-sans, Arial), sans-serif;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-}
-.v2-toast[data-tone="success"] > .pi-icon {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  padding: 3px;
-  border-radius: 50%;
+  gap: 10px;
+  width: max-content;
+  max-width: min(30rem, calc(100vw - 32px));
   box-sizing: border-box;
-  background: #eaf5ee;
-  color: #2f6d4b;
+  padding: 6px 6px 6px 14px;
+  background: #fff;
+  border: 1px solid #ced9e4;
+  border-radius: 10px;
+  color: #263a4e;
+  box-shadow: 0 3px 16px #20344c1c;
+  font: 500 14px/1.55 var(--ui-font, system-ui), sans-serif;
+  overflow-wrap: anywhere;
 }
+.v2-toast > .pi-icon { flex: none; width: 18px; height: 18px; }
+.v2-toast[data-tone="success"] > .pi-icon { color: #347454; }
+.v2-toast[data-tone="error"] > .pi-icon { color: #925524; }
+.v2-app .v2-toast > button {
+  flex: none; min-width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 6px;
+  color: #526378; background: transparent; font: 20px/1 system-ui; cursor: pointer;
+}
+.v2-toast > button:hover { background: #eef2f6; }
+.v2-toast > button:focus-visible { outline: 2px solid #356da3; }
 @media (max-width: 600px) {
-  .v2-toast[data-tone="success"] { inset-inline: 16px; margin-inline: auto; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .v2-toast[data-tone="success"] { animation: none; }
+  .v2-app .v2-toast { inset-inline: 16px; margin-inline: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
 }
 
 @media (max-width: 1120px) {
@@ -1985,7 +1967,6 @@ main { min-width: 0; }
   .v2-answer > div:first-child { grid-template-columns: 31px 1fr; }
   .v2-answer > div:first-child > small { grid-column: 2; }
   .v2-mobile-backdrop { position: fixed; inset: 0; z-index: 110; width: 100%; border: 0; background: rgba(29,33,29,.35); display: block; }
-  .v2-toast { right: 13px; bottom: 13px; left: 13px; }
 }
 
 /* Pi Research V3 — readable type and live discovery monitor */

@@ -14,11 +14,13 @@ export function RouteEvolutionWorkbench({
   onPropose,
   onDecision,
   onPaper,
+  notice,
   formatNotificationTime,
 }: {
   track: ResearchTrack;
   locale: Locale;
   action: string | null;
+  notice?: {message:string; error?:boolean};
   onPaper?: (id:string)=>void;
   onPropose: () => void;
   onDecision: (revisionId: string, decision: "confirm" | "dismiss") => void;
@@ -51,6 +53,7 @@ export function RouteEvolutionWorkbench({
           : legacy ? (zh ? "重新评估范围" : "Reassess scope") : (zh ? "评估当前范围" : "Review scope")}
       </button>
     </div>
+    {notice && <p className={notice.error ? "pi-route-inline-notice" : "pi-route-inline-status"} role={notice.error ? "alert" : "status"}>{notice.message}</p>}
     {proposed && legacy ? <article className="pi-scope-draft">
       <div className="pi-scope-lead">
         <span className="pi-scope-meta">{zh ? "当前路线" : "Current direction"}</span>

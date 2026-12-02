@@ -521,7 +521,6 @@ test('scope review puts the decision ahead of expandable evidence and searches',
   });
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&routeFocus=manage');
-  await page.getByRole('group',{name:'管理内容'}).getByRole('button',{name:'版本',exact:true}).click();
   const review=page.locator('.pi-scope-review');
   await expect(review.getByRole('heading',{name:'光纤链路上的纠缠分发'})).toBeVisible();
   await expect(review.getByRole('button',{name:'采用这项调整'})).toBeVisible();
@@ -534,6 +533,35 @@ test('scope review puts the decision ahead of expandable evidence and searches',
   await review.screenshot({path:info.outputPath('route-scope.png')});
 });
 
+test('generating a route suggestion presents the result in place without a toast',async({page})=>{
+  let map;
+  await page.route(url=>url.pathname==='/api/research-map',async route=>{
+    const req=route.request();
+    if(req.method()==='POST' && req.postDataJSON().action==='read'){
+      const response=await route.fetch();
+      map=await response.json();
+      const track=map.tracks.find(item=>item.id==='acceptance-quantum');
+      track.confirmedEvidenceCount=2;
+      return route.fulfill({response,json:map});
+    }
+    if(req.method()==='POST' && req.postDataJSON().action==='propose-evolution'){
+      const data=structuredClone(map);
+      data.tracks.find(item=>item.id==='acceptance-quantum').routeRevisions=[{
+        id:'inline-proposal',status:'proposed',version:2,inputRevision:'route-evolution-v3:test',titleZh:'量子网络编码',
+        summaryZh:'跟踪量子网络的编码方法。',sourcePapers:[],sourceStatements:[],searchQueries:[],previousSearchQueries:[]
+      }];
+      return route.fulfill({json:data});
+    }
+    return route.continue();
+  });
+  await page.goto('/__acceptance/start');
+  await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&routeFocus=manage');
+  await page.getByRole('button',{name:'评估当前范围'}).click();
+  await expect(page.getByRole('heading',{name:'量子网络编码'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'采用这项调整'})).toBeVisible();
+  await expect(page.locator('.v2-toast')).toHaveCount(0);
+});
+
 test('old comparison suggestions stay folded behind the current route on both screen sizes',async({page})=>{
   await page.route(url=>url.pathname==='/api/research-map',async route=>{
     const response=await route.fetch(), data=await response.json();
@@ -544,7 +572,6 @@ test('old comparison suggestions stay folded behind the current route on both sc
   });
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&routeFocus=manage');
-  await page.getByRole('group',{name:'管理内容'}).getByRole('button',{name:'版本',exact:true}).click();
   const review=page.locator('.pi-scope-review');
   await expect(review.getByRole('button',{name:'重新评估范围'})).toBeVisible();
   await expect(review.getByRole('button',{name:'采用这项调整'})).toHaveCount(0);
@@ -554,27 +581,42 @@ test('old comparison suggestions stay folded behind the current route on both sc
   await expect(comparison).toBeVisible();
 });
 
-test('route management shows only the selected settings, activity or versions section',async({page},info)=>{
+test('discovery is directly controllable and activity stays secondary to route adjustments',async({page},info)=>{
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&materialQuery=erasure');
+  const toggle=page.getByRole('switch',{name:'自动发现新论文'});
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await page.reload();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(page.locator('.v2-toast')).toHaveCount(0);
   await page.getByRole('navigation',{name:'路线工具',exact:true}).getByRole('button',{name:/^调整路线/}).click();
-  await expect(page).toHaveURL(/routeFocus=manage/);
-  await expect(page.getByRole('heading',{name:'调整路线',exact:true})).toBeVisible();
-  const options=page.getByRole('group',{name:'管理内容',exact:true});
-  await options.getByRole('button',{name:'设置',exact:true}).click();
   await expect(page.getByRole('heading',{name:'路线定位',exact:true})).toBeVisible();
-  await expect(page.getByRole('heading',{name:'路线材料',exact:true})).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'暂停路线',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'路线调整建议',exact:true})).toBeVisible();
+  await expect(page.getByRole('group',{name:'管理内容'})).toHaveCount(0);
+  const records=page.locator('.pi-route-records');
+  await records.locator('summary').first().click();
+  await expect(records.getByText('自动整理详情',{exact:false}).first()).toBeVisible();
   await page.screenshot({path:info.outputPath('route-management.png')});
-  await options.getByRole('button',{name:'运行',exact:true}).click();
-  await expect(page.getByText('发现统计',{exact:true})).toBeVisible();
-  await expect(page.getByRole('button',{name:'暂停路线',exact:true})).toHaveCount(0);
-  await options.getByRole('button',{name:'版本',exact:true}).click();
-  await expect(page.locator('.v2-route-evolution')).toBeVisible();
-  await expect(page.getByText('发现统计',{exact:true})).toHaveCount(0);
   await page.getByRole('navigation',{name:'路线工作台'}).getByRole('button',{name:'材料',exact:true}).click();
   await expect(page).toHaveURL(/materialQuery=erasure/);
-  await expect(page.getByRole('heading',{name:'路线材料',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'补充论文',exact:true}).click();
+  const find=page.getByRole('button',{name:'按路线查找新论文'});
+  await expect(find).toBeEnabled();
+  await page.route(url=>url.pathname==='/api/research-map', route=>route.request().method()==='GET'
+    ? route.continue() : route.fulfill({status:503,json:{error:'unavailable'}}));
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(page.getByRole('alert').filter({hasText:'自动发现设置未能保存'})).toBeVisible();
+  await find.click();
+  const toast=page.locator('.v2-toast');
+  await expect(toast.getByRole('alert')).toBeVisible();
+  expect(await toast.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
+  await toast.getByRole('button',{name:'关闭提示'}).click();
+  await expect(toast).toHaveCount(0);
 });
 
 test('check results keep the conclusion visible and reveal supporting detail on demand',async({page},info)=>{

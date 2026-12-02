@@ -199,7 +199,7 @@ test("the route workbench keeps proposals provisional and labels inference separ
   assert.match(api, /researchRouteEvolutionDecisionAllowed/);
   assert.match(api, /UPDATE research_tracks SET title_zh = \?, title_en = \?, summary_zh = \?, summary_en = \?, search_queries = \?/);
   assert.match(api, /status = 'dismissed'.*updated_at = CURRENT_TIMESTAMP/s);
-  assert.match(ui, /确认前不会改变正式路线/);
+  assert.match(component, /待你确认/);
   assert.match(component, /Pi 跨论文综合（推断）/);
   assert.match(component, /保持现状/);
   assert.match(ui, /RouteEvolutionWorkbench track=\{thread\}/);

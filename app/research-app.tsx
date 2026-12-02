@@ -1480,39 +1480,17 @@ function RouteDiscoveryLoop({ track, locale }: { track: ResearchTrack; locale: L
 
 function routeManagementAttention(track: ResearchTrack, locale: Locale) {
   if ((track.routeRevisions || []).some(revision => revision.status === "proposed" && revision.inputRevision?.startsWith(routeScopeRevisionPrefix))) return locale === "zh" ? "版本待确认" : "Version pending";
-  if (track.monitoringStatus === "paused") return locale === "zh" ? "已暂停" : "Paused";
   if (["retryable", "degraded"].includes(researchRouteOperationalStatus(track))) return locale === "zh" ? "运行待恢复" : "Recovery needed";
   return "";
 }
 
-function RouteManagementWorkspace({ track, locale, settings, activity, versions }: {
-  track: ResearchTrack;
-  locale: Locale;
-  settings: ReactNode;
-  activity: ReactNode;
-  versions: ReactNode;
-}) {
-  const zh = locale === "zh";
-  const [section, setSection] = useState<"settings" | "activity" | "versions">(() => {
-    if ((track.routeRevisions || []).some(revision => revision.status === "proposed" && revision.inputRevision?.startsWith(routeScopeRevisionPrefix))) return "versions";
-    if (track.monitoringStatus !== "paused" && ["retryable", "degraded"].includes(researchRouteOperationalStatus(track))) return "activity";
-    return "settings";
-  });
-  const sections = {
-    settings: { title: zh ? "设置" : "Settings", body: settings },
-    activity: { title: zh ? "运行" : "Activity", body: activity },
-    versions: { title: zh ? "版本" : "Versions", body: versions },
-  };
-  return <>
-    <div className="pi-route-manage-tabs" role="group" aria-label={zh ? "管理内容" : "Management sections"}>
-      {(["settings", "activity", "versions"] as const).map(item => <button key={item} type="button" aria-pressed={section === item}
-        onClick={() => setSection(item)}>{sections[item].title}</button>)}
-    </div>
-    <div className="pi-route-manage-content" aria-label={sections[section].title}>{sections[section].body}</div>
-  </>;
+function RouteDiscoveryRecords({ locale, needsAttention, children }: { locale: Locale; needsAttention: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(needsAttention);
+  return <details className="pi-route-records" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{locale === "zh" ? "发现记录" : "Discovery activity"}</summary>
+    {open && <div>{children}</div>}
+  </details>;
 }
-
-
 
 function routePaperCurationSourceLabel(paper: ResearchTrackPaper, locale: Locale) {
   if (paper.curationSource === "system_model_selection_guard") return locale === "zh" ? "Pi 选择一致性守卫" : "Pi selection consistency guard";
@@ -2494,7 +2472,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [answerModel, setAnswerModel] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [saved, setSaved] = useState<Record<string, boolean>>({});
-  const [toast, setToast] = useState<string | { tone: "success"; message: string }>("");
+  const [toast, setToast] = useState<string | { tone: "success" | "error"; message: string }>("");
+  const [routeNotice, setRouteNotice] = useState<{spaceId:string; trackId:string; area:"scope" | "monitoring"; message:string; error?:boolean} | null>(null);
   const [mobileNav, setMobileNav] = useState(false);
   const [monitor, setMonitor] = useState<MonitorState | null>(null);
   const [monitorRequest, setMonitorRequest] = useState<"reading" | "automatic" | "manual" | null>(null);
@@ -3425,7 +3404,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(""), 2500);
+    const timer = window.setTimeout(() => setToast(""), typeof toast !== "string" && toast.tone === "error" ? 9000 : 5500);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -4258,7 +4237,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         }
       }
     } catch {
-      setToast(locale === "zh" ? "来源设置未能完成，请重试" : "Source settings could not be updated; retry");
+      setToast({tone:"error", message:locale === "zh" ? "来源设置未能完成，请重试" : "Source settings could not be updated; retry"});
     } finally {
       stopPolling?.();
       if (rescan) setMonitorRequest(current=>current==="manual"?null:current);
@@ -4307,7 +4286,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     feedbackSaving.current = true;
     setFeedbackBusy(true);
     setFeedbackReceipt(current => forcedValue === false && current ? {...current,error:undefined} : null);
-    setToast(locale === "zh" ? "正在保存反馈…" : "Saving feedback…");
     void (async () => {
       try {
         const response = await fetch("/api/feedback", {
@@ -4810,7 +4788,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       const data = await response.json() as ResearchMapState;
       if (paperNetworkSpaceRef.current === spaceId) setResearchMap(data);
     } catch {
-      if (paperNetworkSpaceRef.current === spaceId) setToast(locale === "zh" ? "路线暂未更新，请稍后重试" : "Routes could not be updated. Try again.");
+      if (paperNetworkSpaceRef.current === spaceId) setToast({tone:"error", message:locale === "zh" ? "路线暂未更新，请稍后重试" : "Routes could not be updated. Try again."});
     } finally {
       if (paperNetworkSpaceRef.current === spaceId) setMapAction(null);
     }
@@ -4985,7 +4963,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       setResearchMap(data);
       setSelectedThread(data.tracks.find((item) => item.id === thread.id) || null);
     } catch {
-      setToast(locale === "zh" ? "方向定位暂时无法保存" : "Could not save the direction role");
+      setToast({tone:"error", message:locale === "zh" ? "方向定位暂时无法保存" : "Could not save the direction role"});
     } finally {
       setMapAction(null);
     }
@@ -4994,6 +4972,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const setResearchDirectionMonitoring = async (thread: ResearchTrack, monitoringStatus: "active" | "paused") => {
     if (mapAction) return;
     setMapAction(`monitoring:${thread.id}`);
+    setRouteNotice(null);
     try {
       const response = await fetch("/api/research-map", {
         method: "PATCH",
@@ -5002,13 +4981,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       });
       const data = await response.json() as ResearchMapState & { error?: string };
       if (!response.ok) throw new Error(data.error || "monitoring status update failed");
+      if (paperNetworkSpaceRef.current !== activeSpace.id) return;
       setResearchMap(data);
-      setSelectedThread(data.tracks.find((item) => item.id === thread.id) || null);
-      setToast(monitoringStatus === "paused"
-        ? (locale === "zh" ? "已暂停新的自动发现；历史、候选、推荐和阅读记录全部保留" : "New automatic discovery is paused; history, candidates, recommendations, and reading records remain")
-        : (locale === "zh" ? "路线已恢复，将从下一轮继续自动发现" : "The route is active again and will rejoin automatic discovery next cycle"));
+      setSelectedThread(current => current?.id === thread.id ? data.tracks.find(item => item.id === thread.id) || current : current);
     } catch {
-      setToast(locale === "zh" ? "路线运行状态暂时无法保存" : "Could not save the route monitoring status");
+      setRouteNotice({spaceId:activeSpace.id, trackId:thread.id, area:"monitoring", error:true, message:locale === "zh" ? "自动发现设置未能保存，请重试。" : "Could not save automatic discovery. Try again."});
     } finally {
       setMapAction(null);
     }
@@ -5017,6 +4994,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const proposeResearchRouteEvolution = async (thread: ResearchTrack) => {
     if (mapAction || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
     setMapAction(`evolution-propose:${thread.id}`);
+    setRouteNotice(null);
     try {
       const response = await fetch("/api/research-map", {
         method: "POST",
@@ -5025,14 +5003,14 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       });
       const data = await response.json() as ResearchMapState & { error?: string; routeScopeRetained?: boolean; cached?: boolean };
       if (!response.ok) throw new Error(data.error || "route evolution proposal failed");
+      if (paperNetworkSpaceRef.current !== activeSpace.id) return;
       setResearchMap(data);
-      setSelectedThread(data.tracks.find((item) => item.id === thread.id) || null);
-      setToast(data.routeScopeRetained
-        ? (locale==="zh"?"建议保留当前路线，现有论文尚不足以支持改变研究范围。":"Keep the current route. The papers do not yet support a change of scope.")
-        : data.cached ? (locale==="zh"?"当前建议已涵盖最新依据。":"The current suggestion covers the latest evidence.")
-        : (locale==="zh"?"调整建议已生成，确认前不会改变正式路线。":"The suggestion is ready for your review."));
-    } catch (error) {
-      setToast(error instanceof Error ? error.message : (locale === "zh" ? "当前证据还无法形成可靠的路线变化" : "The current evidence cannot support a reliable route change yet"));
+      setSelectedThread(current => current?.id === thread.id ? data.tracks.find(item => item.id === thread.id) || current : current);
+      if (data.routeScopeRetained || data.cached) setRouteNotice({spaceId:activeSpace.id, trackId:thread.id, area:"scope",
+        message:data.routeScopeRetained ? (locale === "zh" ? "已评估，建议继续沿当前方向阅读。" : "Scope reviewed. Keep the current direction.") :
+          (locale === "zh" ? "当前建议已涵盖最新证据。" : "This suggestion covers the latest evidence.")});
+    } catch {
+      setRouteNotice({spaceId:activeSpace.id, trackId:thread.id, area:"scope", error:true, message:locale === "zh" ? "此次评估未完成，可重新评估。" : "The review could not finish. Try reviewing again."});
     } finally {
       setMapAction(null);
     }
@@ -5041,6 +5019,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const decideResearchRouteEvolution = async (thread: ResearchTrack, revisionId: string, decision: "confirm" | "dismiss") => {
     if (mapAction || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
     setMapAction(`evolution-${decision}:${revisionId}`);
+    setRouteNotice(null);
     try {
       const response = await fetch("/api/research-map", {
         method: "PATCH",
@@ -5054,13 +5033,14 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       });
       const data = await response.json() as ResearchMapState & { error?: string };
       if (!response.ok) throw new Error(data.error || "route evolution decision failed");
+      if (paperNetworkSpaceRef.current !== activeSpace.id) return;
       setResearchMap(data);
-      setSelectedThread(data.tracks.find((item) => item.id === thread.id) || null);
-      setToast(decision === "confirm"
-        ? (locale === "zh" ? "正式路线已更新为新版本；下一轮发现将使用新的路线定义" : "The formal route is now on the new version; future discovery will use it")
-        : (locale === "zh" ? "提案已驳回并保留在版本历史中" : "Proposal dismissed and retained in version history"));
-    } catch (error) {
-      setToast(error instanceof Error ? error.message : (locale === "zh" ? "路线版本决策暂时无法保存" : "Could not save the route version decision"));
+      setSelectedThread(current => current?.id === thread.id ? data.tracks.find(item => item.id === thread.id) || current : current);
+      setRouteNotice({spaceId:activeSpace.id, trackId:thread.id, area:"scope", message:decision === "confirm"
+        ? (locale === "zh" ? "已采用新版本，下次发现将使用新范围。" : "New scope adopted for the next discovery run.")
+        : (locale === "zh" ? "已保留当前路线。" : "Current direction kept.")});
+    } catch {
+      setRouteNotice({spaceId:activeSpace.id, trackId:thread.id, area:"scope", error:true, message:locale === "zh" ? "这次选择未能保存，请重新评估后再试。" : "Could not save this decision. Review the scope and try again."});
     } finally {
       setMapAction(null);
     }
@@ -5115,7 +5095,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         ? (data.reviewQueuedCount ? `已找到 ${data.reviewQueuedCount} 篇候选，将在下一次质量评估中审阅` : "本轮没有新的候选进入质量队列，探索位置已保存")
         : (data.reviewQueuedCount ? `${data.reviewQueuedCount} candidates will be reviewed in the next quality pass` : "No new candidate entered the quality queue; the exploration position was saved"));
     } catch {
-      setToast(locale === "zh" ? "继续挖掘失败，请稍后重试" : "Could not continue mining this direction");
+      setToast({tone:"error", message:locale === "zh" ? "继续挖掘失败，请稍后重试" : "Could not continue mining this direction"});
     } finally {
       setMapAction(null);
     }
@@ -5192,7 +5172,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         ? (locale === "zh" ? "Pi 已基于当前证据更新方向研判" : "Pi refreshed the direction assessment from current evidence")
         : (locale === "zh" ? "本次研判已进入重试，旧研判继续保留" : "The refresh will retry; the saved assessment remains available"));
     } catch {
-      setToast(locale === "zh" ? "方向研判暂时无法更新" : "The direction assessment could not be refreshed");
+      setToast({tone:"error", message:locale === "zh" ? "方向研判暂时无法更新" : "The direction assessment could not be refreshed"});
     } finally {
       setMapAction(null);
     }
@@ -5291,7 +5271,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       if (!response.ok || !data.problemState) throw new Error(data.error || "research action update failed");
       setResearchProblemState(data.problemState);
     } catch {
-      setToast(locale === "zh" ? "研究行动暂时无法更新" : "The research action could not be updated");
+      setToast({tone:"error", message:locale === "zh" ? "研究行动暂时无法更新" : "The research action could not be updated"});
     } finally { setResearchProblemAction(null); }
   };
 
@@ -5410,7 +5390,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     } catch {
       if (learningRequestRef.current !== requestId || paperNetworkSpaceRef.current !== spaceId) return;
       setLearningError(locale === "zh" ? "进度没有保存成功；当前显示仍以服务器中的已保存版本为准。" : "Progress was not saved; the view still reflects the last saved server version.");
-      setToast(locale === "zh" ? "学习进度暂时无法保存" : "Could not save learning progress");
+      setToast({tone:"error", message:locale === "zh" ? "学习进度暂时无法保存" : "Could not save learning progress"});
     } finally {
       if (learningRequestRef.current === requestId && paperNetworkSpaceRef.current === spaceId) setLearningAction(null);
     }
@@ -5624,6 +5604,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       // eslint-disable-next-line react-hooks/refs -- The callback runs after the user clicks.
       onResume={(id,check)=>resumeRouteComparison(thread.id,id,check)}/>
   </DeferredWorkspacePanel>;
+  const currentRouteNotice = routeNotice?.spaceId === activeSpace.id && routeNotice.trackId === selectedThread?.id ? routeNotice : null;
   const renderRouteSubview = (thread: ResearchTrack, page: ResearchRouteSubview) => {
     const zh = locale === "zh";
 
@@ -5665,11 +5646,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
           locale={locale} onPaper={id => void openRoutePaper(id)} onMaterials={track => openThread(track, "evidence")} />
       </DeferredWorkspacePanel>;
     } else {
-      const paused = thread.monitoringStatus === "paused";
-      const canFill = !mapAction && !paused;
-      const retry = ["queued", "retryable", "empty", "failed"].includes(thread.buildStatus);
-      content = <RouteManagementWorkspace key={thread.id} track={thread} locale={locale}
-        settings={<>
+      content = <div className="pi-route-manage-content">
           <section className="pi-route-manage-setting">
             <div><h2>{zh ? "路线定位" : "Route role"}</h2>
               <p>{zh ? "影响自动发现的频率与推荐优先级。" : "Sets the frequency and priority of automatic discovery."}</p></div>
@@ -5679,57 +5656,28 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   onClick={() => void setResearchDirectionRole(thread, role)}>{directionRoleLabel(role, locale)}</button>)}
             </div>
           </section>
-          <section className="pi-route-manage-setting">
-            <div><h2>{zh ? "自动发现" : "Automatic discovery"}</h2>
-              <p>{paused ? (zh ? "已暂停，历史材料仍可查看。" : "Paused. Saved material is still available.") :
-                (zh ? "按路线定位查找新论文。" : "Finds new papers based on the route role.")}</p></div>
-            <button className="pi-route-control" type="button" disabled={Boolean(mapAction)}
-              onClick={() => void setResearchDirectionMonitoring(thread, paused ? "active" : "paused")}>
-              {mapAction === `monitoring:${thread.id}` ? (zh ? "正在保存…" : "Saving…") :
-                paused ? (zh ? "恢复路线" : "Resume route") : (zh ? "暂停路线" : "Pause route")}
-            </button>
-          </section>
-        </>}
-        activity={<>
-          <div className="pi-route-manage-state"><RouteOperationalBadge track={thread} locale={locale} /></div>
-          <div className="v2-route-management-actions">
-            <button type="button" onClick={() => askAboutResearchRoute(thread)}>{zh ? "让 Pi 解释这条路线" : "Ask Pi about this route"}</button>
-            <button type="button" disabled={!canFill} onClick={() => void expandResearchTrack(thread)}>
-              {mapAction === thread.id ? (zh ? "正在补充…" : "Filling…") :
-                retry ? (zh ? "重试补充材料" : "Retry collecting material") : (zh ? "补充路线材料" : "Collect route material")}
-            </button>
-          </div>
-          {!thread.intelligence?.nextSearchQuery && thread.papers.length > 0 && <button type="button" className="pi-route-text-action"
-            disabled={!canFill} onClick={() => void refreshDirectionIntelligence(thread)}>
-            {zh ? "更新定向检索建议" : "Refresh targeted search suggestions"}
-          </button>}
-          <ResearchMaintenance key={activeSpace.id + thread.id} spaceId={activeSpace.id} trackId={thread.id} locale={locale}
-            onReviewFinished={() => setMapReadRevision(value => value + 1)} />
-          <details className="pi-route-manage-disclosure" name="route-activity">
-            <summary>{zh ? "发现统计" : "Discovery statistics"}</summary>
-            <dl className="pi-route-manage-metrics">
-              <div><dt>{zh ? "研究深度" : "Depth"}</dt><dd>{thread.depthScore}</dd></div>
-              <div><dt>{zh ? "辅助价值" : "Support"}</dt><dd>{thread.supportScore}</dd></div>
-              <div><dt>{zh ? "近期证据" : "Recent"}</dt><dd>{thread.recentPaperCount}</dd></div>
-            </dl>
+          <DeferredWorkspacePanel locale={locale}>
+            <RouteEvolutionWorkbench track={thread} locale={locale} action={mapAction} formatNotificationTime={formatNotificationTime}
+              notice={currentRouteNotice?.area === "scope" ? currentRouteNotice : undefined}
+              onPaper={id=>void openRoutePaper(id,"thread-detail")} onPropose={() => void proposeResearchRouteEvolution(thread)} onDecision={(id, decision) => void decideResearchRouteEvolution(thread, id, decision)} />
+          </DeferredWorkspacePanel>
+          <RouteDiscoveryRecords key={thread.id} locale={locale} needsAttention={["retryable","degraded"].includes(researchRouteOperationalStatus(thread))}>
+            <ResearchMaintenance key={activeSpace.id + thread.id} spaceId={activeSpace.id} trackId={thread.id} locale={locale}
+              onReviewFinished={() => setMapReadRevision(value => value + 1)} />
             <RouteDiscoveryLoop track={thread} locale={locale} />
-          </details>
-          {selectedThreadChanges.length > 0 && <details className="pi-route-manage-disclosure" name="route-activity">
-            <summary>{zh ? "路线动态" : "Route activity"} · {selectedThreadChanges.length}</summary>
-            <section className="v2-route-change-log">{selectedThreadChanges.map(change => <article key={change.id}>
-              <InterfaceIcon name={routeChangeKindLabel(change.kind).symbol} />
-              <div>
-                <small>{formatNotificationTime(change.createdAt, locale)}</small>
-                <strong><MathText inline>{change.kind === "new_evidence" ? change.paperTitle : (zh ? change.titleZh : change.titleEn)}</MathText></strong>
-                <p><MathText>{zh ? change.summaryZh : change.summaryEn}</MathText></p>
-              </div>
-            </article>)}</section>
-          </details>}
-        </>}
-        versions={<DeferredWorkspacePanel locale={locale}>
-          <RouteEvolutionWorkbench track={thread} locale={locale} action={mapAction} formatNotificationTime={formatNotificationTime}
-            onPaper={id=>void openRoutePaper(id,"thread-detail")} onPropose={() => void proposeResearchRouteEvolution(thread)} onDecision={(id, decision) => void decideResearchRouteEvolution(thread, id, decision)} />
-        </DeferredWorkspacePanel>} />;
+            {selectedThreadChanges.length > 0 && <section>
+              <h3>{zh ? "最近动态" : "Recent activity"}</h3>
+              <section className="v2-route-change-log">{selectedThreadChanges.map(change => <article key={change.id}>
+                <InterfaceIcon name={routeChangeKindLabel(change.kind).symbol} />
+                <div>
+                  <small>{formatNotificationTime(change.createdAt, locale)}</small>
+                  <strong><MathText inline>{change.kind === "new_evidence" ? change.paperTitle : (zh ? change.titleZh : change.titleEn)}</MathText></strong>
+                  <p><MathText>{zh ? change.summaryZh : change.summaryEn}</MathText></p>
+                </div>
+              </article>)}</section>
+            </section>}
+          </RouteDiscoveryRecords>
+        </div>;
     }
     return <RouteSecondaryPage page={page} locale={locale}>{content}</RouteSecondaryPage>;
   };
@@ -6174,7 +6122,20 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             <button className="v2-back" type="button" onClick={() => navigatePrimary("threads")}>← {locale === "zh" ? "返回路线列表" : "Back to research routes"}</button>
             {selectedThread ? <>
               <header className="v2-route-workspace-head">
-                <p className="v2-kicker">{defaultSpaceName(activeSpace.name, locale)}</p>
+                <div className="pi-route-head-meta">
+                  <p className="v2-kicker">{defaultSpaceName(activeSpace.name, locale)}</p>
+                  {!demo && <button type="button" className="pi-discovery-switch" role="switch"
+                    aria-label={locale === "zh" ? "自动发现新论文" : "Automatically discover papers"}
+                    aria-checked={selectedThread.monitoringStatus !== "paused"} disabled={Boolean(mapAction)}
+                    aria-busy={mapAction === `monitoring:${selectedThread.id}` || undefined}
+                    onClick={() => void setResearchDirectionMonitoring(selectedThread, selectedThread.monitoringStatus === "paused" ? "active" : "paused")}>
+                    <span>{locale === "zh" ? "自动发现" : "Auto discovery"}</span>
+                    <span className="pi-switch-state">{mapAction === `monitoring:${selectedThread.id}` ? (locale === "zh" ? "保存中" : "Saving") :
+                      selectedThread.monitoringStatus === "paused" ? (locale === "zh" ? "已暂停" : "Paused") : (locale === "zh" ? "已开启" : "On")}</span>
+                    <i aria-hidden="true" />
+                  </button>}
+                </div>
+                {currentRouteNotice?.area === "monitoring" && <p role="alert" className="pi-route-inline-notice">{currentRouteNotice.message}</p>}
                 <h1><MathText inline>{locale==="zh"?selectedThread.titleZh:selectedThread.titleEn}</MathText></h1>
                 {(locale==="zh"?selectedThread.summaryZh:selectedThread.summaryEn)&&
                   <p className="pi-route-scope"><MathText inline>{locale==="zh"?selectedThread.summaryZh:selectedThread.summaryEn}</MathText></p>}
@@ -6229,6 +6190,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 </header>
                 <div id="route-materials-supplement" className="pi-materials-supplement-body"
                   key={activeSpace.id+":"+selectedThread.id} hidden={!materialLocation.materialSearch}>
+                    {!demo && <button type="button" className="pi-material-library-link"
+                      disabled={Boolean(mapAction) || selectedThread.monitoringStatus === "paused"} onClick={() => void expandResearchTrack(selectedThread)}>
+                      <InterfaceIcon name="search" />{mapAction === selectedThread.id ? (locale === "zh" ? "正在查找…" : "Searching…") : (locale === "zh" ? "按路线查找新论文" : "Find papers for this route")}
+                    </button>}
                     <button type="button" className="pi-material-library-link" onClick={()=>collectFromLibrary(selectedThread.id)}>
                       <InterfaceIcon name="library" />{locale === "zh" ? "从论文库补充" : "Add from the library"}
                     </button>
@@ -6239,6 +6204,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                       <input name="searchtype" type="hidden" value="all"/>
                       <button type="submit">{locale==="zh"?"在 arXiv 搜索":"Search arXiv"}</button>
                     </form>
+                    {!demo && !selectedThread.intelligence?.nextSearchQuery && selectedThread.papers.length > 0 &&
+                      <button type="button" className="pi-route-text-action" disabled={Boolean(mapAction) || selectedThread.monitoringStatus === "paused"}
+                        onClick={() => void refreshDirectionIntelligence(selectedThread)}>{locale === "zh" ? "更新定向检索建议" : "Refresh search suggestions"}</button>}
                     {selectedThread.intelligence?.nextSearchQuery&&<details className="v2-gap-query">
                       <summary>{locale==="zh"?"按证据缺口检索":"Search for missing evidence"}</summary>
                       <p><MathText>{locale==="zh"?selectedThread.intelligence.evidenceGapZh:selectedThread.intelligence.evidenceGapEn}</MathText></p>
@@ -6661,9 +6629,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
       {mobileNav && <button className="v2-mobile-backdrop" type="button" aria-label={t.close} onClick={() => setMobileNav(false)} />}
       {feedbackReceipt?.spaceId === activeSpace.id && <aside className="pi-feedback-receipt" role="status"><button className="pi-receipt-close" aria-label={locale === "zh" ? "关闭反馈回执" : "Close feedback receipt"} onClick={() => setFeedbackReceipt(null)}>×</button><strong>{locale === "zh" ? "反馈已记录" : "Feedback saved"}</strong><p><MathText>{feedbackReceipt.title}</MathText></p><small>{feedbackReceipt.effect}</small>{feedbackReceipt.error && <p role="alert">{feedbackReceipt.error}</p>}<div className="pi-receipt-actions">{nextReadingId && nextReadingId !== feedbackReceipt.paper.id && <button type="button" onClick={() => {setFeedbackReceipt(null);void openRoutePaper(nextReadingId,"today");}}>{locale === "zh" ? "继续下一篇推荐" : "Next recommended paper"} →</button>}<button disabled={feedbackBusy} onClick={() => saveFeedback(feedbackReceipt.paper, feedbackReceipt.kind, undefined, "", false)}>{feedbackBusy ? (locale === "zh" ? "保存中…" : "Saving…") : (locale === "zh" ? (feedbackReceipt.kind === "save" ? "撤销收藏" : "撤回判断") : "Withdraw feedback")}</button><button onClick={() => void openRecommendationMemory()}>{locale === "zh" ? "查看研究偏向" : "View research interests"} →</button></div></aside>}
-      {toast && !feedbackReceipt && (typeof toast === "string"
-        ? <div className="v2-toast"><span>✓</span>{toast}</div>
-        : <div className="v2-toast" data-tone={toast.tone} role="status"><InterfaceIcon name="check" />{toast.message}</div>)}
+      {toast && !feedbackReceipt && <aside className="v2-toast" data-tone={typeof toast === "string" ? "info" : toast.tone}>
+        {typeof toast !== "string" && <InterfaceIcon name={toast.tone === "error" ? "warning" : "check"} />}
+        <span role={typeof toast !== "string" && toast.tone === "error" ? "alert" : "status"}>{typeof toast === "string" ? toast : toast.message}</span>
+        <button type="button" aria-label={locale === "zh" ? "关闭提示" : "Dismiss notification"} onClick={() => setToast("")}>×</button>
+      </aside>}
     </div>
   );
 }
