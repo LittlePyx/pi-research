@@ -71,14 +71,22 @@
 .pi-discovery-control:focus-within .pi-scan-hint { visibility:visible; }
 @media (hover:hover) { .pi-discovery-control:hover .pi-scan-hint { visibility:visible; } }
 .pi-discovery-control .pi-discovery-switch[data-hide-hint] + .pi-scan-hint { visibility:hidden; }
-@media (max-width:600px) { .pi-lead-meta .pi-scan-hint { inset-inline:0 auto; } }
-.v2-app.pi-workspace .pi-lead-meta:has(.pi-discovery-control) { align-items:center; }
-.pi-lead-meta .pi-discovery-control { margin-inline-start:auto; }
-@media (max-width:600px) {
-  .pi-lead-meta .pi-discovery-control { flex-basis:100%; margin-inline-start:0; }
-  .pi-lead-meta .pi-discovery-switch { padding-inline-start:0; }
+.v2-app.pi-workspace .pi-lead-meta:has(.pi-lead-actions) { align-items:center; }
+.pi-lead-actions { display:inline-flex; align-items:center; gap:6px; margin-inline-start:auto; }
+.v2-app.pi-workspace .pi-lead-actions button, .v2-app.pi-workspace .pi-route-head-meta .pi-discovery-switch {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:44px;
+  padding:5px 7px; border:0; border-radius:6px; background:transparent;
+  color:#415870; font:500 .875rem/1.4 var(--ui-font,system-ui); white-space:nowrap;
 }
-.pi-discovery-switch .pi-switch-state { font-size:.875rem; font-weight:400; color:#526579; }
+.pi-lead-actions .pi-icon, .pi-discovery-switch .pi-icon { width:16px; height:16px; }
+.v2-app.pi-workspace .pi-lead-actions button:enabled:hover,
+.v2-app.pi-workspace .pi-route-head-meta .pi-discovery-switch:enabled:hover { color:#245494; background:#eff4fa; }
+.pi-lead-search:focus-visible { outline:2px solid #356da3; }
+.pi-lead-search:disabled { opacity:.65; }
+.v2-app.pi-workspace .pi-lead-search-result {
+  flex:1 0 100%; margin:0; text-align:end; color:#415870; font-size:.875rem; line-height:1.5;
+}
+.v2-app.pi-workspace .pi-lead-search-result[role="alert"] { color:#8a501c; }
 .pi-discovery-switch i { display:flex; align-items:center; padding:3px; width:32px; height:19px; box-sizing:border-box; background:#687687; border-radius:20px; }
 .pi-discovery-switch i::after { content:""; width:13px; height:13px; background:white; border-radius:50%; }
 .pi-discovery-switch[aria-checked="true"] i { justify-content:flex-end; background:#315d89; }

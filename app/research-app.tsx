@@ -2390,7 +2390,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [asking, setAsking] = useState(false);
   const [saved, setSaved] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<string | { tone: "success" | "error"; message: string }>("");
-  const [routeNotice, setRouteNotice] = useState<{spaceId:string; trackId:string; area:"scope" | "monitoring"; message:string; error?:boolean} | null>(null);
+  const [routeNotice, setRouteNotice] = useState<{spaceId:string; trackId:string; area:"scope" | "monitoring" | "search"; message:string; error?:boolean} | null>(null);
   const [mobileNav, setMobileNav] = useState(false);
   const [monitor, setMonitor] = useState<MonitorState | null>(null);
   const [monitorRequest, setMonitorRequest] = useState<"reading" | "automatic" | "manual" | null>(null);
@@ -4994,9 +4994,14 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     }
   };
 
-  const expandResearchTrack = async (thread: ResearchTrack) => {
+  const expandResearchTrack = async (thread: ResearchTrack, fromList = false) => {
     if (mapAction || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
     setMapAction(thread.id);
+    if (fromList) setRouteNotice(null);
+    const report = (message: string, error = false) => {
+      if (fromList) setRouteNotice({spaceId:activeSpace.id, trackId:thread.id, area:"search", message, error});
+      else setToast(error ? {tone:"error", message} : message);
+    };
     const isInitialFill = ["queued", "retryable", "empty", "failed"].includes(thread.buildStatus);
     try {
       const response = await fetch("/api/research-map", {
@@ -5011,13 +5016,13 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       const updated = data.tracks.find((item) => item.id === thread.id) || null;
       setSelectedThread(current => current?.id === thread.id ? updated || current : current);
       const zh = locale === "zh";
-      if (data.reviewQueuedCount) setToast(zh ? `找到 ${data.reviewQueuedCount} 篇待评估论文。` : `${data.reviewQueuedCount} papers queued for review.`);
-      else if (data.addedCount) setToast(zh ? `已补充 ${data.addedCount} 篇路线材料。` : `Added ${data.addedCount} papers to this route.`);
-      else if (data.routeSourceStatuses?.some(source => source.status === "failed")) setToast({tone:"error", message:zh ? "部分来源暂不可用，本次未找到新论文，可稍后再查。" : "Some sources were unavailable. No new papers were found. Try again later."});
-      else setToast(zh ? "查找完成，本次没有新论文。" : "Search complete. No new papers this time.");
+      if (data.reviewQueuedCount) report(zh ? `找到 ${data.reviewQueuedCount} 篇待评估论文。` : `${data.reviewQueuedCount} papers queued for review.`);
+      else if (data.addedCount) report(zh ? `已补充 ${data.addedCount} 篇路线材料。` : `Added ${data.addedCount} papers to this route.`);
+      else if (data.routeSourceStatuses?.some(source => source.status === "failed")) report(zh ? "部分来源暂不可用，本次未找到新论文，可稍后再查。" : "Some sources were unavailable. No new papers were found. Try again later.", true);
+      else report(zh ? "查找完成，本次没有新论文。" : "Search complete. No new papers this time.");
     } catch {
       if (paperNetworkSpaceRef.current !== activeSpace.id) return;
-      setToast({tone:"error", message:locale === "zh" ? "本次查找未完成，请稍后再试。" : "Could not finish this search. Try again."});
+      report(locale === "zh" ? "本次查找未完成，请稍后再试。" : "Could not finish this search. Try again.", true);
     } finally {
       if (paperNetworkSpaceRef.current === activeSpace.id) setMapAction(null);
     }
@@ -5533,7 +5538,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     const zh = locale === "zh";
     const active = track.monitoringStatus !== "paused";
     const saving = mapAction === `monitoring:${track.id}`;
-    const label = zh ? "纳入每日扫描" : "Include in daily scan";
+    const label = zh ? "每日扫描" : "Daily scan";
     const hintId = `scan-help-${inList ? "list" : "detail"}-${track.id}`;
     const notice = routeNotice?.area === "monitoring" && routeNotice.spaceId === activeSpace.id && routeNotice.trackId === track.id ? routeNotice : null;
     return <div className="pi-discovery-control">
@@ -5545,13 +5550,29 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         onPointerEnter={event => { delete event.currentTarget.dataset.hideHint; }}
         onFocus={event => { delete event.currentTarget.dataset.hideHint; }}
         onClick={() => void setResearchDirectionMonitoring(track, active ? "paused" : "active")}>
-        <span>{label}</span>
-        <span className="pi-switch-state">{saving ? (zh ? "保存中" : "Saving") : active ? (zh ? "已开启" : "On") : (zh ? "已关闭" : "Off")}</span>
+        <InterfaceIcon name={saving ? "loading" : "today"} />
         <i aria-hidden="true" />
       </button>
-      <span className="pi-scan-hint" id={hintId} role="tooltip">{zh ? "开启后，每日扫描会按这条路线找论文。关闭后，仍可在「补充论文」中手动查一次。" : "Include this route when scanning for papers each day. When off, you can still run a one-time search under Add papers."}</span>
-      {notice && <p role="alert" className="pi-route-inline-notice">{notice.message}</p>}
+      <span className="pi-scan-hint" id={hintId} role="tooltip">{zh ? "开启后，每日扫描会按这条路线找论文。关闭后，仍可手动查找一次。" : "Include this route when scanning for papers each day. When off, you can still search this route once."}</span>
+      {!inList && notice && <p role="alert" className="pi-route-inline-notice">{notice.message}</p>}
     </div>;
+  };
+  const renderRouteListActions = (track: ResearchTrack) => {
+    const zh = locale === "zh";
+    const searching = mapAction === track.id;
+    const result = routeNotice && routeNotice.area !== "scope" && routeNotice.spaceId === activeSpace.id && routeNotice.trackId === track.id ? routeNotice : null;
+    return <>
+      <div className="pi-lead-actions">
+        <button type="button" className="pi-lead-search" disabled={Boolean(mapAction)} aria-busy={searching || undefined}
+          aria-label={zh ? `查找一次 · ${track.titleZh}` : `Search once · ${track.titleEn}`}
+          onClick={() => void expandResearchTrack(track, true)}>
+          <InterfaceIcon name={searching ? "loading" : "search"} />
+          {searching ? (zh ? "查找中" : "Searching") : (zh ? "查找一次" : "Search once")}
+        </button>
+        {renderDiscoverySwitch(track, true)}
+      </div>
+      {result && <p className="pi-lead-search-result" role={result.error ? "alert" : "status"}>{result.message}</p>}
+    </>;
   };
   const renderRouteSubview = (thread: ResearchTrack, page: ResearchRouteSubview) => {
     const zh = locale === "zh";
@@ -5956,7 +5977,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             ) : researchMap.tracks.length ? (
               <>
                 {researchMapMode === "directions" ? <>
-                  <DeferredWorkspacePanel locale={locale}><ResearchLeads tracks={researchMap.tracks} locale={locale} query={selectedRouteQuery} onQuery={changeRouteListFilter} onOpen={openThread} discoveryControl={demo ? undefined : track => renderDiscoverySwitch(track, true)} /></DeferredWorkspacePanel>
+                  <DeferredWorkspacePanel locale={locale}><ResearchLeads tracks={researchMap.tracks} locale={locale} query={selectedRouteQuery} onQuery={changeRouteListFilter} onOpen={openThread} routeActions={demo ? undefined : renderRouteListActions} /></DeferredWorkspacePanel>
 
                   {routeAttention && routeAttentionTrack
                     ? <RoutePortfolioOverview attentionKind={routeAttention.kind} attentionTrack={routeAttentionTrack} locale={locale}
@@ -6128,7 +6149,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 <div id="route-materials-supplement" className="pi-materials-supplement-body"
                   key={activeSpace.id+":"+selectedThread.id} hidden={!materialLocation.materialSearch}>
                     {!demo && <p>{selectedThread.monitoringStatus === "paused"
-                      ? (locale === "zh" ? "这条路线未纳入每日扫描。手动查找只运行一次。" : "This route is outside the daily scan. A manual search runs once.")
+                      ? (locale === "zh" ? "这条路线的每日扫描已关闭，仍可手动查找一次。" : "This route is outside the daily scan. A manual search runs once.")
                       : (locale === "zh" ? "从论文库选入论文、去 arXiv 搜索，或让 Pi 现在按路线查找一次。" : "Add papers from the library, search arXiv, or ask Pi to search this route once now.")}</p>}
                     {!demo && <button type="button" className="pi-material-library-link"
                       disabled={Boolean(mapAction)} onClick={() => void expandResearchTrack(selectedThread)}>

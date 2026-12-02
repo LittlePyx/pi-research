@@ -581,12 +581,12 @@ test('old comparison suggestions stay folded behind the current route on both sc
   await expect(comparison).toBeVisible();
 });
 
-test('the route list toggles discovery in place and stays in sync with route materials',async({page})=>{
+test('the route list toggles discovery in place and stays in sync with route materials',async({page},info)=>{
   await page.goto('/__acceptance/start');
   await page.goto('/#threads?space=acceptance-library');
   const list=page.getByRole('region',{name:'研究线索'});
   const row=list.locator('.pi-lead-row').filter({has:page.getByRole('button',{name:'进入研究：量子编码条件比较'})});
-  const toggle=row.getByRole('switch',{name:'纳入每日扫描 · 量子编码条件比较'});
+  const toggle=row.getByRole('switch',{name:'每日扫描 · 量子编码条件比较'});
   const group=row.locator('..');
   await expect(toggle).toBeChecked();
   await toggle.focus();
@@ -601,14 +601,33 @@ test('the route list toggles discovery in place and stays in sync with route mat
   const enabled=await group.getByRole('switch',{checked:true}).count();
   await toggle.press('Space');
   await expect(toggle).not.toBeChecked();
-  await expect(group.locator('header')).toContainText(`${enabled-1} 条已纳入每日扫描`);
+  await expect(group.locator('header')).toContainText(`${enabled-1} 条开启每日扫描`);
   await expect(page).toHaveURL(/#threads\?/);
   await page.reload();
   await expect(toggle).not.toBeChecked();
   const filter=list.getByRole('textbox',{name:'查找研究线索'});
   await filter.fill('量子编码');
+  const listSearch=row.getByRole('button',{name:'查找一次 · 量子编码条件比较'});
+  const listResult=page.waitForResponse(response=>response.url().endsWith('/api/research-map')
+    && response.request().method()==='POST' && response.request().postDataJSON()?.oneOff===true);
+  await listSearch.click();
+  const response=await listResult;
+  expect(response.request().postDataJSON().trackId).toBe('acceptance-quantum');
+  expect(response.status()).toBe(200);
+  await expect(row.locator('.pi-lead-search-result')).toBeVisible();
+  await expect(filter).toHaveValue('量子编码');
+  await expect(page).toHaveURL(/#threads\?/);
+  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toHaveText('');
+  const fits=await row.locator('.pi-lead-actions').evaluate(el=>{
+    const box=el.getBoundingClientRect();
+    const buttons=[...el.querySelectorAll('button')].map(b=>b.getBoundingClientRect());
+    return box.left>=0 && box.right<=document.documentElement.clientWidth && buttons[0].right<=buttons[1].left && buttons[0].top===buttons[1].top;
+  });
+  expect(fits).toBe(true);
+  await row.screenshot({path:info.outputPath('route-list-actions.png')});
   await row.getByRole('button',{name:'进入研究：量子编码条件比较'}).click();
-  await expect(page.getByRole('switch',{name:'纳入每日扫描',exact:true})).not.toBeChecked();
+  await expect(page.getByRole('switch',{name:'每日扫描',exact:true})).not.toBeChecked();
   await page.getByRole('button',{name:'补充论文',exact:true}).click();
   const searchOnce=page.getByRole('button',{name:'按路线查找一次'});
   await expect(searchOnce).toBeEnabled();
@@ -622,7 +641,7 @@ test('the route list toggles discovery in place and stays in sync with route mat
   expect(result.status(),await result.text()).toBe(200);
   const state=await result.json();
   expect(state.tracks.find(track=>track.id===requestBody.trackId)?.monitoringStatus).toBe('paused');
-  await expect(page.getByRole('switch',{name:'纳入每日扫描',exact:true})).not.toBeChecked();
+  await expect(page.getByRole('switch',{name:'每日扫描',exact:true})).not.toBeChecked();
   await expect(page.getByRole('button',{name:'从论文库补充'})).toBeEnabled();
   await expect(page.getByRole('button',{name:'在 arXiv 搜索'})).toBeEnabled();
   await page.getByRole('button',{name:/返回路线列表/}).click();
@@ -642,7 +661,7 @@ test('the route list toggles discovery in place and stays in sync with route mat
 test('discovery is directly controllable and activity stays secondary to route adjustments',async({page},info)=>{
   await page.goto('/__acceptance/start');
   await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&materialQuery=erasure');
-  const toggle=page.getByRole('switch',{name:'纳入每日扫描'});
+  const toggle=page.getByRole('switch',{name:'每日扫描'});
   await expect(toggle).toBeChecked();
   await toggle.click();
   await expect(toggle).not.toBeChecked();
