@@ -2,6 +2,15 @@ import type {PaperFigure} from "./paper-figure.ts";
 
 // Publisher artwork matched by DOI and verified against the CC BY 4.0 version of record.
 export const verifiedPublisherFigureSets: Record<string, PaperFigure[]> = {
+  "10.1088/2633-4356/ac3d14": [
+    {"url": "/brief-demo/10-1088-2633-4356-ac3d14-fig-1.webp", "label": "1", "caption": "基于量子存储器的量子中继方案。", "captionEn": "Memory-based quantum repeater scheme.", "credit": "Julia Neuwirth, Francesco Basso Basset, Michele B Rota, Emanuele Roccia, Christian Schimpf, Klaus D Jöns, Armando Rastelli, Rinaldo Trotta", "version": "published", "license": "by/4.0", "sourceUrl": "https://iopscience.iop.org/article/10.1088/2633-4356/ac3d14#mqtac3d14f1"},
+  ],
+  "10.1038/s41566-025-01653-w": [
+    {"url": "/brief-demo/10-1038-s41566-025-01653-w-fig-1.webp", "label": "1", "caption": "空间、时间与时空拓扑。", "captionEn": "Space, time and space-time topology.", "credit": "Joshua Feis, Sebastian Weidemann, Tom Sheppard, Hannah M. Price, Alexander Szameit", "version": "published", "license": "by/4.0", "sourceUrl": "https://www.nature.com/articles/s41566-025-01653-w/figures/1"},
+  ],
+  "10.1007/s42484-023-00136-x": [
+    {"url": "/brief-demo/10-1007-s42484-023-00136-x-fig-1.webp", "label": "1", "caption": "论文原图 1。", "captionEn": "Figure 1 from the published paper.", "credit": "Kobayashi, Nozomu, Suimon, Yoshiyuki, Miyamoto, Koichi, Mitarai, Kosuke", "version": "published", "license": "by/4.0", "sourceUrl": "https://link.springer.com/article/10.1007/s42484-023-00136-x#Fig1"},
+  ],
   "10.1103/ftkb-pkvp": [
     ["1","实验装置、能级结构、经典存储效率和实验时序。","Experimental setup, energy levels, classical storage efficiency, and pulse sequence."],
     ["2","存储前后的光子相关性测量及回波信号。","Photon correlations and echo measurements before and after storage."],

@@ -1,5 +1,6 @@
+import {registeredPublicationPdf} from './registered-publication-pdf';
 import {repositoryPaperFigures} from './repository-paper-figures';
-import {arxivFigureResult,arxivPdfReference,boundedFigureHtml,dataCiteFigurePreprint,dataCiteFigureSearch,figureArxivId,INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,type PaperFigure,type PaperFigurePdf,type PaperFigureResult} from './paper-figure';
+import {arxivFigureResult,arxivPdfReference,boundedFigureHtml,dataCiteFigurePreprint,dataCiteFigureSearch,figureDoiFromTitle,figureArxivId,INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,type PaperFigure,type PaperFigurePdf,type PaperFigureResult} from './paper-figure';
 import {ExternalSourceCooldownError,fetchExternalSource} from './external-source-throttle';
 import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from './editorial-paper-figure';
 import {publisherPaperFigure} from './paper-publisher-figure';
@@ -37,10 +38,11 @@ function temporaryFigureStatus(status:number){
 
 type CrossrefFigureRecord = {
  DOI?:string;
+ resource?:{primary?:{URL?:string}};
  author?:{given?:string;family?:string}[];
  relation?:{'has-preprint'?:{id?:string;'id-type'?:string;'asserted-by'?:string}[]};
  license?:{URL?:string;'content-version'?:string}[];
- link?:{URL?:string;'content-version'?:string}[];
+ link?:{URL?:string;'content-type'?:string;'content-version'?:string}[];
 };
 
 async function crossrefFigureRecord(db:FigureDatabase,doi:string,signal:AbortSignal) {
@@ -54,7 +56,7 @@ async function crossrefFigureRecord(db:FigureDatabase,doi:string,signal:AbortSig
 function opticaPublishedPdf(record?:CrossrefFigureRecord):string|undefined {
  if(!record?.DOI?.startsWith('10.1364/')||!Array.isArray(record.license)||!Array.isArray(record.link))return;
  const open=record.license.some(item=>item?.['content-version']==='vor'&&
-  /^(?:https?:\/\/doi\.org\/10\.1364\/OA_License_v2#VOR-OA|https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?)$/i.test(item.URL||''));
+  /^(?:https?:\/\/doi\.org\/10\.1364\/OA_License_v[12]#VOR-OA|https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?)$/i.test(item.URL||''));
  if(!open)return;
  for(const item of record.link){
   if(item?.['content-version']!=='vor'||!item.URL||!URL.canParse(item.URL))continue;
@@ -67,10 +69,10 @@ function opticaPublishedPdf(record?:CrossrefFigureRecord):string|undefined {
  }
 }
 
-async function readableOpticaPdf(db:FigureDatabase,url:string,budget:number) {
+async function readablePublisherPdf(db:FigureDatabase,url:string,budget:number) {
  const response=await fetchExternalSource(url,{redirect:'manual',headers:{Range:'bytes=0-4',Accept:'application/pdf'},
   signal:AbortSignal.timeout(Math.max(1,budget))},
-  {database:db,sourceKey:'optica-figure-pdf-probe',maxRetries:0,maxInlineWaitMs:400}).catch(()=>null);
+  {database:db,sourceKey:'publisher-figure-pdf-probe',maxRetries:0,maxInlineWaitMs:400}).catch(()=>null);
  if(!response)return false;
  try{
   if(!response.ok||!response.headers.get('content-type')?.toLowerCase().startsWith('application/pdf')||!response.body)return false;
@@ -117,6 +119,19 @@ async function openAlexPreprint(db:FigureDatabase,doi:string,signal:AbortSignal)
 async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:FigurePreprint|null,title:string,authors:string,paperUrl:string,open:boolean):Promise<PaperFigureResult> {
  const signal=AbortSignal.timeout(8500);
  const deadline=Date.now()+11_000;
+ if(!doi&&!knownPreprint){
+  if(!title.trim()||!authors.trim())return unavailableFigure;
+  const query=new URLSearchParams({'query.bibliographic':title.slice(0,300),'query.author':authors.split(',')[0].slice(0,100),rows:'5',select:'DOI,title,type,author'});
+  try{
+   const response=await fetchExternalSource('https://api.crossref.org/works?'+query,{redirect:'manual',
+    signal:AbortSignal.any([signal,AbortSignal.timeout(1800)]),headers:{Accept:'application/json'}},{database:db,sourceKey:'crossref',maxRetries:0,maxInlineWaitMs:300});
+   if(temporaryFigureStatus(response.status))return {...unavailableFigure,retryAfterMs:3000};
+   doi=figureDoiFromTitle(JSON.parse(await boundedFigureHtml(response,'json')||'{}'),title,authors);
+   if(!doi)return unavailableFigure;
+   const bundled=editorialPaperFigure(doi);
+   if(bundled?.figure)return bundled;
+  }catch(error){return lookupFailure(error)}
+ }
  const journalDoi=doi&&!doi.startsWith('10.48550/arxiv.')?doi:null;
  const directAps=journalDoi?.startsWith('10.1103/')?await apsPaperFigures(journalDoi,paperUrl,
   url=>fetchExternalSource(url,{redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(2000)])},
@@ -134,25 +149,37 @@ async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:Figur
   }
   const publisher=await publisherPaperFigure(journalDoi,url=>fetchExternalSource(url,{redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(3500)])},
     {database:db,sourceKey:url.startsWith('https://pmc-oa-opendata.s3.amazonaws.com/')?'pmc-figure-open-archive':
-     url.includes('fullTextXML')?'europe-pmc-figure-fulltext':'europe-pmc-figure-search',maxRetries:0,maxInlineWaitMs:500})).catch(lookupFailure);
+     url.includes('/idconv/')?'pmc-figure-identifiers':url.includes('fullTextXML')?'europe-pmc-figure-fulltext':'europe-pmc-figure-search',maxRetries:0,maxInlineWaitMs:500})).catch(lookupFailure);
   return natureRetry&&!publisher.figure?{...publisher,retryAfterMs:Math.max(natureRetry,publisher.retryAfterMs||0)}:publisher;
  })();
+ let registeredPdf:PaperFigurePdf|undefined;
  let opticaSource:string|undefined;
  let opticaLicense:PaperFigurePdf['license'];
  const openPreprint=(async()=>{
   const verified=verifiedPreprintFigures(journalDoi);
   if(verified)return verified;
-  if(knownPreprint)return findPreprint(db,knownPreprint.id,title,signal,knownPreprint.confirmed,authors);
+  if(knownPreprint){
+   const result=await findPreprint(db,knownPreprint.id,title,signal,knownPreprint.confirmed,authors).catch(lookupFailure);
+   if(result.figure||!journalDoi)return result;
+   const record=await crossrefFigureRecord(db,journalDoi,signal).catch(()=>undefined);
+   registeredPdf=registeredPublicationPdf(journalDoi,record,authors);
+   return result;
+  }
   if(!journalDoi)return unavailableFigure;
   const record=await crossrefFigureRecord(db,journalDoi,signal).catch(()=>undefined);
+  registeredPdf=registeredPublicationPdf(journalDoi,record,authors);
   opticaSource=opticaPublishedPdf(record);
   if(opticaSource)opticaLicense=record?.license?.some(row=>row['content-version']==='vor'&&/^https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?$/i.test(row.URL||''))?'by/4.0':'optica-vor-oa';
   const related=await relatedPreprint(db,journalDoi,title,authors,signal,record);
   return related?findPreprint(db,related.id,title,signal,related.confirmed,authors):unavailableFigure;
  })().catch(lookupFailure);
  const [published,preprint]=await Promise.all([openPublisher,openPreprint]);
- if(published.figure&&(!open||published.figure.url.startsWith('https://cdn.ncbi.nlm.nih.gov/')))return published;
- if(preprint.figure)return {...preprint,pdf:directAps.pdf||published.pdf||preprint.pdf};
+ // Keep independently verified versions available when a file or its layout fails during cropping.
+ const pdfs=[directAps.pdf,published.pdf,preprint.pdf,registeredPdf].filter((item):item is PaperFigurePdf=>Boolean(item));
+ const pdfOptions=(first?:PaperFigurePdf)=>({pdf:first,alternatePdfs:first?
+  pdfs.filter((item,index)=>item.url!==first.url&&pdfs.findIndex(other=>other.url===item.url)===index):undefined});
+ if(published.figure&&(!open||published.figure.url.startsWith('https://cdn.ncbi.nlm.nih.gov/')))return {...published,...pdfOptions(published.pdf||preprint.pdf||registeredPdf)};
+ if(preprint.figure)return {...preprint,...pdfOptions(directAps.pdf||published.pdf||preprint.pdf||registeredPdf)};
  if(journalDoi){
   const repositorySignal=AbortSignal.timeout(Math.max(1,Math.min(2400,deadline-Date.now())));
   const repository=await repositoryPaperFigures(journalDoi,url=>{
@@ -161,21 +188,19 @@ async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:Figur
    {redirect:'manual',signal:repositorySignal,headers:{Accept:'application/json'}},
    {database:db,sourceKey:'figshare-figures',maxRetries:0,maxInlineWaitMs:400,successSpacingMs:100});
   }).catch(lookupFailure);
-  if(repository.figure)return {...repository,pdf:directAps.pdf||published.pdf||preprint.pdf,linkedFigures:directAps.linkedFigures||published.linkedFigures};
+  if(repository.figure)return {...repository,...pdfOptions(directAps.pdf||published.pdf||preprint.pdf||registeredPdf),linkedFigures:directAps.linkedFigures||published.linkedFigures};
  }
  const pdf=directAps.pdf||published.pdf||preprint.pdf;
- if(pdf)return {status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:pdf.url,linkedFigures:directAps.linkedFigures,pdf};
+ if(pdf)return {status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:pdf.url,linkedFigures:directAps.linkedFigures,...pdfOptions(pdf)};
  const retryAfterMs=Math.max(directAps.retryAfterMs||0,published.retryAfterMs||0,preprint.retryAfterMs||0)||undefined;
  const fallback=preprint.status==='source_only'?preprint:directAps.status==='source_only'?directAps:
   preprint.status==='unavailable'||published.status==='source_only'?published:preprint;
- if(opticaSource&&fallback.status!=='no_figure'){
+ if((opticaSource||registeredPdf)&&published.status!=='no_figure'){
   let pdf:PaperFigurePdf|undefined;
-  if(authors.trim()&&deadline>Date.now()){
-   const url=opticaSource;
-   if(await readableOpticaPdf(db,url,Math.min(1600,deadline-Date.now())))
-    pdf={url,version:'published',license:opticaLicense,credit:authors+' · '+doi+' · Optica Publishing Group',figures:[]};
-  }
-  return {...fallback,status:'source_only',figure:null,sourceUrl:fallback.sourceUrl||opticaSource,sourceNote:fallback.sourceNote||'public_pdf',pdf,retryAfterMs};
+  const candidate=registeredPdf||(opticaSource&&authors.trim()?{url:opticaSource,version:'published' as const,license:opticaLicense,
+   credit:authors+' · '+doi+' · Optica Publishing Group',figures:[]}:undefined);
+  if(candidate&&deadline>Date.now()&&await readablePublisherPdf(db,candidate.url,Math.min(1800,deadline-Date.now())))pdf=candidate;
+  return {...fallback,status:'source_only',figure:null,sourceUrl:fallback.sourceUrl||candidate?.url||opticaSource,sourceNote:fallback.sourceNote||'public_pdf',pdf,retryAfterMs};
  }
  return {...fallback,retryAfterMs};
 }
@@ -218,7 +243,7 @@ type FigurePaper = {doi:string|null;canonicalId?:string;title:string;authors:str
 
 export async function paperFigureResolutionKeys(paper:FigurePaper){
  const {doi,knownPreprint}=paperFigureIdentity(paper);
- if(!doi&&!knownPreprint)return [];
+ if(!doi&&!knownPreprint&&(!paper.title.trim()||!paper.authors.trim()))return [];
  return Promise.all([false,true].map(open=>resolutionKey(resolutionIdentity(doi,knownPreprint,paper.title,paper.authors,paper.url,open))));
 }
 
@@ -254,17 +279,21 @@ export async function readCachedPaperFigureCatalog(db:FigureDatabase,paper:Figur
 
 async function durableFigureLookup(db:FigureDatabase,key:string,retry:boolean,load:()=>Promise<PaperFigureResult>){
  const lookupKey=await resolutionKey(key);
+ let previousPdf:PaperFigureResult|undefined;
  if(!retry){
   try{
    const stored=await db.prepare("SELECT result_json FROM paper_figure_resolutions WHERE lookup_key=? AND expires_at>?")
     .bind(lookupKey,Date.now()).first<{result_json:string}>();
    if(stored){
     const result=JSON.parse(stored.result_json) as PaperFigureResult;
-    if(result.figure||result.pdf)return result;
+    if(result.figure||result.pdf&&Array.isArray(result.alternatePdfs))return result;
+    if(result.pdf)previousPdf=result;
    }
   }catch{ /* A database read error must not hide original figures. */ }
  }
- const result=await load();
+ const fresh=await load();
+ const result=previousPdf&&!fresh.figure&&!fresh.pdf?previousPdf:fresh;
+ if(result.pdf&&!result.alternatePdfs)result.alternatePdfs=[];
  const json=JSON.stringify(result);
  if(json.length<=48_000){
   try{

@@ -19,7 +19,7 @@ test('a checked theory paper displays the verified no-figure state even when fig
   return route.fulfill({response,json:{...body,monitor:{...body.monitor,
    papers:body.monitor.papers?.map(update),historyPapers:body.monitor.historyPapers?.map(update)}}});
  });
- await page.route(url=>url.pathname==='/api/paper-figure',route=>{lookups++;return route.fulfill({status:503})});
+ await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===paper.id,route=>{lookups++;return route.fulfill({status:503})});
  await page.goto('/__acceptance/start');
  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=today');
  const state=page.locator('.pi-paper-figure-state[data-status="no_figure"]');
@@ -203,6 +203,9 @@ const originalFigureCases=[
  ]],
  ['the Google Quantum AI surface-code paper',[
   {title:'Suppressing quantum errors by scaling a surface code logical qubit',doi:'10.1038/s41586-022-05434-1',width:1048,figures:4,version:'期刊正式版'},
+ ]],
+ ['the NIST-hosted time-lens paper',[
+  {title:'Picosecond-resolution single-photon time lens for temporal mode quantum processing',doi:'10.1364/OPTICA.439827',lead:'1',width:3018,figures:2,version:'期刊正式版',setup:'3',setupCaption:'布拉格散射四波混频'},
  ]],
  ['the 250 km time-transfer paper',[
   {title:'Quantum two-way time transfer over a 250 km direct fiber-optic link',doi:'10.1364/OE.536691',lead:'4',width:1093,figures:2,version:'期刊正式版',setup:'6',setupCaption:'双向时间偏差与传递稳定度'},
@@ -629,4 +632,57 @@ test('a publisher PDF link remains available while an alternate figure can be re
  const image=page.getByRole('img',{name:'Verified alternate diagram'});
  await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBe(480);
  expect(attempts).toEqual([false,true]);
+});
+
+test('a second PDF recovers a split Figure 2 caption past page fourteen and saves its source',async({page})=>{
+ const primary='https://arxiv.org/pdf/2401.01234v1',backup='https://www.beilstein-journals.org/bjnano/content/pdf/test.pdf';
+ const fixture=fileURLToPath(new URL('../fixtures/paper-figure-split-caption.pdf',import.meta.url));
+ let stored,saveAttempts=0;
+ await page.route(target=>target.pathname==='/api/paper-figure'&&target.searchParams.get('paperId')===paper.id,route=>{
+  const query=new URL(route.request().url()).searchParams;
+  if(route.request().method()==='POST'){
+   if(++saveAttempts===1)return route.fulfill({status:503});
+   stored={source:query.get('pdfSource'),page:query.get('page'),label:query.get('label'),caption:decodeURIComponent(route.request().headers()['x-figure-caption'])};
+   return route.fulfill({status:204});
+  }
+  if(query.has('pdf'))return query.get('pdfSource')===backup?route.fulfill({path:fixture,contentType:'application/pdf'}):route.fulfill({status:502});
+  return route.fulfill({json:{status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:primary,
+   pdf:{url:primary,version:'preprint',credit:'Test author',figures:[]},
+   alternatePdfs:[{url:backup,version:'published',credit:'Test author',figures:[]}]}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ const image=page.getByRole('img',{name:'Optical cavity timing diagram.'});
+ await expect.poll(()=>image.evaluate(el=>el.naturalWidth)).toBeGreaterThan(250);
+ await expect.poll(()=>stored).toEqual({source:backup,page:'16',label:'2',caption:'Optical cavity timing diagram.'});
+});
+
+test('a private PDF restores its complete full-width figure on this device and never uploads it',async({page})=>{
+ let uploads=0;
+ await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===paper.id,route=>{
+  if(route.request().method()==='POST')uploads++;
+  return route.fulfill({json:{status:'source_only',sourceNote:'subscription',sourceUrl:paper.url,figure:null}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ const panel=page.locator('.pi-private-figure');
+ const input=panel.locator('input[type=file]');
+ await input.setInputFiles(fileURLToPath(new URL('../fixtures/paper-figure-recovery.pdf',import.meta.url)));
+ await expect(panel).toContainText('文件题名与这篇论文不符');
+ await input.setInputFiles(fileURLToPath(new URL('../fixtures/private-full-width-figure.pdf',import.meta.url)));
+ const picture=panel.getByRole('img',{name:'Three stations connected by fiber.'});
+ await expect.poll(()=>picture.evaluate(img=>{
+  if(!img.naturalWidth)return [];
+  const canvas=document.createElement('canvas');canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
+  const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);
+  return [.12,.49,.88].map(ratio=>Array.from(ctx.getImageData(canvas.width*ratio,canvas.height/2,1,1).data).slice(0,3));
+ })).toEqual([[255,0,0],[0,128,0],[0,0,255]]);
+ await expect(panel).toContainText('第 1 页');
+ await page.reload();
+ await expect(picture).toBeVisible();
+ await panel.getByRole('button',{name:'移除本机存图'}).click();
+ await page.reload();
+ await expect(panel.getByRole('button',{name:/从我的 PDF 取图/})).toBeVisible();
+ await expect(picture).toHaveCount(0);
+ expect(uploads).toBe(0);
 });

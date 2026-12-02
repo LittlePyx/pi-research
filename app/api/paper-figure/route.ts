@@ -1,8 +1,9 @@
+import {publisherPdfHost} from '../../../lib/registered-publication-pdf';
 import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
 import {fetchExternalSource} from '../../../lib/external-source-throttle';
-import {figureArxivId,selectPaperFigures} from '../../../lib/paper-figure';
+import {MAX_FIGURE_PDF_PAGES,pdfFigureLabel,hasThirdPartyFigureCredit,figureArxivId,selectPaperFigures} from '../../../lib/paper-figure';
 import {guideOriginals} from '../../../lib/route-guide-figures';
-import {lookupFigures,paperFigureIdentity,readCachedPaperFigureCatalog,unavailableFigure} from '../../../lib/paper-figure-lookup';
+import {lookupFigures,paperFigureIdentity,readCachedPaperFigureCatalog} from '../../../lib/paper-figure-lookup';
 import {PDF_CROP_BYTES,PDF_THUMBNAIL_BYTES,pdfCropKey,readPaperThumbnailMetadata,savedPaperCover} from '../../../lib/paper-thumbnail';
 
 function ownedPaper(db:D1Database,spaceId:string,paperId:string,userId:string) {
@@ -13,15 +14,18 @@ function ownedPaper(db:D1Database,spaceId:string,paperId:string,userId:string) {
 async function serveFigurePdf(db:D1Database,url:string) {
  const source=new URL(url);
  const optica=/^https:\/\/opg\.optica\.org\/viewmedia\.cfm\?URI=[a-z][a-z0-9]*-\d+-\d+-[a-z0-9]+&seq=0$/.test(url);
+ const cloud=/^https:\/\/pmc-oa-opendata\.s3\.amazonaws\.com\/(PMC\d+\.[1-9]\d*)\/\1\.pdf$/.test(url);
+ const publisher=publisherPdfHost(url);
  const aps=source.hostname==='harvest.aps.org'&&/^\/v2\/journals\/articles\/10\.1103\/[\w.-]+$/i.test(source.pathname);
  const preprint=source.hostname==='arxiv.org'&&source.pathname.startsWith('/pdf/')&&Boolean(figureArxivId(url,null));
  const archive=source.hostname==='pmc.ncbi.nlm.nih.gov'&&/^\/articles\/PMC\d+\/pdf\/[\w.-]+\.pdf$/.test(source.pathname);
- if(source.protocol!=='https:'||source.port||source.username||source.password||(source.search&&!optica)||source.hash||!(optica||aps||preprint||archive))
+ if(source.protocol!=='https:'||source.port||source.username||source.password||(source.search&&!optica&&!publisher)||source.hash||!(optica||aps||preprint||archive||cloud||publisher))
   return Response.json({error:'PDF source unavailable'},{status:404});
  const response=await fetchExternalSource(url,{redirect:'manual',headers:{Accept:'application/pdf'},signal:AbortSignal.timeout(9000)},
-  {database:db,sourceKey:optica?'optica-figure-pdf':aps?'aps-figure-pdf':preprint?'arxiv-figure-pdf':'pmc-figure-pdf',maxRetries:0,maxInlineWaitMs:500});
+  {database:db,sourceKey:publisher?'registered-publisher-pdf':cloud?'pmc-figure-archive-pdf':optica?'optica-figure-pdf':aps?'aps-figure-pdf':preprint?'arxiv-figure-pdf':'pmc-figure-pdf',maxRetries:0,maxInlineWaitMs:500});
  const limit=12_000_000;
- if(!response.ok||!response.headers.get('content-type')?.startsWith('application/pdf')||!response.body||Number(response.headers.get('content-length'))>limit)
+ const type=response.headers.get('content-type')?.toLowerCase().split(';')[0].trim();
+ if(!response.ok||!(type==='application/pdf'||cloud&&type?.endsWith('/octet-stream'))||!response.body||Number(response.headers.get('content-length'))>limit)
   return Response.json({error:'PDF source unavailable'},{status:502});
  const reader=response.body.getReader(),chunks:Uint8Array[]=[];
  let size=0;
@@ -70,19 +74,27 @@ export async function GET(request:Request) {
  if(!open&&!pdfRequest&&!params.has('retry')&&!editorial?.figure){
   const stored=await readPaperThumbnailMetadata(db,spaceId,[paper]).catch(()=>null);
   const figure=stored&&savedPaperCover(stored,spaceId,paper,gallery||!params.has('thumbnail'));
-  if(figure)return Response.json({status:'available',figure},
-   {headers:{'Cache-Control':'private, max-age=300'}});
+  if(figure){
+   const cached=gallery?await readCachedPaperFigureCatalog(db,paper).catch(()=>[]):[];
+   const moreFigures=cached.flatMap(guideOriginals).filter(item=>item.sourceUrl!==figure.sourceUrl||item.label!==figure.label);
+   const links=cached.flatMap(result=>result.linkedFigures||[]);
+   return Response.json({...selectPaperFigures([figure,...moreFigures],true),linkedFigures:[...editorial?.linkedFigures||[],...links]},
+    {headers:{'Cache-Control':'private, max-age=300'}});
+  }
  }
  if(!pdfRequest&&editorial?.status==='no_figure')return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});
  const editorialCrop=editorial?.figure?.method==='pdf_crop'&&!editorial.moreFigures?.length;
  if(!pdfRequest&&!open&&editorial?.figure&&!editorialCrop&&(!gallery||editorial.moreFigures?.length))
   return Response.json(editorial,{headers:{'Cache-Control':'private, max-age=300'}});
- let result=knownPreprint||doi?await lookupFigures(db,doi,knownPreprint,paper.title,paper.authors,paper.url,gallery,params.get('retry')==='1',open):unavailableFigure;
+ let result=await lookupFigures(db,doi,knownPreprint,paper.title,paper.authors,paper.url,gallery,params.get('retry')==='1',open);
  if(pdfRequest){
-  if(!result.pdf)return Response.json({error:'No verified reusable PDF'},{status:404});
-  try{return await serveFigurePdf(db,result.pdf.url)}catch{return Response.json({error:'PDF source unavailable'},{status:502})}
+  const requested=params.get('pdfSource');
+  const pdf=requested?[result.pdf,...result.alternatePdfs||[]].find(item=>item?.url===requested):result.pdf;
+  if(!pdf)return Response.json({error:'No verified reusable PDF'},{status:404});
+  try{return await serveFigurePdf(db,pdf.url)}catch{return Response.json({error:'PDF source unavailable'},{status:502})}
  }
- if(!result.figure&&!result.pdf&&editorial&&(editorialCrop||editorial.status==='source_only'))result={...editorial,retryAfterMs:result.retryAfterMs};
+ if(!result.figure&&editorialCrop&&editorial)result={...result,...editorial};
+ else if(!result.figure&&!result.pdf&&editorial?.status==='source_only')result={...editorial,retryAfterMs:result.retryAfterMs};
  if(result.figure&&editorial?.status==='source_only'&&editorial.linkedFigures?.length){
   const links=[...editorial.linkedFigures,...result.linkedFigures||[]];
   result={...result,linkedFigures:links.filter((link,index)=>links.findIndex(item=>item.label===link.label&&item.sourceUrl===link.sourceUrl)===index)};
@@ -104,7 +116,7 @@ export async function POST(request:Request) {
  if(origin&&origin!==url.origin)return new Response(null,{status:403});
  const spaceId=params.get('spaceId'),paperId=params.get('paperId'),label=params.get('label')||'';
  const page=Number(params.get('page')),thumbLength=Number(params.get('thumbBytes'));
- if(!spaceId||!paperId||!/^\d{1,2}$/.test(label)||!Number.isInteger(page)||page<1||page>14||
+ if(!spaceId||!paperId||!pdfFigureLabel.test(label)||!Number.isInteger(page)||page<1||page>MAX_FIGURE_PDF_PAGES||
   !Number.isInteger(thumbLength)||thumbLength<13||thumbLength>PDF_THUMBNAIL_BYTES)
   return new Response(null,{status:400});
  const db=getDatabase();await ensureSchema(db);
@@ -137,9 +149,13 @@ export async function POST(request:Request) {
  const width=header.getUint32(16),height=header.getUint32(20);
  if(!width||!height||width>1800||height>2300)return new Response(null,{status:415});
  const {doi,knownPreprint}=paperFigureIdentity(paper);
- const result=doi||knownPreprint?await lookupFigures(db,doi,knownPreprint,paper.title,paper.authors,paper.url,false,false,params.get('tier')==='open'):unavailableFigure;
- const pdf=result.pdf;
- const caption=pdf?.figures.find(item=>item.label===label)?.caption;
+ const result=await lookupFigures(db,doi,knownPreprint,paper.title,paper.authors,paper.url,false,false,params.get('tier')==='open');
+ const pdf=[result.pdf,...result.alternatePdfs||[]].find(item=>item?.url===params.get('pdfSource'));
+ let extracted='';
+ try{extracted=decodeURIComponent(request.headers.get('X-Figure-Caption')||'').trim().slice(0,800)}catch{return new Response(null,{status:400})}
+ if(hasThirdPartyFigureCredit(extracted))return new Response(null,{status:409});
+ const catalogCaption=pdf?.figures.find(item=>item.label===label)?.caption;
+ const caption=catalogCaption||(!pdf?.figures.length?extracted:'');
  if(!pdf||pdf.url!==params.get('pdfSource')||!caption&&(pdf.figures.length||label!=='1'))return new Response(null,{status:409});
  const metadata=JSON.stringify({label,caption:caption||'',credit:pdf.credit,version:pdf.version,method:'pdf_crop',license:pdf.license||'by/4.0',
   sourceUrl:(pdf.sourceUrl||pdf.url)+'#page='+page});

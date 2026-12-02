@@ -6407,7 +6407,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   <p><MathText inline>{overviewParagraph||(locale==="zh"?"暂未保存可核实的介绍。下方可以查看已有的原文摘要或节选。":"A verified overview is unavailable. See the abstract or excerpt below for available source material.")}</MathText></p>
                 </section>
                 <div className="pi-paper-lead">
-                <DeferredWorkspacePanel locale={locale}><PaperFigure key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} demo={demo} detail originalUrl={paperSourceUrl} initial={paperFigureSource}/></DeferredWorkspacePanel>
+                <DeferredWorkspacePanel locale={locale}><PaperFigure key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} demo={demo} detail paperTitle={selectedMonitorPaper.title} originalUrl={paperSourceUrl} initial={paperFigureSource}/></DeferredWorkspacePanel>
                 </div>
                 {paperPanel === "reading" && <div className="pi-paper-reading-guide">
                   {(paperReadingFocus?.trim() || paperLimits?.trim()) && <section className="pi-reading-brief" aria-labelledby="pi-reading-brief-title">

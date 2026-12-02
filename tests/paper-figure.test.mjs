@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from '../lib/editorial-paper-figure.ts';
+import {figureDoiFromTitle} from '../lib/paper-figure.ts';
 import {naturePaperFigures} from '../lib/nature-paper-figure.ts';
 import {guideFigureLabels,guideFigureSource,guideOriginals} from '../lib/route-guide-figures.ts';
 import {quantumWorkspaceRoutes} from '../lib/quantum-workspace.ts';
@@ -380,6 +381,18 @@ test('publisher figure discovery requires the canonical DOI, an open license and
  });
  assert.equal(cloudResult.figure.url,'https://pmc-oa-opendata.s3.amazonaws.com/PMC1234567.1/overview.jpg');
  assert.equal(cloudResult.figure.sourceUrl,archived.figure.sourceUrl);
+ // The same article can be indexed only in a later archive version, with extensionless JATS hrefs.
+ const versioned=await publisherPaperFigure(archiveDoi,async url=>{
+  if(url.includes('/idconv/'))return Response.json({records:[{doi:archiveDoi,pmcid:'PMC1234567',
+   versions:[{current:true,pmcid:'PMC1234567.2',doi:archiveDoi}]}]});
+  if(url.endsWith('.2.json'))return Response.json({...cloudMetadata,version:2,media_urls:['s3://pmc-oa-opendata/PMC1234567.2/overview.jpg'],
+   pdf_url:'s3://pmc-oa-opendata/PMC1234567.2/PMC1234567.2.pdf?md5=abc'});
+  if(url.endsWith('.2.xml'))return new Response(archive.replace(/<\?cloudpmc-path[^>]+>/,'').replace('href="overview.jpg"','href="overview"'),
+   {headers:{'Content-Type':'binary/octet-stream'}});
+  return new Response(null,{status:503});
+ });
+ assert.equal(versioned.figure.url,'https://pmc-oa-opendata.s3.amazonaws.com/PMC1234567.2/overview.jpg');
+ assert.equal(versioned.pdf.url,'https://pmc-oa-opendata.s3.amazonaws.com/PMC1234567.2/PMC1234567.2.pdf');
 });
 test('APS resolves the article, prefers full-size official artwork, and checks reuse per figure',async()=>{
  const compiled=await build({entryPoints:['lib/aps-paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
@@ -911,4 +924,49 @@ test('reading guides cover each cited figure in both languages across the seeded
     }
     assert.ok(cited>=2,route.titleEn);
   }
+});
+
+test('Crossref identifies the licensed published PDF across publisher platforms',async()=>{
+ const {registeredPublicationPdf}=await import('../lib/registered-publication-pdf.ts');
+ for(const [doi,primary,url] of [
+  ['10.3762/bjnano.14.92','https://www.beilstein-journals.org/bjnano/articles/14/92','https://www.beilstein-journals.org/bjnano/content/pdf/2190-4286-14-92.pdf'],
+  ['10.1088/1367-2630/adc0b4','https://iopscience.iop.org/article/10.1088/1367-2630/adc0b4','https://iopscience.iop.org/article/10.1088/1367-2630/adc0b4/pdf'],
+ ]){
+  const work={DOI:doi,resource:{primary:{URL:primary}},license:[{'content-version':'vor',URL:'https://creativecommons.org/licenses/by/4.0/'}],
+   link:[{'content-version':'vor','content-type':'application/pdf',URL:url}]};
+  assert.equal(registeredPublicationPdf(doi,work,'A. Smith').url,url);
+  for(const patch of [{DOI:doi+'0'},{license:[]},{license:[{...work.license[0],start:{'date-time':'2199-01-01'}}]},
+   {link:[{...work.link[0],URL:'https://example.org/foreign.pdf'}]},{link:[{...work.link[0],'content-version':'am'}]}])
+   assert.equal(registeredPublicationPdf(doi,{...work,...patch},'A. Smith'),undefined);
+ }
+});
+
+test('verified historical PDF crops keep their own version, license, complete image and preview',()=>{
+ const keys=['10.3390/sym18061063','10.3390/cryst16110736','10.48550/arxiv.2607.10704','10.1103/physrevapplied.19.034011','10.3390/eng7090464',
+  '10.1103/physrevapplied.20.044030','10.1140/epjqt/s40507-026-00596-7','10.48550/arxiv.2607.16276','10.3390/polym18222918',
+  '10.48550/arxiv.2603.24778','10.1145/3839338.3857253','10.1088/2058-9565/aebdc3'];
+ for(const key of keys){
+  const entry=editorialPaperFigure(key);
+  assert.equal(entry?.status,'available',key);
+  for(const figure of [entry.figure,...entry.moreFigures]){
+   assert.match(figure.sourceUrl,/#page=\d+$/);
+   assert.ok(figure.label&&figure.caption&&figure.credit);
+   for(const file of [figure.url,figure.url.replace('/brief-demo/','/brief-demo/thumbs/')]){
+    const bytes=readFileSync('public'+file);
+    assert.equal(bytes.toString('ascii',8,12),'WEBP');
+   }
+  }
+ }
+ assert.equal(editorialPaperFigure('10.1103/physrevapplied.19.034011').figure.license,'cc0/1.0');
+ assert.equal(editorialPaperFigure('10.1145/3839338.3857253').figure.version,'preprint');
+ assert.equal(editorialPaperFigure(null,'https://arxiv.org/abs/2603.24778v1')?.figure?.sourceUrl?.includes('2603.24778v2'),undefined);
+});
+
+test('unidentified papers require an exact title, matching first author and one distinct DOI',()=>{
+ const row={DOI:'10.1234/abc',title:['Long-distance optical clocks'],type:'journal-article',author:[{family:'Jones',given:'Clara'}]};
+ const match=(rows,title=row.title[0],author='Clara Jones')=>figureDoiFromTitle({message:{items:rows}},title,author);
+ assert.equal(match([row,row]),row.DOI);
+ assert.equal(match([row],'Optical clocks'),null);
+ assert.equal(match([row],row.title[0],'Michael Singh'),null);
+ assert.equal(match([row,{...row,DOI:'10.1234/efg'}]),null);
 });

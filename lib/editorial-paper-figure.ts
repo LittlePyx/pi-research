@@ -1,3 +1,4 @@
+import {archivedPdfFigures} from './archived-pdf-figures.ts';
 import { verifiedInstitutionalFigures } from "./verified-institutional-figures.ts";
 import { verifiedPublisherFigureSets } from "./verified-publisher-figures.ts";
 import { quantumEditorial } from "./quantum-experiment-preview.mjs";
@@ -35,8 +36,19 @@ export function figureDoi(doi?:string|null,sourceUrl?:string){
   const quantumArticle=sourceUrl?.match(/^https:\/\/quantum-journal\.org\/papers\/(q-\d{4}-\d{2}-\d{2}-\d+)(?:[/?#]|$)/i)?.[1];
   const apsArticle=sourceUrl?.match(/^https:\/\/journals\.aps\.org\/[a-z][a-z0-9]+\/(?:abstract|article|pdf)\/(10\.1103\/[a-z0-9.-]+)(?:\/?(?:[?#]|$))/i)?.[1];
   const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s\d{5}-\d{2,4}-\d{4,6}-[\da-z])(?:[/?#]|$)/i)?.[1];
+  let embedded:string|undefined;
+  if(sourceUrl&&URL.canParse(sourceUrl)){
+    const url=new URL(sourceUrl);
+    if(url.protocol==='https:'||url.protocol==='http:'){
+      try{
+        const path=decodeURIComponent(url.pathname).replace(/\/(?:pdf|full|abstract)\/?$/i,'');
+        const value=path.match(/(?:^|\/)(10\.\d{4,9}\/.+)$/i)?.[1]||url.searchParams.get('doi')||url.searchParams.get('id');
+        if(value&&/^10\.\d{4,9}\/[a-z0-9][a-z0-9._;():/+-]{0,180}$/i.test(value))embedded=value;
+      }catch{ /* A malformed publisher URL can still carry an explicit DOI field. */ }
+    }
+  }
   return (doi?.trim()||sourceUrl?.match(/^https:\/\/doi\.org\/(10\.\d+\/[^?#]+)/i)?.[1]||
-    apsArticle||(natureArticle?'10.1038/'+natureArticle:null)||(quantumArticle?'10.22331/'+quantumArticle:null))?.toLowerCase()||null;
+    apsArticle||embedded||(natureArticle?'10.1038/'+natureArticle:null)||(quantumArticle?'10.22331/'+quantumArticle:null))?.toLowerCase()||null;
 }
 
 function preprintIdentity(doi:string|null,sourceUrl?:string){
@@ -145,6 +157,8 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   const normalizedDoi=figureDoi(doi,sourceUrl);
   const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s41586-[\w-]+)(?:[/?#]|$)/i)?.[1]?.toLowerCase();
   const arxivId=preprintIdentity(normalizedDoi,sourceUrl);
+  const archived=archivedPdfFigures(normalizedDoi,figureArxivId(sourceUrl||'',normalizedDoi));
+  if(archived)return archived;
   const surfaceCodeSource=surfaceCodePreprintSources.find(item=>item.doi===normalizedDoi||item.arxivId===arxivId);
   if(surfaceCodeSource){
     const requested=figureArxivId(sourceUrl||"",normalizedDoi);
@@ -205,13 +219,18 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
   }
   const institutional=verifiedInstitutionalFigures(normalizedDoi);
   if(institutional)return institutional;
-  if(normalizedDoi==="10.1364/optica.439827")return {
-    status:"source_only",sourceNote:"public_pdf",sourceUrl:timeLensPdf,figure:null,
-    linkedFigures:[
-      {label:"1",sourceUrl:timeLensPdf+"#page=2",caption:"时间透镜与时域模式分选原理",captionEn:"Time lens and temporal mode sorting"},
-      {label:"3",sourceUrl:timeLensPdf+"#page=4",caption:"四波混频时间放大实验装置",captionEn:"Four-wave mixing setup for temporal magnification"},
-    ],
-  };
+  if(normalizedDoi==="10.1364/optica.439827"){
+    const figures=[
+      ["1",2,"用空间透镜与时间透镜的类比解释相位调制，再用级联的时间透镜对不同时间模式进行分选。","Temporal mode processing with time-lens systems."],
+      ["3",4,"布拉格散射四波混频时间放大实验装置，包括信号生成、泵浦制备与时间标记探测。","Experimental setup for temporal magnification using BS-FWM."],
+    ] as const;
+    const [figure,...moreFigures]=figures.map(([label,page,caption,captionEn]):PaperFigure=>({
+      label,caption,captionEn,url:"/brief-demo/joshi-time-lens-figure-"+label+".png",sourceUrl:timeLensPdf+"#page="+page,
+      credit:"Chaitali Joshi et al. · Optica 9, 364–373 (2022) · © 2022 Optical Society of America",
+      creditUrl:"https://doi.org/10.1364/OPTICA.439827",version:"published",license:"optica-vor-oa",method:"pdf_crop",
+    }));
+    return {status:"available",sourceUrl:timeLensPdf,figure,moreFigures};
+  }
   const optics=verifiedOpticsPreprints.find(item=>item.doi===normalizedDoi||item.arxivId===arxivId);
   if(optics){
     const preprint=`https://arxiv.org/html/${optics.arxivId}v${optics.version}`;

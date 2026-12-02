@@ -3,7 +3,7 @@ import { figureArxivId, localFigureThumbnailUrl, type PaperFigure } from "./pape
 
 type PaperIdentity = { id: string; canonicalId?: string; doi?: string | null; url?: string };
 export type PaperThumbnail = Pick<PaperFigure, "label" | "sourceUrl" | "credit" | "creditUrl" | "version" | "license" | "method"> & { url: string };
-type StoredThumbnailMetadata = Omit<PaperThumbnail, "url"> & Partial<Pick<PaperFigure, "caption" | "captionEn" | "originalUrl">>;
+type StoredThumbnailMetadata = { storedOriginal?: "preview" | "separate" } & Omit<PaperThumbnail, "url"> & Partial<Pick<PaperFigure, "caption" | "captionEn" | "originalUrl">>;
 export const PDF_CROP_BYTES = 740_000;
 export const PDF_THUMBNAIL_BYTES = 48_000;
 
@@ -21,6 +21,10 @@ export function paperThumbnailKey(spaceId: string, paper: PaperIdentity) {
   if (doi && !doi.startsWith("10.48550/arxiv.")) return `doi:${doi.toLowerCase()}`;
   const arxiv = figureArxivId(paper.url || "", doi) || (paper.canonicalId?.startsWith("arxiv:") ? paper.canonicalId.slice(6) : "");
   return arxiv ? `arxiv:${arxiv.toLowerCase().replace(/v\d+$/, "")}` : `space:${spaceId}:${paper.id}`;
+}
+
+export function directOriginalKey(spaceId: string, paper: PaperIdentity) {
+  return JSON.stringify(["source-original", paperThumbnailKey(spaceId, paper)]);
 }
 
 export function pdfCropKey(spaceId: string, paper: PaperIdentity, original = false) {
@@ -64,19 +68,21 @@ export async function readPaperThumbnailMetadata(db: D1Database, spaceId: string
   return metadata;
 }
 
-export function libraryThumbnailUrl(spaceId: string, paperId: string, variant?: "pdf"|"cached-source") {
+export function libraryThumbnailUrl(spaceId: string, paperId: string, variant?: "pdf"|"original"|"cached-source") {
   return "/api/library-thumbnail?" + new URLSearchParams({ spaceId, paperId, ...(variant ? { variant } : {}) });
 }
 
 export function savedPaperCover(stored: Map<string, StoredThumbnailMetadata>, spaceId: string, paper: PaperIdentity, detail = false): PaperFigure | undefined {
   const crop = stored.get(pdfCropKey(spaceId, paper));
   const direct = stored.get(paperThumbnailKey(spaceId, paper));
-  const metadata = detail ? (direct ? undefined : crop) : direct || crop;
+  const metadata = detail ? (direct?.storedOriginal ? direct : crop) : direct || crop;
   if (!metadata) return undefined;
   const recovered = metadata === crop;
+  const originalUrl = recovered ? libraryThumbnailUrl(spaceId, paper.id, "pdf")
+    : metadata.storedOriginal ? libraryThumbnailUrl(spaceId, paper.id, metadata.storedOriginal === "separate" ? "original" : undefined) : metadata.originalUrl;
   return {
-    ...metadata, caption: metadata.caption || "", url: libraryThumbnailUrl(spaceId, paper.id, detail?"pdf":undefined),
-    originalUrl: recovered ? libraryThumbnailUrl(spaceId, paper.id, "pdf") : metadata.originalUrl,
+    ...metadata, caption: metadata.caption || "", url: detail && originalUrl ? originalUrl : libraryThumbnailUrl(spaceId, paper.id),
+    originalUrl,
   };
 }
 

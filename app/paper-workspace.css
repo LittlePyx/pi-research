@@ -297,3 +297,8 @@
   .pi-paper-evidence-details dl { grid-template-columns:1fr; }
   .pi-figure-gallery { --figure-inset:12px; }
 }
+
+
+.pi-private-figure { margin-block-start: .65rem; }
+.pi-private-figure .pi-poster-figure { max-width: min(100%, 44rem); }
+.pi-private-figure > button { font: inherit; }

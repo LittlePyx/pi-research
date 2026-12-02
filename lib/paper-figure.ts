@@ -1,7 +1,7 @@
 import {normalizeWorkTitle} from './discovery/arxiv.ts';
 import {parseDataCiteArxivRecords} from './discovery/datacite.ts';
 import {publicationText} from './publication-text.ts';
-export type PaperFigure={url:string;originalUrl?:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;creditUrl?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'by-nc-nd/4.0'|'optica-vor-oa';method?:'pdf_crop'};
+export type PaperFigure={url:string;originalUrl?:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;creditUrl?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'cc0/1.0'|'by-nc-nd/4.0'|'optica-vor-oa';method?:'pdf_crop'};
 export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
 export type PaperFigurePdf={license?:'by/4.0'|'optica-vor-oa';url:string;sourceUrl?:string;version:'published'|'preprint';credit:string;figures:{label:string;caption:string}[]};
 export type PaperFigureResult={
@@ -14,8 +14,11 @@ export type PaperFigureResult={
  sourceNote?:'subscription'|'reuse'|'public_pdf';
  retryAfterMs?:number;
  pdf?:PaperFigurePdf;
+ alternatePdfs?:PaperFigurePdf[];
 };
 export const MAX_PAPER_FIGURES=12;
+export const MAX_FIGURE_PDF_PAGES=48;
+export const pdfFigureLabel=/^(?:S|ED)?[1-9]\d{0,2}$/;
 export const MAX_INLINE_FIGURE_URL=260_000;
 export const INLINE_FIGURE_PREFIX='data:image/svg+xml,';
 
@@ -100,6 +103,20 @@ function sameFigureAuthor(candidate:string,expected:string) {
  const sameGiven=(value?:string)=>Boolean(value&&(givenName===value||Math.min(givenName.length,value.length)===1&&givenName[0]===value[0]));
  return (first.length>=2&&first.join(' ').endsWith(' '+familyName)&&sameGiven(first[0]))
   || (first.join(' ')===familyName&&sameGiven(second?.[0]));
+}
+
+export function figureDoiFromTitle(payload:unknown,title:string,authors:string):string|null {
+ const response=payload as {message?:{items?:{DOI?:string;title?:string[];type?:string;author?:{given?:string;family?:string}[]}[]}}|null;
+ if(!Array.isArray(response?.message?.items))return null;
+ const matches=new Set<string>();
+ for(const row of response.message.items){
+  const first=row?.author?.[0];
+  if(!['journal-article','proceedings-article','posted-content'].includes(row?.type||'')||
+    typeof row.DOI!=='string'||!/^10\.\d{4,9}\/[a-z0-9][a-z0-9._;():/+-]*$/i.test(row.DOI)||
+    typeof row.title?.[0]!=='string'||!sameFigureTitle(plain(row.title[0]),title)||!first?.given||!first.family)continue;
+  if(sameFigureAuthor(first.family+', '+first.given,authors))matches.add(row.DOI.toLowerCase());
+ }
+ return matches.size===1?[...matches][0]:null;
 }
 
 export function dataCiteFigurePreprint(payload:unknown,doi:string,title:string,firstAuthor:string) {

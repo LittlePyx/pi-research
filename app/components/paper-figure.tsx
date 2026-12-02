@@ -14,9 +14,15 @@ const storedThumbnail=(url:string)=>url.startsWith('/api/library-thumbnail?');
 const asset=(url:unknown)=>https(url)||(typeof url==='string'&&(inlineFigure(url)||storedThumbnail(url)||/^\/brief-demo\/[\w.-]+\.(?:png|jpe?g|webp|svg)$/.test(url)));
 const figureKey=(figure:Figure)=>[figure.sourceUrl,figure.label,figure.version,inlineFigure(figure.url)?'inline':figure.url].join(':');
 
+function validPdf(pdf?:PaperFigurePdf):pdf is PaperFigurePdf {
+ return Boolean(pdf&&https(pdf.url)&&(pdf.sourceUrl===undefined||https(pdf.sourceUrl))&&typeof pdf.credit==='string'&&
+   (pdf.version==='published'||pdf.version==='preprint')&&Array.isArray(pdf.figures)&&pdf.figures.length<=4&&
+   pdf.figures.every(item=>item&&typeof item.label==='string'&&typeof item.caption==='string'));
+}
+
 function readFigureResult(value:unknown):PaperFigureResult {
  if(!value||typeof value!=='object')return {status:'unavailable',figure:null};
- const {figure,moreFigures,status,sourceUrl,sourceNote,linkedFigures,alternateFullTextUrl,retryAfterMs,pdf}=value as Partial<PaperFigureResult>;
+ const {figure,moreFigures,status,sourceUrl,sourceNote,linkedFigures,alternateFullTextUrl,retryAfterMs,pdf,alternatePdfs}=value as Partial<PaperFigureResult>;
  const valid=(item:Figure|null|undefined):item is Figure=>Boolean(item&&asset(item.url)&&typeof item.caption==='string'&&https(item.sourceUrl)&&
   [item.label,item.credit,item.captionEn].every(text=>text===undefined||typeof text==='string')&&
   (item.additionalUrls===undefined||Array.isArray(item.additionalUrls)&&item.additionalUrls.every(asset)));
@@ -26,9 +32,8 @@ function readFigureResult(value:unknown):PaperFigureResult {
   sourceNote:sourceNote==='subscription'||sourceNote==='reuse'||sourceNote==='public_pdf'?sourceNote:undefined,
   alternateFullTextUrl:https(alternateFullTextUrl)?alternateFullTextUrl:undefined,
   retryAfterMs:typeof retryAfterMs==='number'&&retryAfterMs>=1000&&retryAfterMs<=300_000?retryAfterMs:undefined,
-  pdf:pdf&&https(pdf.url)&&(pdf.sourceUrl===undefined||https(pdf.sourceUrl))&&typeof pdf.credit==='string'&&
-   (pdf.version==='published'||pdf.version==='preprint')&&Array.isArray(pdf.figures)&&pdf.figures.length<=4&&
-   pdf.figures.every(item=>item&&typeof item.label==='string'&&typeof item.caption==='string')?pdf:undefined,
+  pdf:validPdf(pdf)?pdf:undefined,
+  alternatePdfs:Array.isArray(alternatePdfs)?alternatePdfs.filter(validPdf).slice(0,3):undefined,
   linkedFigures:Array.isArray(linkedFigures)?linkedFigures.filter(item=>item&&typeof item.label==='string'&&https(item.sourceUrl)
    &&[item.caption,item.captionEn].every(text=>text===undefined||typeof text==='string')):[]};
 }
@@ -53,7 +58,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  const title=figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
  const caption=(!zh&&figure.captionEn)||figure.caption;
  const optica=figure.license==='optica-vor-oa';
- const license=optica?(zh?'Optica 开放获取协议 · 限非商业用途':'Optica Open Access Agreement · Noncommercial use'):figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
+ const license=optica?(zh?'Optica 开放获取协议 · 限非商业用途':'Optica Open Access Agreement · Noncommercial use'):figure.license==='cc0/1.0'?'CC0 1.0':figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
  const credit=figure.credit&&https(figure.creditUrl)?<a href={figure.creditUrl} target="_blank" rel="noreferrer">{figure.credit}</a>:figure.credit;
  const version=figure.version==='preprint'?(zh?'预印本图版':'Preprint figure'):
   figure.version==='published'?(zh?'期刊正式版':'Published version'):
@@ -107,7 +112,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  if(unavailable)return thumbnail?null:<div className="pi-paper-figure-state" role="status" data-status="unavailable">
   <strong>{title}</strong><p>{zh?'图像暂时未加载。':'The image could not be loaded.'}</p>
   <button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([]);setFailedOriginal(undefined)}}>{zh?'重新加载':'Reload figure'}</button>
-  <a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图':'View original figure'}</a>
+  {figure.sourceUrl&&<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图':'View original figure'}</a>}
  </div>;
  return <figure ref={artwork} className={thumbnail?'pi-poster-figure pi-figure-thumbnail':'pi-poster-figure'}>
   <button type="button" onClick={()=>{setEnlarged(true);dialog.current?.showModal();closeButton.current?.focus()}} aria-label={zh?'放大'+title:figure.label?'Enlarge figure '+figure.label:'Enlarge first figure'}>
@@ -117,11 +122,11 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
   {!thumbnail&&(readingCaption!==undefined||detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption>
    {(readingCaption||caption)&&<span className="pi-figure-caption-text"><MathText>{readingCaption||caption}</MathText></span>}
    <small>
-   {credit&&<>{credit} · </>}
+   {credit&&<>{credit}{(version||license||figure.sourceUrl)&&' · '}</>}
    {version&&<>{version} · </>}
    {figure.method==='pdf_crop'&&(zh?'原文 PDF 裁图 · ':'Cropped from the source PDF · ')}
-   {license&&<><a href={optica?'https://doi.org/10.1364/OA_License_v2#VOR-OA':'https://creativecommons.org/licenses/'+figure.license+'/'}>{license}</a>{!sourceAlreadyLinked&&' · '}</>}
-   {!sourceAlreadyLinked&&<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原文图注':'View original figure caption')}</a>}
+   {license&&<><a href={optica?'https://doi.org/10.1364/OA_License_v2#VOR-OA':figure.license==='cc0/1.0'?'https://creativecommons.org/publicdomain/zero/1.0/':'https://creativecommons.org/licenses/'+figure.license+'/'}>{license}</a>{!sourceAlreadyLinked&&' · '}</>}
+   {figure.sourceUrl&&!sourceAlreadyLinked&&<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原文图注':'View original figure caption')}</a>}
    {failed.length>0&&<button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([])}}>{zh?'重载分图':'Reload panels'}</button>}
   </small>
    {links?.map(item=><small key={item.sourceUrl}><FigureSourceLink item={item} zh={zh}/></small>)}
@@ -131,7 +136,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
    {enlarged&&imagePanels(true)}
    <p><MathText>{caption}</MathText></p>
    {(thumbnail||optica)&&<p>{[title,figure.credit,version,figure.method==='pdf_crop'?(zh?'原文 PDF 裁图':'Cropped from the source PDF'):undefined,license].filter(Boolean).join(' · ')}</p>}
-   <a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原论文图注':'View original figure caption')}</a>
+   {figure.sourceUrl&&<a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原论文图注':'View original figure caption')}</a>}
   </dialog>
  </figure>;
 }
@@ -211,12 +216,12 @@ export function RouteGuidePaperFigures({spaceId,paperId,doi,url,initial,labels,l
   item.version==='published'||figureSourceIdentity(item.sourceUrl)===figureSourceIdentity(url);
  const available=[...curated,...guideOriginals(saved).filter(samePublication)];
  const links=[...(initial?.linkedFigures||[]),...(saved?.linkedFigures||[])];
- const needsLookup=saved&&initial?.status!=='source_only'&&labels.some(label=>
-  !available.some(item=>item.label?.toUpperCase()===label)&&!links.some(item=>item.label.toUpperCase()===label));
+ const needsLookup=saved&&initial?.status!=='no_figure'&&(labels.length?labels.some(label=>
+  !available.some(item=>item.label?.toUpperCase()===label)):showCover&&!available.length);
  const lookedUp=useRouteFigureResult(needsLookup?spaceId:undefined,paperId,true);
  const catalog=[...available,...guideOriginals(lookedUp).filter(samePublication)];
  if(!labels.length){
-  const cover=curated[0]||guideOriginals(saved)[0];
+  const cover=curated[0]||guideOriginals(saved)[0]||guideOriginals(lookedUp)[0];
   return showCover&&cover?<RouteOriginal figure={cover} locale={locale}/>:null;
  }
  return <div className="pi-guide-figures">{labels.map((label,index)=>{
@@ -302,20 +307,35 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
  </section>;
 }
 
-function PdfRecoveredFigure({pdf,endpoint,locale,detail,thumbnail,today}:{pdf:PaperFigurePdf;endpoint:string;today:boolean;locale:'zh'|'en';detail:boolean;thumbnail:boolean}){
+function PdfRecoveredFigure({pdf,alternates,endpoint,locale,detail,thumbnail,today,localFallback}:{localFallback?:React.ReactNode;pdf:PaperFigurePdf;alternates?:PaperFigurePdf[];endpoint:string;today:boolean;locale:'zh'|'en';detail:boolean;thumbnail:boolean}){
  const [recovered,setRecovered]=useState<Figure|null|undefined>(undefined);
  const [attempt,setAttempt]=useState(0);
+ const [pageLink,setPageLink]=useState<{label:string;page:number;url:string}>();
  useEffect(()=>{
   const abort=new AbortController();
   let retryTimer:ReturnType<typeof setTimeout>|undefined;
   const recover=(allowRetry:boolean)=>{
    const run=()=>{
-    const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20_000)]);
     return import('../../lib/paper-pdf-crop').then(async module=>{
-     const figure=await module.cropPaperPdf(endpoint,pdf,signal);
-     if(abort.signal.aborted)return;
-     setRecovered(figure);
-     if(figure)void module.persistPaperPdfCrop(endpoint,pdf,figure,AbortSignal.timeout(12000)).catch(()=>undefined);
+     let lastError:unknown;
+     for(const source of [pdf,...alternates||[]]){
+      if(abort.signal.aborted)return;
+      const target=source===pdf?endpoint:endpoint+'&pdfSource='+encodeURIComponent(source.url);
+      try{
+       const sourceSignal=AbortSignal.any([abort.signal,AbortSignal.timeout(20_000)]);
+       const figure=await module.cropPaperPdf(target,source,sourceSignal,(label,page)=>{
+        if(!sourceSignal.aborted)setPageLink(current=>current||{label,page,url:(source.sourceUrl||source.url)+'#page='+page});
+       });
+       if(abort.signal.aborted)return;
+       if(figure){
+        setRecovered(figure);
+        void module.persistPaperPdfCrop(target,source,figure,AbortSignal.timeout(12000)).catch(()=>undefined);
+        return;
+       }
+      }catch(error){lastError=error}
+     }
+     if(lastError)throw lastError;
+     if(!abort.signal.aborted)setRecovered(null);
     }).catch(()=>{
      if(abort.signal.aborted)return;
      if(allowRetry)retryTimer=setTimeout(()=>recover(false),1500);
@@ -327,20 +347,77 @@ function PdfRecoveredFigure({pdf,endpoint,locale,detail,thumbnail,today}:{pdf:Pa
   };
   recover(detail);
   return()=>{abort.abort();clearTimeout(retryTimer)};
- },[endpoint,pdf,detail,attempt,today]);
+ },[endpoint,pdf,alternates,detail,attempt,today]);
  if(recovered)return <OriginalFigure figure={recovered} locale={locale} detail={detail} thumbnail={thumbnail}/>;
  if(thumbnail)return null;
  const zh=locale==='zh';
  return <div className="pi-paper-figure-state" role="status">
   <p>{recovered===undefined?(zh?'正在从开放 PDF 定位原图…':'Locating the original figure in the open PDF…'):
-   (zh?'已找到原文 PDF，暂未能定位可展示的图。':'The source PDF is available. An inline figure could not be located.')}</p>
-  <a href={pdf.sourceUrl||pdf.url} target="_blank" rel="noreferrer">{zh?'到原文 PDF 查看图表':'View figures in the source PDF'} ↗</a>
+   pageLink?(zh?'已在原文定位图号，可打开对应页查看。':'The figure was located on the linked PDF page.'):(zh?'已找到原文 PDF，暂未能定位可展示的图。':'The source PDF is available. An inline figure could not be located.')}</p>
+  <a href={pageLink?.url||pdf.sourceUrl||pdf.url} target="_blank" rel="noreferrer">{pageLink?(zh?'原文图 '+pageLink.label+' · 第 '+pageLink.page+' 页':'Figure '+pageLink.label+' · page '+pageLink.page):zh?'到原文 PDF 查看图表':'View figures in the source PDF'} ↗</a>
   {detail&&recovered===null&&<button type="button" onClick={()=>{setRecovered(undefined);setAttempt(value=>value+1)}}>{zh?'重新定位原图':'Retry PDF figure'}</button>}
+  {recovered===null&&localFallback}
  </div>;
 }
 
-export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=false,thumbnail=false,today=false,coversReady=true,originalUrl,initial,savedCover}:{
- spaceId:string;paperId:string;demo:boolean;locale:'zh'|'en';detail?:boolean;defer?:boolean;thumbnail?:boolean;today?:boolean;coversReady?:boolean;originalUrl?:string;initial?:PaperFigureResult|null;savedCover?:Figure;
+type PrivateCrop={url:string;label:string;caption:string;pageNumber:number};
+
+function PrivatePdfFigure({spaceId,paperId,title,locale}:{spaceId:string;paperId:string;title:string;locale:'zh'|'en'}){
+ const zh=locale==='zh';
+ const fileInput=useRef<HTMLInputElement>(null);
+ const running=useRef<AbortController|null>(null);
+ const [crop,setCrop]=useState<PrivateCrop|null>(null);
+ const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
+ const key='/__local-paper-figure/'+encodeURIComponent(spaceId)+'/'+encodeURIComponent(paperId);
+ const cacheName='pi-private-paper-figures-v1';
+ useEffect(()=>{
+  let active=true;
+  if('caches' in window)void caches.open(cacheName).then(cache=>cache.match(key)).then(async response=>{
+   const saved=await response?.json() as {title:string;crop?:PrivateCrop}|undefined;
+   if(active&&!running.current&&saved?.title===title&&saved.crop?.url?.startsWith('data:image/png;base64,')&&typeof saved.crop.caption==='string'&&Number.isInteger(saved.crop.pageNumber))setCrop(saved.crop);
+  }).catch(()=>undefined);
+  return()=>{active=false;running.current?.abort()};
+ },[key,title]);
+ const load=async(file:File)=>{
+  running.current?.abort();
+  const controller=new AbortController();
+  running.current=controller;setBusy(true);setMessage('');
+  try{
+   if(file.size>24_000_000)throw Error('size');
+   const {cropPdfDocument}=await import('../../lib/paper-pdf-crop');
+   const next=await cropPdfDocument(await file.arrayBuffer(),[],controller.signal,title);
+   controller.signal.throwIfAborted();
+   if(!next)throw Error('missing');
+   setCrop(next);
+   try{await (await caches.open(cacheName)).put(key,Response.json({title,crop:next}))}
+   catch{setMessage(zh?'本次可查看，浏览器未能保存此图。':'Available for this visit. Browser storage was unavailable.')}
+  }catch(error){
+   if(controller.signal.aborted)return;
+   const reason=error instanceof Error?error.message:'';
+   setMessage(reason==='paper-title-mismatch'?(zh?'文件题名与这篇论文不符，请选择对应的 PDF。':'The title does not match this paper. Choose its PDF.'):
+    reason==='size'?(zh?'请选择小于 24 MB 的 PDF。':'Choose a PDF smaller than 24 MB.'):
+    (zh?'未能从文件定位带图号的原图。':'Could not locate a numbered figure in this file.'));
+  }finally{if(!controller.signal.aborted)setBusy(false)}
+ };
+ const remove=async()=>{
+  try{
+   if('caches' in window)await (await caches.open(cacheName)).delete(key);
+   setCrop(null);setMessage('');
+  }catch{setMessage(zh?'未能清除本机存图，请重试。':'The local copy could not be removed. Try again.')}
+ };
+ return <div className="pi-private-figure">
+  {crop&&<OriginalFigure detail locale={locale} figure={{...crop,sourceUrl:'',credit:zh?'我的 PDF · 第 '+crop.pageNumber+' 页':'My PDF · page '+crop.pageNumber}}/>}
+  <input type="file" ref={fileInput} hidden accept="application/pdf,.pdf" onChange={event=>{
+   const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void load(file);
+  }}/>
+  {crop?<button type="button" onClick={()=>void remove()}>{zh?'移除本机存图':'Remove local figure'}</button>:
+   <button type="button" disabled={busy} onClick={()=>fileInput.current?.click()}>{busy?(zh?'正在本机定位原图…':'Locating the figure…'):(zh?'从我的 PDF 取图（仅本机）':'Use my PDF (this device only)')}</button>}
+  {message&&<p role="status">{message}</p>}
+ </div>;
+}
+
+export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=false,thumbnail=false,today=false,coversReady=true,originalUrl,initial,savedCover,paperTitle}:{
+ spaceId:string;paperId:string;demo:boolean;locale:'zh'|'en';detail?:boolean;defer?:boolean;thumbnail?:boolean;today?:boolean;coversReady?:boolean;paperTitle?:string;originalUrl?:string;initial?:PaperFigureResult|null;savedCover?:Figure;
 }) {
  const [loaded,setLoaded]=useState<PaperFigureResult|null>(null),[retry,setRetry]=useState(0);
  const [visible,setVisible]=useState(detail||!defer&&!today);
@@ -393,11 +470,12 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  },[spaceId,paperId,demo,known,retry,detail,lookupReady,complete,openFallback,coversReady,today]);
 
  const zh=locale==='zh';
+ const localFallback=detail&&paperTitle&&!demo?<PrivatePdfFigure spaceId={spaceId} paperId={paperId} title={paperTitle} locale={locale}/>:null;
  const tryOpen=!known&&!demo&&!openFallback&&result?.figure?.version==='published'?()=>setOpenFallback(true):undefined;
  const recoverImage=preview?()=>{setSavedCoverFailed(true);setVisible(true);setRetry(1)}:
   result?.figure&&storedThumbnail(result.figure.url)?()=>{if(!retry)setRetry(1)}:
   tryOpen||(openFallback&&!openChecked?undefined:result?.pdf?()=>setCropFallback(true):undefined);
- if((!today||coversReady&&lookupReady)&&(!thumbnail||lookupReady)&&result?.pdf&&(!result.figure||cropFallback))return <PdfRecoveredFigure pdf={result.pdf} locale={locale} detail={detail} thumbnail={thumbnail} today={today}
+ if((!today||coversReady&&lookupReady)&&(!thumbnail||lookupReady)&&result?.pdf&&(!result.figure||cropFallback))return <PdfRecoveredFigure key={result.pdf.url} localFallback={localFallback} pdf={result.pdf} alternates={result.alternatePdfs} locale={locale} detail={detail} thumbnail={thumbnail} today={today}
   endpoint={'/api/paper-figure?'+new URLSearchParams({spaceId,paperId,pdf:'1',...(openFallback?{tier:'open'}:{})})}/>;
  if(result?.figure){
   const figures=[result.figure,...result.moreFigures||[]];
@@ -448,6 +526,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
     {detail&&result.alternateFullTextUrl&&<a href={result.alternateFullTextUrl} target="_blank" rel="noreferrer">{zh?'在线阅读全文与图表':'Read the full text and figures online'} ↗</a>}
     {retryLookup}
    </div>
+   {!checkingAlternatives&&localFallback}
   </div>;
  }
  return <div className="pi-paper-figure-state" role="status" data-status={noFigure?'no_figure':sourceOnly?'source_only':loading?'loading':'unavailable'}>
@@ -457,6 +536,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
    ?result?.linkedFigures?.map(item=><FigureSourceLink key={item.label+'|'+item.sourceUrl} item={item} zh={zh}/>)
    :source&&<a href={source} target="_blank" rel="noreferrer">{noFigure?(zh?'查看已核对的全文':'Open the checked full text'):result?.sourceNote==='subscription'?(zh?'打开期刊页（需订阅）':'Open journal (subscription)'):(zh?'到原文查看图表':'Check figures in the paper')}</a>}
   {retryLookup}
+  {!noFigure&&!loading&&!checkingAlternatives&&localFallback}
  </div>;
 }
 
