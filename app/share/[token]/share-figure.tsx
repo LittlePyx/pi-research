@@ -32,7 +32,7 @@ export default function SharedFigure({ image, lookupUrl, locale, lead }: {
   const version = current.version && (zh
     ? { published: "期刊正式版", preprint: "预印本", accepted: "作者接受稿" }[current.version]
     : { published: "Published version", preprint: "Preprint", accepted: "Accepted manuscript" }[current.version]);
-  const license = current.license === "by/4.0" ? "CC BY 4.0" : current.license === "by-nc-nd/4.0" ? "CC BY-NC-ND 4.0" : "";
+  const license = current.license === "optica-vor-oa" ? (zh ? "Optica 开放获取协议 · 限非商业用途" : "Optica Open Access Agreement · Noncommercial use") : current.license === "by/4.0" ? "CC BY 4.0" : current.license === "by-nc-nd/4.0" ? "CC BY-NC-ND 4.0" : "";
 
   return <figure className="share-figure">
     <a href={current.sourceUrl} target="_blank" rel="noreferrer" className={visible.length > 1 ? "share-figure-panels" : undefined}>
@@ -41,6 +41,6 @@ export default function SharedFigure({ image, lookupUrl, locale, lead }: {
         width="288" height="216" loading={lead ? "eager" : "lazy"} decoding="async" referrerPolicy="no-referrer"
         onError={() => setFailed(values => [...values, url])} />) : <span>{zh ? "查看原文图 ↗" : "View original figure ↗"}</span>}
     </a>
-    <figcaption>{[label, current.credit, version, license].filter(Boolean).join(" · ")}</figcaption>
+    <figcaption>{label}{current.credit&&<> · {current.creditUrl?.startsWith("https://")?<a href={current.creditUrl} target="_blank" rel="noreferrer">{current.credit}</a>:current.credit}</>}{version&&" · "+version}{license&&" · "+license}</figcaption>
   </figure>;
 }

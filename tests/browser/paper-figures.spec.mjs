@@ -204,6 +204,9 @@ const originalFigureCases=[
  ['the Google Quantum AI surface-code paper',[
   {title:'Suppressing quantum errors by scaling a surface code logical qubit',doi:'10.1038/s41586-022-05434-1',width:1048,figures:4,version:'期刊正式版'},
  ]],
+ ['the 250 km time-transfer paper',[
+  {title:'Quantum two-way time transfer over a 250 km direct fiber-optic link',doi:'10.1364/OE.536691',lead:'4',width:1093,figures:2,version:'期刊正式版',setup:'6',setupCaption:'双向时间偏差与传递稳定度'},
+ ]],
  ['the Talcott paper',[
   {title:'Quantum entanglement distribution coexisting with high-rate, broadband classical optical communications over a real-world fiber connecting remote, synchronized nodes',doi:'10.1364/opticaq.592786',width:480,figures:7,version:'预印本图版',arxiv:'2602.00253v2',setup:'5',setupCaption:'实验装置图，展示纠缠光源'},
  ]],
@@ -218,7 +221,7 @@ const originalFigureCases=[
  ]],
 ];
 
-for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Today and in the reader',async({page})=>{
+for(const [title,cases] of originalFigureCases)test(title+' show the lead figure in Today and in the reader',async({page})=>{
  const sources=cases.map((source,index)=>({...sample.sources[index],...source,url:'https://doi.org/'+source.doi}));
  const today='/#today?space=acceptance-library';
  const fullSizePath='/brief-demo/spin-rephased-memory-figure-1.png';
@@ -253,8 +256,8 @@ for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Tod
   if(source.verifyPreviewFallback)await expect(cover).toHaveAttribute('src',fullSizePath);
   await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBe(source.width);
   if(!source.arxiv){
-   await card.getByRole('button',{name:'放大原文图 1',exact:true}).click();
-   const original=page.getByRole('dialog',{name:'原文图 1',exact:true});
+   await card.getByRole('button',{name:'放大原文图 '+(source.lead||'1'),exact:true}).click();
+   const original=page.getByRole('dialog',{name:'原文图 '+(source.lead||'1'),exact:true});
    await expect.poll(()=>original.getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
    await expect.poll(()=>original.evaluate(dialog=>{
     const bounds=dialog.getBoundingClientRect();
@@ -266,7 +269,7 @@ for(const [title,cases] of originalFigureCases)test(title+' show Figure 1 in Tod
   await card.getByRole('heading').getByRole('button').click();
   const gallery=page.getByRole('region',{name:'论文原图'});
   await expect(gallery.locator('.pi-figure-gallery-position')).toHaveText('1 / '+source.figures);
-  await expect(gallery.getByRole('button',{name:'图 1',exact:true})).toHaveAttribute('aria-current','true');
+  await expect(gallery.getByRole('button',{name:'图 '+(source.lead||'1'),exact:true})).toHaveAttribute('aria-current','true');
   await expect.poll(()=>gallery.locator('.pi-figure-slide').first().getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
   await expect(gallery.locator('.pi-figure-slide').first().locator('figcaption')).toContainText(source.version);
   if(source.setup){
@@ -330,6 +333,8 @@ test('the 250 km time-transfer paper keeps six numbered source links through a l
  const sources=page.locator('.pi-public-figure-links');
  for(const reload of [false,true]){
   if(reload)await page.reload();
+  await expect.poll(()=>page.getByRole('img',{name:'250 公里双向时间传递实验装置',exact:true}).first().evaluate(img=>img.naturalWidth)).toBe(1093);
+  await page.getByText('图号与原文入口',{exact:true}).click();
   await expect(sources.getByRole('link',{name:/^图 [1-6] ·/})).toHaveCount(6);
   await expect(sources.getByRole('link',{name:/^图 4 ·/})).toHaveAttribute('href',/oe-32-25-43805&seq=0#page=6$/);
   await expect(sources.getByRole('link',{name:/^图 6 ·/})).toHaveAttribute('href',/#page=8$/);

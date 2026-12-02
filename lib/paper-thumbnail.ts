@@ -2,7 +2,7 @@ import { editorialPaperFigure, figureDoi } from "./editorial-paper-figure";
 import { figureArxivId, localFigureThumbnailUrl, type PaperFigure } from "./paper-figure";
 
 type PaperIdentity = { id: string; canonicalId?: string; doi?: string | null; url?: string };
-export type PaperThumbnail = Pick<PaperFigure, "label" | "sourceUrl" | "credit" | "version" | "license" | "method"> & { url: string };
+export type PaperThumbnail = Pick<PaperFigure, "label" | "sourceUrl" | "credit" | "creditUrl" | "version" | "license" | "method"> & { url: string };
 type StoredThumbnailMetadata = Omit<PaperThumbnail, "url"> & Partial<Pick<PaperFigure, "caption" | "captionEn" | "originalUrl">>;
 export const PDF_CROP_BYTES = 740_000;
 export const PDF_THUMBNAIL_BYTES = 48_000;
@@ -38,8 +38,8 @@ export function reusableThumbnailUrl(figure: PaperFigure | null | undefined) {
 }
 
 export function thumbnailMetadata(figure: PaperFigure, url: string): PaperThumbnail {
-  const { label, sourceUrl, credit, version, license, method } = figure;
-  return { url, label, sourceUrl, credit, version, license, method };
+  const { label, sourceUrl, credit, creditUrl, version, license, method } = figure;
+  return { url, label, sourceUrl, credit, ...(creditUrl?{creditUrl}:{}), version, license, method };
 }
 
 export function curatedPaperThumbnail(paper: PaperIdentity): PaperThumbnail | null {

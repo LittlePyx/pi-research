@@ -853,7 +853,8 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(downloaded.status,200);
  assert.match(await downloaded.text(),/^%PDF-/);
  const timeTransfer=await (await get(request('owner','s',timeTransferDoi,true))).json();
- assert.equal(timeTransfer.status,'source_only');
+ assert.equal(timeTransfer.status,'available');
+ assert.deepEqual([timeTransfer.figure,...timeTransfer.moreFigures].map(fig=>[fig.label,fig.license]),[['4','optica-vor-oa'],['6','optica-vor-oa']]);
  assert.equal(timeTransfer.sourceUrl,opticaPdf);
  assert.deepEqual(timeTransfer.linkedFigures.map(item=>[item.label,new URL(item.sourceUrl).hash]),
   ['3','4','6','6','8','8'].map((page,i)=>[String(i+1),'#page='+page]));

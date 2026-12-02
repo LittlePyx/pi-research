@@ -52,7 +52,9 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
  const title=figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
  const caption=(!zh&&figure.captionEn)||figure.caption;
- const license=figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
+ const optica=figure.license==='optica-vor-oa';
+ const license=optica?(zh?'Optica 开放获取协议 · 限非商业用途':'Optica Open Access Agreement · Noncommercial use'):figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
+ const credit=figure.credit&&https(figure.creditUrl)?<a href={figure.creditUrl} target="_blank" rel="noreferrer">{figure.credit}</a>:figure.credit;
  const version=figure.version==='preprint'?(zh?'预印本图版':'Preprint figure'):
   figure.version==='published'?(zh?'期刊正式版':'Published version'):
   figure.version==='accepted'?(zh?'作者接受稿':'Accepted manuscript'):undefined;
@@ -115,10 +117,10 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
   {!thumbnail&&(readingCaption!==undefined||detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption>
    {(readingCaption||caption)&&<span className="pi-figure-caption-text"><MathText>{readingCaption||caption}</MathText></span>}
    <small>
-   {figure.credit&&<>{figure.credit} · </>}
+   {credit&&<>{credit} · </>}
    {version&&<>{version} · </>}
    {figure.method==='pdf_crop'&&(zh?'原文 PDF 裁图 · ':'Cropped from the source PDF · ')}
-   {license&&<><a href={'https://creativecommons.org/licenses/'+figure.license+'/'}>{license}</a>{!sourceAlreadyLinked&&' · '}</>}
+   {license&&<><a href={optica?'https://doi.org/10.1364/OA_License_v2#VOR-OA':'https://creativecommons.org/licenses/'+figure.license+'/'}>{license}</a>{!sourceAlreadyLinked&&' · '}</>}
    {!sourceAlreadyLinked&&<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原文图注':'View original figure caption')}</a>}
    {failed.length>0&&<button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([])}}>{zh?'重载分图':'Reload panels'}</button>}
   </small>
@@ -128,7 +130,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
    <button ref={closeButton} className="pi-figure-close" type="button" onClick={()=>dialog.current?.close()} aria-label={zh?'关闭图片':'Close figure'}>×</button>
    {enlarged&&imagePanels(true)}
    <p><MathText>{caption}</MathText></p>
-   {thumbnail&&<p>{[title,figure.credit,version,figure.method==='pdf_crop'?(zh?'原文 PDF 裁图':'Cropped from the source PDF'):undefined,license].filter(Boolean).join(' · ')}</p>}
+   {(thumbnail||optica)&&<p>{[title,figure.credit,version,figure.method==='pdf_crop'?(zh?'原文 PDF 裁图':'Cropped from the source PDF'):undefined,license].filter(Boolean).join(' · ')}</p>}
    <a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原论文图注':'View original figure caption')}</a>
   </dialog>
  </figure>;
@@ -404,13 +406,17 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
    const next=covers.find(item=>!failedCovers.includes(figureKey(item)));
    const cover=next||covers[covers.length-1];
    const key=figureKey(cover);
-   return <OriginalFigure key={key} figure={cover} locale={locale} detail={false} thumbnail={thumbnail} progressive={today} lazy={defer||thumbnail} links={result.linkedFigures}
+   return <OriginalFigure key={key} figure={cover} locale={locale} detail={false} thumbnail={thumbnail} progressive={today} lazy={defer||thumbnail} links={result.alternateFullTextUrl?undefined:result.linkedFigures}
     onUnavailable={recoverImage||((!openFallback||openChecked)&&next?()=>setFailedCovers(current=>current.includes(key)?current:[...current,key]):undefined)}/>;
   }
   if(figures.length===1)return <OriginalFigure key={figureKey(result.figure)} figure={result.figure} locale={locale} detail links={result.linkedFigures} onUnavailable={recoverImage}/>;
   return <div className="pi-paper-figures">
-   {result.linkedFigures?.map(item=><FigureSourceLink key={item.label+'|'+item.sourceUrl} item={item} zh={zh}/>)}
+   {!result.alternateFullTextUrl&&result.linkedFigures?.map(item=><FigureSourceLink key={item.label+'|'+item.sourceUrl} item={item} zh={zh}/>)}
    <PaperFigureGallery key={figures.map(figureKey).join('\n')} figures={figures} locale={locale} onPrimaryUnavailable={recoverImage}/>
+   {result.alternateFullTextUrl&&<details><summary>{zh?'图号与原文入口':'Figure links and full text'}</summary><div className="pi-public-figure-links">
+    {result.linkedFigures?.map(item=><FigureSourceLink key={item.label+'|'+item.sourceUrl} item={item} zh={zh}/>)}
+    <a href={result.alternateFullTextUrl} target="_blank" rel="noreferrer">{zh?'在线阅读全文与图表':'Read the full text and figures online'} ↗</a>
+   </div></details>}
   </div>;
  }
  const noFigure=result?.status==='no_figure';
