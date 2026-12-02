@@ -46,7 +46,7 @@ import "./components/research-memory-sources.css";
 import { QualityReviewStatus, type AbstractPaperStatus } from "./components/quality-review-status";
 import { supplementaryReading, fieldBriefReading } from "../lib/supplementary-reading.mjs";
 
-import { FormEvent, type ReactNode, lazy, Suspense, useEffect, useEffectEvent, useCallback, useMemo, useRef, useState } from "react";
+import { FormEvent, type DOMAttributes, type ReactNode, lazy, Suspense, useEffect, useEffectEvent, useCallback, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { MathText } from "./components/math-text";
 import { InterfaceIcon, type InterfaceIconName } from "./components/interface-icon";
@@ -1397,6 +1397,19 @@ function routeManagementAttention(track: ResearchTrack, locale: Locale) {
   if (["retryable", "degraded"].includes(researchRouteOperationalStatus(track))) return locale === "zh" ? "运行待恢复" : "Recovery needed";
   return "";
 }
+
+function showRouteHint(button: HTMLButtonElement) {
+  delete button.dataset.hideHint;
+  for (const other of button.closest(".pi-lead-actions")?.querySelectorAll<HTMLButtonElement>("button[aria-describedby]") ?? []) {
+    if (other !== button) other.dataset.hideHint = "true";
+  }
+}
+
+const routeHintEvents = {
+  onKeyDown(event) { if (event.key === "Escape") event.currentTarget.dataset.hideHint = "true"; },
+  onPointerEnter(event) { showRouteHint(event.currentTarget); },
+  onFocus(event) { showRouteHint(event.currentTarget); },
+} satisfies DOMAttributes<HTMLButtonElement>;
 
 function RouteDiscoveryRecords({ locale, needsAttention, lastScan, children }: { locale: Locale; needsAttention: boolean; lastScan?: string | null; children: ReactNode }) {
   const [open, setOpen] = useState(needsAttention);
@@ -5546,9 +5559,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         aria-label={inList ? `${label} · ${zh ? track.titleZh : track.titleEn}` : label}
         aria-checked={active} aria-busy={saving || undefined} disabled={Boolean(mapAction)}
         aria-describedby={hintId}
-        onKeyDown={event => { if (event.key === "Escape") event.currentTarget.dataset.hideHint = "true"; }}
-        onPointerEnter={event => { delete event.currentTarget.dataset.hideHint; }}
-        onFocus={event => { delete event.currentTarget.dataset.hideHint; }}
+        {...routeHintEvents}
         onClick={() => void setResearchDirectionMonitoring(track, active ? "paused" : "active")}>
         <InterfaceIcon name={saving ? "loading" : "today"} />
         <i aria-hidden="true" />
@@ -5560,15 +5571,18 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const renderRouteListActions = (track: ResearchTrack) => {
     const zh = locale === "zh";
     const searching = mapAction === track.id;
+    const hintId = `search-once-help-${track.id}`;
     const result = routeNotice && routeNotice.area !== "scope" && routeNotice.spaceId === activeSpace.id && routeNotice.trackId === track.id ? routeNotice : null;
     return <>
       <div className="pi-lead-actions">
-        <button type="button" className="pi-lead-search" disabled={Boolean(mapAction)} aria-busy={searching || undefined}
-          aria-label={zh ? `查找一次 · ${track.titleZh}` : `Search once · ${track.titleEn}`}
-          onClick={() => void expandResearchTrack(track, true)}>
-          <InterfaceIcon name={searching ? "loading" : "search"} />
-          {searching ? (zh ? "查找中" : "Searching") : (zh ? "查找一次" : "Search once")}
-        </button>
+        <div className="pi-discovery-control">
+          <button type="button" className="pi-lead-search" disabled={Boolean(mapAction)} aria-busy={searching || undefined}
+            aria-label={zh ? `查找一次 · ${track.titleZh}` : `Search once · ${track.titleEn}`}
+            aria-describedby={hintId} {...routeHintEvents} onClick={() => void expandResearchTrack(track, true)}>
+            <InterfaceIcon name={searching ? "loading" : "search"} />
+          </button>
+          <span className="pi-scan-hint" id={hintId} role="tooltip">{zh ? "为这条路线查找一次论文" : "Search for papers on this route once"}</span>
+        </div>
         {renderDiscoverySwitch(track, true)}
       </div>
       {result && <p className="pi-lead-search-result" role={result.error ? "alert" : "status"}>{result.message}</p>}

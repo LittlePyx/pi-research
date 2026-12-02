@@ -608,6 +608,18 @@ test('the route list toggles discovery in place and stays in sync with route mat
   const filter=list.getByRole('textbox',{name:'查找研究线索'});
   await filter.fill('量子编码');
   const listSearch=row.getByRole('button',{name:'查找一次 · 量子编码条件比较'});
+  await expect(listSearch).toHaveText('');
+  await expect(listSearch).toHaveAccessibleDescription('为这条路线查找一次论文');
+  const searchHint=row.locator('[role="tooltip"]').filter({hasText:'为这条路线查找一次论文'});
+  await expect(searchHint).toBeHidden();
+  await listSearch.focus();
+  await expect(searchHint).toBeVisible();
+  await listSearch.press('Escape');
+  await expect(searchHint).toBeHidden();
+  if (await page.evaluate(()=>matchMedia('(hover:hover)').matches)) {
+    await listSearch.hover();
+    await expect(searchHint).toBeVisible();
+  }
   const listResult=page.waitForResponse(response=>response.url().endsWith('/api/research-map')
     && response.request().method()==='POST' && response.request().postDataJSON()?.oneOff===true);
   await listSearch.click();
@@ -619,12 +631,14 @@ test('the route list toggles discovery in place and stays in sync with route mat
   await expect(page).toHaveURL(/#threads\?/);
   await expect(toggle).not.toBeChecked();
   await expect(toggle).toHaveText('');
-  const fits=await row.locator('.pi-lead-actions').evaluate(el=>{
-    const box=el.getBoundingClientRect();
-    const buttons=[...el.querySelectorAll('button')].map(b=>b.getBoundingClientRect());
-    return box.left>=0 && box.right<=document.documentElement.clientWidth && buttons[0].right<=buttons[1].left && buttons[0].top===buttons[1].top;
-  });
-  expect(fits).toBe(true);
+  const bounds=await row.locator('.pi-lead-actions button').evaluateAll(buttons=>buttons.map(button=>button.getBoundingClientRect().toJSON()));
+  const [searchBox,switchBox]=bounds;
+  expect(searchBox.left).toBeGreaterThanOrEqual(0);
+  expect(searchBox.right).toBeLessThanOrEqual(switchBox.left);
+  expect(switchBox.right).toBeLessThanOrEqual(await page.evaluate(()=>document.documentElement.clientWidth));
+  expect(Math.abs((searchBox.top+searchBox.height/2)-(switchBox.top+switchBox.height/2))).toBeLessThanOrEqual(1);
+  expect(searchBox.width).toBeGreaterThanOrEqual(44);
+  expect(searchBox.height).toBeGreaterThanOrEqual(44);
   await row.screenshot({path:info.outputPath('route-list-actions.png')});
   await row.getByRole('button',{name:'进入研究：量子编码条件比较'}).click();
   await expect(page.getByRole('switch',{name:'每日扫描',exact:true})).not.toBeChecked();

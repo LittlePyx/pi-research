@@ -69,8 +69,10 @@
   font-size:.875rem; line-height:1.55; font-weight:400; visibility:hidden;
 }
 .pi-discovery-control:focus-within .pi-scan-hint { visibility:visible; }
-@media (hover:hover) { .pi-discovery-control:hover .pi-scan-hint { visibility:visible; } }
-.pi-discovery-control .pi-discovery-switch[data-hide-hint] + .pi-scan-hint { visibility:hidden; }
+@media (hover:hover) {
+  .pi-discovery-control:hover .pi-scan-hint { visibility:visible; }
+}
+.pi-discovery-control button[data-hide-hint] + .pi-scan-hint { visibility:hidden; }
 .v2-app.pi-workspace .pi-lead-meta:has(.pi-lead-actions) { align-items:center; }
 .pi-lead-actions { display:inline-flex; align-items:center; gap:6px; margin-inline-start:auto; }
 .v2-app.pi-workspace .pi-lead-actions button, .v2-app.pi-workspace .pi-route-head-meta .pi-discovery-switch {
@@ -81,6 +83,8 @@
 .pi-lead-actions .pi-icon, .pi-discovery-switch .pi-icon { width:16px; height:16px; }
 .v2-app.pi-workspace .pi-lead-actions button:enabled:hover,
 .v2-app.pi-workspace .pi-route-head-meta .pi-discovery-switch:enabled:hover { color:#245494; background:#eff4fa; }
+.v2-app.pi-workspace .pi-lead-actions .pi-discovery-control > button { block-size:44px; }
+.v2-app.pi-workspace .pi-lead-actions .pi-lead-search { inline-size:44px; padding:0; }
 .pi-lead-search:focus-visible { outline:2px solid #356da3; }
 .pi-lead-search:disabled { opacity:.65; }
 .v2-app.pi-workspace .pi-lead-search-result {
