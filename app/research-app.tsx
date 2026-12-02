@@ -5345,13 +5345,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const paperLimits = locale === "zh" ? selectedMonitorPaper?.limitationsZh : selectedMonitorPaper?.limitationsEn;
   const overviewParagraph=paperOverview(selectedMonitorPaper,locale);
   const paperFigureSource = editorialPaperFigure(selectedMonitorPaper?.doi, selectedMonitorPaper?.url);
-  const todayCovers = useTodayCovers(activeSpace.id, view==="today" && todaySurface==="home" && !demo ? [
-    ...(taskBriefState.brief?.records.flatMap(record=>record.selected&&record.paperId?[record.paperId]:[])||[]),
-    ...(todayEdition?[]:additionalTodayPapers.map(paper=>paper.id)),
-  ] : []);
+  const showTodayCovers = view==="today" && todaySurface==="home" && !demo;
+  const todayCovers = useTodayCovers(activeSpace.id, showTodayCovers ? editionPaperIds[0] : undefined,
+    showTodayCovers ? [...editionPaperIds, ...(todayEdition?[]:additionalTodayPapers.map(paper=>paper.id))] : []);
   const todayPaperFigure = (paper:MonitorPaper) =>
     <Suspense fallback={null}><PaperFigure key={activeSpace.id+":"+paper.id} spaceId={activeSpace.id} paperId={paper.id} demo={demo} locale={locale} defer thumbnail today
-      coversReady={todayCovers.ready} savedCover={todayCovers.covers?.[paper.id]||monitor?.todayCovers?.[paper.id]} initial={editorialPaperFigure(paper.doi,paper.url)} originalUrl={/^https?:\/\//i.test(paper.url)?paper.url:undefined}/></Suspense>;
+      coversReady={todayCovers.readyFor(paper.id)} savedCover={todayCovers.covers?.[paper.id]||monitor?.todayCovers?.[paper.id]} initial={editorialPaperFigure(paper.doi,paper.url)} originalUrl={/^https?:\/\//i.test(paper.url)?paper.url:undefined}/></Suspense>;
   const unreadRecommendations = todaySurface==="home"&&!todayEdition&&additionalTodayPapers.length>0 ? <section id="today-unread-reading" className="v2-today-more pi-unread-recommendations" aria-labelledby="today-unread-reading-title">
     <header className="pi-unread-heading"><h2 id="today-unread-reading-title">{locale === "zh" ? "其他未读推荐" : "Other unread recommendations"}</h2><span>{additionalTodayPapers.length} {locale === "zh" ? "篇" : "papers"}</span></header>
     <div className="pi-reading-list">{additionalTodayPapers.map((paper) => {

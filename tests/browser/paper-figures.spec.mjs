@@ -150,6 +150,48 @@ test('Today and the paper reader display the same mathematical figure caption on
  expect(await dialog.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
 });
 
+test('Today displays the lead original while the cover index and thumbnail are stalled',async({page})=>{
+ const [lead,other]=sample.sources;
+ const filename='fitzke-star-qkd-figure-1';
+ const preview='/brief-demo/thumbs/'+filename+'.webp';
+ const original='/brief-demo/'+filename+'.png';
+ const release=Promise.withResolvers();
+ const batches=[];
+ let previewRequested=false;
+ await page.route(url=>url.pathname==='/api/task-brief'&&url.searchParams.has('archive'),route=>route.fulfill({json:{
+  brief:{snapshotId:'slow-figure',capturedAt:'2026-11-25T03:00:00Z',job:{trigger:'manual'},scope:{problemId:null},
+   summary:{briefDate:'2026-11-25'},records:[lead,other].map(p=>({paperId:p.id,title:p.title,doi:'10.9999/slow',url:'https://doi.org/10.9999/slow',selected:true,queries:[]})),currentStates:[],
+   coverage:{bounded:false,capturedCount:2,candidateCount:2,reviewCount:2}},
+  archive:{editions:[],currentId:'slow-figure',changes:null}}}));
+ await page.route(url=>url.pathname==='/api/library-thumbnail'&&url.searchParams.has('coverId'),async route=>{
+  batches.push(new URL(route.request().url()).searchParams.getAll('coverId'));
+  await release.promise;
+  await route.fulfill({json:{covers:{}}});
+ });
+ await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===lead.id,route=>
+  route.fulfill({json:{status:'available',figure:{label:'1',url:original,caption:'Fast original',sourceUrl:'https://example.test/figure/1'}}}));
+ await page.route(url=>url.pathname===preview,async route=>{
+  previewRequested=true;
+  await release.promise;
+  await route.continue();
+ });
+ try{
+  await page.goto('/__acceptance/start');
+  await page.goto('/#today?space=acceptance-library',{waitUntil:'domcontentloaded'});
+  const story=page.getByRole('region',{name:'本期主推',exact:true}).getByRole('article').first();
+  await expect(story.getByRole('button',{name:lead.title,exact:true})).toBeEnabled();
+  const image=story.getByRole('img',{name:'Fast original'});
+  await expect.poll(()=>previewRequested).toBe(true);
+  await expect(image).toHaveAttribute('src',original);
+  await expect.poll(()=>image.evaluate(el=>el.naturalWidth)).toBe(800);
+  expect(batches).toContainEqual([lead.id]);
+  expect(batches.some(ids=>ids.includes(other.id)&&!ids.includes(lead.id))).toBe(true);
+ }finally{
+  release.resolve();
+  await page.unrouteAll({behavior:'wait'});
+ }
+});
+
 const originalFigureCases=[
  ['the verified chip and Berlin papers',[
   {title:'Chip-to-Chip Entanglement Distribution Over an 80-km Multicore Fiber Link',doi:'10.1103/594z-74r2',width:1335,figures:3,version:'预印本图版'},

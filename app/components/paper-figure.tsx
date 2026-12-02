@@ -45,7 +45,8 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  const zh=locale==='zh';
  const [failed,setFailed]=useState<number[]>([]),[retry,setRetry]=useState(0),[enlarged,setEnlarged]=useState(false);
  const [previewFailed,setPreviewFailed]=useState(false);
- const [loadedPreview,setLoadedPreview]=useState<string>();
+ const artwork=useRef<HTMLElement>(null);
+ const [nearViewport,setNearViewport]=useState(false);
  const [decodedOriginal,setDecodedOriginal]=useState<string>();
  const [failedOriginal,setFailedOriginal]=useState<string>();
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
@@ -63,16 +64,26 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  const fullSizePreview=!detail&&!thumbnail&&images.length===1&&originalUrl!==previewUrl&&originalUrl!==failedOriginal;
  const displayOriginal=fullSizePreview&&(!progressive||decodedOriginal===originalUrl||previewFailed);
  const unavailable=failed.length===images.length;
+ // Only the lead starts eagerly. Other large previews upgrade near the viewport.
  useEffect(()=>{
-  if(!progressive||!fullSizePreview||previewFailed||loadedPreview!==previewUrl)return;
+  if(!progressive||!lazy||!fullSizePreview||nearViewport||!artwork.current)return;
+  if(typeof IntersectionObserver==='undefined'){setNearViewport(true);return}
+  const observer=new IntersectionObserver(entries=>{
+   if(entries.some(entry=>entry.isIntersecting)){setNearViewport(true);observer.disconnect()}
+  },{rootMargin:'160px 0px'});
+  observer.observe(artwork.current);
+  return()=>observer.disconnect();
+ },[progressive,lazy,fullSizePreview,nearViewport]);
+ useEffect(()=>{
+  if(!progressive||!fullSizePreview||previewFailed||(lazy&&!nearViewport))return;
   const image=new Image();
   image.referrerPolicy='no-referrer';
-  image.fetchPriority='low';
+  image.fetchPriority=lazy?'low':'auto';
   image.src=originalUrl;
   let current=true;
   void image.decode().then(()=>{if(current)setDecodedOriginal(originalUrl)}).catch(()=>undefined);
   return()=>{current=false};
- },[progressive,fullSizePreview,previewFailed,loadedPreview,previewUrl,originalUrl]);
+ },[progressive,fullSizePreview,previewFailed,lazy,nearViewport,originalUrl]);
  useEffect(()=>{if(unavailable)onUnavailable?.()},[unavailable,onUnavailable]);
  const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
   {images.map((preview,index)=>{
@@ -82,10 +93,10 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
   </span>:<img key={index+':'+retry} src={retry&&!url.startsWith('data:')?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
    alt={images.length===1?plainMathText(caption)||title:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
    loading={!inDialog&&lazy?'lazy':undefined} decoding="async"
-   fetchPriority={progressive&&!inDialog&&displayOriginal?'low':undefined}
-   onLoad={progressive&&!inDialog&&!displayOriginal&&fullSizePreview?()=>setLoadedPreview(previewUrl):undefined}
+   fetchPriority={progressive&&!inDialog&&!lazy&&index===0?'high':undefined}
    onError={inDialog?undefined:()=>{
-    if(displayOriginal)setFailedOriginal(originalUrl);
+    if(displayOriginal&&!previewFailed)setFailedOriginal(originalUrl);
+    else if(displayOriginal)setFailed(current=>current.includes(index)?current:[...current,index]);
     else if(url===localPreview||progressive&&fullSizePreview)setPreviewFailed(true);
     else setFailed(current=>current.includes(index)?current:[...current,index]);
    }}/>;
@@ -96,7 +107,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
   <button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([]);setFailedOriginal(undefined)}}>{zh?'重新加载':'Reload figure'}</button>
   <a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图':'View original figure'}</a>
  </div>;
- return <figure className={thumbnail?'pi-poster-figure pi-figure-thumbnail':'pi-poster-figure'}>
+ return <figure ref={artwork} className={thumbnail?'pi-poster-figure pi-figure-thumbnail':'pi-poster-figure'}>
   <button type="button" onClick={()=>{setEnlarged(true);dialog.current?.showModal();closeButton.current?.focus()}} aria-label={zh?'放大'+title:figure.label?'Enlarge figure '+figure.label:'Enlarge first figure'}>
    {imagePanels(false)}
    {!thumbnail&&<span>{title} · {zh?'点击放大':'Enlarge'}</span>}
@@ -340,7 +351,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  const result:PaperFigureResult|null|undefined=preview?{status:'available',figure:preview}:
   loaded?.status==='unavailable'&&initial?.status==='source_only'?initial:loaded??initial;
  const known=Boolean(preview||initial?.status==='no_figure'||initial?.figure&&(initial.moreFigures?.length||!detail&&initial.figure.method!=='pdf_crop'));
- const lookupReady=detail||!defer&&!today||visible;
+ const lookupReady=detail||!defer&&(!today||!thumbnail)||visible;
  const complete=Boolean(initial?.figure);
  useEffect(()=>{
   if(lookupReady||demo||known||!placeholder.current)return;

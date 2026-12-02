@@ -45,7 +45,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  searchPapers?:{id:string;researchProblemId?:string}[];
  taskBrief?:TaskBriefView|null;taskBriefError?:boolean;retryTaskBrief?:()=>void;overview?:DigestOverviewData|null;onLibrary?:()=>void;discoveryNoticeVisible?:boolean;
  mode?:"home"|"reading"|"discovery";fallbackPapers?:Reading[];onFeaturedReadings?:(ids:string[])=>void;
- published?:boolean;archived?:boolean;briefLoading?:boolean;unreadRecommendations?:ReactNode;todayCovers?:{covers?:Record<string,SavedCover>;ready:boolean};
+ published?:boolean;archived?:boolean;briefLoading?:boolean;unreadRecommendations?:ReactNode;todayCovers?:{covers?:Record<string,SavedCover>;readyFor:(id:string)=>boolean};
 }) {
  const zh=locale==='zh';
  const [result,setResult]=useState<Result|null>(null),[editing,setEditing]=useState(false),[question,setQuestion]=useState(''),[seed,setSeed]=useState('');
@@ -162,7 +162,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const readingFigure=(id:string,defer=false,thumbnail=false)=>{
   const meta=metadataFor(id);
   return <Suspense fallback={null}><PaperFigure key={spaceId+":"+id} spaceId={spaceId} paperId={id} demo={demo} locale={locale}
-   defer={defer} thumbnail={thumbnail} today={mode==='home'} coversReady={todayCovers?.ready}
+   defer={defer} thumbnail={thumbnail} today={mode==='home'} coversReady={todayCovers?.readyFor(id)}
    savedCover={todayCovers?.covers?.[id]||currentBrief?.covers?.[id]} initial={editorialPaperFigure(meta?.doi,meta?.url)} originalUrl={meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined}/></Suspense>;
  };
  const showEditionRecommendations=(published||!readError)&&moreReadings.length>0;

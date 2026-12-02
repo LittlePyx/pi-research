@@ -231,8 +231,8 @@ test('Today groups all remaining selections and unread recommendations with orig
  await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBe(800);
  const secondary=feature.getByRole('img',{name:secondFigure.caption,exact:true});
  await expect(secondary).toHaveAttribute('loading','lazy');
- await expect(secondary).toHaveAttribute('src',secondFigure.originalUrl);
  await secondary.scrollIntoViewIfNeeded();
+ await expect(secondary).toHaveAttribute('src',secondFigure.originalUrl);
  await expect.poll(()=>secondary.evaluate(img=>img.naturalWidth)).toBe(800);
  await expect(story.getByRole('button',{name:'阅读提示',exact:true})).toHaveCount(0);
  const evidence=story.locator('.pi-bulletin-finding-header').getByRole('button',{name:'摘要依据',exact:true});
