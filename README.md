@@ -107,3 +107,10 @@ GitHub Actions separates code regressions from production operations:
 Pi Research stores structured research state in D1. Scan jobs, source/query coverage, candidate provenance, AI decisions, delivery state, feedback, research tracks, paper edges, learning paths, imports, and share snapshots are durable and scoped to one anonymous workspace and research space.
 
 The scheduled worker is configured to check due research spaces every 10 minutes; actual wake intervals must be verified from runtime records. Each space normally completes one scan every 24 hours; failed jobs preserve discovered candidates and completed AI review batches so retries do not start from zero.
+
+
+### 论文配图排查
+
+在论文库的「导出资料」中查看全库配图检查。先确认已有的是图片文件、图片外链还是 PDF 页码。能读取且许可允许复用的 PDF 应核对图注、裁图，并验证清晰图和缩略图都能重新打开。
+
+遇到 `nextCheck: author_institution`，用 DOI、题名和作者查找作者所在单位的论文库或成果报道。核对论文版本、图注、装置标记或坐标轴以及原图署名与许可。将报道图号和论文图号分别记入 `lib/verified-institutional-figures.ts`，同时记录报道地址、原始图像文件和原文页码。只找到部分图时，为其余已定位的图保留原文入口。新增来源后在断开查图接口的情况下验证今日页、论文详情和放大图。

@@ -1,3 +1,4 @@
+import { verifiedInstitutionalFigures } from "./verified-institutional-figures.ts";
 import { verifiedPublisherFigureSets } from "./verified-publisher-figures.ts";
 import { quantumEditorial } from "./quantum-experiment-preview.mjs";
 import { figureArxivId, type PaperFigure, type PaperFigureResult } from "./paper-figure.ts";
@@ -202,28 +203,8 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
       url:html+"/"+file,sourceUrl:html+"#"+anchor,label:"1",credit,caption,captionEn,version:"preprint",
     }};
   }
-  if(normalizedDoi==="10.1364/oe.536691"){
-    const pdf="https://opg.optica.org/viewmedia.cfm?URI=oe-32-25-43805&seq=0";
-    // Pages are counted from the first page of the version of record (journal page 43805).
-    const figures=[
-      [3,"光纤瑞利后向散射的测量装置","Setup for measuring Rayleigh backscattering"],
-      [4,"透射与后向散射光功率及光谱","Transmitted and backscattered power and spectra"],
-      [6,"量子与经典方法的信噪比随链长的变化","Signal-to-noise ratio versus fiber length"],
-      [6,"250 公里双向时间传递实验装置","250 km two-way time-transfer setup"],
-      [8,"有无波分滤波时的光子到达时间关联","Arrival-time correlations with and without wavelength filtering"],
-      [8,"双向时间偏差与传递稳定度","Two-way clock offset and time-transfer stability"],
-    ] as const;
-    const linkedFigures=figures.map(([page,caption,captionEn],i)=>({label:String(i+1),sourceUrl:pdf+"#page="+page,caption,captionEn}));
-    // NTSC's report reproduces journal Figs. 4 and 6 as its local Figs. 1 and 2.
-    // https://ntsc.cas.cn/xwzx_/kyjz/202412/t20241201_7448648.html
-    const original=(number:4|6):PaperFigure=>({...linkedFigures[number-1],
-      url:"/brief-demo/shi-250km-time-transfer-figure-"+number+".png",
-      credit:"Bingke Shi et al. · NTSC, CAS · Opt. Express 32, 43805–43814 (2024) · © 2024 Optica Publishing Group",
-      creditUrl:"https://doi.org/10.1364/OE.536691",version:"published",license:"optica-vor-oa",
-    });
-    return {status:"available",figure:original(4),moreFigures:[original(6)],sourceUrl:pdf,linkedFigures,
-      alternateFullTextUrl:"https://www.researchgate.net/publication/385716258_Quantum_two-way_time_transfer_over_a_250_km_direct_fiber-optic_link"};
-  }
+  const institutional=verifiedInstitutionalFigures(normalizedDoi);
+  if(institutional)return institutional;
   if(normalizedDoi==="10.1364/optica.439827")return {
     status:"source_only",sourceNote:"public_pdf",sourceUrl:timeLensPdf,figure:null,
     linkedFigures:[

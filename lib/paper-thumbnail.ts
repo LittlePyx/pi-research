@@ -31,7 +31,9 @@ export function reusableThumbnailUrl(figure: PaperFigure | null | undefined) {
   if (!figure || figure.license !== "by/4.0" || !figure.credit || localFigureThumbnailUrl(figure.url)) return null;
   try {
     const url = new URL(figure.url);
-    return url.protocol === "https:" && !url.username && !url.password && !url.port && imageHosts.has(url.hostname) ? url.href : null;
+    return url.protocol === "https:" && !url.username && !url.password && !url.port && (imageHosts.has(url.hostname) ||
+      /^https:\/\/ndownloader\.figshare\.com\/files\/[1-9]\d*$/.test(url.href) ||
+      /^https:\/\/journals\.plos\.org\/plosone\/article\/figure\/image\?size=large&id=10\.1371\/journal\.pone\.\d+\.g\d{3}$/.test(url.href)) ? url.href : null;
   } catch {
     return null;
   }

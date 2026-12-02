@@ -47,7 +47,16 @@ export async function preparePaperThumbnail(
     const figure = result?.figure;
     const source = reusableThumbnailUrl(figure);
     if (!source || !figure) { outcome = "unavailable"; return; }
-    const response = await fetch(source, { redirect: "manual", signal: AbortSignal.timeout(6000) });
+    const signal = AbortSignal.timeout(6000);
+    let response = await fetch(source, { redirect: "manual", signal });
+    if (source.startsWith("https://ndownloader.figshare.com/files/") && [302, 303, 307].includes(response.status)) {
+      const location = response.headers.get("location");
+      await response.body?.cancel();
+      if (!location || !URL.canParse(location)) return;
+      const target = new URL(location);
+      if (target.origin !== "https://44c1cec316ec56bca76dfd65d2882b20.r2.cloudflarestorage.com" || target.username || target.password) return;
+      response = await fetch(target, { redirect: "manual", signal });
+    }
     const original = await readImageBytes(response,images?5_000_000:PDF_CROP_BYTES);
     if(!original||!rasterImageContentType(original))return;
     const resized = images && await (async()=>{

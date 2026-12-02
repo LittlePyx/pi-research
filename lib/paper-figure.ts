@@ -3,7 +3,7 @@ import {parseDataCiteArxivRecords} from './discovery/datacite.ts';
 import {publicationText} from './publication-text.ts';
 export type PaperFigure={url:string;originalUrl?:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;creditUrl?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'by-nc-nd/4.0'|'optica-vor-oa';method?:'pdf_crop'};
 export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
-export type PaperFigurePdf={url:string;sourceUrl?:string;version:'published'|'preprint';credit:string;figures:{label:string;caption:string}[]};
+export type PaperFigurePdf={license?:'by/4.0'|'optica-vor-oa';url:string;sourceUrl?:string;version:'published'|'preprint';credit:string;figures:{label:string;caption:string}[]};
 export type PaperFigureResult={
  status:'available'|'no_figure'|'unavailable'|'source_only';
  figure:PaperFigure|null;

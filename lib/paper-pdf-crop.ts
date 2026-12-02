@@ -73,7 +73,7 @@ function artworkBounds(context:CanvasRenderingContext2D,strip:Strip){
 
 export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:AbortSignal):Promise<PaperFigure|null>{
   signal.throwIfAborted();
-  const cacheKey=JSON.stringify([endpoint,source.url,source.sourceUrl,source.credit,source.version,source.figures]);
+  const cacheKey=JSON.stringify([endpoint,source.url,source.sourceUrl,source.credit,source.version,source.license,source.figures]);
   const cached=recoveredFigures.get(cacheKey);
   if(cached)return cached;
   const persistent=await openFigureCache(cacheKey).catch(()=>null);
@@ -140,7 +140,7 @@ export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:
         result.width=crop.width;result.height=crop.height;
         result.getContext('2d')?.drawImage(canvas,crop.x,crop.y,crop.width,crop.height,0,0,crop.width,crop.height);
         const url=result.toDataURL('image/png');
-        const figure:PaperFigure={url,label:mark[1],caption,credit:source.credit,version:source.version,method:'pdf_crop',license:'by/4.0',
+        const figure:PaperFigure={url,label:mark[1],caption,credit:source.credit,version:source.version,method:'pdf_crop',license:source.license||'by/4.0',
           sourceUrl:(source.sourceUrl||source.url)+'#page='+pageNumber};
         signal.throwIfAborted();
         if(url.length<=1_000_000){

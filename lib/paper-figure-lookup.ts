@@ -1,4 +1,5 @@
-import {arxivFigureResult,arxivPdfReference,boundedFigureHtml,dataCiteFigurePreprint,dataCiteFigureSearch,figureArxivId,INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,type PaperFigure,type PaperFigureResult} from './paper-figure';
+import {repositoryPaperFigures} from './repository-paper-figures';
+import {arxivFigureResult,arxivPdfReference,boundedFigureHtml,dataCiteFigurePreprint,dataCiteFigureSearch,figureArxivId,INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,type PaperFigure,type PaperFigurePdf,type PaperFigureResult} from './paper-figure';
 import {ExternalSourceCooldownError,fetchExternalSource} from './external-source-throttle';
 import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from './editorial-paper-figure';
 import {publisherPaperFigure} from './paper-publisher-figure';
@@ -66,6 +67,26 @@ function opticaPublishedPdf(record?:CrossrefFigureRecord):string|undefined {
  }
 }
 
+async function readableOpticaPdf(db:FigureDatabase,url:string,budget:number) {
+ const response=await fetchExternalSource(url,{redirect:'manual',headers:{Range:'bytes=0-4',Accept:'application/pdf'},
+  signal:AbortSignal.timeout(Math.max(1,budget))},
+  {database:db,sourceKey:'optica-figure-pdf-probe',maxRetries:0,maxInlineWaitMs:400}).catch(()=>null);
+ if(!response)return false;
+ try{
+  if(!response.ok||!response.headers.get('content-type')?.toLowerCase().startsWith('application/pdf')||!response.body)return false;
+  const reader=response.body.getReader(),signature:number[]=[];
+  try{
+   while(signature.length<5){
+    const {value,done}=await reader.read();
+    if(done)break;
+    signature.push(...value.subarray(0,5-signature.length));
+   }
+  }finally{reader.releaseLock()}
+  return String.fromCharCode(...signature)==='%PDF-';
+ }catch{return false}
+ finally{await response.body?.cancel().catch(()=>undefined)}
+}
+
 async function relatedPreprint(db:FigureDatabase,doi:string,title:string,authors:string,signal:AbortSignal,record?:CrossrefFigureRecord) {
  const relations=record?.relation?.['has-preprint'];
  const ids=Array.isArray(relations)?[...new Set(relations.filter(item=>item?.['id-type']==='doi'&&typeof item.id==='string').map(item=>figureArxivId('',item.id!)).filter(Boolean))]:[];
@@ -95,6 +116,7 @@ async function openAlexPreprint(db:FigureDatabase,doi:string,signal:AbortSignal)
 
 async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:FigurePreprint|null,title:string,authors:string,paperUrl:string,open:boolean):Promise<PaperFigureResult> {
  const signal=AbortSignal.timeout(8500);
+ const deadline=Date.now()+11_000;
  const journalDoi=doi&&!doi.startsWith('10.48550/arxiv.')?doi:null;
  const directAps=journalDoi?.startsWith('10.1103/')?await apsPaperFigures(journalDoi,paperUrl,
   url=>fetchExternalSource(url,{redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(2000)])},
@@ -116,6 +138,7 @@ async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:Figur
   return natureRetry&&!publisher.figure?{...publisher,retryAfterMs:Math.max(natureRetry,publisher.retryAfterMs||0)}:publisher;
  })();
  let opticaSource:string|undefined;
+ let opticaLicense:PaperFigurePdf['license'];
  const openPreprint=(async()=>{
   const verified=verifiedPreprintFigures(journalDoi);
   if(verified)return verified;
@@ -123,18 +146,37 @@ async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:Figur
   if(!journalDoi)return unavailableFigure;
   const record=await crossrefFigureRecord(db,journalDoi,signal).catch(()=>undefined);
   opticaSource=opticaPublishedPdf(record);
+  if(opticaSource)opticaLicense=record?.license?.some(row=>row['content-version']==='vor'&&/^https?:\/\/creativecommons\.org\/licenses\/by\/4\.0\/?$/i.test(row.URL||''))?'by/4.0':'optica-vor-oa';
   const related=await relatedPreprint(db,journalDoi,title,authors,signal,record);
   return related?findPreprint(db,related.id,title,signal,related.confirmed,authors):unavailableFigure;
  })().catch(lookupFailure);
  const [published,preprint]=await Promise.all([openPublisher,openPreprint]);
  if(published.figure&&(!open||published.figure.url.startsWith('https://cdn.ncbi.nlm.nih.gov/')))return published;
  if(preprint.figure)return {...preprint,pdf:directAps.pdf||published.pdf||preprint.pdf};
+ if(journalDoi){
+  const repositorySignal=AbortSignal.timeout(Math.max(1,Math.min(2400,deadline-Date.now())));
+  const repository=await repositoryPaperFigures(journalDoi,url=>{
+   repositorySignal.throwIfAborted();
+   return fetchExternalSource(url,
+   {redirect:'manual',signal:repositorySignal,headers:{Accept:'application/json'}},
+   {database:db,sourceKey:'figshare-figures',maxRetries:0,maxInlineWaitMs:400,successSpacingMs:100});
+  }).catch(lookupFailure);
+  if(repository.figure)return {...repository,pdf:directAps.pdf||published.pdf||preprint.pdf,linkedFigures:directAps.linkedFigures||published.linkedFigures};
+ }
  const pdf=directAps.pdf||published.pdf||preprint.pdf;
  if(pdf)return {status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:pdf.url,linkedFigures:directAps.linkedFigures,pdf};
  const retryAfterMs=Math.max(directAps.retryAfterMs||0,published.retryAfterMs||0,preprint.retryAfterMs||0)||undefined;
  const fallback=preprint.status==='source_only'?preprint:directAps.status==='source_only'?directAps:
   preprint.status==='unavailable'||published.status==='source_only'?published:preprint;
- if(fallback.status==='unavailable'&&opticaSource)return {status:'source_only',figure:null,sourceUrl:opticaSource,sourceNote:'public_pdf',retryAfterMs};
+ if(opticaSource&&fallback.status!=='no_figure'){
+  let pdf:PaperFigurePdf|undefined;
+  if(authors.trim()&&deadline>Date.now()){
+   const url=opticaSource;
+   if(await readableOpticaPdf(db,url,Math.min(1600,deadline-Date.now())))
+    pdf={url,version:'published',license:opticaLicense,credit:authors+' · '+doi+' · Optica Publishing Group',figures:[]};
+  }
+  return {...fallback,status:'source_only',figure:null,sourceUrl:fallback.sourceUrl||opticaSource,sourceNote:fallback.sourceNote||'public_pdf',pdf,retryAfterMs};
+ }
  return {...fallback,retryAfterMs};
 }
 

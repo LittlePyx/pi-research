@@ -566,7 +566,7 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const timeTransferDoi='10.1364/oe.536691';
  const opticaPdf='https://opg.optica.org/viewmedia.cfm?URI=oe-32-25-43805&seq=0';
  const opticaFixture='10.1364/oe.fixture';
- for(const doi of [timeTransferDoi,opticaFixture,opticaFixture+'-closed',opticaFixture+'-wrong-host'])
+ for(const doi of [timeTransferDoi,opticaFixture,opticaFixture+'-closed',opticaFixture+'-wrong-host',opticaFixture+'-reachable',opticaFixture+'-deposited'])
   sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s','Time transfer',?,?)").run(doi,'https://doi.org/'+doi,doi);
 
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('curated','s',?,?,?)").run(editorial.title,'https://doi.org/'+editorial.doi,editorial.doi);
@@ -611,6 +611,7 @@ test('owned paper lookup gates external fetching, caches known images, and block
   'Creation of memory–memory entanglement in a metropolitan quantum network','https://doi.org/'+metropolisDoi,metropolisDoi,
  );
  sqlite.exec("ALTER TABLE monitored_papers ADD COLUMN authors TEXT NOT NULL DEFAULT ''");
+ sqlite.prepare("UPDATE monitored_papers SET authors='B. Shi et al.' WHERE doi LIKE ?").run(opticaFixture+'%');
  sqlite.prepare("INSERT INTO monitored_papers (id,space_id,title,url,doi,authors) VALUES ('transatlantic','s',?,?,?,?)").run(
   transatlanticTitle,'https://doi.org/'+transatlanticDoi,transatlanticDoi,'Kimia Mohammadi, Paul J. Godin, Thomas Jennewein',
  );
@@ -658,11 +659,20 @@ test('owned paper lookup gates external fetching, caches known images, and block
   );
   if(url.startsWith('https://www.ebi.ac.uk/'))return new Response(null,{status:503});
   if(url.startsWith('https://link.aps.org/')&&url.endsWith('130.090803'))return new Response(null,{status:503});
+  if(url.startsWith('https://api.figshare.com/v2/articles')){
+   const deposited={id:34,doi:'10.6084/m9.figshare.34',resource_doi:opticaFixture+'-deposited',defined_type_name:'figure',
+    title:'Figure 3: Test setup',authors:[{full_name:'B. Shi'}],license:{url:'https://creativecommons.org/licenses/by/4.0/'},
+    files:[{id:12,name:'Figure 3.png',mimetype:'image/png',size:900,download_url:'https://ndownloader.figshare.com/files/12'}]};
+   if(url.endsWith('/34'))return Response.json(deposited);
+   return Response.json(new URL(url).searchParams.get('resource_doi')===deposited.resource_doi?[deposited]:[]);
+  }
+  if(url===opticaPdf.replace('43805','43806'))return new Response('%PDF-1.7 fixture',{headers:{'Content-Type':'application/pdf'}});
+  if(url===opticaPdf)return new Response('<html>Verification required</html>',{headers:{'Content-Type':'text/html'}});
   if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).includes(opticaFixture)){
    const doi=decodeURIComponent(url).split('/works/')[1];
    return Response.json({message:{DOI:doi,
     license:doi.endsWith('-closed')?[]:[{'content-version':'vor',URL:'https://doi.org/10.1364/OA_License_v2#VOR-OA'}],
-    link:[{'content-version':'vor',URL:doi.endsWith('-wrong-host')?opticaPdf.replace('opg.optica.org','example.org'):opticaPdf}]}});
+    link:[{'content-version':'vor',URL:doi.endsWith('-wrong-host')?opticaPdf.replace('opg.optica.org','example.org'):doi.endsWith('-reachable')?opticaPdf.replace('43805','43806'):opticaPdf}]}});
   }
   if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).endsWith(opticaDoi)){
    opticaLookups++;
@@ -862,6 +872,15 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(generic.sourceNote,'public_pdf');
  assert.equal(generic.sourceUrl,opticaPdf);
  assert.equal(generic.pdf,undefined);
+ const accessible=await (await get(request('owner','s',opticaFixture+'-reachable',true))).json();
+ assert.equal(accessible.pdf.license,'optica-vor-oa');
+ assert.equal(accessible.pdf.url,opticaPdf.replace('43805','43806'));
+ const file=await get(new Request(request('owner','s',opticaFixture+'-reachable').url+'&pdf=1',{headers:{'x-user':'owner'}}));
+ assert.equal(file.status,200);
+ assert.match(await file.text(),/^%PDF-/);
+ const deposited=await (await get(request('owner','s',opticaFixture+'-deposited',true))).json();
+ assert.equal(deposited.figure.label,'3');
+ assert.equal(deposited.figure.url,'https://ndownloader.figshare.com/files/12');
  for(const suffix of ['-closed','-wrong-host']){
   const other=await (await get(request('owner','s',opticaFixture+suffix,true))).json();
   assert.notEqual(other.sourceNote,'public_pdf');
