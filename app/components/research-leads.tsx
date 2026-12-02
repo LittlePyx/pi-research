@@ -15,7 +15,7 @@ export function ResearchLeads({ tracks, locale, query, onQuery, onOpen, routeAct
   const zh = locale === "zh";
   const matching = tracks.filter(track => `${track.titleZh} ${track.titleEn} ${track.summaryZh} ${track.summaryEn}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   return <section className="pi-research-leads" aria-label={zh ? "研究线索" : "Research leads"}>
-    <div className="pi-lead-filter"><input aria-label={zh ? "查找研究线索" : "Find a research lead"} value={query} maxLength={160} onChange={event => onQuery(event.target.value)} placeholder={zh ? "按方向、方法或问题查找线索" : "Find a direction, method or question"} /><span>{matching.length} {zh ? "条线索" : "leads"}</span>{query && <button type="button" onClick={() => onQuery("")}>{zh ? "清除" : "Clear"}</button>}</div>
+    <div className="pi-lead-filter"><input aria-label={zh ? "查找研究线索" : "Find a research lead"} value={query} maxLength={160} onChange={event => onQuery(event.target.value)} placeholder={zh ? "按方向、方法或问题查找线索" : "Find a direction, method or question"} />{query && <span role="status">{zh ? `找到 ${matching.length} 条路线` : `${matching.length} matching routes`}</span>}{query && <button type="button" onClick={() => onQuery("")}>{zh ? "清除" : "Clear"}</button>}</div>
     {!matching.length && <p className="v2-monitor-empty">{zh ? "没有匹配的线索，请换一个关键词。" : "No matching leads. Try another keyword."}</p>}
     {(["core", "support", "explore"] as const).map(role => {
       const group = matching.filter(t => t.userRole === role);
@@ -30,7 +30,6 @@ export function ResearchLeads({ tracks, locale, query, onQuery, onOpen, routeAct
           return <article key={track.id} className="pi-lead-row">
             <h3 aria-labelledby={titleId}><button type="button" className="pi-lead-open" onClick={() => onOpen(track)} aria-label={`${zh ? "进入研究：" : "Open research: "}${zh ? track.titleZh : track.titleEn}`}>
               <span id={titleId}><MathText inline>{zh ? track.titleZh : track.titleEn}</MathText></span>
-              <span className="pi-lead-arrow" aria-hidden="true">→</span>
             </button></h3>
             <p className="pi-lead-summary"><MathText>{zh ? track.summaryZh : track.summaryEn}</MathText></p>
             <div className="pi-lead-meta">
@@ -40,8 +39,9 @@ export function ResearchLeads({ tracks, locale, query, onQuery, onOpen, routeAct
               </span>
               {automatic > 0 && <span>{automatic} {zh ? "篇待后台复核" : "awaiting automatic review"}</span>}
               {manual > 0 && <span>{manual} {zh ? "篇可选论文" : "available to add"}</span>}
-              {routeActions ? routeActions(track) : track.monitoringStatus === "paused" && <span>{zh ? "每日扫描已关闭" : "Excluded from daily scan"}</span>}
+              {!routeActions && track.monitoringStatus === "paused" && <span>{zh ? "每日扫描已关闭" : "Excluded from daily scan"}</span>}
             </div>
+            {routeActions?.(track)}
           </article>;
         })}
       </section>;

@@ -13,7 +13,7 @@ const choices=[
  {code:"duplicate_known",label:"我已经掌握",record:"已有知识",effect:"减少重复的入门内容，寻找更深入或更新的材料。",boundary:"掌握一篇材料不等于完成整个方向，也不代表它不相关。"},
  {code:"later",label:"稍后再读",record:"阅读安排",effect:"调整阅读时机，不据此新增研究偏向。",boundary:"暂时没时间阅读，不能解释为不感兴趣。"},
 ];
-export default function AgentProcess({initialSpace="demo-mathematics",initialView="journey"}:{initialSpace?:string;initialView?:string}) {
+export default function AgentProcess({initialSpace="demo-mathematics",initialView="journey",pilotVersion="v2"}:{initialSpace?:string;initialView?:string;pilotVersion?:"v1"|"v2"}) {
  const [space,setSpace]=useState(initialSpace);
  const [tab,setTab]=useState(initialView);
  const [choice,setChoice]=useState("method_fit");
@@ -30,7 +30,7 @@ export default function AgentProcess({initialSpace="demo-mathematics",initialVie
   <nav className="pi-process-tabs" aria-label="研究过程视图">
    {[["journey","体验一个例子"],["pilot","推荐对比"],["history","恢复记录"],["evaluation","验证与边界"]].map(([id,label])=><button key={id} aria-pressed={tab===id} onClick={()=>setTab(id)}>{label}</button>)}
   </nav>
-  {tab==="pilot" && <PilotReportBrowser/>}
+  {tab==="pilot" && <PilotReportBrowser initialVersion={pilotVersion}/>}
   {tab==="journey" && <section aria-label="预设研究过程">
    <div className="pi-process-section-head"><h2>从问题出发</h2><select aria-label="示例领域" value={space} onChange={e=>setSpace(e.target.value)}><option value="demo-mathematics">应用数学</option><option value="demo-information">信息论</option></select></div>
    <p className="pi-process-goal">{math?"比较 KLS 框架与随机局部化：它们使用的条件与工具有什么不同？":"从平均失真走向有限码长：两种失真约束应该如何区分？"}</p>

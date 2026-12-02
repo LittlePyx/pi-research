@@ -140,7 +140,7 @@ test('Today distinguishes discarding a draft, keeping a question and stopping tr
 test('a library paper opens its citation network first and keeps the starting point through reading and refresh',async({page},info)=>{
   await page.goto('/__acceptance/start');
   const origin=page.locator('[data-library-paper]').filter({has:page.getByRole('heading',{name:sample.sources[0].title,exact:true})});
-  await origin.getByRole('button',{name:'管理',exact:true}).click();
+  await origin.getByRole('button',{name:'更多',exact:true}).click();
   await origin.getByRole('button',{name:'在图谱中探索',exact:true}).click();
   const network=page.getByRole('region',{name:'引用网络',exact:true});
   const references=network.locator('[data-kind="reference"]'),citations=network.locator('[data-kind="citation"]');
@@ -237,7 +237,7 @@ test('external paper opens a sourced graph without importing and returns to its 
 test('graph comparison preserves two papers, the question and the selected similarity after returning',async({page},info)=>{
   await page.goto('/__acceptance/start');
   const origin=page.locator('[data-library-paper]').filter({has:page.getByRole('heading',{name:sample.sources[0].title,exact:true})});
-  await origin.getByRole('button',{name:'管理',exact:true}).click();
+  await origin.getByRole('button',{name:'更多',exact:true}).click();
   await origin.getByRole('button',{name:'在图谱中探索',exact:true}).click();
   const controls=page.getByRole('region',{name:'从图谱开始比较',exact:true});
   await controls.getByRole('combobox',{name:'比较所属路线'}).selectOption('acceptance-quantum');
@@ -445,7 +445,7 @@ test('research memory finds an older saved comparison after a new draft and retu
   await expect(record).toBeVisible();
   await expect(memory.getByRole('link',{name:newer,exact:true})).toHaveCount(0);
   const sections=page.getByRole('navigation',{name:'研究记忆分类',exact:true});
-  await expect(sections.getByRole('button')).toHaveCount(4);
+  await expect(sections.getByRole('button')).toHaveCount(3);
   await expect(page.getByRole('navigation',{name:'研究记录分类',exact:true})).toHaveCount(0);
   await sections.getByRole('button',{name:'阅读笔记',exact:true}).click();
   await expect(page).toHaveURL(/section=reading/);
@@ -521,20 +521,36 @@ test('library reuses saved thumbnails and automatically finds covers near the vi
  await page.unrouteAll({behavior:'wait'});
 });
 
-test('library management expands inside the paper card and every action is reachable',async({page})=>{
+test('one More button reveals paper actions, rationale and sources inside the library card',async({page,isMobile})=>{
+  if(isMobile)await page.setViewportSize({width:320,height:780});
+  await page.route(url=>url.pathname==='/api/library/search',async route=>{
+    const response=await route.fetch();
+    const data=await response.json();
+    if(data.papers?.length)data.papers[0].discoverySources=[
+      {key:'journal',labelZh:'跟踪期刊',labelEn:'Followed journal'},
+      {key:'citation',labelZh:'被跟踪论文引用',labelEn:'Citation'},
+    ];
+    await route.fulfill({response,json:data});
+  });
   await page.goto('/__acceptance/start');
   const cards=page.locator('[data-library-paper]');
   const first=cards.first(),next=cards.nth(1);
-  const manage=card=>card.getByRole('button',{name:'管理',exact:true});
+  const manage=card=>card.getByRole('button',{name:'更多',exact:true});
   const actions=card=>card.getByRole('group',{name:'论文管理操作',exact:true});
+  const rationale=first.locator('.pi-library-context');
+  await expect(rationale).toBeHidden();
+  await expect(manage(first)).toHaveAttribute('title','更多操作、说明与来源');
   await manage(first).press('Enter');
+  await expect(rationale.locator('.v2-library-paper-why')).toBeVisible();
+  await expect(rationale.getByText(/跟踪期刊 · 被跟踪论文引用/)).toBeVisible();
   await expect(manage(first)).toHaveAttribute('aria-expanded','true');
   await expect(actions(first).getByRole('combobox',{name:'阅读状态',exact:true})).toBeVisible();
   const layout=await actions(first).evaluate(panel=>{
     const rect=panel.getBoundingClientRect();
     const card=panel.closest('[data-library-paper]').getBoundingClientRect();
-    const rationale=panel.nextElementSibling.getBoundingClientRect();
-    return rect.left>=card.left&&rect.right<=card.right&&rect.bottom<=rationale.top&&rationale.bottom<=card.bottom;
+    const rationale=panel.querySelector('.pi-library-context').getBoundingClientRect();
+    return rect.left>=card.left&&rect.right<=card.right&&rect.bottom<=card.bottom&&
+      rationale.left>=rect.left&&rationale.right<=rect.right&&rationale.bottom<=rect.bottom;
   });
   expect(layout).toBe(true);
   const buttons=await actions(first).getByRole('button').all();

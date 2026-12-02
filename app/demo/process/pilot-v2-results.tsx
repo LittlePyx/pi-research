@@ -3,8 +3,8 @@ import {useState} from 'react';
 import report from '../../../public/agent-personalization-v2.json';
 import PilotResults from './pilot-results';
 const labels:Record<string,string>={none:'无记忆',explicit:'仅明确反馈',all:'全部研究记忆'};
-export default function PilotReportBrowser(){
- const [version,setVersion]=useState('v2');
+export default function PilotReportBrowser({initialVersion}:{initialVersion:"v1"|"v2"}){
+ const [version,setVersion]=useState<string>(initialVersion);
  const [scenario,setScenario]=useState(report.cases[0].id);
  const [variant,setVariant]=useState('explicit');
  const rows:(Omit<typeof report.runs[number],'references'> & {references:{id:string;sourceUrl:string;title:string;reason:string;quote:string}[]})[]=report.runs.filter(r=>r.scenarioId===scenario&&r.variant===variant);

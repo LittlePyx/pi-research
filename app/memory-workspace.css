@@ -24,15 +24,14 @@
 .v2-app.pi-workspace .pi-memory-original strong { color: #667085; font-weight: 500; font-size: 12px; }
 .v2-app.pi-workspace .pi-memory-original p { color: #283343; }
 .v2-app.pi-workspace .pi-memory-synthesis { margin: 20px 0; padding: 20px 24px; background: #f1f4f8; border-radius: 4px; max-width: 78ch; }
-.v2-app.pi-workspace .pi-memory-synthesis>h4 { color: #465b78; font-weight: 500; font-size: 13px; }
+.v2-app.pi-workspace .pi-memory-synthesis>summary { color: #465b78; font-weight: 500; font-size: 13px; cursor: pointer; }
 .v2-app.pi-workspace .pi-memory-synthesis ul { padding-left: 22px; }
 .v2-app.pi-workspace .pi-memory-synthesis li { font-size: 15px; line-height: 1.8; margin: 8px 0; }
 .v2-app.pi-workspace .pi-memory-entry .pi-memory-question { margin: 0; padding: 12px 0; border: 0; border-top: 1px solid #dce1e8; border-radius: 0; color: #2459c5; background: transparent; font-size: 15px; }
-.v2-app.pi-workspace .pi-memory-entry footer { justify-content: flex-start; flex-wrap: wrap; }
-.v2-app.pi-workspace .pi-memory-entry footer button { border: 0; padding: 6px 0; color: #2459c5; background: transparent; }
 .v2-app.pi-workspace .pi-memory-entry .pi-memory-note-hint { font-size: 13px; color: #667085; }
 .v2-app.pi-workspace .pi-memory-workspace .pi-memory-empty { border: 0; border-top: 1px solid #dce1e8; border-radius: 0; padding: 24px 0; background: none; }
 .v2-app.pi-workspace .pi-memory-profile { border-top: 1px solid #dce1e8; padding-top: 28px; }
+.v2-app.pi-workspace .pi-memory-profile > summary { padding:10px 0; cursor:pointer; color:#415870; font-weight:600; }
 .v2-app.pi-workspace .pi-memory-profile-group { margin: 28px 0; }
 .v2-app.pi-workspace .pi-memory-profile-group article { padding: 18px 0; border-top: 1px solid #dce1e8; max-width: 900px; }
 .v2-app.pi-workspace .pi-memory-profile-group article p { color: #526073; }
@@ -138,8 +137,6 @@
 .v2-app.pi-workspace .pi-memory-note-list .pi-memory-paper-link { font:inherit; color:#2b3c46; padding:0; border:0; background:none; }
 .v2-app.pi-workspace .pi-memory-note-list .pi-memory-original { border:0; margin:0; padding:0; background:none; max-width:76ch; }
 .v2-app.pi-workspace .pi-memory-note-list .pi-memory-original p { font-size:14px; line-height:1.85; color:#627079; margin:0; }
-.v2-app.pi-workspace .pi-memory-note-list .pi-memory-entry footer { margin-top:12px; display:flex; align-items:center; }
-.v2-app.pi-workspace .pi-memory-note-list .pi-memory-entry footer button { font-size:12px; color:#52727c; padding:4px 0; }
 .v2-app.pi-workspace .pi-memory-workspace .pi-memory-empty { text-align:center; padding:42px 24px; background:white; border:1px solid #e1e6e9; border-radius:12px; }
 .v2-app.pi-workspace .pi-memory-workspace .pi-memory-empty h3 { font-size:16px; margin:0 0 8px; }
 .v2-app.pi-workspace .pi-memory-workspace .pi-memory-empty p { margin:0 auto; font-size:13px; color:#7a858d; }

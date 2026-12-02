@@ -238,17 +238,16 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       !taskBriefError&&!digestPapers.length&&<p className="pi-digest-empty">{currentBrief?(zh?'这轮扫描没有论文达到推荐门槛。可切换到上一期。':'No papers met the recommendation criteria. Earlier editions are still available.'):archived?(zh?'这期快报暂未找到。':'This edition was not found.'):(zh?'还没有已发布的快报。点击「扫描新文献」生成第一期。':'Choose Scan for papers to publish your first edition.')}</p>)
       :readError||!result?<p role="status">{readError?(zh?'问题关联暂未核对，推荐稍后显示。':'Question links could not be verified. Recommendations will appear when available.'):(zh?'正在整理已有阅读…':'Loading saved readings…')}</p>:
       !digestPapers.length&&<p className="pi-digest-empty">{goal?(zh?'当前问题暂无可读的已核验推荐。可到「发现进度」查看检索材料。':'No verified reading is available for this question. Open Discovery to see retrieved materials.'):(zh?'本领域暂无可读的正式推荐。可到「发现进度」查看检索材料。':'No published reading is available for this field. Open Discovery to see retrieved materials.')}</p>}
-    {(showEditionRecommendations||unreadRecommendations)&&<section id="today-recommendations" className="pi-today-recommendations" aria-labelledby="today-recommendations-title">
-      <h2 id="today-recommendations-title">{zh?'更多推荐':'More recommendations'}</h2>
+    {(showEditionRecommendations||unreadRecommendations)&&<section id="today-recommendations" className="pi-today-recommendations" aria-label={zh?'更多推荐':'More recommendations'}>
       {showEditionRecommendations&&<section id="today-issue-reading" className="pi-bulletin-more" aria-labelledby="today-issue-reading-title">
-      <header><h3 id="today-issue-reading-title">{zh?'本期其他入选':'More in this edition'}</h3><span>{zh?`${moreReadings.length} 篇`:`${moreReadings.length} papers`}</span></header>
+      <header><h2 id="today-issue-reading-title">{zh?'本期其他入选':'More in this edition'}</h2><span>{zh?`${moreReadings.length} 篇`:`${moreReadings.length} papers`}</span></header>
       <ul>{moreReadings.map(p=>{
         const meta=metadataFor(p.id);
         const byline=[meta?.venue,meta?.publishedAt?.slice(0,4)].filter(Boolean).join(' · ');
         const reason=zh?(p.whyZh||p.contributionZh):(p.whyEn||p.contributionEn);
         return <li key={p.id} className="pi-recommendation-row">
           <div>
-            <h4><button type="button" onClick={()=>readPaper(p.id)}><MathText inline>{p.title}</MathText> <span aria-hidden="true">→</span></button></h4>
+            <h3><button type="button" onClick={()=>readPaper(p.id)}><MathText inline>{p.title}</MathText> <span aria-hidden="true">→</span></button></h3>
             {byline&&<p className="pi-bulletin-more-meta">{byline}</p>}
             {reason&&<p className="pi-bulletin-more-reason"><MathText inline>{reason}</MathText></p>}
           </div>

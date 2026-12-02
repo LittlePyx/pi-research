@@ -30,8 +30,6 @@
 .pi-memory-entry details p, .pi-memory-entry li { font-size: 14px; line-height: 1.8; }
 .pi-memory-entry h4 { font-size: 13px; margin: 18px 0 8px; }
 .pi-memory-entry .pi-memory-question { display: block; text-align: left; width: 100%; margin: 6px 0; }
-.pi-memory-entry footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.pi-memory-entry footer > span { font-size: 12px; color: #66736a; }
 .pi-memory-pagination { display: flex; align-items: center; justify-content: center; gap: 15px; font-size: 13px; }
 .pi-memory-notebook button:disabled { opacity: .45; cursor: default; }
 .pi-memory-preferences { border-top: 1px solid #d7ddda; padding: 20px 0; }
@@ -61,7 +59,6 @@
   .pi-memory-focus { grid-template-columns: 1fr; gap: 16px; }
   .pi-memory-focus-actions { flex-direction: row; flex-wrap: wrap; }
   .pi-memory-notebook > header, .pi-source-suggestions > header { flex-direction: column; }
-  .pi-memory-entry footer { align-items: flex-start; flex-direction: column; }
   .pi-source-suggestions { padding: 12px; }
   .pi-memory-preferences .v2-layered-memory > div { grid-template-columns: 1fr; }
 }

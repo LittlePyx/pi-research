@@ -21,7 +21,10 @@ test('workspace dialogs open centered and restore keyboard focus on dismissal',a
  if(await menu.isVisible())await menu.click();
  await openAndClose(sidebar.getByRole('button',{name:'打开 AI 模型设置',exact:true}),'model');
  if(await menu.isVisible())await menu.click();
- await openAndClose(sidebar.locator('.v2-space-switch'),'space');
+ const spaces=sidebar.getByRole('button',{name:/切换或管理研究空间/});
+ await expect(spaces).toHaveCount(1);
+ await expect(sidebar.locator('.v2-account')).toHaveCount(0);
+ await openAndClose(spaces,'space');
  if(await menu.isVisible())await menu.click();
  await sidebar.getByRole('button',{name:'研究记忆',exact:true}).click();
  await openAndClose(page.getByRole('button',{name:'补充资料',exact:true}),'import');
@@ -196,6 +199,33 @@ test('legacy search and Today links reach the consolidated screens',async({page}
   await page.getByRole('navigation',{name:'研究记忆分类'}).getByRole('button',{name:'阅读笔记',exact:true}).click();
   await expect(page).toHaveURL(/#memory\?.*section=reading/);
   await expect(page.getByText('按日期回看阅读')).toBeVisible();
+});
+
+test('legacy insights bookmarks open unified reading notes and restore a search after reading',async({page})=>{
+  await page.goto('/demo#memory?space=demo-mathematics&section=insights&q=Eldan');
+  const sections=page.getByRole('navigation',{name:'研究记忆分类'});
+  await expect(sections.getByRole('button',{name:'阅读笔记',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(sections.getByRole('button',{name:'笔记整理',exact:true})).toHaveCount(0);
+  await expect(page).toHaveURL(/section=reading&q=Eldan/);
+  const search=page.getByRole('search');
+  await expect(search.getByRole('textbox')).toHaveValue('Eldan');
+  await search.getByRole('textbox').fill('建立定义与条件对照表');
+  await search.getByRole('button',{name:'搜索记忆',exact:true}).click();
+  const entry=page.locator('.pi-memory-notebook article').filter({hasText:'已梳理问题定义'});
+  await expect(entry.locator('.pi-memory-original')).toBeVisible();
+  const method=entry.getByText('建立定义与条件对照表。',{exact:true});
+  await expect(method).toBeHidden();
+  await entry.locator('summary').click();
+  await expect(method).toBeVisible();
+  await expect(entry.getByRole('button',{name:/KLS 与 Eldan 使用的归一化条件/})).toBeVisible();
+  const saved=page.url();
+  await entry.getByRole('button',{name:/^打开论文/}).click();
+  await expect(page).toHaveURL(/#paper\/kls-localization\?/);
+  await page.reload();
+  await page.getByRole('button',{name:'← 研究记忆',exact:true}).click();
+  await expect(page).toHaveURL(saved);
+  await expect(search.getByRole('textbox')).toHaveValue('建立定义与条件对照表');
+  await expect(entry.locator('.pi-memory-original')).toBeVisible();
 });
 
 test('the route workbench restores legacy task and learning links in focused subpages',async({page})=>{
@@ -585,6 +615,11 @@ test('the route list toggles discovery in place and stays in sync with route mat
   await page.goto('/__acceptance/start');
   await page.goto('/#threads?space=acceptance-library');
   const list=page.getByRole('region',{name:'研究线索'});
+  const heading=page.locator('.pi-route-list-heading');
+  await expect(heading.getByRole('heading',{name:'研究路线'})).toBeVisible();
+  await expect(heading.getByRole('button',{name:'设计新路线'})).toBeVisible();
+  expect(await heading.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await page.screenshot({path:info.outputPath('research-route-overview.png')});
   const row=list.locator('.pi-lead-row').filter({has:page.getByRole('button',{name:'进入研究：量子编码条件比较'})});
   const toggle=row.getByRole('switch',{name:'每日扫描 · 量子编码条件比较'});
   const group=row.locator('..');
@@ -818,7 +853,8 @@ test('opening Research starts a candidate review and refreshes the route counts'
     .filter({has:page.getByRole('heading',{name:'量子编码条件比较',exact:true})});
   const entry=lead.getByRole('heading',{name:'量子编码条件比较',exact:true})
     .getByRole('button',{name:'进入研究：量子编码条件比较',exact:true});
-  await expect(lead.getByRole('button')).toHaveCount(1);
+  await expect(lead.getByRole('button',{name:/进入研究/})).toHaveCount(1);
+  await expect(lead.getByRole('button',{name:/查找一次/})).toBeVisible();
   await expect(entry).toBeVisible();
   expect((await entry.boundingBox()).height).toBeGreaterThanOrEqual(44);
   expect(await lead.evaluate(row=>row.scrollWidth<=row.clientWidth+1)).toBe(true);
@@ -952,4 +988,13 @@ test('Today has field picks without a question and the optional editor preserves
   await page.getByRole('button',{name:'放弃输入',exact:true}).click();
   await expect(action).toBeFocused();
   await expect(feature.getByRole('article')).toHaveCount(3);
+});
+
+
+test('archived evaluation links open the matching published report',async({page})=>{
+  for (const [path,version] of [['/research-evaluation','v1'],['/research-evaluation/v2','v2']]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(new RegExp('/demo/process\\?view=pilot&version='+version+'$'));
+    await expect(page.getByRole('combobox',{name:'运行记录'})).toHaveValue(version);
+  }
 });

@@ -73,7 +73,6 @@
   .pi-discovery-control:hover .pi-scan-hint { visibility:visible; }
 }
 .pi-discovery-control button[data-hide-hint] + .pi-scan-hint { visibility:hidden; }
-.v2-app.pi-workspace .pi-lead-meta:has(.pi-lead-actions) { align-items:center; }
 .pi-lead-actions { display:inline-flex; align-items:center; gap:6px; margin-inline-start:auto; }
 .v2-app.pi-workspace .pi-lead-actions button, .v2-app.pi-workspace .pi-route-head-meta .pi-discovery-switch {
   display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:44px;

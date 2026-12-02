@@ -6,7 +6,7 @@ test('library origins can be searched, compared, restored and reopened in the pr
   await request.get('/__acceptance/reset');
   await page.goto('/__acceptance/start');
   const row=page.locator('[data-library-paper]').filter({has:page.getByRole('heading',{name:sources[0].title,exact:true})});
-  await row.getByRole('button',{name:'管理',exact:true}).click();
+  await row.getByRole('button',{name:'更多',exact:true}).click();
   await row.getByRole('button',{name:'找相似论文',exact:true}).click();
   const modes=page.getByRole('navigation',{name:'论文关系类型',exact:true});
   await expect(modes.getByRole('button',{name:'相似论文',exact:true})).toHaveAttribute('aria-pressed','true');
@@ -34,7 +34,7 @@ test('library origins can be searched, compared, restored and reopened in the pr
   await page.goBack();
   await expect(page).toHaveURL(new RegExp('libraryFocus='+sources[0].id));
   await page.getByRole('button',{name:'← 返回论文库',exact:true}).click();
-  const manage=row.getByRole('button',{name:'管理',exact:true});
+  const manage=row.getByRole('button',{name:'更多',exact:true});
   if(await manage.getAttribute('aria-expanded')!=='true')await manage.click();
   await row.getByRole('button',{name:'在图谱中探索',exact:true}).click();
   await expect(modes.getByRole('button',{name:'相似论文',exact:true})).toHaveAttribute('aria-pressed','true');

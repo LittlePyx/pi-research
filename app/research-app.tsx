@@ -2244,10 +2244,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [memoryRouteError, setMemoryRouteError] = useState(false);
   const [memoryRouteRetry, setMemoryRouteRetry] = useState(0);
   const [memoryView, setMemoryView] = useState<MemoryLocation>({});
-  const memoryComparisonViews = useRef(new Map<string,MemoryLocation>());
+  const memorySectionViews = useRef(new Map<string,MemoryLocation>());
   const restoreMemoryView = useCallback((location:WorkspaceLocation)=>{
     const saved=memoryLocation(location);
-    if(location.space&&(!saved.memorySection||saved.memorySection==="comparisons"))memoryComparisonViews.current.set(location.space,saved);
+    if(location.space)memorySectionViews.current.set(`${location.space}:${saved.memorySection||'comparisons'}`,saved);
     setMemoryView(saved);
   },[]);
   const memorySection = memoryView.memorySection || 'comparisons';
@@ -3181,7 +3181,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     if (restoredLocationRef.current === key || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
     let location = readWorkspaceLocation(hash);
     if (location.space && location.space !== activeSpace.id) { setRequestedLocation(location); setNavigationIssue("space"); return; }
-    if (location.view === 'threads' && location.graph && location.graphSurface === 'routes' && (!location.graphMode || location.graphMode === 'materials')) {
+    if (location.view === 'memory' && new URLSearchParams(hash.split('?')[1]).get('section') === 'insights') {
+      hash = workspaceHash({...location,space:activeSpace.id,tab:undefined});
+      window.history.replaceState(window.history.state,'',hash);
+    } else if (location.view === 'threads' && location.graph && location.graphSurface === 'routes' && (!location.graphMode || location.graphMode === 'materials')) {
       const target = location.graphTrack || researchMap.tracks.find(item=>item.papers.some(paper=>paper.id===location.graphFocus))?.id || researchMap.tracks[0]?.id;
       if (!target && (mapLoading || mapReadSpaceId !== activeSpace.id)) return;
       location = target ? {view:'thread-detail',id:target,tab:'evidence',space:activeSpace.id,...routeMaterialLocation(location)} : {view:'threads',space:activeSpace.id};
@@ -3842,7 +3845,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   };
   const selectMemorySection = (section:MemorySection) => {
     if(section===memorySection)return;
-    const previous=section==="comparisons"?memoryComparisonViews.current.get(activeSpace.id):undefined;
+    const previous=memorySectionViews.current.get(`${activeSpace.id}:${section}`);
     changeMemoryLocation({...memoryLocation(previous||{}),memorySection:section});
   };
 
@@ -5350,7 +5353,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     <Suspense fallback={null}><PaperFigure key={activeSpace.id+":"+paper.id} spaceId={activeSpace.id} paperId={paper.id} demo={demo} locale={locale} defer thumbnail today
       coversReady={todayCovers.ready} savedCover={todayCovers.covers?.[paper.id]||monitor?.todayCovers?.[paper.id]} initial={editorialPaperFigure(paper.doi,paper.url)} originalUrl={/^https?:\/\//i.test(paper.url)?paper.url:undefined}/></Suspense>;
   const unreadRecommendations = todaySurface==="home"&&!todayEdition&&additionalTodayPapers.length>0 ? <section id="today-unread-reading" className="v2-today-more pi-unread-recommendations" aria-labelledby="today-unread-reading-title">
-    <header className="pi-unread-heading"><h3 id="today-unread-reading-title">{locale === "zh" ? "其他未读推荐" : "Other unread recommendations"}</h3><span>{additionalTodayPapers.length} {locale === "zh" ? "篇" : "papers"}</span></header>
+    <header className="pi-unread-heading"><h2 id="today-unread-reading-title">{locale === "zh" ? "其他未读推荐" : "Other unread recommendations"}</h2><span>{additionalTodayPapers.length} {locale === "zh" ? "篇" : "papers"}</span></header>
     <div className="pi-reading-list">{additionalTodayPapers.map((paper) => {
       const reason = locale === "zh" ? paper.whyReadZh : paper.whyReadEn;
       return <article key={paper.id} className="pi-recommendation-row" data-paper-impression={paper.id}>
@@ -5668,9 +5671,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       <a className="pi-skip-link" href="#workspace-content" onClick={event => { event.preventDefault(); document.getElementById("workspace-content")?.focus(); }}>{locale === "zh" ? "跳到主要内容" : "Skip to content"}</a>
       <aside className={"v2-sidebar " + (mobileNav ? "open" : "")} data-pi-dialog={mobileNav ? "mobile" : undefined} role={mobileNav ? "dialog" : undefined} aria-modal={mobileNav ? true : undefined} aria-label={locale === "zh" ? "功能导航" : "Workspace navigation"} tabIndex={-1}>
         <div className="v2-logo"><span className="v2-product-mark"><Image src="/pi-research-mark.png" width={38} height={32} alt="Pi Research logo" priority /></span><div><strong>Pi Research</strong><small>RESEARCH AGENT</small></div><button type="button" aria-label={t.close} onClick={() => setMobileNav(false)}>×</button></div>
-        <button className="v2-space-switch" type="button" onClick={() => { setMobileNav(false); setSpaceDialog(true); }}>
+        <button className="v2-space-switch" type="button" aria-haspopup="dialog"
+          aria-label={locale === "zh" ? `切换或管理研究空间 · ${defaultSpaceName(activeSpace.name, locale)}` : `Switch or manage workspaces · ${defaultSpaceName(activeSpace.name, locale)}`}
+          title={locale === "zh" ? "切换或管理研究空间" : "Switch or manage workspaces"} onClick={() => { setMobileNav(false); setSpaceDialog(true); }}>
           <span className={"v2-space-avatar " + activeSpace.accent}>{initials(activeSpace.name)}</span>
-          <span><small>{t.currentSpace}</small><strong>{defaultSpaceName(activeSpace.name, locale)}</strong><em>{activeSpace.memberName}</em></span>
+          <span><small>{locale === "zh" ? "切换或管理空间" : "Switch or manage space"}</small><strong>{defaultSpaceName(activeSpace.name, locale)}</strong></span>
           <b>⌄</b>
         </button>
         <nav className="v2-nav" aria-label="Primary navigation">
@@ -5691,7 +5696,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         <div className="v2-sidebar-bottom">
           {demo ? <button type="button" className="v2-demo-entry" onClick={() => window.location.assign("/")}><InterfaceIcon name="workspace" /><strong>返回正式工作区</strong><b>↗</b></button> : <a className="v2-demo-entry" href="/demo"><InterfaceIcon name="demo" /><strong>{locale === "zh" ? "演示空间" : "Demo workspace"}</strong><b>↗</b></a>}
           <button className={`v2-openai-state ${modelConnectionState}`} type="button" onClick={() => { setMobileNav(false); setModelSettingsOpen(true); }} aria-label={locale === "zh" ? "打开 AI 模型设置" : "Open AI model settings"}><i /><span><strong>{demo ? (locale === "zh" ? "演示模式" : "Demo mode") : modelConnectionState === "connected" ? modelConnectionCopy.detail : modelConnectionCopy.title}</strong><small>{demo ? (locale === "zh" ? "查看模型设置" : "View model settings") : modelConnectionState === "connected" ? (locale === "zh" ? "模型设置 · 已连接" : "Model settings · Connected") : modelConnectionCopy.detail}</small></span><b>›</b></button>
-          <button className="v2-account" type="button" onClick={() => { setMobileNav(false); setSpaceDialog(true); }}><InterfaceIcon name="workspace" /><span><strong>{locale === "zh" ? "管理研究空间" : "Manage workspaces"}</strong><small>{activeSpace.memberName}</small></span><b>→</b></button>
         </div>
       </aside>
 
@@ -5947,7 +5951,16 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
         {(view === "threads" || view === "paper-detail" && paperReturnView === "threads" || view === "workbook" && workbookReturnView === "threads" || view === "paper-detail" && paperReturnView === "workbook" && workbookReturnView === "threads") && (
           <main hidden={view !== "threads"} className={`v2-page v2-map-page ${researchMapMode === "directions" ? "pi-leads-page" : "pi-graph-explorer-page"}`}>
-              <section className="v2-page-head v2-map-head v2-route-page-head"><div><p className="v2-kicker">{defaultSpaceName(activeSpace.name, locale)}</p><h1>{researchMapMode === "directions" ? (locale === "zh" ? "研究路线" : "Research routes") : (locale === "zh" ? "文献探索" : "Literature explorer")}</h1><p className="pi-page-purpose">{researchMapMode === "directions" ? (locale === "zh" ? "选择一条线索，核对材料，再推进比较、研究问题或学习。" : "Choose a lead, inspect its materials, then compare, investigate or study.") : (locale === "zh" ? "从一篇论文和一个具体问题出发，查找、筛选并比较相关工作。" : "Start with a paper and a question to discover, examine and compare related work.")}</p></div><div className="v2-map-head-actions">{researchMapMode === "papers" ? <button className="v2-route-back-overview" type="button" onClick={() => { setResearchMapMode("directions"); setSelectedNetworkPaperId(null); if (graphReturnView !== "threads") navigate(graphReturnView); else navigate("threads", workbookTrackId, { graph: undefined }); }}>{graphReturnView === "library" ? (locale === "zh" ? "← 返回论文库" : "← Back to library") : graphReturnView === "thread-detail" ? (locale === "zh" ? "← 返回路线材料" : "← Back to route materials") : (locale === "zh" ? "← 返回路线总览" : "← Back to route overview")}</button> : <><span className="v2-map-total"><strong>{researchMap.tracks.length}</strong>{locale === "zh" ? "条研究路线" : "research routes"}</span><button className="v2-route-head-explorer" type="button" onClick={openLibraryForExploration}>{locale === "zh" ? "去论文库选论文探索" : "Choose a paper to explore"}</button></>}</div></section>
+            {researchMapMode === "directions" ? <div className="pi-route-list-heading">
+              <h1>{locale === "zh" ? "研究路线" : "Research routes"}</h1>
+            {!demo && view==="threads" && !mapReadIssue && mapReadSpaceId===activeSpace.id &&
+              <DeferredWorkspacePanel locale={locale}><RouteDesigner key={user.userId+":"+activeSpace.id} userId={user.userId} spaceId={activeSpace.id}
+                first={!researchMap.tracks.length} name={activeSpace.name} description={activeSpace.description} locale={locale}
+                onCreated={id=>{setMapReadRevision(v=>v+1);void openResearchQuestion(id)}} /></DeferredWorkspacePanel>}
+            </div> : <header className="v2-page-head v2-map-head v2-route-page-head">
+              <h1>{locale === "zh" ? "文献探索" : "Literature explorer"}</h1>
+              <div className="v2-map-head-actions"><button className="v2-route-back-overview" type="button" onClick={() => { setResearchMapMode("directions"); setSelectedNetworkPaperId(null); if (graphReturnView !== "threads") navigate(graphReturnView); else navigate("threads", workbookTrackId, { graph: undefined }); }}>{graphReturnView === "library" ? (locale === "zh" ? "← 返回论文库" : "← Back to library") : graphReturnView === "thread-detail" ? (locale === "zh" ? "← 返回路线材料" : "← Back to route materials") : (locale === "zh" ? "← 返回路线总览" : "← Back to route overview")}</button></div>
+            </header>}
             {researchMapMode==="papers"&&researchMap.tracks.length>0&&<label className="pi-explorer-scope">
               <span>{locale==="zh"?"探索范围":"Explore papers from"}</span>
               <select value={routeBrowseTrack?.id||""} onChange={event=>{
@@ -5982,10 +5995,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
             }
             <section className="pi-route-graph-legacy" hidden={researchMapMode === "papers" && graphSurface !== "routes"}>
             {mapReadNotice}
-            {!demo && view==="threads" && researchMapMode==="directions" && !mapReadIssue && mapReadSpaceId===activeSpace.id &&
-              <DeferredWorkspacePanel locale={locale}><RouteDesigner key={user.userId+":"+activeSpace.id} userId={user.userId} spaceId={activeSpace.id}
-                first={!researchMap.tracks.length} name={activeSpace.name} description={activeSpace.description} locale={locale}
-                onCreated={id=>{setMapReadRevision(v=>v+1);void openResearchQuestion(id)}} /></DeferredWorkspacePanel>}
             {mapLoading && mapReadSpaceId !== activeSpace.id ? (
               <section className="v2-map-loading" role="status"><InterfaceIcon name="loading" className="pi-state-mark" /><strong>{locale === "zh" ? "正在读取研究路线…" : "Loading research routes…"}</strong></section>
             ) : researchMap.tracks.length ? (
@@ -6344,11 +6353,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         )}
         {view === "memory" && (
           <main className="v2-page pi-memory-workspace">
-            <section className="v2-page-head"><div><h1>{locale === "zh" ? "研究记忆" : "Research memory"}</h1><p className="pi-page-purpose">{locale === "zh" ? "让每一次阅读，成为下一次发现的线索。" : "Let every reading guide your next discovery."}</p></div><div className="pi-memory-tools"><button type="button" onClick={openResearchImport}>{locale === "zh" ? "补充资料" : "Add context"}</button><button type="button" onClick={openSourceSettings} disabled={!monitor?.preferences}>{locale === "zh" ? "关注来源" : "Sources"}</button></div></section>
+            <section className="v2-page-head"><h1>{locale === "zh" ? "研究记忆" : "Research memory"}</h1><div className="pi-memory-tools"><button type="button" onClick={openResearchImport}>{locale === "zh" ? "补充资料" : "Add context"}</button><button type="button" onClick={openSourceSettings} disabled={!monitor?.preferences}>{locale === "zh" ? "关注来源" : "Sources"}</button></div></section>
             <nav className="pi-memory-nav" aria-label={locale==="zh"?"研究记忆分类":"Research memory sections"}>
               {([
                 ["comparisons","比较记录","Saved comparisons"],["reading","阅读笔记","Reading notes"],
-                ["insights","笔记整理","Insights"],["preferences","研究偏向","Research interests"],
+                ["preferences","研究偏向","Research interests"],
               ] as const).map(([section,zhLabel,enLabel])=><button type="button" key={section}
                 aria-current={memorySection===section?"page":undefined}
                 onClick={()=>selectMemorySection(section)}>{locale==="zh"?zhLabel:enLabel}</button>)}
@@ -6356,17 +6365,16 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
             {memorySection !== "preferences" && memoryRouteError && <p role="alert">{locale === "zh" ? "路线关联暂未载入，笔记仍可阅读。" : "Route links are unavailable; your notes remain accessible."}<button onClick={() => setMemoryRouteRetry(n => n + 1)}>{locale === "zh" ? "重试" : "Retry"}</button></p>}
             {memorySection === "comparisons" && <MemoryResume key={activeSpace.id} spaceId={activeSpace.id} locale={locale} routes={researchMap.tracks.map(track => ({ id:track.id,title:locale === "zh" ? track.titleZh : track.titleEn }))} location={memoryView} onLocationChange={changeMemoryLocation} />}
-            {(memorySection === "reading" || memorySection === "insights") && <DeferredWorkspacePanel locale={locale}><ResearchMemoryNotebook key={`${activeSpace.id}:${memorySection}`} routes={researchMap.tracks.map(track => ({title:locale === "zh" ? track.titleZh : track.titleEn,paperIds:track.papers.map(paper => paper.id)}))} mode={memorySection === "reading" ? "notes" : "insights"} spaceId={activeSpace.id} locale={locale} onOpenPaper={id => void openRoutePaper(id, "memory")} onLibrary={() => navigate("library")} onQuestion={(title, followup) => { setQuestion(locale === "zh" ? `基于论文“${title}”的阅读笔记，我想继续研究：${followup}。请区分已有依据和待验证假设。` : `From my reading note on “${title}”, explore: ${followup}. Separate evidence from hypotheses.`); setAskOpen(true); }} /></DeferredWorkspacePanel>}
+            {memorySection === "reading" && <DeferredWorkspacePanel locale={locale}><ResearchMemoryNotebook key={activeSpace.id} routes={researchMap.tracks.map(track => ({title:locale === "zh" ? track.titleZh : track.titleEn,paperIds:track.papers.map(paper => paper.id)}))} location={memoryView} onLocationChange={changeMemoryLocation} spaceId={activeSpace.id} locale={locale} onOpenPaper={id => void openRoutePaper(id, "memory")} onLibrary={() => navigate("library")} onQuestion={(title, followup) => { setQuestion(locale === "zh" ? `基于论文“${title}”的阅读笔记，我想继续研究：${followup}。请区分已有依据和待验证假设。` : `From my reading note on “${title}”, explore: ${followup}. Separate evidence from hypotheses.`); setAskOpen(true); }} /></DeferredWorkspacePanel>}
             {memorySection === "reading" && <details className="pi-memory-calendar"><summary>{locale === "zh" ? "按日期回看阅读" : "Browse reading dates"}</summary><DeferredWorkspacePanel locale={locale}><ReadingCalendar key={`memory-calendar:${activeSpace.id}`} spaceId={activeSpace.id} locale={locale} onPaper={id => void openRoutePaper(id, "memory")} /></DeferredWorkspacePanel></details>}
-            {memorySection === "insights" && confirmedProfile && <section className="pi-memory-profile">
-              <header><h2>{locale === "zh" ? "从研究资料中积累" : "Insights from your materials"}</h2><p>{locale === "zh" ? "来自你确认过的资料画像。下列内容是 Pi 的归纳，依据可逐条核对。" : "Pi’s interpretation of the material profile you confirmed. Check the source context for each item."}</p><button type="button" onClick={openResearchImport}>{locale === "zh" ? "补充研究资料" : "Add research materials"} →</button></header>
-              {confirmedProfile ? <>
-                {([{title: locale === "zh" ? "知识与方法" : "Knowledge and methods", items: confirmedProfile.knowledge}, {title: locale === "zh" ? "继续研究的问题" : "Questions to pursue", items: confirmedProfile.openQuestions}]).map(group => <section className="pi-memory-profile-group" key={group.title}><h3><MathText inline>{group.title}</MathText></h3>{group.items.length ? group.items.map((item, index) => <article key={index}><h4>{locale === "zh" ? item.labelZh : item.labelEn}</h4><p>{locale === "zh" ? item.evidenceZh : item.evidenceEn}</p></article>) : <p>{locale === "zh" ? "后续确认的资料会在这里形成积累。" : "Insights from future confirmed materials will appear here."}</p>}</section>)}
+            {memorySection === "reading" && confirmedProfile && <details className="pi-memory-profile">
+              <summary>{locale === "zh" ? "已确认的资料画像" : "Confirmed research profile"}</summary>
+              <p>{locale === "zh" ? "Pi 根据你确认的研究资料整理，下列条目可查看依据。" : "Pi’s interpretation of the materials you confirmed, with supporting sources."}</p>
+              {([{title: locale === "zh" ? "知识与方法" : "Knowledge and methods", items: confirmedProfile.knowledge}, {title: locale === "zh" ? "继续研究的问题" : "Questions to pursue", items: confirmedProfile.openQuestions}]).map(group => <section className="pi-memory-profile-group" key={group.title}><h3><MathText inline>{group.title}</MathText></h3>{group.items.length ? group.items.map((item, index) => <article key={index}><h4>{locale === "zh" ? item.labelZh : item.labelEn}</h4><p>{locale === "zh" ? item.evidenceZh : item.evidenceEn}</p></article>) : <p>{locale === "zh" ? "后续确认的资料会在这里形成积累。" : "Insights from future confirmed materials will appear here."}</p>}</section>)}
                 {confirmedProfile.researchOpportunities.length > 0 && <section className="pi-memory-profile-group"><h3>{locale === "zh" ? "可探索的方向" : "Directions to explore"}</h3><p>{locale === "zh" ? "Pi 提出的研究建议，需要进一步验证。" : "Suggestions from Pi for further investigation."}</p>{confirmedProfile.researchOpportunities.map((item, index) => <article key={index}><h4><MathText inline>{locale === "zh" ? item.titleZh : item.titleEn}</MathText></h4><p><MathText>{locale === "zh" ? item.rationaleZh : item.rationaleEn}</MathText></p><ul>{(locale === "zh" ? item.startingPointsZh : item.startingPointsEn).map(point => <li key={point}>{point}</li>)}</ul>{item.evidenceFiles.length > 0 && <small>{locale === "zh" ? "资料来源：" : "Sources: "}{item.evidenceFiles.join(" · ")}</small>}</article>)}</section>}
-              {confirmedProfile && <section className="pi-memory-profile-group"><h3>{locale === "zh" ? "关注的研究主题" : "Research interests"}</h3>{[...confirmedProfile.subdirections, ...confirmedProfile.interests].map((item, index) => <article key={index}><h4>{locale === "zh" ? item.labelZh : item.labelEn}</h4><p>{locale === "zh" ? item.evidenceZh : item.evidenceEn}</p></article>)}</section>}
+              <section className="pi-memory-profile-group"><h3>{locale === "zh" ? "关注的研究主题" : "Research interests"}</h3>{[...confirmedProfile.subdirections, ...confirmedProfile.interests].map((item, index) => <article key={index}><h4>{locale === "zh" ? item.labelZh : item.labelEn}</h4><p>{locale === "zh" ? item.evidenceZh : item.evidenceEn}</p></article>)}</section>
                 <section className="pi-memory-profile-group"><h3>{locale === "zh" ? "画像资料来源" : "Profile sources"}</h3>{confirmedProfile.sourceAssessments.map((source, index) => <article key={index}><h4>{source.fileName}</h4><small>{source.used ? (locale === "zh" ? "用于当前画像" : "Used in this profile") : (locale === "zh" ? "未用于当前画像" : "Not used in this profile")}</small><p><MathText>{locale === "zh" ? source.reasonZh : source.reasonEn}</MathText></p></article>)}</section>
-              </> : <p className="pi-memory-empty">{locale === "zh" ? "可以导入已有论文、项目或研究记录，确认后用于整理研究背景。" : "Import papers, projects or research notes and confirm the extracted context."}</p>}
-            </section>}
+            </details>}
             {memorySection === "preferences" && <div className="pi-memory-preferences">
 <ResearchPreferencesPanel key={activeSpace.id} spaceId={activeSpace.id} locale={locale} demo={demo} onToggle={updateMemorySignal} onRecords={() => selectMemorySection('reading')} onPaper={id => void openRoutePaper(id, "memory")} />
               <p className="pi-memory-scope">{locale === "zh" ? "这些记录仅用于当前研究空间。" : "These records belong to this research space."}<button type="button" onClick={() => setSpaceDialog(true)}>{t.switchSpace} →</button></p>

@@ -31,13 +31,14 @@ test("route workspace keeps one decision surface and moves supporting context be
   assert.equal(app.match(/<RouteStart /g)?.length,1);
   assert.match(workspace, /researchRouteTab==="evidence"&&renderRouteTask\(selectedThread\)/);
   assert.match(workspace, /<RouteAssessment /);
-  assert.match(workspace, /\(\["evidence","problem"\] as const\)\.map/);
+  assert.match(workspace, /\(\["evidence","problem","judgment","tasks"\] as const\)\.map/);
   assert.match(workspace, /<header className="v2-route-workspace-head">[\s\S]*?pi-route-scope/);
   assert.doesNotMatch(workspace, /v2-route-summary/);
-  assert.match(workspace, /<nav className="v2-route-workspace-tabs pi-route-navigation"/);
+  assert.match(workspace, /<nav className="pi-route-sections"/);
+  assert.match(workspace, /<RouteSecondaryLinks active=\{routeSubview\}/);
   assert.doesNotMatch(workspace, /String\(tabIndex \+ 1\)/);
-  assert.match(app, /useState\(Boolean\(proposed \|\| track\.monitoringStatus === "paused"\)\)/);
-  assert.match(css, /@media \(max-width: 780px\)[\s\S]*\.v2-route-workspace-tabs \{ display: flex; overflow-x: auto;/);
+  const secondaryStyles = await readFile(new URL("../app/components/route-secondary-pages.css", import.meta.url), "utf8");
+  assert.match(secondaryStyles, /\.pi-route-sections \{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
 });
 
 test("route overview cards show one summary and one state-aware action", async () => {
@@ -111,7 +112,9 @@ test("research memory separates explicit and inferred evidence while collapsing 
 
   assert.match(memory, /<ResearchPreferences/);
   assert.match(memory, /研究偏向/);
-  assert.match(memory, /<ResearchMemoryNotebook key=\{`\$\{activeSpace.id\}:\$\{memorySection\}`\}/);
+  assert.doesNotMatch(memory, /\["insights","笔记整理"/);
+  assert.match(memory, /memorySection === "reading" && <DeferredWorkspacePanel[^\n]*<ResearchMemoryNotebook/);
+  assert.match(memory, /memorySection === "reading" && confirmedProfile/);
   assert.match(memory, /className="pi-memory-profile"/);
   assert.match(memory, /pi-memory-tools/);
   assert.doesNotMatch(memory, /v2-import-safety-inline/);
@@ -144,7 +147,7 @@ test("primary product copy states research content, status, and actions without 
   assert.doesNotMatch(app, /"部分路线待补充" : "Some routes need evidence"/);
   assert.match(app, /"补充论文" : "Add papers"/);
   assert.doesNotMatch(app, /待收录与待核对材料/);
-  assert.match(app, /"路线动态":"Route activity"/);
+  assert.match(app, /"最近动态" : "Recent activity"/);
   assert.match(app, /"研究记忆" : "Research memory"/);
   assert.doesNotMatch(app, /今天先处理什么|为什么今天没有推荐|三个时间窗，持续向前挖掘/);
   assert.doesNotMatch(app, /看清当前研究到哪里|部分路线处于诚实降级状态|缺什么，就继续找什么/);

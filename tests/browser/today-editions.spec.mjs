@@ -204,6 +204,9 @@ test('Today groups all remaining selections and unread recommendations with orig
  const recommendations=page.getByRole('region',{name:'更多推荐',exact:true});
  const remainder=recommendations.getByRole('region',{name:'本期其他入选',exact:true});
  const unread=recommendations.getByRole('region',{name:'其他未读推荐',exact:true});
+ await expect(recommendations.getByRole('heading',{name:'更多推荐',exact:true})).toHaveCount(0);
+ await expect(remainder.getByRole('heading',{name:'本期其他入选',level:2})).toBeVisible();
+ await expect(unread.getByRole('heading',{name:'其他未读推荐',level:2})).toBeVisible();
  await expect(feature.getByRole('article')).toHaveCount(3);
  const main=page.locator('main.pi-today-home');
  const header=main.locator('.pi-home-heading');

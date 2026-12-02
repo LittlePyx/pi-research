@@ -120,12 +120,11 @@ function readingStatusLabel(status: ReadingStatus, locale: Locale) {
   return labels[status][locale];
 }
 
-function PaperDiscoverySourceBadge({ paper, locale }: { paper: LibraryPaper; locale: Locale }) {
+function LibraryDiscoverySources({ paper, locale }: { paper: LibraryPaper; locale: Locale }) {
   const sources = paper.discoverySources || [];
   if (!sources.length) return null;
   const labels = sources.map((source) => locale === "zh" ? source.labelZh : source.labelEn);
-  const primary = labels[0].length > 48 ? `${labels[0].slice(0, 48)}…` : labels[0];
-  return <span className="v2-paper-discovery-source" title={labels.join(" · ")} aria-label={labels.join(" · ")}><i />{primary}{labels.length > 1 ? ` +${labels.length - 1}` : ""}</span>;
+  return <p className="pi-library-source-line"><strong>{locale === "zh" ? "来源" : "Sources"}</strong> {labels.join(" · ")}</p>;
 }
 
 function LibraryThumbnail({thumbnail,locale,onOpen,onUnavailable}:{thumbnail:PaperThumbnail;locale:Locale;onOpen:()=>void;onUnavailable:()=>void}) {
@@ -220,7 +219,9 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
             <button className="v2-library-paper-main" type="button" onClick={openPaper}><h2><MathText inline>{paper.title}</MathText></h2><p className="v2-library-paper-meta">{paper.authors} · {paper.venue} · {formatPaperDate(paper.publishedAt, locale)}</p><div className="v2-library-paper-flags"><span className={`v2-history-state ${paper.userState}`}>{paper.userState === "unseen" ? labels.unseen : paper.userState === "accepted" ? labels.accepted : paper.userState === "dismissed" ? labels.ignored : paper.userState === "snoozed" ? labels.snoozed : labels.seenPending}</span><span className={`v2-tier-badge ${paper.qualityStage === "recommended" ? paper.recommendationTier || "browse" : paper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{paper.qualityStage === "recommended" ? recommendationTierLabel(paper.recommendationTier || "browse", locale) : paper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(paper, locale) : archiveQualityStagePresentation(paper.qualityStage, locale).label}</span><span>{readingStatusLabel(paper.readingStatus || "unread", locale)}</span></div></button>
           </div>
           <div className="pi-library-row-actions">
-            <button type="button" className="pi-library-manage-button" aria-expanded={managing} aria-controls={managementId} onClick={() => setOpenManagement(managing ? '' : managementId)}>{locale === "zh" ? "管理" : "Manage"} <span aria-hidden="true">{managing ? '−' : '+'}</span></button>
+            <button type="button" className="pi-library-manage-button" aria-expanded={managing} aria-controls={managementId}
+              aria-label={zh ? "更多" : "More"} title={zh ? "更多操作、说明与来源" : "More actions, rationale and sources"}
+              onClick={() => setOpenManagement(managing ? '' : managementId)}><InterfaceIcon name="more" /></button>
             {thumbnail&&<LibraryThumbnail key={thumbnail.url} thumbnail={thumbnail} locale={locale} onOpen={openPaper}
               onUnavailable={()=>recover(paper.id,thumbnail.url)}/>}
           </div>
@@ -243,8 +244,16 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
               <button type="button" onClick={() => props.onNotRelevant(paper)}>× {labels.notRelevant}</button>
             </> : <button type="button" onClick={() => props.onReturnInbox(paper)}>↶ {labels.returnPending}</button>}
             {props.onShare&&<button type="button" onClick={() => props.onShare?.(paper)}>{labels.sharePaper}</button>}
+            <div className="pi-library-context">
+              <p className="v2-library-paper-why">
+                <b>{isRecommendationQualityStage(paper.qualityStage) ? labels.whySuitable : zh ? "归档说明" : "Archive note"}</b>
+                <MathText>{isRecommendationQualityStage(paper.qualityStage)
+                  ? (zh ? paper.whyReadZh : paper.whyReadEn) || (zh ? "正在共享质量队列中核对，尚未形成正式推荐。" : "This candidate is still being checked in the shared quality queue and is not yet a formal recommendation.")
+                  : archiveQualityStagePresentation(paper.qualityStage, locale).note}</MathText>
+              </p>
+              <LibraryDiscoverySources paper={paper} locale={locale} />
+            </div>
           </div>
-          <details className="pi-library-context"><summary>{locale === "zh" ? "推荐理由与来源" : "Rationale & sources"}</summary><p className="v2-library-paper-why"><b>{isRecommendationQualityStage(paper.qualityStage) ? labels.whySuitable : locale === "zh" ? "归档说明" : "Archive note"}</b><MathText>{isRecommendationQualityStage(paper.qualityStage) ? ((locale === "zh" ? paper.whyReadZh : paper.whyReadEn) || (locale === "zh" ? "正在共享质量队列中核对，尚未形成正式推荐。" : "This candidate is still being checked in the shared quality queue and is not yet a formal recommendation.")) : archiveQualityStagePresentation(paper.qualityStage, locale).note}</MathText></p><PaperDiscoverySourceBadge paper={paper} locale={locale} /></details>
         </article>;
       })}
       {props.demo && props.remainingDemoCount > 0 && <button className="v2-library-load-more" type="button" onClick={props.onLoadMore}>{locale === "zh" ? `继续显示（剩余 ${props.remainingDemoCount} 篇）` : `Show more (${props.remainingDemoCount} remaining)`}</button>}

@@ -17,7 +17,7 @@ export const researchRouteTab = (tab?: string): ResearchRouteTab =>
   tab === 'problem' || tab === 'agenda' || tab === 'assessment' ? 'problem' : 'evidence';
 export type GraphScope='all'|'one-hop'|'multi-seed';
 export type WorkbookPanel='evidence'|'relations'|'task';
-export type MemorySection='comparisons'|'reading'|'insights'|'preferences';
+export type MemorySection='comparisons'|'reading'|'preferences';
 export type MemoryLocation={memorySection?:MemorySection;memoryTrack?:string;memoryQuery?:string;memoryPage?:number;memoryFocus?:string};
 export type WorkspaceLocation = MemoryLocation & RouteMaterialLocation & { todayEdition?:string; routeFocus?:ResearchRouteFocus; routeQuery?:string; graphCompareTrack?:string; graphSecond?:string; libraryCollection?:string; libraryNeighbor?:string; libraryDisplay?:'list'; practiceId?:string; workbookId?:string; returnTo?:string; readingFocus?:string; focus?: 'recovery'; graphFrom?: 'library'|'thread-detail'; paperPanel?:PaperPanel; panel?:TodayPanel; view: WorkspaceView; id?: string; tab?: string; space?: string; from?: WorkspaceView; track?: string; graph?: string; step?: string; path?: string; libraryQuery?:string; libraryScope?:LibraryScope; libraryPage?:number; libraryFocus?:string; libraryFilter?:'inbox'|'accepted'|'all'|'dismissed'; libraryStage?:'all'|'evaluated'; libraryInbox?:'all'|'unseen'|'seen'|'snoozed'; librarySort?:'priority'|'newest'|'quality'; libraryTag?:'all'|'saved'|'notes'; graphSurface?:'library'|'routes'; graphMode?:SavedGraphMode; graphScope?:GraphScope; graphTrack?:string; graphFocus?:string; workbookPanel?:WorkbookPanel; workbookFocus?:string;workbookDimension?:string };
 const views = new Set<WorkspaceView>(["today", "threads", "thread-detail", "learn", "library", "memory", "paper-detail", "workbook"]);
@@ -25,7 +25,9 @@ const tabs = new Set(["start", "evidence", "problem", "agenda"]);
 const identifier = (value: string | null | undefined) => value && /^[a-zA-Z0-9_-]{1,120}$/.test(value) ? value : undefined;
 const text = (value:string|null,max:number) => value && value.length<=max && !Array.from(value).some(character=>character.charCodeAt(0)<32||character.charCodeAt(0)===127) ? value : undefined;
 const positiveInteger = (value:string|null) => { const parsed=Number(value); return Number.isInteger(parsed)&&parsed>=1&&parsed<=10000?parsed:undefined; };
-const memorySections = new Set<MemorySection>(['comparisons','reading','insights','preferences']);
+const memorySections = new Set<MemorySection>(['comparisons','reading','preferences']);
+// The memory API accepts offsets through 100,000, with 24 notes or 12 comparisons per page.
+const maxMemoryPage = (section?:MemorySection) => section==='reading'?4167:8334;
 export const memoryLocation = ({memorySection,memoryTrack,memoryQuery,memoryPage,memoryFocus}:MemoryLocation):MemoryLocation=>({memorySection,memoryTrack,memoryQuery,memoryPage,memoryFocus});
 export function readWorkspaceLocation(hash: string): WorkspaceLocation {
   return parseWorkspaceLocation(hash, 0);
@@ -92,13 +94,16 @@ function parseWorkspaceLocation(hash: string, depth: number): WorkspaceLocation 
     if(view==='thread-detail'&&(tab==='gaps'||params.get('materialSearch')==='1'))location.materialSearch=true;
   }
   if(view==='memory'){
-    const section=params.get('section') as MemorySection;
+    const section=(params.get('section')==='insights'?'reading':params.get('section')) as MemorySection;
     if(memorySections.has(section))location.memorySection=section;
     if(!location.memorySection||location.memorySection==='comparisons'){
       location.memoryTrack=identifier(params.get('route'));
-      location.memoryQuery=text(params.get('q'),160);
-      location.memoryPage=positiveInteger(params.get('page'));
       location.memoryFocus=text(params.get('record'),240);
+    }
+    if(location.memorySection!=='preferences'){
+      location.memoryQuery=text(params.get('q'),160);
+      const page=positiveInteger(params.get('page'));
+      location.memoryPage=page&&page<=maxMemoryPage(location.memorySection)?page:undefined;
     }
   }
   const returnTo = validatedReturnHash({ ...location, returnTo: params.get('returnTo') || undefined }, depth);
@@ -177,9 +182,11 @@ export function workspaceHash(location: WorkspaceLocation): string {
     if(location.memorySection&&memorySections.has(location.memorySection))params.set('section',location.memorySection);
     if(!location.memorySection||location.memorySection==='comparisons'){
       if(identifier(location.memoryTrack))params.set('route',location.memoryTrack!);
-      if(text(location.memoryQuery||null,160))params.set('q',location.memoryQuery!);
-      if(location.memoryPage&&location.memoryPage>1&&location.memoryPage<=8334)params.set('page',String(location.memoryPage));
       if(text(location.memoryFocus||null,240))params.set('record',location.memoryFocus!);
+    }
+    if(location.memorySection!=='preferences'){
+      if(text(location.memoryQuery||null,160))params.set('q',location.memoryQuery!);
+      if(location.memoryPage&&Number.isInteger(location.memoryPage)&&location.memoryPage>1&&location.memoryPage<=maxMemoryPage(location.memorySection))params.set('page',String(location.memoryPage));
     }
   }
   if(location.view==='workbook'){

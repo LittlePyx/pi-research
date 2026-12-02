@@ -8,6 +8,10 @@ const require=createRequire(import.meta.url),settle=()=>new Promise(resolve=>set
 const signal=id=>({id,layer:'explicit',kind:'method',labelZh:id,labelEn:id,evidence:'Saved evidence',sourceType:'research_space'});
 const note=id=>({paperId:id,title:id,note:`Saved note ${id}`,updatedAt:'2026-10-13',status:'pending',takeawayZh:'',takeawayEn:'',methodsZh:[],methodsEn:[],questionsZh:[],questionsEn:[]});
 function harness(entry='hook',props={scope:'a',url:'/api/preference-signals?spaceId=a'}){
+ if(entry==='notes'){
+  props.location??={memorySection:'reading'};
+  props.onLocationChange??=patch=>{props.location={...props.location,...patch}};
+ }
  const cells=[],pending=[],requests=[],timers=new Map(),modules=new Map();let index=0,tree,dirty=false,clock=0,timerId=0,mounted=true;
  const same=(a,b)=>a&&a.length===b.length&&b.every((value,i)=>Object.is(value,a[i]));
  const hooks={
@@ -90,10 +94,28 @@ test('research preferences load only their own GET endpoint and revalidate after
 test('note searches retain previous results with their original query and paging metadata after a failed search',async()=>{
  const h=harness('notes',{spaceId:'owned',locale:'en',onOpenPaper:()=>{},onQuestion:()=>{},onLibrary:()=>{}});
  h.requests.shift().resolve({items:[note('Original paper')],total:25,offset:0,nextOffset:24});await settle();h.render();
- h.nodes().find(n=>n.type==='input').props.onChange({target:{value:'new-query'}});h.render();h.nodes().find(n=>n.type==='form').props.onSubmit({preventDefault(){}});h.render();
+ h.nodes().find(n=>n.type==='form').props.onSubmit({preventDefault(){},currentTarget:{elements:{namedItem:()=>({value:'new-query'})}}});h.render();
  const next=h.requests.shift();assert.match(next.url,/q=new-query/);assert.match(h.text(),/Original paper/);assert.match(h.text(),/previously loaded/);next.reject(Error('offline'));await settle();h.render();
  assert.match(h.text(),/25 reading notes/);assert.doesNotMatch(h.text(),/25 matching records/);assert.match(h.text(),/Original paper/);assert.equal(h.nodes().find(n=>n.type==='button'&&n.props.children==='Next').props.disabled,true);
  h.nodes().find(n=>n.type==='button'&&n.props.children==='Retry').props.onClick();h.render();h.requests.shift().resolve({items:[note('New paper')],total:1,offset:0,nextOffset:null});await settle();h.render();assert.match(h.text(),/New paper|1 matching records/);assert.doesNotMatch(h.text(),/Original paper/);h.unmount();
+});
+
+test('a searched notebook page pairs each original with its current insights and follow-up',async()=>{
+ const questions=[];
+ const h=harness('notes',{spaceId:'owned',locale:'en',location:{memorySection:'reading',memoryQuery:'bounds',memoryPage:2},onOpenPaper:()=>{},onLibrary:()=>{},onQuestion:(...args)=>questions.push(args)});
+ const read=h.requests.shift();
+ assert.match(read.url,/q=bounds&offset=24/);
+ read.resolve({items:[note('Pending'),{...note('Ready'),status:'ready',takeawayEn:'A qualified bound',methodsEn:['Coupling'],questionsEn:['Which assumptions?']}],total:26,offset:24,nextOffset:null});await settle();h.render();
+ assert.equal(h.nodes().find(n=>n.type==='input').props.defaultValue,'bounds');
+ assert.match(h.text(),/Saved note Pending/);assert.match(h.text(),/Saved note Ready/);
+ const organized=h.nodes().filter(n=>n.type==='details');
+ assert.equal(organized.length,1);assert.ok(!organized[0].props.open);
+ assert.match(JSON.stringify(organized[0]),/A qualified bound/);assert.match(JSON.stringify(organized[0]),/Coupling/);
+ h.nodes().find(n=>n.props.className==='pi-memory-question').props.onClick();
+ assert.deepEqual(questions,[['Ready','Which assumptions?']]);
+ h.nodes().find(n=>n.type==='button'&&n.props.children==='Clear').props.onClick();h.render();
+ assert.equal(h.props.location.memoryQuery,undefined);assert.equal(h.props.location.memoryPage,undefined);
+ assert.match(h.requests.shift().url,/q=&offset=0/);h.unmount();
 });
 
 test('note timeout does not claim there are no notes and switching workspace clears old note contents',async()=>{

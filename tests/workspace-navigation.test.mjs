@@ -233,6 +233,21 @@ test('a comparison reading retains its specific check across refresh without lea
  assert.equal(readWorkspaceLocation(workspaceHash({view:'paper-detail',id:'p',space:'s',from:'workbook',returnTo:workbook})).returnTo,workbook);
 });
 
+test('old note-insight links open reading notes with their search and page through a paper return',()=>{
+ const legacy='#memory?space=s&section=insights&q=bounded&page=2&route=other&record=unrelated';
+ const notes=readWorkspaceLocation(legacy);
+ assert.equal(notes.memorySection,'reading');assert.equal(notes.memoryQuery,'bounded');assert.equal(notes.memoryPage,2);
+ assert.equal(notes.memoryTrack,undefined);assert.equal(notes.memoryFocus,undefined);
+ const canonical=workspaceHash(notes);
+ assert.match(canonical,/section=reading/);assert.doesNotMatch(canonical,/insights|other|unrelated/);
+ for(const returnTo of [legacy,canonical]){
+   const paper=readWorkspaceLocation(workspaceHash({view:'paper-detail',id:'p',space:'s',from:'memory',returnTo}));
+   assert.deepEqual(readWorkspaceLocation(paper.returnTo),notes);
+ }
+ assert.equal(readWorkspaceLocation('#memory?section=reading&page=4168').memoryPage,undefined);
+ assert.equal(readWorkspaceLocation('#memory?section=preferences&q=other&page=2').memoryQuery,undefined);
+});
+
 test('a saved comparison retains the memory search, route, page and exact record through nested reading',()=>{
  const memory=workspaceHash({view:'memory',space:'s',memorySection:'comparisons',memoryTrack:'r',memoryQuery:'Gaussian 100%',memoryPage:3,memoryFocus:'s:r:older'});
  const workbook=workspaceHash({view:'workbook',id:'r',space:'s',workbookId:'s:r:older',from:'memory',returnTo:memory});

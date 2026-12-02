@@ -20,6 +20,8 @@ export function RouteStart({task,locale,selection,question,taskTitle,compact=fal
     if(routeQuestion)selection.seedQuestion(routeQuestion,true);
   },[routeQuestion,selection]);
 
+  if (!taskTitle && !routeQuestion && !continuation && !draft && !selection.value.papers.length && !selection.storageError && !task.failed) return null;
+
   const target=comparisonTaskTarget(selection.value,draft,continuation,matching);
   const record=continuation;
   const ready=task.materialsReady&&task.intentReady&&selection.value.papers.every(paper=>
@@ -67,8 +69,7 @@ export function RouteStart({task,locale,selection,question,taskTitle,compact=fal
     <div className="pi-route-current-card">
       <div>
         <h2 id="route-current-task" className={compact?"v2-sr-only":undefined}>{zh?"当前任务":"Current task"}</h2>
-        {detail?<p className="pi-route-current-question"><MathText inline>{detail}</MathText></p>:
-          overview&&!record&&!selection.value.papers.length&&<p className="pi-route-current-check">{zh?"尚未设置研究问题":"No research question set yet"}</p>}
+        {detail&&<p className="pi-route-current-question"><MathText inline>{detail}</MathText></p>}
         {check&&target.kind==="record"&&record?.unresolved&&<p className="pi-route-current-check">{!compact&&<strong>{zh?"下一步核查":"Next check"} </strong>}<MathText inline>{record.unresolved}</MathText></p>}
         {selection.value.papers.length>0&&<p className="pi-route-current-check">{zh?`已选 ${selection.value.papers.length}/3 篇论文`:`${selection.value.papers.length}/3 papers selected`}</p>}
         {selection.storageError&&<p role="alert">{zh?"选材暂存失败，请保留本页。":"Could not store the selection. Keep this page open."}</p>}
