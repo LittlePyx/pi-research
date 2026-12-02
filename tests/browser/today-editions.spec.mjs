@@ -111,8 +111,9 @@ test('followed journals retain drafts and scan history when model suggestions ar
  await expect(modal).toHaveCount(0);
  const notice=page.getByRole('status').filter({hasText:'关注来源已保存'});
  await expect(notice).toHaveText('关注来源已保存');
- await expect(notice).toHaveCSS('background-color','rgb(255, 255, 255)');
- const box=await notice.boundingBox(),width=page.viewportSize().width;
+ const panel=page.locator('.v2-toast').filter({has:notice});
+ await expect(panel).toHaveCSS('background-color','rgb(255, 255, 255)');
+ const box=await panel.boundingBox(),width=page.viewportSize().width;
  expect(box.x).toBeGreaterThanOrEqual(16);
  expect(box.x+box.width).toBeLessThanOrEqual(width-16);
  if(width<=600) expect(Math.abs(box.x+box.width/2-width/2)).toBeLessThan(1);
