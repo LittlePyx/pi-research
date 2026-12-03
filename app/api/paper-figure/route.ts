@@ -71,12 +71,12 @@ export async function GET(request:Request) {
   return Response.json({status:figure?'available':linkedFigures.length?'source_only':'unavailable',figure:figure||null,moreFigures,linkedFigures},
    {headers:{'Cache-Control':figure||linkedFigures.length?'private, max-age=300':'private, no-cache'}});
  }
- if(!open&&!pdfRequest&&!params.has('retry')&&!editorial?.figure){
+ if(!open&&!pdfRequest&&!params.has('retry')&&!editorial?.figure?.url.startsWith('/brief-demo/')){
   const stored=await readPaperThumbnailMetadata(db,spaceId,[paper]).catch(()=>null);
   const figure=stored&&savedPaperCover(stored,spaceId,paper,gallery||!params.has('thumbnail'));
   if(figure){
    const cached=gallery?await readCachedPaperFigureCatalog(db,paper).catch(()=>[]):[];
-   const moreFigures=cached.flatMap(guideOriginals).filter(item=>item.sourceUrl!==figure.sourceUrl||item.label!==figure.label);
+   const moreFigures=[...guideOriginals(editorial),...cached.flatMap(guideOriginals)].filter(item=>item.sourceUrl!==figure.sourceUrl||item.label!==figure.label);
    const links=cached.flatMap(result=>result.linkedFigures||[]);
    return Response.json({...selectPaperFigures([figure,...moreFigures],true),linkedFigures:[...editorial?.linkedFigures||[],...links]},
     {headers:{'Cache-Control':'private, max-age=300'}});
@@ -149,7 +149,7 @@ export async function POST(request:Request) {
  const width=header.getUint32(16),height=header.getUint32(20);
  if(!width||!height||width>1800||height>2300)return new Response(null,{status:415});
  const {doi,knownPreprint}=paperFigureIdentity(paper);
- const result=await lookupFigures(db,doi,knownPreprint,paper.title,paper.authors,paper.url,false,false,params.get('tier')==='open');
+ const result=await lookupFigures(db,doi,knownPreprint,paper.title,paper.authors,paper.url,params.has('gallery'),false,params.get('tier')==='open');
  const pdf=[result.pdf,...result.alternatePdfs||[]].find(item=>item?.url===params.get('pdfSource'));
  let extracted='';
  try{extracted=decodeURIComponent(request.headers.get('X-Figure-Caption')||'').trim().slice(0,800)}catch{return new Response(null,{status:400})}

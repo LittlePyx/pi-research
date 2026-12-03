@@ -310,10 +310,12 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
 function PdfRecoveredFigure({pdf,alternates,endpoint,locale,detail,thumbnail,today,localFallback}:{localFallback?:React.ReactNode;pdf:PaperFigurePdf;alternates?:PaperFigurePdf[];endpoint:string;today:boolean;locale:'zh'|'en';detail:boolean;thumbnail:boolean}){
  const [recovered,setRecovered]=useState<Figure|null|undefined>(undefined);
  const [attempt,setAttempt]=useState(0);
+ const [saveFailed,setSaveFailed]=useState(false);
  const [pageLink,setPageLink]=useState<{label:string;page:number;url:string}>();
  useEffect(()=>{
   const abort=new AbortController();
   let retryTimer:ReturnType<typeof setTimeout>|undefined;
+  setSaveFailed(false);
   const recover=(allowRetry:boolean)=>{
    const run=()=>{
     return import('../../lib/paper-pdf-crop').then(async module=>{
@@ -329,7 +331,9 @@ function PdfRecoveredFigure({pdf,alternates,endpoint,locale,detail,thumbnail,tod
        if(abort.signal.aborted)return;
        if(figure){
         setRecovered(figure);
-        void module.persistPaperPdfCrop(target,source,figure,AbortSignal.timeout(12000)).catch(()=>undefined);
+        void module.persistPaperPdfCrop(target,source,figure,AbortSignal.timeout(45000)).catch(()=>false).then(saved=>{
+         if(!abort.signal.aborted)setSaveFailed(!saved);
+        });
         return;
        }
       }catch(error){lastError=error}
@@ -348,7 +352,8 @@ function PdfRecoveredFigure({pdf,alternates,endpoint,locale,detail,thumbnail,tod
   recover(detail);
   return()=>{abort.abort();clearTimeout(retryTimer)};
  },[endpoint,pdf,alternates,detail,attempt,today]);
- if(recovered)return <OriginalFigure figure={recovered} locale={locale} detail={detail} thumbnail={thumbnail}/>;
+ if(recovered)return <><OriginalFigure figure={recovered} locale={locale} detail={detail} thumbnail={thumbnail}/>
+  {detail&&saveFailed&&<button type="button" onClick={()=>setAttempt(value=>value+1)}>{locale==='zh'?'重试保存配图':'Retry saving figure'}</button>}</>;
  if(thumbnail)return null;
  const zh=locale==='zh';
  return <div className="pi-paper-figure-state" role="status">

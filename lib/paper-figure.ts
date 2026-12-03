@@ -18,7 +18,7 @@ export type PaperFigureResult={
 };
 export const MAX_PAPER_FIGURES=12;
 export const MAX_FIGURE_PDF_PAGES=48;
-export const pdfFigureLabel=/^(?:S|ED)?[1-9]\d{0,2}$/;
+export const pdfFigureLabel=/^(?:ED|[A-Z])?[1-9]\d{0,2}(?:\.[1-9]\d?)?$/;
 export const MAX_INLINE_FIGURE_URL=260_000;
 export const INLINE_FIGURE_PREFIX='data:image/svg+xml,';
 
@@ -27,7 +27,7 @@ export function localFigureThumbnailUrl(url:string) {
   ?url.replace('/brief-demo/','/brief-demo/thumbs/').replace(/\.[^.]+$/,'.webp'):undefined;
 }
 
-const numberedFigure=/^(?:(Supplementary|Extended Data)\s+)?Fig(?:ure)?\.?\s*((?:ED|S)?[1-9]\d*)\b/i;
+const numberedFigure=/^(?:(Supplementary|Extended Data)\s+)?Fig(?:ure)?\.?\s*((?:ED|[A-Z])?[1-9]\d{0,2}(?:\.[1-9]\d?)?)\b/i;
 export function paperFigureLabel(text:string) {
  const match=text.match(numberedFigure);
  if(!match)return '';

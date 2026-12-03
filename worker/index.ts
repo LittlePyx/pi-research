@@ -39,7 +39,7 @@ import { ensureRouteMaintenanceSchema } from "../db/research-maintenance-schema"
 import { runResearchMaintenance } from "../lib/research-maintenance";
 import { reviewGraphEvidence } from "../lib/graph-relevance-review";
 import { preparePaperThumbnail, type ThumbnailPaper } from "../lib/prepare-paper-thumbnail";
-import { curatedPaperThumbnail, paperThumbnailKey, reusableThumbnailUrl } from "../lib/paper-thumbnail";
+import { curatedPaperThumbnail, workspaceFigureKey, pdfCropKey, paperThumbnailKey, reusableThumbnailUrl } from "../lib/paper-thumbnail";
 import type { PaperFigureResult } from "../lib/paper-figure";
 import {
   claimResearchGapDiscovery,
@@ -132,12 +132,13 @@ async function warmLibraryThumbnails(env: Env, ctx: ExecutionContext, spaceId: s
 async function warmPaperThumbnails(env: Env, ctx: ExecutionContext, spaceId: string, papers: ThumbnailPaper[], headers: HeadersInit) {
   const eligible=papers.filter(paper=>!curatedPaperThumbnail(paper));
   if (!eligible.length) return;
-  const keys=eligible.map(paper=>paperThumbnailKey(spaceId,paper));
+  const keysFor=(paper:ThumbnailPaper)=>[paperThumbnailKey(spaceId,paper),workspaceFigureKey(spaceId,paper.id),pdfCropKey(spaceId,paper)];
+  const keys=eligible.flatMap(keysFor);
   const cache=await env.DB.prepare(`SELECT paper_key FROM paper_thumbnails
     WHERE ((state='ready' AND length(image)>0) OR next_attempt_at>?) AND paper_key IN (${keys.map(()=>"?").join(",")})`)
     .bind(new Date().toISOString(),...keys).all<{paper_key:string}>();
   const excluded=new Set(cache.results.map(row=>row.paper_key));
-  for(const paper of eligible.filter(paper=>!excluded.has(paperThumbnailKey(spaceId,paper))).slice(0,2)){
+  for(const paper of eligible.filter(paper=>!keysFor(paper).some(key=>excluded.has(key))).slice(0,2)){
     await preparePaperThumbnail(env.DB,spaceId,paper,async()=>{
       const response=await nativeHandler.fetch(new Request("https://pi-research.internal/api/paper-figure?"+
         new URLSearchParams({spaceId,paperId:paper.id}),{headers}),env,ctx);

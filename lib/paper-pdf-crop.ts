@@ -13,7 +13,7 @@ async function openFigureCache(key:string){
   return {cache:await caches.open(figureCacheName),url:new URL('/__saved-paper-figure/'+hex,location.origin).href};
 }
 const wordTokens=(value:string)=>value.normalize('NFKC').toLowerCase().match(/\p{Script=Han}|[\p{L}\p{N}]{3,}/gu)||[];
-const pdfCaptionStart=/^(?:(Supplementary|Extended Data)\s+)?(?:fig(?:ure)?\.?\s*|图\s*)((?:ED|S)?[1-9]\d{0,2})(?![\da-z])\s*([.:：|｜—–])?\s*/i;
+const pdfCaptionStart=/^(?:(Supplementary|Extended Data)\s+)?(?:fig(?:ure)?\.?\s*|图\s*)((?:ED|[A-Z])?[1-9]\d{0,2}(?:\.[1-9]\d?)?)(?![\da-z]|\.\d)\s*([.:：|｜—–])?\s*/i;
 function matchesCaption(title:string,caption:string){
   const expected=wordTokens(caption.replace(pdfCaptionStart,'')).slice(0,5);
   const actual=wordTokens(title);

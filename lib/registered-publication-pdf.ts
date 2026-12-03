@@ -4,6 +4,8 @@ const publisherHosts = new Set([
   'www.beilstein-journals.org','iopscience.iop.org','www.nature.com','link.springer.com',
   'journals.plos.org','www.science.org','pubs.aip.org','pubs.acs.org','pubs.rsc.org',
   'onlinelibrary.wiley.com','academic.oup.com','www.mdpi.com','quantum-journal.org',
+  'cjl.lightpublishing.cn','ope.lightpublishing.cn','cjlcd.lightpublishing.cn','www.ygxb.ac.cn',
+  'www.jstage.jst.go.jp','www.chineseoptics.net.cn','scis.scichina.com','sol.sbc.org.br',
   'www.frontiersin.org','www.researchsquare.com','www.cambridge.org','www.spiedigitallibrary.org',
 ]);
 export function publisherPdfHost(value:string){
