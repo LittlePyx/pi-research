@@ -162,7 +162,7 @@ export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:
   const crop=await cropPdfDocument(data,source.figures,signal,undefined,onPage);
   if(!crop)return null;
   const {url,label,caption,pageNumber}=crop;
-  const figure:PaperFigure={url,label,caption,credit:source.credit,version:source.version,method:'pdf_crop',license:source.license||'by/4.0',
+  const figure:PaperFigure={url,label,caption,credit:source.credit,version:source.version,method:'pdf_crop',license:source.license,
     sourceUrl:(source.sourceUrl||source.url)+'#page='+pageNumber};
   signal.throwIfAborted();
   if(url.length<=1_000_000){

@@ -130,7 +130,7 @@ function LibraryDiscoverySources({ paper, locale }: { paper: LibraryPaper; local
 function LibraryThumbnail({thumbnail,locale,onOpen,onUnavailable}:{thumbnail:PaperThumbnail;locale:Locale;onOpen:()=>void;onUnavailable:()=>void}) {
   const [failed,setFailed]=useState(false);
   if(failed)return null;
-  const label=thumbnail.label?(locale==="zh"?`查看原文图 ${thumbnail.label}`:`Read original figure ${thumbnail.label}`)
+  const label=thumbnail.label==="GA"?(locale==="zh"?"查看图文摘要":"View graphical abstract"):thumbnail.label?(locale==="zh"?`查看原文图 ${thumbnail.label}`:`Read original figure ${thumbnail.label}`)
     :(locale==="zh"?"查看论文配图":"Read the paper figure");
   return <button type="button" className="pi-library-thumbnail" aria-label={label} title={[label,thumbnail.credit].filter(Boolean).join(" · ")} onClick={onOpen}>
     <img src={thumbnail.url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={()=>{setFailed(true);onUnavailable()}}/>

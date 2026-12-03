@@ -3,7 +3,7 @@ import {useEffect,useState} from 'react';
 import {localFigureThumbnailUrl,type PaperFigureResult} from '../../lib/paper-figure';
 
 type Entry={paperId:string;title:string;doi:string|null;outcome:string;sourceUrl:string};
-type Check={paperId:string;state:string;detail?:string;original?:string;thumbnail?:string;sourceUrl?:string;label?:string};
+type Check={paperId:string;state:string;detail?:string;original?:string;thumbnail?:string;sourceUrl?:string;label?:string;retryAt?:number};
 type Item={paperId:string;title:string;doi:string|null;sha256:string;thumbnailSha256:string};
 const sha=async(bytes:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
@@ -53,7 +53,7 @@ async function scan(space:string,paper:Entry):Promise<Check>{
    detail='裁图写入失败';
   }catch(error){detail=message(error)}
  }
- return {paperId:paper.paperId,state:detail||(result.figure?'原图仍在来源站':result.linkedFigures?.length?'已定位原文图号':result.status==='no_figure'?'所查版本无配图':result.retryAfterMs?'来源暂时不可用':'未匹配到可用图源'),sourceUrl:pdfs[0]?.url||result.linkedFigures?.[0]?.sourceUrl||result.sourceUrl||paper.sourceUrl};
+ return {paperId:paper.paperId,state:detail||(result.figure?'原图仍在来源站':result.linkedFigures?.length?'已定位原文图号':result.status==='no_figure'?'所查版本无配图':result.retryAfterMs?'来源暂时不可用':'未匹配到可用图源'),retryAt:Date.now()+(result.retryAfterMs||24*3600000),sourceUrl:pdfs[0]?.url||result.linkedFigures?.[0]?.sourceUrl||result.sourceUrl||paper.sourceUrl};
 }
 function download(space:string,mode:string,results:Check[]){
  const link=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify({space,mode,at:new Date().toISOString(),results})],{type:'application/json'}));
@@ -147,14 +147,17 @@ export default function FigureMaintenance(){
    else if(mode==='import-progress')results=JSON.parse(localStorage.getItem('pi-figure-import-v1:'+space)||'[]');
    else if(mode==='scan'){
     const previous:Check[]=JSON.parse(localStorage.getItem(key)||'[]');
-    const completed=new Set(previous.filter(r=>r.state!=='处理失败').map(r=>r.paperId));
+    const completed=new Set(previous.filter(r=>r.original&&r.thumbnail||(r.retryAt||0)>Date.now()).map(r=>r.paperId));
     const kept=previous.filter(r=>completed.has(r.paperId));
     results=[...kept,...await pool(rows.filter(r=>!completed.has(r.paperId)),r=>scan(space,r),update,r=>localStorage.setItem(key,JSON.stringify([...kept,...r])))];
    }else if(mode==='progress')results=JSON.parse(localStorage.getItem(key)||'[]');
    else {
     const parts=Math.max(1,Math.min(12,Number(params.get('parts'))||1)),part=Number(params.get('part'))||0;
     if(!Number.isInteger(parts)||!Number.isInteger(part)||part<0||part>=parts)throw new Error('检查分组无效');
-    const saved=rows.filter(r=>['saved_workspace_figure','saved_image','saved_pdf_crop','bundled_image'].includes(r.outcome));
+    const only=params.get('only');
+    const ids=only===null?null:new Set(only.split(','));
+    const saved=ids?rows.filter(r=>ids.has(r.paperId)):rows.filter(r=>['saved_workspace_figure','saved_image','saved_pdf_crop','bundled_image'].includes(r.outcome));
+    if(ids&&saved.length!==ids.size)throw new Error('部分条目不在当前研究空间');
     results=await pool(saved.filter((_,index)=>index%parts===part),r=>verify(space,r),update);
    }
    const save=()=>download(space,mode,results);

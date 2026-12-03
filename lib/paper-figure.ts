@@ -3,7 +3,7 @@ import {parseDataCiteArxivRecords} from './discovery/datacite.ts';
 import {publicationText} from './publication-text.ts';
 export type PaperFigure={url:string;originalUrl?:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;creditUrl?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'cc0/1.0'|'by-nc-nd/4.0'|'optica-vor-oa';method?:'pdf_crop'};
 export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
-export type PaperFigurePdf={license?:'by/4.0'|'optica-vor-oa';url:string;sourceUrl?:string;version:'published'|'preprint';credit:string;figures:{label:string;caption:string}[]};
+export type PaperFigurePdf={license?:'by/4.0'|'optica-vor-oa';url:string;sourceUrl?:string;version:'published'|'preprint'|'accepted';credit:string;figures:{label:string;caption:string}[]};
 export type PaperFigureResult={
  status:'available'|'no_figure'|'unavailable'|'source_only';
  figure:PaperFigure|null;
@@ -40,6 +40,7 @@ export function hasThirdPartyFigureCredit(caption:string) {
 }
 
 function figurePriority(figure:PaperFigure) {
+ if(figure.label==='GA')return 5;
  const opening=figure.caption.replace(numberedFigure,'').replace(/^\s*[:.—–-]?\s*/,'').split(/[.:;!?](?:\s|$)/,1)[0];
  const methods=/\b(?:schematic|illustration|concept(?:ual)? diagram|flow\s*chart|work\s*flow|scheme (?:for|of)|protocol|architecture|apparatus|set[ -]?up|(?:chip|device|system) layout|network topology|(?:families|family) of [\w -]*codes|code tilings?)\b/i;
  const result=/\b(?:results?|measurements?|performance|data|distributions?|histograms?|curves?|autocorrelation)\b/i;
@@ -70,7 +71,7 @@ function plain(value:string) {
 }
 function attribute(tag:string,name:string) {return tag.match(new RegExp('\\b'+name+'\\s*=\\s*["\']([^"\']*)["\']','i'))?.[1]||''}
 
-function sameFigureTitle(left:string,right:string){
+export function sameFigureTitle(left:string,right:string){
  const a=normalizeWorkTitle(left),b=normalizeWorkTitle(right);
  if(!a||!b)return false;
  if(a===b)return true;
@@ -93,7 +94,7 @@ function figureAuthorTokens(author:string) {
  return normalizeWorkTitle(author.normalize('NFKD').replace(/\p{M}/gu,'')).split(' ').filter(Boolean);
 }
 
-function sameFigureAuthor(candidate:string,expected:string) {
+export function sameFigureAuthor(candidate:string,expected:string) {
  const [family,given]=candidate.includes(',')?candidate.split(',',2).map(figureAuthorTokens):
   [figureAuthorTokens(candidate).slice(-1),figureAuthorTokens(candidate).slice(0,-1)];
  const familyName=family.join(' ');

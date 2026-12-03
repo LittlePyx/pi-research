@@ -16,7 +16,7 @@ const figureKey=(figure:Figure)=>[figure.sourceUrl,figure.label,figure.version,i
 
 function validPdf(pdf?:PaperFigurePdf):pdf is PaperFigurePdf {
  return Boolean(pdf&&https(pdf.url)&&(pdf.sourceUrl===undefined||https(pdf.sourceUrl))&&typeof pdf.credit==='string'&&
-   (pdf.version==='published'||pdf.version==='preprint')&&Array.isArray(pdf.figures)&&pdf.figures.length<=4&&
+   ['published','preprint','accepted'].includes(pdf.version)&&Array.isArray(pdf.figures)&&pdf.figures.length<=4&&
    pdf.figures.every(item=>item&&typeof item.label==='string'&&typeof item.caption==='string'));
 }
 
@@ -55,7 +55,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  const [decodedOriginal,setDecodedOriginal]=useState<string>();
  const [failedOriginal,setFailedOriginal]=useState<string>();
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
- const title=figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
+ const title=figure.label==='GA'?(zh?'图文摘要':'Graphical abstract'):figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
  const caption=(!zh&&figure.captionEn)||figure.caption;
  const optica=figure.license==='optica-vor-oa';
  const license=optica?(zh?'Optica 开放获取协议 · 限非商业用途':'Optica Open Access Agreement · Noncommercial use'):figure.license==='cc0/1.0'?'CC0 1.0':figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
@@ -301,7 +301,7 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
   </div>
   <div className="pi-figure-gallery-index" role="group" aria-label={zh?'选择图号':'Choose a figure'}>
    {figures.map((figure,index)=><button type="button" key={figureKey(figure)} onClick={()=>jump(index)} aria-current={index===active?'true':undefined}>
-    {zh?'图 ':'Fig. '}{figure.label||index+1}
+    {figure.label==='GA'?(zh?'图文摘要':'Graphical abstract'):(zh?'图 ':'Fig. ')+(figure.label||index+1)}
    </button>)}
   </div>
  </section>;

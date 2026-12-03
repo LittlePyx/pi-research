@@ -1,4 +1,5 @@
 import {publisherPdfHost} from '../../../lib/registered-publication-pdf';
+import {archivePdfHost} from '../../../lib/alternate-figure-sources';
 import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
 import {fetchExternalSource} from '../../../lib/external-source-throttle';
 import {MAX_FIGURE_PDF_PAGES,pdfFigureLabel,hasThirdPartyFigureCredit,figureArxivId,selectPaperFigures} from '../../../lib/paper-figure';
@@ -15,7 +16,7 @@ async function serveFigurePdf(db:D1Database,url:string) {
  const source=new URL(url);
  const optica=/^https:\/\/opg\.optica\.org\/viewmedia\.cfm\?URI=[a-z][a-z0-9]*-\d+-\d+-[a-z0-9]+&seq=0$/.test(url);
  const cloud=/^https:\/\/pmc-oa-opendata\.s3\.amazonaws\.com\/(PMC\d+\.[1-9]\d*)\/\1\.pdf$/.test(url);
- const publisher=publisherPdfHost(url);
+ const publisher=publisherPdfHost(url)||archivePdfHost(url);
  const aps=source.hostname==='harvest.aps.org'&&/^\/v2\/journals\/articles\/10\.1103\/[\w.-]+$/i.test(source.pathname);
  const preprint=source.hostname==='arxiv.org'&&source.pathname.startsWith('/pdf/')&&Boolean(figureArxivId(url,null));
  const archive=source.hostname==='pmc.ncbi.nlm.nih.gov'&&/^\/articles\/PMC\d+\/pdf\/[\w.-]+\.pdf$/.test(source.pathname);
@@ -25,7 +26,7 @@ async function serveFigurePdf(db:D1Database,url:string) {
   {database:db,sourceKey:publisher?'registered-publisher-pdf':cloud?'pmc-figure-archive-pdf':optica?'optica-figure-pdf':aps?'aps-figure-pdf':preprint?'arxiv-figure-pdf':'pmc-figure-pdf',maxRetries:0,maxInlineWaitMs:500});
  const limit=12_000_000;
  const type=response.headers.get('content-type')?.toLowerCase().split(';')[0].trim();
- if(!response.ok||!(type==='application/pdf'||cloud&&type?.endsWith('/octet-stream'))||!response.body||Number(response.headers.get('content-length'))>limit)
+ if(!response.ok||!(type==='application/pdf'||(cloud||publisher)&&type?.endsWith('/octet-stream'))||!response.body||Number(response.headers.get('content-length'))>limit)
   return Response.json({error:'PDF source unavailable'},{status:502});
  const reader=response.body.getReader(),chunks:Uint8Array[]=[];
  let size=0;
@@ -157,7 +158,7 @@ export async function POST(request:Request) {
  const catalogCaption=pdf?.figures.find(item=>item.label===label)?.caption;
  const caption=catalogCaption||(!pdf?.figures.length?extracted:'');
  if(!pdf||pdf.url!==params.get('pdfSource')||!caption&&(pdf.figures.length||label!=='1'))return new Response(null,{status:409});
- const metadata=JSON.stringify({label,caption:caption||'',credit:pdf.credit,version:pdf.version,method:'pdf_crop',license:pdf.license||'by/4.0',
+ const metadata=JSON.stringify({label,caption:caption||'',credit:pdf.credit,version:pdf.version,method:'pdf_crop',license:pdf.license,
   sourceUrl:(pdf.sourceUrl||pdf.url)+'#page='+page});
  const insert=(key:string,image:Uint8Array)=>db.prepare(`INSERT INTO paper_thumbnails(paper_key,state,metadata_json,image) VALUES(?,'ready',?,?)
   ON CONFLICT(paper_key) DO UPDATE SET state='ready',metadata_json=excluded.metadata_json,image=excluded.image,updated_at=CURRENT_TIMESTAMP
