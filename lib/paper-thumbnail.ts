@@ -27,6 +27,10 @@ export function directOriginalKey(spaceId: string, paper: PaperIdentity) {
   return JSON.stringify(["source-original", paperThumbnailKey(spaceId, paper)]);
 }
 
+export function workspaceFigureKey(spaceId:string,paperId:string,original=false) {
+  return JSON.stringify([original?'workspace-figure-original':'workspace-figure-preview',spaceId,paperId]);
+}
+
 export function pdfCropKey(spaceId: string, paper: PaperIdentity, original = false) {
   return JSON.stringify([original ? "pdf-original" : "pdf-thumbnail", spaceId, paperThumbnailKey(spaceId, paper)]);
 }
@@ -55,7 +59,7 @@ export function curatedPaperThumbnail(paper: PaperIdentity): PaperThumbnail | nu
 }
 
 export async function readPaperThumbnailMetadata(db: D1Database, spaceId: string, papers: PaperIdentity[]) {
-  const keys = [...new Set(papers.flatMap(paper => [paperThumbnailKey(spaceId, paper), pdfCropKey(spaceId, paper)]))];
+  const keys = [...new Set(papers.flatMap(paper => [paperThumbnailKey(spaceId, paper), pdfCropKey(spaceId, paper), workspaceFigureKey(spaceId,paper.id)]))];
   if (!keys.length) return new Map<string, StoredThumbnailMetadata>();
   const { results } = await db.prepare(`SELECT paper_key,metadata_json FROM paper_thumbnails
     WHERE state='ready' AND length(image)>0 AND json_valid(metadata_json) AND paper_key IN (SELECT value FROM json_each(?))`)
@@ -68,11 +72,16 @@ export async function readPaperThumbnailMetadata(db: D1Database, spaceId: string
   return metadata;
 }
 
-export function libraryThumbnailUrl(spaceId: string, paperId: string, variant?: "pdf"|"original"|"cached-source") {
+export function libraryThumbnailUrl(spaceId: string, paperId: string, variant?: "pdf"|"original"|"cached-source"|"workspace-preview"|"workspace-original") {
   return "/api/library-thumbnail?" + new URLSearchParams({ spaceId, paperId, ...(variant ? { variant } : {}) });
 }
 
 export function savedPaperCover(stored: Map<string, StoredThumbnailMetadata>, spaceId: string, paper: PaperIdentity, detail = false): PaperFigure | undefined {
+  const personal=stored.get(workspaceFigureKey(spaceId,paper.id));
+  if(personal){
+    const originalUrl=libraryThumbnailUrl(spaceId,paper.id,'workspace-original');
+    return {...personal,caption:personal.caption||'',url:detail?originalUrl:libraryThumbnailUrl(spaceId,paper.id,'workspace-preview'),originalUrl};
+  }
   const crop = stored.get(pdfCropKey(spaceId, paper));
   const direct = stored.get(paperThumbnailKey(spaceId, paper));
   const metadata = detail ? (direct?.storedOriginal ? direct : crop) : direct || crop;

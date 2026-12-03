@@ -1,5 +1,5 @@
 import {paperFigureIdentity,paperFigureResolutionKeys} from './paper-figure-lookup';
-import {directOriginalKey,paperThumbnailKey,pdfCropKey} from './paper-thumbnail';
+import {workspaceFigureKey,directOriginalKey,paperThumbnailKey,pdfCropKey} from './paper-thumbnail';
 
 type AuditPaper = {id:string;canonicalId:string;doi:string|null;title:string;authors:string;url:string};
 type StoredFile = {paper_key:string;state:string;has_image:number;source_url:string|null;stored_original:string|null};
@@ -11,7 +11,7 @@ export async function readPaperFigureAuditPage(db:D1Database,spaceId:string,afte
   .bind(spaceId,after,cutoff).all<AuditPaper>();
  if(!papers.length)return [];
 
- const keys=papers.map(paper=>[paperThumbnailKey(spaceId,paper),pdfCropKey(spaceId,paper),pdfCropKey(spaceId,paper,true),directOriginalKey(spaceId,paper)]);
+ const keys=papers.map(paper=>[paperThumbnailKey(spaceId,paper),pdfCropKey(spaceId,paper),pdfCropKey(spaceId,paper,true),directOriginalKey(spaceId,paper),workspaceFigureKey(spaceId,paper.id),workspaceFigureKey(spaceId,paper.id,true)]);
  const lookups=await Promise.all(papers.map(paper=>paperFigureResolutionKeys(paper)));
  const [fileRows,lookupRows]=await Promise.all([
   db.prepare(`SELECT paper_key,state,COALESCE(length(image),0)>0 AS has_image,
@@ -32,7 +32,7 @@ export async function readPaperFigureAuditPage(db:D1Database,spaceId:string,afte
 
  return papers.map((paper,index)=>{
   const {editorial,doi}=paperFigureIdentity(paper);
-  const [thumbKey,croppedThumbKey,cropKey,originalKey]=keys[index];
+  const [thumbKey,croppedThumbKey,cropKey,originalKey,workspacePreview,workspaceOriginal]=keys[index];
   const crop=usableFile(cropKey),preview=usableFile(thumbKey)||usableFile(croppedThumbKey);
   const observed=lookups[index].map(key=>resolutions.get(key)).filter(row=>row!==undefined);
   const image=observed.find(row=>row.has_image);
@@ -40,6 +40,7 @@ export async function readPaperFigureAuditPage(db:D1Database,spaceId:string,afte
   const source=observed.find(row=>row.status==='source_only')||
    (editorial?.status==='source_only'?{source_note:editorial.sourceNote,source_url:editorial.sourceUrl}:undefined);
   const entry={paperId:paper.id,title:paper.title,doi,sourceUrl:paper.url};
+  if(usableFile(workspacePreview)&&usableFile(workspaceOriginal))return {...entry,outcome:'saved_workspace_figure',sourceUrl:usableFile(workspacePreview)?.source_url||entry.sourceUrl};
   if(editorial?.figure)return {...entry,outcome:editorial.figure.url.startsWith('/brief-demo/')?'bundled_image':'external_image',sourceUrl:editorial.figure.sourceUrl};
   if(crop)return {...entry,outcome:'saved_pdf_crop',sourceUrl:crop.source_url||entry.sourceUrl};
   if(preview&&(preview.stored_original==='preview'||preview.stored_original==='separate'&&usableFile(originalKey)))

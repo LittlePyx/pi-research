@@ -1,7 +1,7 @@
 import { ensureSchema, getApiUser, getDatabase, getRuntimeEnv } from "../../../db/repository";
 import { readCachedPaperFigureReferences } from "../../../lib/paper-figure-lookup";
 import { preparePaperThumbnail, type ThumbnailPaper } from "../../../lib/prepare-paper-thumbnail";
-import { directOriginalKey, paperThumbnailKey, pdfCropKey, rasterImageContentType, readSavedPaperCovers, reusableThumbnailUrl } from "../../../lib/paper-thumbnail";
+import { workspaceFigureKey,directOriginalKey, paperThumbnailKey, pdfCropKey, rasterImageContentType, readSavedPaperCovers, reusableThumbnailUrl } from "../../../lib/paper-thumbnail";
 
 export async function GET(request: Request) {
   const user = getApiUser(request);
@@ -28,8 +28,10 @@ export async function GET(request: Request) {
   if (!paper) return new Response(null, { status: 404 });
   const original = params.get("variant") === "pdf";
   const direct = params.get("variant") === "original";
-  const primary = direct ? directOriginalKey(spaceId,paper) : original ? pdfCropKey(spaceId, paper, true) : paperThumbnailKey(spaceId, paper);
-  const fallback = original || direct ? primary : pdfCropKey(spaceId, paper);
+  const variant=params.get('variant');
+  const personal=variant==='workspace-preview'||variant==='workspace-original';
+  const primary = personal ? workspaceFigureKey(spaceId,paper.id,variant==='workspace-original') : direct ? directOriginalKey(spaceId,paper) : original ? pdfCropKey(spaceId, paper, true) : paperThumbnailKey(spaceId, paper);
+  const fallback = original || direct || personal ? primary : pdfCropKey(spaceId, paper);
   const row = await db.prepare(`SELECT image FROM paper_thumbnails WHERE paper_key IN (?,?) AND state='ready' AND length(image)>0
     ORDER BY paper_key<>? LIMIT 1`).bind(primary, fallback, primary).first<{ image: ArrayBuffer | number[] }>();
   let bytes = row?.image instanceof ArrayBuffer ? new Uint8Array(row.image) : row?.image&&Uint8Array.from(row.image);
