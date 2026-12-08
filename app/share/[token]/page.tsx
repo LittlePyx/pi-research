@@ -11,6 +11,8 @@ import ShareActions from "./share-actions";
 import SharedFigure from "./share-figure";
 import "./share-page.css";
 
+export const dynamic = "force-dynamic";
+
 type SharePageProps = { params: Promise<{ token: string }> };
 type Locale = "zh" | "en";
 

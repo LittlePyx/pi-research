@@ -133,7 +133,7 @@ function readingHarness(fetch) {
     paperUserStateView,taskBriefState:{patchPaper:()=>{}}, setLibraryRevision:()=>{}, user: { userId: "qa-user" }, sessionDraftKey: (...parts) => parts.join(":"), clearSessionDraft: (...args) => state.clearedDrafts.push(args),
     setNoteSaveError: value => { state.noteError = value; },
     setSavedReadingId: value => { state.savedReadingId = value; },
-    demo:false, fetch, readingWriteRef, paperNetworkSpaceRef, activeSpace: { id: "space-a" }, locale: "en",
+    demo:false, workspaceSession:{mode:"account"}, fetch, readingWriteRef, paperNetworkSpaceRef, activeSpace: { id: "space-a" }, locale: "en",
     setReadingSaving: (value) => { state.saving = value; }, setReadingMemoryAnalyzing: () => {},
     setSelectedMonitorPaper: (update) => { state.selected = update(state.selected); },
     setMonitor: (update) => { state.monitor = typeof update === "function" ? update(state.monitor) : update; },

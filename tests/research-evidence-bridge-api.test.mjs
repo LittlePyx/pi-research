@@ -32,7 +32,7 @@ test('real Worker bridges audited abstracts, checks selection, independently rev
     }});
   const owner='bridge-fixture-owner-00001';
   const request=async(path,body,status=200,who=owner)=>{
-    const r=await mf.dispatchFetch('http://localhost'+path,{method:body?'POST':'GET',headers:{cookie:`pi_anonymous_workspace=${who}`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+    const r=await mf.dispatchFetch('http://localhost'+path,{method:body?'POST':'GET',headers:{cookie:`pi_anonymous_workspace=${who}; pi_deepseek_api_key=sk-isolated-fixture-not-real`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
     const raw=await r.text();assert.equal(r.status,status,raw.slice(0,1000));return JSON.parse(raw);
   };
   const sql=s=>request('/fixture',s);

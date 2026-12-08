@@ -79,6 +79,7 @@ export function validDeepSeekApiKey(value: string) {
 export function resolveDeepSeekCredential(request: Request) {
   const browserKey = cookieValue(request, MODEL_KEY_COOKIE).trim();
   if (validDeepSeekApiKey(browserKey)) return { apiKey: browserKey, source: "browser" as const, model: MODEL_NAME };
+  if(request.headers.get("X-Pi-Hosted-Model")==="connect")return {apiKey:"",source:null,model:MODEL_NAME};
   const serverKey = getRuntimeEnv().DEEPSEEK_API_KEY?.trim() || "";
   if (validDeepSeekApiKey(serverKey)) return { apiKey: serverKey, source: "server" as const, model: MODEL_NAME };
   return { apiKey: "", source: null, model: MODEL_NAME };

@@ -1,0 +1,17 @@
+export const metadata = {title: "数据与隐私 · Pi Research"};
+const sections = [
+  ["空间与设备", "Spaces and devices", "研究空间、文献记录、已保存的笔记和路线保存在站点云端。正式空间按所有者访问。浏览器保存访问身份、偏好及部分未提交的草稿。仅通过浏览器访问时，清除站点数据会影响找回资料。请在原浏览器连接 ChatGPT，以便跨设备恢复。", "Spaces, paper records, saved notes and routes are stored on the site server and scoped to their owner. Browser storage holds access information, preferences and some unsaved drafts. Connect ChatGPT in the original browser before clearing site data to enable recovery on another device."],
+  ["试用与模型", "Trial and model processing", "演示使用预设资料。正式空间可手动发现文献；新空间的自动搜索默认关闭。访客可以阅读、保存和体验演示，也可用自己的密钥手动扫描。使用站点模型额度或开启后台搜索需登录并连接工作区。文献扫描按以下预算控制：每空间每日最多 64 次分析，每工作区 120 次，全站 600 次；一次扫描可能使用多次分析。实际剩余额度以扫描页为准。问答另计，每工作区每日最多 50 次，全站 200 次。手动模型请求优先使用本浏览器已配置的 DeepSeek 密钥，否则使用站点密钥。后台搜索使用站点凭据。", "The demo uses sample content. New spaces start with automatic search off. Guests can read, save, explore the demo or scan manually with a personal key. Connect your account to use site-funded AI or enable background search. Literature scans have daily analysis budgets: up to 64 per space, 120 per workspace and 600 across the site. A scan can consume several analyses. See Discovery for current availability. Q&A has separate daily limits of 50 per workspace and 200 sitewide. Interactive model requests prefer a configured browser DeepSeek key, then the site key. Background scans use site credentials."],
+  ["发送哪些内容", "What leaves the site", "文献检索会向学术来源发送检索词。使用 AI 推荐、对话或整理笔记时，相关研究方向、论文内容、问题或选中的笔记会提交给 DeepSeek 处理。普通保存笔记和已有资料阅读可独立使用。", "Search terms go to scholarly sources. AI recommendations, chats and note synthesis send relevant research preferences, paper content, questions or selected notes to DeepSeek. You can save notes and read existing material independently."],
+  ["分享与撤回", "Shared links", "快照只公开预览中的资料，持有链接的人可阅读和转发。在“访问与恢复”可管理已分享的链接。撤回或过期会阻止后续访问，接收者已经下载或复制的内容仍可能保留。", "Anyone with a snapshot link can read and forward its previewed content. Manage links in Access & recovery. Revocation or expiry stops future access; recipients may retain downloaded copies."],
+  ["导出、保留与清除", "Export and retention", "在论文库的“导出资料”可下载全库文献与笔记 JSON，或下载 BibTeX、RIS 书目。导出文件不包括完整账户和研究路线。已保存资料持续保留；移入“已删除”后可恢复。要清除，请在该列表选“永久清除”并输入空间名称。此操作针对站点活动数据库；托管方备份的保留周期未获确认。", "From the library, export all papers and notes as JSON or bibliographic records as BibTeX or RIS. These exports exclude full account and route data. Saved data is retained until removal. Deleted spaces remain recoverable until you choose permanent removal and confirm the space name. This removes data from the active database; the hosting provider’s backup retention period is unconfirmed."],
+];
+export default async function Privacy({searchParams}:{searchParams:Promise<{lang?:string}>}) {
+  const en=(await searchParams).lang==="en";
+  return <main style={{maxWidth:"46rem",margin:"3rem auto",padding:"0 1.25rem",lineHeight:1.7}} lang={en?"en":"zh-CN"}>
+    <nav><a href="/">{en?"Back to Pi Research":"返回 Pi Research"}</a> · <a href={en?"/privacy":"/privacy?lang=en"}>{en?"中文":"English"}</a></nav>
+    <h1>{en?"Data & privacy":"数据与隐私"}</h1>
+    {sections.map(([zhTitle,enTitle,zhCopy,enCopy])=><section key={enTitle}><h2>{en?enTitle:zhTitle}</h2><p>{en?enCopy:zhCopy}</p></section>)}
+    <h2>{en?"Support and data requests":"联系与数据请求"}</h2><p>{en?"For recovery, privacy or deletion assistance, email ":"找回资料、隐私咨询或清除请求，请联系 "}<a href="mailto:627875273@qq.com">627875273@qq.com</a>。</p>
+  </main>;
+}

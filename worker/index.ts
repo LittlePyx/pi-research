@@ -4,7 +4,8 @@ import { applyInitialSearchPauses } from "../lib/monitor-search-setting.mjs";
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import nativeHandler from "vinext/server/app-router-entry";
 import {deletedSpaceRequest} from '../lib/space-deletion';
-import {anonymousWorkspaceId} from '../lib/workspace-identity';
+import {workspaceLocked} from '../lib/workspace-binding';
+import {accountCookie,anonymousWorkspaceId,platformUser} from '../lib/workspace-identity';
 import {workspaceOverloadResponse} from '../lib/workspace-overload';
 import {MONITOR_YIELD_RUN_LEASE_SQL} from "../lib/monitor-runtime-control.mjs";
 import {
@@ -85,6 +86,10 @@ async function workspaceHandler(request:Request,env:Env,ctx:ExecutionContext){
        .bind(spaceId,url.searchParams.get("paperId")||"").first<ThumbnailPaper>();
      if (paper) await preparePaperThumbnail(env.DB,spaceId,paper,async()=>result,env.IMAGES,true);
    })().catch(()=>console.error("Paper thumbnail preparation deferred")));
+ }
+ if(url.pathname.startsWith("/share/")){
+   const headers=new Headers(response.headers);headers.set("Cache-Control","private, no-store");
+   return new Response(response.body,{status:response.status,headers});
  }
  return response;
 }
@@ -998,6 +1003,25 @@ const worker = {
       }
     }
 
+    const workspaceId = anonymousWorkspaceId(request);
+    // Authenticate external API traffic before it can wake a scheduler or read private state.
+    // Trusted in-process jobs dispatch directly to handler.fetch.
+    let apiPath:string;
+    try{apiPath=decodeURIComponent(url.pathname).replace(/\/+$/, "")}catch{return new Response("Invalid path",{status:400})}
+    if (env.DB && workspaceId && apiPath.startsWith("/api/") && !["/api/workspace-session", "/api/share-figure", "/api/email-subscription/unsubscribe"].includes(apiPath)) {
+      try {
+        if (await workspaceLocked(request, env.DB, workspaceId)) return Response.json({error:"Sign in with the connected account",code:"workspace_locked"},{status:401,headers:{"Cache-Control":"private, no-store"}});
+      } catch {
+        return Response.json({error:"Workspace access unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}});
+      }
+    }
+    if(apiPath.startsWith("/api/")){
+      const headers=new Headers(request.headers);
+      // Only the server supplies this decision. Private account bindings were checked above.
+      const connected=Boolean(workspaceId && platformUser(request)?.id && accountCookie(request)===platformUser(request)?.id);
+      headers.set("X-Pi-Hosted-Model",connected?"available":"connect");
+      request=new Request(request,{headers});
+    }
     if (env.DB && anonymousWorkspaceId(request) && shouldWakeMonitorScheduler(request.method, url.pathname)) {
       ctx.waitUntil((async () => {
         if (await visitBackstopIsDue(env)) await runScheduledMonitorSweep(env, ctx, "visit_backstop");

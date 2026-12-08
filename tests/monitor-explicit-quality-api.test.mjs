@@ -13,7 +13,7 @@ test('explicit candidate review resumes a restored backlog without discovery or 
   outboundService:async request=>{const u=new URL(request.url);calls.push(u.href);assert.equal(u.hostname,'api.deepseek.com','candidate admission never queries discovery sources');return Response.json(u.pathname==='/models'?{data:[{id:'deepseek-flash'}]}:{choices:[{message:{content:'OK'}}]})},
  });
  const owner='explicit-quality-fixture-00001';
- const call=(path,body,identity=owner)=>mf.dispatchFetch('http://localhost'+path,{method:body?'POST':'GET',headers:{cookie:'pi_anonymous_workspace='+identity,'Content-Type':'application/json',origin:'http://localhost'},...(body?{body:JSON.stringify(body)}:{})});
+ const call=(path,body,identity=owner)=>mf.dispatchFetch('http://localhost'+path,{method:body?'POST':'GET',headers:{cookie:'pi_anonymous_workspace='+identity+'; pi_deepseek_api_key=sk-nonfunctional-fixture-only','Content-Type':'application/json',origin:'http://localhost'},...(body?{body:JSON.stringify(body)}:{})});
  const sql=async rows=>(await(await call('/fixture',rows)).json());
  const insert=(table,value)=>({sql:`INSERT INTO ${table}(${Object.keys(value).join(',')}) VALUES(${Object.keys(value).map(()=>'?').join(',')})`,values:Object.values(value)});
  const clock='2026-08-20T00:00:00Z',pipelineVersion='continuous-recommendation-v17-core-evidence';

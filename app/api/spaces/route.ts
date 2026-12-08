@@ -1,5 +1,6 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
+import {purgeDeletedSpace} from '../../../lib/purge-space';
 import {spaceDeletionAvailable} from '../../../lib/space-deletion';
 import { quantumScope } from '../../../lib/quantum-experiment-preview.mjs';
 import { seedQuantumWorkspace } from '../../../lib/quantum-workspace';
@@ -72,6 +73,11 @@ async function changeSpace(request:Request,remove:boolean){
  if(!space)return Response.json({error:'Space not found'},{status:404});
  if(remove&&body.confirmName!==space.name)return Response.json({error:'Space name changed; check before deleting'},{status:409});
  const previousDeletion=await db.prepare('SELECT deleted_at FROM research_space_deletions WHERE space_id=?').bind(space.id).first<{deleted_at:string}>();
+ if(remove&&body.action==='purge'){
+   if(!previousDeletion)return Response.json({error:'Move the space to Deleted first'},{status:409});
+   const purged=await purgeDeletedSpace(db,space.id,user.userId,space.name);
+   return Response.json({purged},{status:purged?200:409,headers:{'Cache-Control':'private, no-store'}});
+ }
  if(remove&&previousDeletion)return Response.json({space:toSpace({...space,deleted_at:previousDeletion.deleted_at}),deleted:true},{headers:{'Cache-Control':'private, no-store'}});
  if(remove){
   await db.batch([
@@ -115,9 +121,12 @@ export async function POST(request: Request) {
     const accents = ["blue", "umber", "sage", "plum"];
     const accent = accents[Math.floor(Math.random() * accents.length)];
     const createSql = "INSERT INTO research_spaces (id, owner_user_id, name, member_name, description, accent, preferred_locale) VALUES (?, ?, ?, ?, ?, ?, ?)";
-    await database.prepare(quantum ? createSql + " ON CONFLICT(owner_user_id,name) DO NOTHING" : createSql)
-      .bind(id, user.userId, name, memberName, description, accent, payload.preferredLocale === "en" ? "en" : "zh")
-      .run();
+    await database.batch([
+      database.prepare(quantum ? createSql + " ON CONFLICT(owner_user_id,name) DO NOTHING" : createSql)
+        .bind(id, user.userId, name, memberName, description, accent, payload.preferredLocale === "en" ? "en" : "zh"),
+      database.prepare("INSERT INTO monitor_runs(id,space_id,auto_search_enabled) SELECT ?,id,0 FROM research_spaces WHERE id=? AND owner_user_id=?")
+        .bind(crypto.randomUUID(),id,user.userId),
+    ]);
 
     const readSql = "SELECT id, name, member_name, description, accent, preferred_locale, created_at FROM research_spaces WHERE owner_user_id = ?";
     const row = await database.prepare(readSql + (quantum ? " AND name = ?" : " AND id = ?"))

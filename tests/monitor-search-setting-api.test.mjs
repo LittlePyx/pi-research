@@ -16,9 +16,10 @@ test("saved switch survives monitor GET and stale automatic starts on the built 
     outboundService: () => { throw Error("Paused search reached an external service"); },
   });
   const db = await runtime.getD1Database("DB");
+  let bound=false;
   const call = async (path, method = "GET", body, browser = "search-setting-test-browser") => {
     const response = await runtime.dispatchFetch("http://localhost" + path, {
-      method, headers: { cookie: "pi_anonymous_workspace=" + browser, "Content-Type": "application/json" },
+      method, headers: { cookie: "pi_anonymous_workspace=" + browser + (browser==="search-setting-test-browser"&&bound?"; pi_workspace_account=scan-test":""), "Content-Type":"application/json", ...(bound?{"oai-authenticated-user-id":"scan-test","oai-authenticated-user-email":"scan@example.test"}:{}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     const result = await response.json();
@@ -48,6 +49,9 @@ test("saved switch survives monitor GET and stale automatic starts on the built 
     }
     const jobs = await db.prepare("SELECT count(*) n FROM monitor_scan_jobs WHERE space_id=?").bind("paused").first();
     assert.equal(jobs.n,0);
+    assert.equal((await patch(true))[0],403);
+    await db.exec("CREATE TABLE workspace_accounts (account_id TEXT PRIMARY KEY,owner_user_id TEXT UNIQUE); INSERT INTO workspace_accounts VALUES ('scan-test','anonymous:search-setting-test-browser');");
+    bound=true;
     const [, resumed] = await patch(true);
     assert.equal(resumed.monitor.automation.userEnabled,true);
   } finally {

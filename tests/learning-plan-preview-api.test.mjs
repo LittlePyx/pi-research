@@ -24,7 +24,7 @@ test('learning preview preserves the saved path, enforces ownership and source f
     } });
   const owner = 'preview-fixture-owner-001';
   const request = async (path, body, status = 200, who = owner) => {
-    const response = await mf.dispatchFetch('http://localhost' + path, { method: body ? 'POST' : 'GET', headers: { cookie: `pi_anonymous_workspace=${who}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const response = await mf.dispatchFetch('http://localhost' + path, { method: body ? 'POST' : 'GET', headers: { cookie: `pi_anonymous_workspace=${who}; pi_deepseek_api_key=sk-isolated-preview-not-real`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const text = await response.text(); assert.equal(response.status, status, text.slice(0, 1200)); return JSON.parse(text);
   };
   const sql = statements => request('/fixture', statements);

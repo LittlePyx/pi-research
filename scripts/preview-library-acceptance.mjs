@@ -32,6 +32,10 @@ if(u.pathname==='/__acceptance/reset'){await e.DB.batch(['DELETE FROM research_c
 if(u.pathname==='/__acceptance/release'){await e.DB.prepare('UPDATE research_comparison_workbooks SET retry_at=0,lease_until=0').run();return new Response('released');}
 if(u.pathname==='/_next/image'&&u.searchParams.get('url')?.startsWith('/pi-'))return e.ASSETS.fetch(new Request(new URL(u.searchParams.get('url'),r.url)));
 if(u.pathname.startsWith('/_next/')||/\\.(png|svg|ico|woff2?)$/.test(u.pathname))return e.ASSETS.fetch(r);
+if(r.headers.get('cookie')?.includes('pi_anonymous_workspace=') && u.pathname.startsWith('/api/')){
+  const headers=new Headers(r.headers);headers.set('cookie',headers.get('cookie')+'; pi_deepseek_api_key=sk-isolated-browser-fixture-no-provider-access');
+  r=new Request(r,{headers});
+}
 return app.fetch(r,e,c)}}`},...modules],outboundService:async request=>{
   const url=new URL(request.url);
   if(url.hostname==='arxiv.org'&&url.pathname==='/html/9901.12345')return new Response(

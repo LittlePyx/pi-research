@@ -34,9 +34,10 @@ test("Worker holds a real HTTP 402, skips future automatic requests and preserve
   });
   const db = await runtime.getD1Database("DB");
   const call = (path,body) => runtime.dispatchFetch("http://localhost"+path,{method:body?"POST":"GET",
-    headers:{cookie:"pi_anonymous_workspace=balance-test-browser-owner","Content-Type":"application/json"},
+    headers:{cookie:"pi_anonymous_workspace=balance-test-browser-owner; pi_workspace_account=balance-account","Content-Type":"application/json","oai-authenticated-user-id":"balance-account","oai-authenticated-user-email":"balance@example.test"},
     ...(body?{body:JSON.stringify(body)}:{})});
   try {
+    await db.exec("CREATE TABLE workspace_accounts(account_id TEXT PRIMARY KEY,owner_user_id TEXT UNIQUE); INSERT INTO workspace_accounts VALUES('balance-account','anonymous:balance-test-browser-owner');");
     await call("/api/spaces");
     for (const id of ["low","legacy","disabled","healthy"]) {
       await db.prepare("INSERT INTO research_spaces(id,name,member_name,owner_user_id) VALUES(?,?,?,?)")

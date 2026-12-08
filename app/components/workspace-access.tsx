@@ -1,5 +1,6 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
+import {SharedLinks} from './shared-links';
 import {workspaceFetch} from '../../lib/workspace-request';
 import type {WorkspaceSession} from '../../lib/workspace-identity';
 
@@ -36,5 +37,7 @@ export function WorkspaceAccess({session,locale,demo=false,returnHash=''}:{sessi
     {error&&<p role="alert">{error}</p>}
     {!demo&&<><p className="pi-access-note">{zh?'模型 Key 与未保存草稿留在原浏览器，不随账号恢复。':'Model keys and unsaved drafts stay in the original browser.'}</p><details className="pi-access-help"><summary>{zh?'恢复范围与限制':'Recovery details'}</summary><p>{zh?'恢复现有研究空间、文献和已保存笔记，不重建或转移资料。文献与笔记备份可在论文库导出。尚未连接且浏览器身份已清除时，无法仅凭空间链接找回。':'Recovery keeps existing spaces, papers and saved notes in place. Export paper and note backups from the library. Without a prior account connection or browser identity, a space link alone cannot restore access.'}</p></details></>}
     {!demo&&!confirm&&(session?.canReturnToBrowser||session?.signedIn)&&<div className="pi-access-secondary">{session?.canReturnToBrowser&&<button type="button" disabled={busy} onClick={()=>{setConfirm('browser');setError('')}}>{zh?'返回本浏览器原工作区':'Return to original browser workspace'}</button>}{session?.signedIn&&<a href={'/signout-with-chatgpt'+returnQuery} target="_top">{zh?'退出 ChatGPT 账号':'Sign out of ChatGPT'}</a>}</div>}
+    {!demo&&!locked&&<SharedLinks zh={zh}/>}
+    {!demo&&<p><a href={zh?'/privacy':'/privacy?lang=en'}>{zh?'数据与隐私':'Data & privacy'}</a></p>}
   </section>;
 }

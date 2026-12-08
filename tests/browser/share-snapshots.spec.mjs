@@ -41,11 +41,13 @@ test('shares a historical edition in order and opens it in a new visitor session
     const snapshot=await response.json();
     await route.fulfill({response,json:{...snapshot,url:`https://internal-release.invalid/share/${snapshot.token}`}});
   });
-  const creation=page.waitForResponse(response=>response.url().endsWith('/api/shares'));
+  await expect(dialog.getByLabel('显示我的空间名称')).not.toBeChecked();
+  await dialog.getByLabel('显示我的空间名称').check();
+  const creation=page.waitForResponse(response=>response.url().endsWith('/api/shares') && response.request().method()==='POST' && !response.request().postDataJSON().preview);
   await dialog.getByRole('button',{name:'生成公开链接'}).click();
   const response=await creation;
   expect(response.status()).toBe(201);
-  expect(response.request().postDataJSON()).toEqual({spaceId:'acceptance-share',kind:'daily',editionId:oldId,locale:'zh'});
+  expect(response.request().postDataJSON()).toEqual({spaceId:'acceptance-share',kind:'daily',editionId:oldId,locale:'zh',showSpaceName:true,validDays:7,fingerprint:expect.stringMatching(/^[a-f0-9]{64}$/)});
   const {token}=await response.json();
   const url=new URL('/share/'+token,baseURL).href;
   await expect(dialog.getByLabel('公开快照链接')).toHaveValue(url);

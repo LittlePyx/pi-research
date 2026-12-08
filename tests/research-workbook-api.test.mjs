@@ -65,7 +65,7 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
   let mf = new Miniflare(options);
   let cookie = "pi_anonymous_workspace=workbook-fixture-owner-00001";
   const request = async (path, body, expected = 200) => {
-    const response = await mf.dispatchFetch(`http://localhost${path}`, { method: body ? "POST" : "GET", headers: { cookie, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const response = await mf.dispatchFetch(`http://localhost${path}`, { method: body ? "POST" : "GET", headers: { cookie: cookie+"; pi_deepseek_api_key=sk-isolated-fixture-not-a-real-key", "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const raw = await response.text(); assert.equal(response.status, expected, raw.slice(0, 2000)); return JSON.parse(raw);
   };
   const sql = statements => request("/fixture", statements);

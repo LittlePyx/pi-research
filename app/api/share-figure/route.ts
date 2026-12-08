@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   const db = getDatabase();
   if (params.get("resolve") === "1") {
     const image = await resolveSharePaperFigure(db, paper).catch(() => null);
-    return Response.json(image, { headers: { "Cache-Control": image ? "private, max-age=300" : "private, no-store" } });
+    return Response.json(image, { headers: { "Cache-Control": "private, no-store" } });
   }
   const row = await db.prepare(`SELECT image FROM paper_thumbnails WHERE paper_key=? AND state='ready'
     AND CASE WHEN json_valid(metadata_json)

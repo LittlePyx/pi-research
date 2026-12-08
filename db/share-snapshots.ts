@@ -34,6 +34,7 @@ export type ShareSnapshotPayload = {
   locale: ShareLocale;
   spaceName: string;
   createdAt: string;
+  expiresAt?: string;
   editionPublishedAt?: string;
   papers: SharePaper[];
 };
@@ -86,7 +87,7 @@ export async function getShareSnapshot(token: string, database?: D1Database): Pr
 
   try {
     const payload: unknown = JSON.parse(row.payload);
-    if (!isSnapshotPayload(payload)) return null;
+    if (!isSnapshotPayload(payload) || (payload.expiresAt && !(Date.parse(payload.expiresAt)>Date.now()))) return null;
     return {
       token: row.token,
       spaceId: row.space_id,

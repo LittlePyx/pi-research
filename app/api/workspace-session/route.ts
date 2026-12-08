@@ -2,6 +2,8 @@ import {ensureSchema, getDatabase, getApiUser} from '../../../db/repository';
 import {anonymousWorkspaceId, accountCookie, platformUser, workspaceCookies} from '../../../lib/workspace-identity';
 import type {WorkspaceSession} from '../../../lib/workspace-identity';
 
+import {workspaceLocked} from '../../../lib/workspace-binding';
+
 const privateHeaders = {'Cache-Control': 'private, no-store'};
 async function context(request: Request) {
   const db = getDatabase(); await ensureSchema(db);
@@ -11,7 +13,7 @@ async function context(request: Request) {
   return {db, account, available, linked};
 }
 async function state(request: Request, ctx: Awaited<ReturnType<typeof context>>, id: string | null, restored=false): Promise<WorkspaceSession> {
-  const locked = Boolean(!restored && accountCookie(request) && accountCookie(request) !== ctx.account?.id);
+  const locked = !restored && await workspaceLocked(request,ctx.db,id);
   const owner = id ? 'anonymous:' + id : '';
   const count = !locked && owner ? await ctx.db.prepare('SELECT COUNT(*) AS n FROM research_spaces WHERE owner_user_id=?').bind(owner).first<{n:number}>() : null;
   return {mode: locked ? 'locked' : ctx.linked?.owner_user_id === owner ? 'account' : 'browser', signedIn: Boolean(ctx.account), accountLabel: ctx.account?.label || null, linked: Boolean(ctx.linked), differentWorkspace: Boolean(!locked && ctx.linked && ctx.linked.owner_user_id !== owner), spaceCount: count?.n || 0, accountAvailable: ctx.available};
@@ -41,6 +43,7 @@ export async function POST(request: Request) {
       let id = current || legacy || crypto.randomUUID();
       let next = await state(request,ctx,id);
       // A fresh browser can recover a previously connected workspace. Existing local spaces never switch silently.
+      if (next.mode === 'locked') return Response.json(next,{headers:privateHeaders});
       if (ctx.linked && (!next.spaceCount || ctx.linked.owner_user_id === 'anonymous:' + id)) {
         id = ctx.linked.owner_user_id.slice('anonymous:'.length);
         next = {...await state(request,ctx,id),mode:'account'};

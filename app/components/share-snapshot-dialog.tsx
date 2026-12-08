@@ -1,5 +1,6 @@
 "use client";
 
+import type {ShareSnapshotPayload} from "../../db/share-snapshots";
 import {MathText} from "./math-text";
 import { useEffect, useRef, useState } from "react";
 import { workspaceFetch as fetch } from "../../lib/workspace-request";
@@ -25,6 +26,18 @@ export default function ShareSnapshotDialog({ draft, locale, onClose, onCreated 
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
   const zh = locale === "zh";
+  const [showSpaceName,setShowSpaceName]=useState(false),[validDays,setValidDays]=useState(7);
+  const [preview,setPreview]=useState<{title:string;payload:ShareSnapshotPayload;fingerprint:string}|null>(null);
+  const [reload,setReload]=useState(0);
+  useEffect(()=>{
+    const controller=new AbortController();
+    setPreview(null);setError("");
+    const body={...draft,papers:undefined,paperIds:draft.papers.map(p=>p.id),locale,showSpaceName,validDays,preview:true};
+    void fetch("/api/shares",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:controller.signal})
+      .then(async response=>{if(!response.ok)throw Error();const value=await response.json() as NonNullable<typeof preview>;if(!value?.fingerprint||!Array.isArray(value.payload?.papers))throw Error();if(!controller.signal.aborted)setPreview(value)})
+      .catch(()=>{if(!controller.signal.aborted)setError(zh?"无法读取分享预览。":"Preview unavailable.")});
+    return ()=>controller.abort();
+  },[draft,locale,showSpaceName,validDays,reload,zh]);
 
   useEffect(() => {
     const node = dialog.current;
@@ -43,7 +56,7 @@ export default function ShareSnapshotDialog({ draft, locale, onClose, onCreated 
 
   async function create(event: React.FormEvent) {
     event.preventDefault();
-    if (request.current || url) return;
+    if (request.current || url || !preview) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -57,10 +70,11 @@ export default function ShareSnapshotDialog({ draft, locale, onClose, onCreated 
           spaceId: draft.spaceId,
           kind: draft.kind,
           ...(draft.editionId ? { editionId: draft.editionId } : { paperIds: draft.papers.map(paper => paper.id) }),
-          locale,
+          locale, showSpaceName, validDays, fingerprint:preview.fingerprint,
         }),
       });
       if (!response.ok) {
+        if(response.status===409){setPreview(null);setReload(n=>n+1);return;}
         setError(draft.kind === "daily" && (response.status === 404 || response.status === 409)
           ? (zh ? "这期快报已不可用，请重新选择期次。" : "This edition is unavailable. Choose another edition.")
           : (zh ? "暂时无法生成快照，请重试。" : "Could not create the snapshot. Try again."));
@@ -111,10 +125,14 @@ export default function ShareSnapshotDialog({ draft, locale, onClose, onCreated 
       </footer>
       <span role="status">{feedback}</span>
     </div> : <form onSubmit={create}>
-      <p>{zh ? "持链接的人可以看到空间名称、下列论文及其推荐文字。生成后，这份内容保持固定。" : "Anyone with the link can see the space name, these papers, and their saved recommendations. The snapshot stays fixed."}</p>
+      <p>{zh?"持链接的人可查看、转发下列快照。":"Anyone with the link can read and forward this snapshot."}</p>
+      <label><input type="checkbox" checked={showSpaceName} disabled={busy} onChange={e=>{setPreview(null);setShowSpaceName(e.target.checked)}}/>{zh?"显示我的空间名称":"Show my space name"}</label>
+      <label>{zh?"有效期":"Valid for"} <select disabled={busy} value={validDays} onChange={e=>{setPreview(null);setValidDays(Number(e.target.value))}}>{[1,7,30].map(n=><option key={n} value={n}>{n}{zh?" 天":" days"}</option>)}</select></label>
+      {preview&&<details><summary>{zh?"查看接收者可见的内容":"Preview recipient content"}</summary><h3>{preview.title}</h3><p>{preview.payload.spaceName}</p>{preview.payload.papers.map(p=><article key={p.id}><h4>{p.title}</h4><p>{[p.authors,p.venue,p.publishedAt,p.doi].filter(Boolean).join(" · ")}</p>{(zh?[p.summaryZh,p.whyReadZh,p.focusZh,p.limitZh]:[p.summaryEn,p.whyReadEn,p.focusEn,p.limitEn]).filter(Boolean).map((line,i)=><p key={i}>{line}</p>)}<a href={p.url} rel="noreferrer">{zh?"原文":"Source"}</a></article>)}</details>}
+      {!preview&&!error&&<p role="status">{zh?"正在读取预览…":"Loading preview…"}</p>}
       <ul>{draft.papers.map(paper => <li key={paper.id}><MathText inline>{paper.title}</MathText></li>)}</ul>
-      {error && <p role="alert">{error}</p>}
-      <footer><button className="pi-snapshot-primary" type="submit" disabled={busy}>{busy ? (zh ? "正在生成…" : "Creating…") : (zh ? "生成公开链接" : "Create public link")}</button></footer>
+      {error && <p role="alert">{error} <button type="button" onClick={()=>setReload(n=>n+1)}>{zh?"重试":"Retry"}</button></p>}
+      <footer><button className="pi-snapshot-primary" type="submit" disabled={busy||!preview}>{busy ? (zh ? "正在生成…" : "Creating…") : (zh ? "生成公开链接" : "Create public link")}</button></footer>
     </form>}
   </dialog>;
 }

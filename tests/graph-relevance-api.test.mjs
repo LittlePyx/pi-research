@@ -19,7 +19,7 @@ test('graph review verifies sources and the route visit automatically confirms e
       const result=audit?{checks:[{canonicalId:'doi:fixture',supported:!reject}]}:{assessments:[{canonicalId:'doi:fixture',relevance:'direct',quote,reasonZh:'隔离测试需要正定条件。',reasonEn:'The fixture requires positive definiteness.',limitationZh:'未核对全文。',limitationEn:'Full text not checked.'}]};
       return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:1,completion_tokens:1}});
     }});
-  const request=async(path,body,status=200,owner='graph-fixture-owner-00001')=>{const r=await mf.dispatchFetch('http://localhost'+path,{method:body?'POST':'GET',headers:{cookie:`pi_anonymous_workspace=${owner}`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const raw=await r.text();assert.equal(r.status,status,raw.slice(0,1000));return JSON.parse(raw);};
+  const request=async(path,body,status=200,owner='graph-fixture-owner-00001')=>{const r=await mf.dispatchFetch('http://localhost'+path,{method:body?'POST':'GET',headers:{cookie:`pi_anonymous_workspace=${owner}; pi_deepseek_api_key=sk-isolated-fixture-not-real`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const raw=await r.text();assert.equal(r.status,status,raw.slice(0,1000));return JSON.parse(raw);};
   const sql=rows=>request('/fixture',rows);const insert=(table,v)=>({sql:`INSERT INTO ${table} (${Object.keys(v).join(',')}) VALUES (${Object.keys(v).map(()=>'?').join(',')})`,values:Object.values(v)});
   const body={spaceId:'graph',question:'Which covariance assumptions are required?',canonicalIds:['doi:fixture']};
   try{

@@ -5921,6 +5921,7 @@ export async function PATCH(request: Request) {
     const { database, space } = context;
     if ("autoSearchEnabled" in payload) {
       if (typeof payload.autoSearchEnabled !== "boolean") return Response.json({ error: "Boolean setting required" }, { status: 400 });
+      if(payload.autoSearchEnabled && request.headers.get("X-Pi-Hosted-Model")==="connect")return Response.json({error:"Connect your account before enabling hosted background search",code:"connect_required"},{status:403});
       await database.prepare(SET_SPACE_SEARCH_SQL).bind(crypto.randomUUID(), space.id, Number(payload.autoSearchEnabled)).run();
       return Response.json(await readState(database, space));
     }

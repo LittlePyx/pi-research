@@ -25,7 +25,7 @@ test("built Worker admits aged learning work without deleting old verification d
     bindings: { DEEPSEEK_API_KEY: ["sk", "nonfunctional-fixture-only"].join("-"), PI_DEVELOPMENT_UNBOUNDED: "1" },
     outboundService: async () => { outboundCount++; return new Response("fixture blocks network", { status: 503 }); },
   });
-  const cookie = "pi_anonymous_workspace=carryover-fixture-0000000001";
+  const cookie = "pi_anonymous_workspace=carryover-fixture-0000000001; pi_deepseek_api_key=sk-nonfunctional-fixture-only";
   async function request(path, body, expected = 200) {
     const r = await mf.dispatchFetch(`http://localhost${path}`, {
       method: body ? "POST" : "GET", headers: { cookie, "Content-Type": "application/json" },
