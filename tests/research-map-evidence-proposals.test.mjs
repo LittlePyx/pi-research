@@ -819,12 +819,14 @@ test("the shared queue deduplicates DOI-less provider identities within and acro
     assert.equal(first.candidateCount, 1);
     assert.equal(first.newCandidateCount, 1);
     assert.match(first.canonicalIds[0], /^title:[a-f0-9]{64}$/);
+    assert.deepEqual(first.newCanonicalIds, first.canonicalIds);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM monitored_papers WHERE title = ?").get("The Same Provider-Neutral Research Work").count, 1);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM monitor_candidate_sources WHERE paper_id = (SELECT id FROM monitored_papers WHERE title = ?)").get("The Same Provider-Neutral Research Work").count, 2);
 
     const second = await enqueueMonitorCandidates(database, "space-a", [candidate("s2:provider-record", "semantic-scholar")]);
     assert.equal(second.newCandidateCount, 0);
     assert.deepEqual(second.canonicalIds, first.canonicalIds);
+    assert.deepEqual(second.newCanonicalIds, []);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM monitored_papers WHERE title = ?").get("The Same Provider-Neutral Research Work").count, 1);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM monitor_candidate_sources WHERE paper_id = (SELECT id FROM monitored_papers WHERE title = ?)").get("The Same Provider-Neutral Research Work").count, 3);
   } finally {

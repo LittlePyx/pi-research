@@ -430,6 +430,7 @@ type Candidate = {
   qualityQueueLane?: "learning" | "gap" | "route" | "";
   qualityQueueFirstSeenAt?: string | null;
   verificationPending?: boolean;
+  awaitingFirstScreen?: boolean;
 };
 type CandidateProvenance = {
   sourceKey: string;
@@ -4358,7 +4359,7 @@ async function maybeGenerateWeeklyReview(database: D1Database, space: SpaceRow, 
 }
 
 async function persistCandidatePool(database: D1Database, spaceId: string, candidates: Candidate[]) {
-  await enqueueMonitorCandidates(database, spaceId, candidates);
+  return enqueueMonitorCandidates(database, spaceId, candidates);
 }
 
 async function pendingCandidateQueue(database: D1Database, spaceId: string, canonicalIds?: string[]): Promise<Candidate[]> {
@@ -4505,6 +4506,7 @@ async function pendingCandidateQueue(database: D1Database, spaceId: string, cano
     priorityVenue: Boolean(row.priority_venue),
     qualityQueueLane: row.quality_queue_lane || "",
     qualityQueueFirstSeenAt: row.quality_queue_first_seen_at,
+    awaitingFirstScreen: row.analysis_source === "metadata",
     verificationPending: row.analysis_source === "deepseek_verification_pending",
     source: row.source === "semantic_scholar" ? "semantic_scholar" as const
       : row.source === "openalex" ? "openalex" as const
@@ -6648,9 +6650,8 @@ async function runLegacyMonitor(request: Request) {
       const candidateList = Array.from(candidates.values());
       const scannedCount = candidateList.length;
       const rawCandidateCount = batches.reduce((sum, batch) => sum + batch.rawCount, 0);
-      const newCandidateCount = await countNewCandidates(database, space.id, candidateList);
+      const { newCandidateCount } = await persistCandidatePool(database, space.id, candidateList);
       const duplicateCount = Math.max(0, rawCandidateCount - newCandidateCount);
-      await persistCandidatePool(database, space.id, candidateList);
       const pendingQueue = await pendingCandidateQueue(database, space.id);
       const pendingCandidates = selectUnseenReviewBatch(pendingQueue);
       await updateRunPhase(database, space.id, jobId, lockToken, "reviewing", scannedCount);
@@ -7844,14 +7845,14 @@ export async function POST(request: Request) {
           await saveScanWorkQueue(database, job.id, work);
         }
         const batch = await fetchHorizon(database, enrichedSpace, horizon, new Date(), preference.priorityVenues, preference.trackedAuthors, preference.profileKey, Math.max(0, run?.discovery_round || 0), job.id, job.discovered_count, queryPlan);
-        const newlyDiscoveredIds = await findNewCandidateIds(database, space.id, batch.candidates);
-        const newCandidates = newlyDiscoveredIds.length;
-        await persistCandidatePool(database, space.id, batch.candidates);
+        const stored = await persistCandidatePool(database, space.id, batch.candidates);
+        const newlyDiscoveredIds = stored.newCanonicalIds;
+        const newCandidates = stored.newCandidateCount;
         work.discoveredCandidateIds = Array.from(new Set([
           ...work.discoveredCandidateIds,
-          ...batch.candidates.map((candidate) => candidate.canonicalId),
+          ...stored.canonicalIds,
         ])).slice(0, CANDIDATE_WORK_QUEUE_LIMIT);
-        work.candidateIds = Array.from(new Set([...work.candidateIds, ...batch.candidates.map((candidate) => candidate.canonicalId)]));
+        work.candidateIds = Array.from(new Set([...work.candidateIds, ...stored.canonicalIds]));
         work.currentCandidateIds = Array.from(new Set([...work.currentCandidateIds, ...newlyDiscoveredIds])).slice(0, CANDIDATE_WORK_QUEUE_LIMIT);
         work.rawCandidateCount += batch.rawCount;
         work.newCandidateCount = work.currentCandidateIds.length;
@@ -7863,7 +7864,7 @@ export async function POST(request: Request) {
           completed: true,
         };
         await saveScanWorkQueue(database, job.id, work);
-        const runFreshLane = horizonKey === "days" && !work.freshLaneCompleted && newlyDiscoveredIds.length > 0;
+        const runFreshLane = horizonKey === "days" && !work.freshLaneCompleted && stored.queuedForReviewCount > 0;
         const nextCheckpoint = horizonKey === "days"
           ? runFreshLane ? "fresh_deduplicating" : work.scanMode === "fresh_only" ? "finalizing" : "discovering_months"
           : horizonKey === "months" ? "discovering_years" : "deduplicating";
@@ -7883,7 +7884,7 @@ export async function POST(request: Request) {
         const currentIds = new Set(work.currentCandidateIds);
         const discovered = await pendingCandidateQueue(database, space.id, work.discoveredCandidateIds);
         const newestCandidates = selectFreshLaneScreeningCandidates(
-          discovered.filter((candidate) => candidate.horizon === "days" && currentIds.has(candidate.canonicalId)),
+          discovered.filter(candidate => recentInEdition(candidate.publishedAt, shanghaiDateKey(new Date())) && (candidate.awaitingFirstScreen || currentIds.has(candidate.canonicalId))),
           FRESH_LANE_SCREEN_LIMIT,
           work.frozenQueryPlan?.queries.days || [space.description],
         );

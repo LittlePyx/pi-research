@@ -31,6 +31,7 @@ export type MonitorCandidateInput = {
 export type MonitorCandidateQueueResult = {
   candidateCount: number;
   newCandidateCount: number;
+  newCanonicalIds: string[];
   queuedForReviewCount: number;
   reviewingCount: number;
   recommendedCount: number;
@@ -512,6 +513,7 @@ export async function enqueueMonitorCandidates(
   if (!candidates.length) return {
     candidateCount: 0,
     newCandidateCount: 0,
+    newCanonicalIds: [],
     queuedForReviewCount: 0,
     reviewingCount: 0,
     recommendedCount: 0,
@@ -690,9 +692,11 @@ export async function enqueueMonitorCandidates(
       ).bind(spaceId),
     ]);
   }
+  const newCanonicalIds = canonicalIds.filter(id => !existingIds.has(id));
   return {
     candidateCount: candidates.length,
-    newCandidateCount: canonicalIds.filter((id) => !existingIds.has(id)).length,
+    newCandidateCount: newCanonicalIds.length,
+    newCanonicalIds,
     queuedForReviewCount,
     reviewingCount,
     recommendedCount,
