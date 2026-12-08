@@ -208,12 +208,12 @@ test("today and its daily brief are capped at six and reranked across directions
   assert.match(monitor, /must each contain exactly \$\{records\.length\} items in the supplied paper order/);
   assert.match(client, /pi-today-legacy-brief/);
   assert.doesNotMatch(client, /pi-today-reading-tools/);
-  assert.match(client, /PaperDiscoverySourceBadge/);
+  assert.match(client, /发现渠道[\s\S]{0,100}paperDiscoveryLabels\.join/);
   assert.match(client, /routeDiscoveryPresentation/);
   assert.match(archiveSemantics, /推荐来源/);
   assert.match(archiveSemantics, /发现线索/);
   assert.match(monitor, /论文引用网络扩展/);
-  assert.match(client, /PaperFreshnessBadge/);
+  assert.match(client, /发表日期[\s\S]{0,100}formatPaperDate\(selectedMonitorPaper\.publishedAt,locale\)/);
   assert.match(client, /近 14 天新论文/);
   assert.match(monitor, /重点期刊前向扫描/);
   assert.match(monitor, /重点论文引用追踪/);

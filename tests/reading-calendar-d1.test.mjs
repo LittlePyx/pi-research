@@ -77,7 +77,7 @@ test('D1 calendar triggers preserve a repeated production review upsert and the 
     assert.deepEqual(await query('SELECT * FROM reading_calendar_events ORDER BY id'),history,'all insert triggers retain original daily events');
     // A bootstrap for a fresh database must match the migrated triggers.
     const expected=readingCalendarBootstrapSql.filter(sql=>sql.startsWith('CREATE TRIGGER'));
-    for (const sql of expected) assert.ok(migration.includes(sql+';'));
+    for (const sql of expected) assert.ok(migration.replace(/\r\n/g,'\n').includes(sql+';'), sql.split(' AFTER ')[0]);
     await execute([{sql:"INSERT INTO paper_delivery_state VALUES('foreign','a','2026-09-28T04:00:00Z')"}]);
     assert.equal((await query("SELECT COUNT(*) n FROM reading_calendar_events WHERE paper_id='foreign'"))[0].n,0);
   } finally {await mf.dispose();}

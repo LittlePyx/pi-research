@@ -57,10 +57,10 @@ test("quick-screened and retryable degraded candidates remain queued instead of 
 
 test("library tabs use durable archive counts without a duplicate overview", () => {
   assert.match(app, /const historyPapers = useMemo/);
-  assert.match(primaryLibrary, /"全部发现" : "All discoveries"}<span>{props\.counts\?\.total \?\? "—"}<\/span>/);
-  assert.match(primaryLibrary, /props\.counts\?\.inbox \?\? "—"/);
-  assert.match(primaryLibrary, /props\.counts\?\.accepted \?\? "—"/);
-  assert.match(primaryLibrary, /props\.counts\?\.dismissed \?\? "—"/);
+  for (const [tab, count] of Object.entries({ all: "total", inbox: "inbox", accepted: "accepted", dismissed: "dismissed" })) {
+    assert.match(primaryLibrary, new RegExp(`id:"${tab}",[^\n]*?count:props\\.counts\\?\\.${count}\\b`));
+  }
+  assert.match(primaryLibrary, /onClick=\{\(\)=>props\.onFilter\(item\.id\)\}>\{item\.text\}<span>\{item\.count\?\?"—"\}/);
   assert.doesNotMatch(app, /<section className="v2-library-overview"/);
   assert.doesNotMatch(app, /monitor\?\.historyCounts\?\.unseen \|\| 0}<\/strong><b>{t\.unseen/);
 });

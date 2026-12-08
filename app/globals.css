@@ -5166,6 +5166,17 @@ button:disabled { cursor: not-allowed; }
 .v2-library-export[open] > summary::after { transform:translateY(2px) rotate(225deg); }
 .v2-library-export > summary:hover,.v2-library-export[open] > summary { background:var(--pi-accent-soft); }
 .v2-library-export > summary::-webkit-details-marker { display: none; }
+/* Shared anchored menu geometry and disabled interaction state. */
+.pi-action-list { position:absolute; z-index:20; }
+.v2-app.pi-workspace .pi-action-list button {
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  width:100%;
+  min-height:44px;
+}
+.pi-action-list button:disabled { opacity:.6; cursor:default; }
+
 .v2-library-export > .pi-action-list { inset-block-start:calc(100% + 4px); inset-inline-end:0; width:min(17rem, calc(100vw - 32px)); display:grid; }
 .v2-library-export > .pi-action-list p { padding:8px 10px; }
 .v2-library-head-actions a { justify-content: flex-start; border: 0; background: transparent; }

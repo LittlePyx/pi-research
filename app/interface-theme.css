@@ -124,8 +124,6 @@
 
 /* Anchored actions use the same surface and interactive row treatment. */
 .pi-action-list {
-  position:absolute;
-  z-index:20;
   padding:5px;
   border:1px solid #dce4ed;
   border-radius:9px;
@@ -133,11 +131,6 @@
   box-shadow:0 8px 24px #172b4124;
 }
 .v2-app.pi-workspace .pi-action-list button {
-  display:flex;
-  align-items:center;
-  justify-content:flex-start;
-  width:100%;
-  min-height:44px;
   padding:8px 10px;
   border:0;
   border-radius:5px;
@@ -150,7 +143,6 @@
   text-decoration:none;
 }
 .v2-app.pi-workspace .pi-action-list button:focus-visible { outline-offset:-2px; }
-.pi-action-list button:disabled { opacity:.6; cursor:default; }
 
 /* Main work surfaces share one paper-like neutral treatment. */
 .v2-app :is(.v2-ai-daily-brief, .v2-daily-brief-lead, .v2-daily-paper-queue,

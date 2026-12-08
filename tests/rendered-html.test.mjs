@@ -1,17 +1,24 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { glob, readFile } from "node:fs/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { Miniflare } from "miniflare";
 
 async function render() {
-  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
-  workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
-  const { default: worker } = await import(workerUrl.href);
-
-  return worker.fetch(
-    new Request("http://localhost/", { headers: { accept: "text/html" } }),
-    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
-    { waitUntil() {}, passThroughOnException() {} },
-  );
+  const root = fileURLToPath(new URL("../dist/server/", import.meta.url));
+  const modules = [];
+  for await (const path of glob("**/*.js", { cwd: root })) modules.push({ type: "ESModule", path: root + path });
+  const runtime = new Miniflare({
+    cf: false, compatibilityDate: "2026-05-15", compatibilityFlags: ["nodejs_compat"],
+    modulesRoot: root, modules: [{ type: "ESModule", path: root + "ssr-fixture.js", contents: "export {default} from './index.js'" }, ...modules],
+    d1Databases: ["DB"], serviceBindings: { ASSETS: () => new Response("Not found", {status:404}) },
+  });
+  try {
+    const response = await runtime.dispatchFetch("http://localhost/", { headers: { accept: "text/html" } });
+    return new Response(await response.text(), { status: response.status, headers: response.headers });
+  } finally {
+    await runtime.dispose();
+  }
 }
 
 test("server-renders a neutral Pi Research loading state before resolving workspace identity", async () => {
@@ -158,7 +165,15 @@ test("continuously explores new discovery branches and grows a connected researc
   assert.match(mapRoute, /reasoning_effort: options\.reasoningEffort \|\| "high"/);
   assert.match(mapRoute, /WORKSPACE_DAILY_LIMIT = 32/);
   assert.match(mapRoute, /Foundation = field-defining concepts or methods/);
-  assert.match(mapRoute, /action\?: "read" \| "initialize" \| "hydrate" \| "expand"/);
+  const actionType = mapRoute.match(/\baction\?\s*:\s*((?:"[a-z-]+"\s*\|\s*)*"[a-z-]+")/)?.[1];
+  assert.ok(actionType, "POST payload declares its supported actions");
+  const postActions = new Set(Array.from(actionType.matchAll(/"([a-z-]+)"/g), match => match[1]));
+  for (const action of [
+    "read", "initialize", "hydrate", "expand", "expand-gap", "expand-problem", "expand-action",
+    "expand-auto-gap", "interpret", "advance-intelligence", "structure", "activity", "network", "reconcile",
+  ]) {
+    assert.ok(postActions.has(action), action);
+  }
   assert.match(mapRoute, /INSERT OR IGNORE INTO research_track_papers/);
   assert.match(mapRoute, /expansion_count, build_status, user_role/);
   assert.match(mapRoute, /VALUES \(\?, \?, \?, \?, \?, \?, \?, \?, -1, 'queued'/);
@@ -175,7 +190,6 @@ test("continuously explores new discovery branches and grows a connected researc
   assert.match(mapRoute, /interpretDirection/);
   assert.match(mapRoute, /evidenceCanonicalIds/);
   assert.match(mapRoute, /Distinguish metadata-supported statements from your synthesis/);
-  assert.match(mapRoute, /action\?: "read" \| "initialize" \| "hydrate" \| "expand" \| "expand-gap" \| "expand-problem" \| "expand-action" \| "expand-auto-gap" \| "interpret"/);
   assert.match(mapRoute, /structureExistingTracks/);
   assert.match(mapRoute, /research_track_edges/);
   assert.match(mapRoute, /userRole \(core\|support\|explore\)/);
@@ -183,7 +197,6 @@ test("continuously explores new discovery branches and grows a connected researc
   assert.match(mapRoute, /last14Days \* 30 \+ last6Months \* 10/);
   assert.match(mapRoute, /recentPaperCount/);
   assert.match(mapRoute, /api\.semanticscholar\.org\/graph\/v1\/paper\/batch/);
-  assert.match(mapRoute, /action\?: "read" \| "initialize" \| "hydrate" \| "expand" \| "expand-gap" \| "expand-problem" \| "expand-action" \| "expand-auto-gap" \| "interpret" \| "advance-intelligence" \| "structure" \| "activity" \| "network" \| "reconcile"/);
   assert.match(mapRoute, /reconcileConfirmedResearchMapEvidence/);
   assert.match(mapRoute, /ep\.status = 'confirmed'/);
   assert.match(mapRoute, /system_curated/);
@@ -222,27 +235,26 @@ test("continuously explores new discovery branches and grows a connected researc
   assert.match(repository, /CREATE TABLE IF NOT EXISTS research_paper_edges/);
   assert.match(repository, /CREATE TABLE IF NOT EXISTS research_paper_network_states/);
   assert.match(client, /研究地图/);
-  assert.match(client, /继续填充这条路线/);
+  assert.match(client, /onClick=\{\(\) => void expandResearchTrack\(selectedThread\)\}/);
   assert.match(client, /ResearchLeads/);
-  assert.match(client, /v2-route-workspace-tabs/);
+  assert.match(client, /aria-current=\{selected\?"page":undefined\}/);
   assert.match(client, /路线总览/);
   assert.match(client, /当前研判/);
   assert.match(client, /"材料"\s*:\s*"Materials"/);
-  assert.match(client, /查找更多论文/);
+  assert.match(client, /expandResearchNetwork\(undefined, true\)/);
   assert.match(client, /"阅读指南"\s*:\s*"Reading guide"/);
   assert.match(client, /文献探索/);
   assert.match(client, /setResearchDirectionRole/);
-  assert.match(client, /研究深度/);
-  assert.match(client, /辅助价值/);
-  assert.match(client, /directionHeatLabel/);
-  assert.match(client, /当前发现热度/);
+  assert.match(mapRoute, /depthScore: Math\.min\(100, row\.depth_score \+ row\.interaction_score\)/);
+  assert.match(mapRoute, /supportScore: row\.support_score/);
+  assert.match(mapRoute, /heatScore:/);
   assert.match(client, /isInitialFill \? "hydrate" : "expand"/);
   assert.doesNotMatch(client, /action: "reconcile"/);
   assert.match(client, /action: origin === "problem" \? "expand-problem" : "expand-gap"/);
   assert.match(client, /正在读取研究路线/);
   assert.match(client, /重试读取路线/);
   assert.match(client, /refreshDirectionIntelligence/);
-  assert.match(client, /这条路线目前可以怎样判断/);
+  assert.match(client, /researchRouteTab==="problem"&&<DeferredWorkspacePanel locale=\{locale\}><RouteAssessment/);
   assert.match(client, /论文网络/);
   assert.match(client, /引用关系/);
   assert.match(client, /RouteReferenceViews/);
@@ -394,7 +406,7 @@ test("continuously explores new discovery branches and grows a connected researc
   assert.match(css, /calm, evidence-first research route workbench/);
   assert.match(css, /\.v2-route-workspace-tabs/);
   assert.match(css, /\.v2-route-evidence-chain/);
-  assert.match(client, /v2-route-discovery-origin/);
+  assert.match(client, /paperRouteImpact\?\.impact&&<RouteImpactNote paper=\{selectedMonitorPaper\}/);
   assert.match(client, /下一步研究/);
   assert.match(client, /历史奠基文献/);
   assert.match(client, /monitorPaperHorizonLabel/);
@@ -448,7 +460,9 @@ test("builds persistent personalized learning paths from real research papers", 
 
   assert.match(client, /你已切换为从全空间论文中规划/);
   assert.match(client, /按全空间重新规划/);
-  assert.match(client, /researchRouteTab==="problem"&&<section className="v2-route-workspace-panel pi-route-follow-up"[\s\S]*?id="route-reading-link" onClick=\{\(\) => openRouteLearningPath\(selectedThread\)\}>\{locale === "zh" \? "补充基础阅读"/);
+  const assessment = await readFile(new URL("../app/components/route-assessment.tsx", import.meta.url), "utf8");
+  assert.match(client, /researchRouteTab==="problem"&&<DeferredWorkspacePanel[^>]+><RouteAssessment[\s\S]*?onReadBasics=\{\(\)=>openRouteLearningPath\(selectedThread\)\}/);
+  assert.match(assessment, /id="route-reading-link" onClick=\{onReadBasics\}>\{zh \? "补充基础阅读"/);
   assert.match(client, /learningResourceSignals/);
   assert.match(await readFile(new URL("../lib/research-workspace-presentation.ts", import.meta.url), "utf8"), /质量已通过/);
   assert.match(client, /<LearningStageWorkspace /);

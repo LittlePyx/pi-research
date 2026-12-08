@@ -70,6 +70,7 @@ function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedErr
     SCHEDULED_MONITOR_RECOVERY_SPACE_SQL,
     VISIT_SCHEDULER_ORDINAL_SQL, visitSchedulerTaskOrder, mergeScheduledMonitorSpaces,
     ROUTE_SCHEDULER_ORDINAL_SQL, scheduledRouteTaskOrder,
+    ensureRouteMaintenanceSchema: async db => { assert.equal(db, database); },
     runResearchMaintenance: async () => ({status:'idle'}),
     SCHEDULED_SPACE_BATCH_SIZE: 1, SCHEDULED_ADVANCE_STEPS: 1,
     MONITOR_OPERATIONAL_SENTINEL_TARGET_SQL: "sentinel-target",
