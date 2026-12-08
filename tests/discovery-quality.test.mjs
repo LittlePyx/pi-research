@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import {shortlistByQueryEvidence} from "../lib/discovery/query-evidence.ts";
 import { compareBulletinReviews, recentInEdition } from "../lib/bulletin-freshness.ts";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../lib/discovery/arxiv.ts";
 import { hasStrongFitScoreContradiction, inferModelScoreScale, normalizeModelScore } from "../lib/discovery/model-score.ts";
@@ -38,6 +39,13 @@ test("builds rotating arXiv date-window queries and stable work identities", () 
   assert.match(query, /submittedDate:\[202608010000 TO 202608182359\]/);
   assert.equal(arxivIdFromUrl("https://arxiv.org/abs/2608.12345v3"), "2608.12345");
   assert.equal(normalizeWorkTitle("A New Result — Preprint"), normalizeWorkTitle("A new result"));
+});
+
+test("fresh triage uses abstract concepts even if a title omits the query", () => {
+  const target={title:"An unexpected companion",abstractText:"With multiple transit observations we determine the masses using precise radial velocities. ".repeat(2)};
+  const adjacent={title:"Radial velocity survey planning",abstractText:"We examine the instrument calibration, and discuss future observing strategies. ".repeat(2)};
+  assert.deepEqual(shortlistByQueryEvidence([adjacent,target],["transit mass radial velocity"],1),[target]);
+  assert.deepEqual(shortlistByQueryEvidence([target],[],4),[]);
 });
 
 test("edition recency only changes priority among similarly relevant verified papers", () => {

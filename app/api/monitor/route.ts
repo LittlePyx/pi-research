@@ -22,6 +22,7 @@ import { matchScreeningRecords } from "../../../lib/screening-identity.mjs";
 import { canonicalResponseId, uniqueCanonicalResponses } from "../../../lib/canonical-response.mjs";
 import { traceReviewQueue, traceReviewOutcome, traceReviewEvent, traceVerificationResponse, traceReviewPersistenceFailure } from "../../../lib/review-progress-trace.mjs";
 import { researchGapQuestion } from "../../../lib/research-gap-scope.mjs";
+import { shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence";
 import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
@@ -2728,7 +2729,10 @@ async function recommendationVerificationEvidence(
   };
 }
 
+const SCOPE_EVIDENCE_RULE = "Treat the user's explicit inclusion criteria, required evidence types and exclusions as binding. If the user specifically wants measurements, the paper itself must report the requested measured outcome with the requested data or method. Predictions, feasibility, calibration on known values and observing plans alone are adjacent. Apply the analogous distinction in other fields. Methods and theory can qualify when the actual scope asks for them.";
+
 async function verifyRecommendationBatch(input: {
+  researchScope: string;
   database: D1Database;
   scanJobId?: string;
   spaceId: string;
@@ -2809,6 +2813,9 @@ async function verifyRecommendationBatch(input: {
           "Write audit reasons and claim checks in concise English only; the corrected draft fields remain bilingual. Budget at most 1000 output tokens per paper for the verification object. Use short claim excerpts (at most 25 words) and reasons (at most 15 words); summarize related issues without omitting any unsupported core claim. Do not repeat the draft or evidence text in the audit. Cover all required paper-fact fields with evidence IDs even when only a non-core field was corrected.",
           "Flag novelty, proof, optimality, completeness, causality, empirical validation, convergence, or contradiction wording unless a supplied evidence unit explicitly entails it.",
           correctionMode ? "Assess the complete merged draft (original fields plus your changes), not only the changed fields. Keep each change concise, preserve every required bilingual field and at least two research questions per language, and never erase a required field. Preserve empty researchProblemImpact and researchDecision fields as empty; never invent user-specific context. If the corrected draft cannot pass, return insufficient; there will be no further rewrite loop." : "Keep reasons and claim excerpts concise. Do not rewrite the draft in this audit pass.",
+          SCOPE_EVIDENCE_RULE,
+          "Research scope: " + input.researchScope,
+          "Return verdict insufficient if the evidence does not establish an explicitly required inclusion criterion. Wording changes cannot repair a missing measurement or population.",
           "Drafts and evidence: " + JSON.stringify(auditable.map((review) => {
             const candidate = candidateById.get(review.canonicalId);
             const evidence = evidenceByReview.get(review.canonicalId);
@@ -3012,6 +3019,8 @@ async function quickScreenBatch(
     deliberate
       ? "This is a second-pass review of near-miss papers after abstract enrichment. Reconsider subtle theoretical or methodological fit carefully; do not preserve an earlier low score merely because the connection is not stated in generic keywords."
       : "This is a fast but rigorous academic triage pass. Reject mastheads, publication information, author instructions, contents, corrections, calls for papers, and non-research records.",
+    SCOPE_EVIDENCE_RULE,
+    "When a specific inclusion criterion is missing, score the work as adjacent or lower and explain which criterion is missing.",
     "Judge direct fit to the research space, evidence quality, durable usefulness, and the different standards for 14 days, 6 months, and 5 years.",
     "Calibrate relevance consistently: 80-100 means a direct advance; 65-79 means a credible theoretical, methodological, or foundational contribution to a confirmed route; 55-64 means useful adjacent support; below 55 means genuinely weak fit. Do not require the title to repeat the research-space keywords when the supplied abstract or route context establishes the connection.",
     "Route origins are discovery context only. Use them to test the paper's concrete relationship to that direction, but never treat route discovery as recommendation permission, evidence that the paper is good, or a score boost.",
@@ -3469,6 +3478,8 @@ async function reviewCandidates(database: D1Database, space: SpaceRow, userId: s
       "relevanceScore and qualityScore must be integer scores on a 0-100 scale, never decimals on a 0-1 scale.",
       "Act as a strict academic editor, not a search-result summarizer. A real paper can still be irrelevant and must then be rejected.",
       "Set isPaper=false for mastheads, publication information, author instructions, contents, editorials without research content, corrections, calls for papers, or other non-paper records.",
+      SCOPE_EVIDENCE_RULE,
+      "Set recommended=false when the evidence does not meet an explicit requirement, even when the paper is valuable for planning or as background.",
       `Set recommended=true only when relevanceScore >= ${RECOMMENDATION_THRESHOLD}, the work directly advances, rigorously underpins, or methodologically enables a confirmed research-space direction, and it satisfies its horizon standard. Recency, citations, or a priority venue alone never justify recommendation.`,
       "A paper may be recommended as reserve reading when its connection is supporting rather than central, but the connection must still be concrete and useful. Do not reject a strong foundational or bridge paper merely because its title does not repeat the research-space keywords.",
       "Horizon standards: days = genuinely relevant new development; months = relevant, new, and high quality; years = highly relevant, durable, useful, and methodologically or strategically instructive.",
@@ -3504,6 +3515,7 @@ async function reviewCandidates(database: D1Database, space: SpaceRow, userId: s
     const compactRetryPrompt = [
       "Return one JSON object only as {\"reviews\":[...]}; review every record and copy canonicalId exactly.",
       "This is a latency-safe fallback. Judge the supplied evidence directly without hidden chain-of-thought.",
+      SCOPE_EVIDENCE_RULE,
       `Set recommended=true only for a concrete research fit with relevanceScore >= ${RECOMMENDATION_THRESHOLD} and credible quality. Scores are integers from 0 to 100.`,
       "Each item must include canonicalId, isPaper, recommended, relevanceScore, qualityScore, recommendationTier, readMinutes, readDepth, summaryZh, summaryEn, whyReadZh, whyReadEn, problemZh, problemEn, methodZh, methodEn, contributionZh, contributionEn, limitationsZh, limitationsEn, readingFocusZh, readingFocusEn, researchQuestionsZh, researchQuestionsEn, screeningReason, trackId, mapRole, mapRationaleZh, mapRationaleEn.",
       "For every recommended paper, both researchQuestions lists must contain at least 2 concrete questions and every bilingual narrative field must be populated.",
@@ -4581,7 +4593,7 @@ function selectResearchLeadScreeningCandidates(candidates: Candidate[], limit: n
   return [...aged, ...fill];
 }
 
-function selectFreshLaneScreeningCandidates(candidates: Candidate[], limit: number) {
+function selectFreshLaneScreeningCandidates(candidates: Candidate[], limit: number, queries: string[]) {
   // The newest-paper lane is small, so reserve independent screening positions
   // for route gaps/networks, route structure, and directed route searches before
   // generic queries can fill the batch.
@@ -4591,11 +4603,15 @@ function selectFreshLaneScreeningCandidates(candidates: Candidate[], limit: numb
     Math.min(3, limit),
   );
   const reservedIds = new Set(routeCandidates.map((candidate) => candidate.canonicalId));
+  const ranked = candidates.filter(candidate => !reservedIds.has(candidate.canonicalId))
+    .sort((left, right) => candidateScreeningPriority(right) - candidateScreeningPriority(left));
+  const matches = shortlistByQueryEvidence(ranked, queries, Math.min(Math.ceil(limit / 2), limit - routeCandidates.length));
+  for (const candidate of matches) reservedIds.add(candidate.canonicalId);
   const fill = selectHorizonScreeningCandidates(
     candidates.filter((candidate) => !reservedIds.has(candidate.canonicalId)),
-    Math.max(0, limit - routeCandidates.length),
+    Math.max(0, limit - reservedIds.size),
   );
-  return [...routeCandidates, ...fill].slice(0, limit);
+  return [...routeCandidates, ...matches, ...fill].slice(0, limit);
 }
 
 function selectUnseenReviewBatch(candidates: Candidate[]) {
@@ -7869,6 +7885,7 @@ export async function POST(request: Request) {
         const newestCandidates = selectFreshLaneScreeningCandidates(
           discovered.filter((candidate) => candidate.horizon === "days" && currentIds.has(candidate.canonicalId)),
           FRESH_LANE_SCREEN_LIMIT,
+          work.frozenQueryPlan?.queries.days || [space.description],
         );
         work.freshLaneCandidateIds = newestCandidates.map((candidate) => candidate.canonicalId);
         work.freshLaneActive = work.freshLaneCandidateIds.length > 0;
@@ -8420,7 +8437,7 @@ export async function POST(request: Request) {
             try {
               const verified = await verifyRecommendationBatch({
                 database, scanJobId: job.id, spaceId: space.id, usageDate, workspaceScope, spaceScope,
-                apiKey, candidates: batchCandidates, reviews: batchDrafts,
+                apiKey, researchScope: space.description, candidates: batchCandidates, reviews: batchDrafts,
               });
               // Transport failures do not count as completed content passes. A
               // successful audit on the last call must retain its draft and audit;
@@ -8695,9 +8712,9 @@ export async function POST(request: Request) {
 // Single-paper evidence refresh reuses the production audit/correction gate.
 // It never drafts into paper_insights or advances a discovery job.
 export async function auditSavedPaperReview(database: D1Database, spaceId: string, userId: string, paperId: string, apiKey: string, draft?: PaperReview) {
-  const paper = await database.prepare(`SELECT p.canonical_id,p.title,p.authors,p.venue,p.published_at,p.citation_count,i.abstract_text,i.priority_venue
+  const paper = await database.prepare(`SELECT (SELECT description FROM research_spaces WHERE id=p.space_id) AS research_scope,p.canonical_id,p.title,p.authors,p.venue,p.published_at,p.citation_count,i.abstract_text,i.priority_venue
     FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id WHERE p.id=? AND p.space_id=?`)
-    .bind(paperId,spaceId).first<{canonical_id:string;title:string;authors:string;venue:string;published_at:string;citation_count:number;abstract_text:string;priority_venue:number}>();
+    .bind(paperId,spaceId).first<{research_scope:string;canonical_id:string;title:string;authors:string;venue:string;published_at:string;citation_count:number;abstract_text:string;priority_venue:number}>();
   if (!paper) throw Error("Paper unavailable");
   const review = draft || (await loadPersistedReviews(database,spaceId,[paper.canonical_id]))[0];
   if (!review?.recommended) throw Error("No saved recommendation to refresh");
@@ -8705,5 +8722,5 @@ export async function auditSavedPaperReview(database: D1Database, spaceId: strin
   const counts=await Promise.all([usageCount(database,"monitor:global",usageDate),usageCount(database,workspaceScope,usageDate),usageCount(database,spaceScope,usageDate)]);
   if (!developmentAnalysisUnbounded() && (counts[0]>=MONITOR_GLOBAL_DAILY_ANALYSIS_LIMIT || counts[1]>=MONITOR_WORKSPACE_DAILY_ANALYSIS_LIMIT || counts[2]>=MONITOR_SPACE_DAILY_ANALYSIS_LIMIT)) throw Error("budget_reached");
   const candidate={canonicalId:paper.canonical_id,title:paper.title,authors:paper.authors,venue:paper.venue,publishedAt:paper.published_at,citationCount:paper.citation_count,abstractText:paper.abstract_text,priorityVenue:!!paper.priority_venue} as Candidate;
-  return (await verifyRecommendationBatch({database,spaceId,usageDate,workspaceScope,spaceScope,apiKey,candidates:[candidate],reviews:[review]}))[0];
+  return (await verifyRecommendationBatch({database,spaceId,usageDate,workspaceScope,spaceScope,apiKey,researchScope:paper.research_scope,candidates:[candidate],reviews:[review]}))[0];
 }

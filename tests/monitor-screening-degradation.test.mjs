@@ -12,7 +12,9 @@ import { matchScreeningRecords } from '../lib/screening-identity.mjs';
 const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
 function load(name, dependencies) {
-  dependencies={deepSeekFetch,...dependencies};
+  const scopeRule = ast.statements.filter(ts.isVariableStatement)
+    .flatMap(statement => [...statement.declarationList.declarations]).find(item => item.name.getText(ast) === 'SCOPE_EVIDENCE_RULE');
+  dependencies={deepSeekFetch,SCOPE_EVIDENCE_RULE:scopeRule.initializer.text,...dependencies};
   dependencies = {
     matchScreeningRecords,
     createScreeningRequestTrace: input => createScreeningRequestTrace(input, { emit: () => {} }),
