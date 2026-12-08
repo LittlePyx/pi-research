@@ -1,3 +1,4 @@
+import { isFatalModelFailure, modelFailureCode } from '../lib/monitor-fault-policy.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -226,4 +227,24 @@ test('fast screening retains thirteen valid papers after one identity mismatch a
     assert.deepEqual(requests[1], [candidates[13].canonicalId]);
     await assert.rejects(run(database, { id: domain }, 'fixture', candidates, 'fixture-only', 'rescue', 'rescue-14'));
   }
+});
+
+test('an HTTP 402 with a non-JSON body stops the screening batch on its first call', async () => {
+  let calls = 0;
+  const diagnostics = [];
+  const run = load('quickScreenBatch', {
+    loadRouteReviewTitles: async () => [], inferDomainProfile: () => ({ key: 'general_research' }),
+    benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture',
+    QUICK_SCREEN_FAST_TIMEOUT_MS: 1000, QUICK_SCREEN_RESCUE_TIMEOUT_MS: 1000, QUICK_SCREEN_RETRY_TIMEOUT_MS: 1000,
+    DEEPSEEK_BALANCE_ERROR: 'deepseek_insufficient_balance',
+    isNonRetryableDeepSeekError: isFatalModelFailure, monitorErrorCode: modelFailureCode,
+    recordReliabilityEvent: async (_db, event) => diagnostics.push(event),
+    fetch: async () => { calls++; return new Response('payment rejected', { status: 402 }); },
+  });
+  const db = { prepare: () => ({ bind: () => ({ first: async () => ({ profile_key: 'general_research' }) }) }) };
+  await assert.rejects(run(db, {id:'space',name:'Test'}, 'test', [{canonicalId:'paper',abstractText:'Evidence.'}],
+    'fixture-only', 'fast', 'job'), /deepseek_insufficient_balance/);
+  assert.equal(calls, 1);
+  assert.equal(diagnostics.at(-1).errorCode, 'insufficient_balance');
+  assert.equal(diagnostics.at(-1).metadata.httpStatus, 402);
 });

@@ -2207,9 +2207,16 @@ function errorText(error: unknown) {
 
 function normalizedMonitorError(error: unknown) {
   const message = errorText(error).trim();
-  if (/insufficient\s+balance|balance\s+insufficient|余额不足/i.test(message)) return DEEPSEEK_BALANCE_ERROR;
+  if (modelFailureCode(message) === "insufficient_balance") return DEEPSEEK_BALANCE_ERROR;
   if (/invalid\s+(?:api\s*)?key|authentication|unauthorized|status\s*401|returned\s*401/i.test(message)) return DEEPSEEK_CREDENTIAL_ERROR;
   return message || "Monitoring stage failed";
+}
+
+// Set the hold in the same lease-guarded write that records the failure.
+function balanceHoldSql(errorCode: string) {
+  return errorCode === "insufficient_balance"
+    ? ", automation_paused_at = COALESCE(automation_paused_at, CURRENT_TIMESTAMP), automation_pause_reason = 'model_unavailable'"
+    : "";
 }
 
 function monitorErrorCode(error: unknown) {
@@ -2445,6 +2452,7 @@ async function ensureDailyQueryPlan(
         }),
         signal: AbortSignal.timeout(25_000),
       });
+      if (response.status === 402) throw new Error(DEEPSEEK_BALANCE_ERROR);
       const data = await response.json() as DeepSeekResponse;
       if (!response.ok) throw new Error(data.error?.message || "DeepSeek query planning failed");
       await Promise.all([
@@ -2465,6 +2473,7 @@ async function ensureDailyQueryPlan(
       rationaleEn = cleanText(String(parsed.rationaleEn || "")).slice(0, 900);
 
     } catch (caught) {
+      if (modelFailureCode(caught) === "insufficient_balance") throw caught;
       error = caught instanceof Error ? caught.message.slice(0, 280) : "DeepSeek query planning failed";
       model = "deterministic-fallback";
     }
@@ -2823,6 +2832,7 @@ async function verifyRecommendationBatch(input: {
     }),
     signal: AbortSignal.timeout(correctionMode ? VERIFICATION_CORRECTION_TIMEOUT_MS : VERIFICATION_TIMEOUT_MS),
   });
+  if (response.status === 402) throw new Error(DEEPSEEK_BALANCE_ERROR);
   const data = await response.json() as DeepSeekResponse;
   if (!response.ok) throw new Error(data.error?.message || "Recommendation evidence verification failed");
   if (!data.choices?.[0]?.message?.content?.trim()) throw new Error("Recommendation evidence verifier returned an empty response");
@@ -3051,6 +3061,7 @@ async function quickScreenBatch(
         signal: AbortSignal.timeout(timeoutMs),
       });
       trace.headers(response.status);
+      if (response.status === 402) throw new Error(DEEPSEEK_BALANCE_ERROR);
       const data = await response.json() as DeepSeekResponse;
       trace.body(data);
       if (!response.ok) throw new Error(data.error?.message || "DeepSeek quick screening failed");
@@ -3521,6 +3532,7 @@ async function reviewCandidates(database: D1Database, space: SpaceRow, userId: s
           }),
           signal: AbortSignal.timeout(attempt === 0 ? DEEP_REVIEW_PRIMARY_TIMEOUT_MS : DEEP_REVIEW_RETRY_TIMEOUT_MS),
         });
+        if (response.status === 402) throw new Error(DEEPSEEK_BALANCE_ERROR);
         const data = await response.json() as DeepSeekResponse;
         if (!response.ok) throw new Error(data.error?.message || "DeepSeek review failed");
         batchInputTokens = data.usage?.prompt_tokens || 0;
@@ -3741,6 +3753,7 @@ async function reconcileRecommendedReviewTracks(
       }),
       signal: AbortSignal.timeout(30_000),
     });
+    if (response.status === 402) throw new Error(DEEPSEEK_BALANCE_ERROR);
     const data = await response.json() as DeepSeekResponse;
     if (!response.ok) throw new Error(data.error?.message || "DeepSeek route reconciliation failed");
     await Promise.all([
@@ -3765,6 +3778,7 @@ async function reconcileRecommendedReviewTracks(
     return reviews.map((review) => review.trackId || !isPublishedRecommendation(review) || !assignments.has(review.canonicalId)
       ? review : { ...review, ...assignments.get(review.canonicalId)! });
   } catch (error) {
+    if (modelFailureCode(error) === "insufficient_balance") throw error;
     console.error("Non-blocking route reconciliation failed", error);
     return reviews;
   }
@@ -4058,6 +4072,7 @@ async function generateDailyBrief(
       }),
       signal: AbortSignal.timeout(50_000),
     });
+    if (response.status === 402) throw new Error(DEEPSEEK_BALANCE_ERROR);
     const data = await response.json() as DeepSeekResponse;
     if (!response.ok) throw new Error(data.error?.message || "DeepSeek daily brief failed");
     const content = data.choices?.[0]?.message?.content || "";
@@ -4081,6 +4096,7 @@ async function generateDailyBrief(
       paperIds, metrics, model: MONITOR_MODEL,
     });
   } catch (error) {
+    if (modelFailureCode(error) === "insufficient_balance") throw error;
     await saveEvidenceBrief(error instanceof Error ? error.message.slice(0, 260) : "Daily brief generation failed");
   }
 }
@@ -4295,6 +4311,7 @@ async function maybeGenerateWeeklyReview(database: D1Database, space: SpaceRow, 
         }),
         signal: AbortSignal.timeout(75_000),
       });
+      if (response.status === 402) throw new Error(DEEPSEEK_BALANCE_ERROR);
       const data = await response.json() as DeepSeekResponse;
       if (!response.ok) throw new Error(data.error?.message || "DeepSeek weekly review failed");
       const parsed = parseJsonObject(data.choices?.[0]?.message?.content || "");
@@ -4314,6 +4331,7 @@ async function maybeGenerateWeeklyReview(database: D1Database, space: SpaceRow, 
       if (!review.titleZh || !review.titleEn || !review.overviewZh || !review.overviewEn) throw new Error("DeepSeek returned an incomplete weekly review");
       await saveWeeklyReview(database, review);
     } catch (error) {
+      if (modelFailureCode(error) === "insufficient_balance") throw error;
       review = await fallback(error instanceof Error ? error.message.slice(0, 260) : "Weekly review generation failed");
     }
   }
@@ -6643,6 +6661,7 @@ async function runLegacyMonitor(request: Request) {
         }, resumable);
         await maybeGenerateWeeklyReview(database, enrichedSpace, user.userId, completedAt, apiKey);
       } catch (supplementalError) {
+        if (modelFailureCode(supplementalError) === "insufficient_balance") throw supplementalError;
         // Catch-up notifications and weekly synthesis enrich a completed scan, but must never
         // turn successfully discovered and reviewed papers into a failed monitoring run.
         console.error("Failed to build supplemental research review", supplementalError);
@@ -6657,11 +6676,11 @@ async function runLegacyMonitor(request: Request) {
       ]);
       return Response.json(await readState(database, space, { cached: false }));
     } catch (error) {
-      const message = error instanceof Error ? error.message.slice(0, 300) : "Monitoring scan failed";
+      const message = normalizedMonitorError(error).slice(0, 300);
       const failedAt = new Date();
       const retry = monitorRetryDecision(message, previousJob?.attempt || 0, failedAt.getTime());
       await database.batch([
-        database.prepare("UPDATE monitor_runs SET status = 'error', next_run_at = ?, lock_token = NULL, lock_expires_at = NULL, active_job_id = NULL, error = ?, updated_at = CURRENT_TIMESTAMP WHERE space_id = ? AND lock_token = ? AND active_job_id = ?")
+        database.prepare(`UPDATE monitor_runs SET status = 'error', next_run_at = ?, lock_token = NULL, lock_expires_at = NULL, active_job_id = NULL, error = ?${balanceHoldSql(retry.errorCode)}, updated_at = CURRENT_TIMESTAMP WHERE space_id = ? AND lock_token = ? AND active_job_id = ?`)
           .bind(retry.nextRetryAt, message, space.id, lockToken, jobId),
         database.prepare("UPDATE monitor_scan_jobs SET status = 'error', checkpoint = 'retry_pending', failure_kind = ?, failure_source = 'legacy', retry_count = ?, next_retry_at = ?, error = ?, completed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
           .bind(retry.errorCode, retry.retryCount, retry.nextRetryAt, message, failedAt.toISOString(), jobId),
@@ -6711,9 +6730,10 @@ export async function POST(request: Request) {
   const trigger: ScanTrigger = payload.trigger === "scheduled" || payload.trigger === "manual" || payload.trigger === "visit"
     ? payload.trigger : payload.force ? "manual" : "visit";
   if (trigger !== "manual") {
-    const setting = await database.prepare("SELECT auto_search_enabled FROM monitor_runs WHERE space_id = ?")
-      .bind(space.id).first<{ auto_search_enabled: number | null }>();
-    if (setting?.auto_search_enabled === 0) return Response.json(await readRunState(database, space, { cached: true, automationPaused: true }));
+    const setting = await database.prepare("SELECT auto_search_enabled, automation_pause_reason, error, status FROM monitor_runs WHERE space_id = ?")
+      .bind(space.id).first<{ auto_search_enabled: number | null; automation_pause_reason: string; error: string | null; status: string }>();
+    if (setting?.auto_search_enabled === 0 || setting?.automation_pause_reason === "model_unavailable"
+      || (setting?.status === "error" && modelFailureCode(setting.error) === "insufficient_balance")) return Response.json(await readRunState(database, space, { cached: true, automationPaused: true }));
   }
   if (payload.action === "legacy") return runLegacyMonitor(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(payload) }));
   const reviewPending = payload.reviewPending === true;
@@ -6775,7 +6795,7 @@ export async function POST(request: Request) {
       : "";
     statements.push(database.prepare(
       `UPDATE monitor_runs SET status = 'error', next_run_at = ?, lock_token = NULL, lock_expires_at = NULL,
-       active_job_id = NULL, error = ?, updated_at = CURRENT_TIMESTAMP WHERE space_id = ?${leaseGuard}`,
+       active_job_id = NULL, error = ?${balanceHoldSql(retry.errorCode)}, updated_at = CURRENT_TIMESTAMP WHERE space_id = ?${leaseGuard}`,
     ).bind(retry.nextRetryAt, message, space.id,
       ...(lease ? [lease.lockToken, lease.jobId, lease.leaseGeneration] : [])));
     const failureUpdates = await database.batch(statements);
@@ -6784,7 +6804,7 @@ export async function POST(request: Request) {
         cached: true, staleLease: true, leaseOwner: false,
       }), { status: 202 });
     }
-    if (trigger === "scheduled" && !developmentAnalysisUnbounded()) {
+    if (trigger === "scheduled" && retry.errorCode !== "insufficient_balance" && !developmentAnalysisUnbounded()) {
       await pauseMonitorAutomation(database, space.id, "model_unavailable");
     }
     await recordReliabilityEvent(database, {
@@ -6853,7 +6873,8 @@ export async function POST(request: Request) {
       if (trigger !== "scheduled") {
         await database.prepare(
           `UPDATE monitor_runs SET last_user_activity_at = CURRENT_TIMESTAMP, scheduled_runs_since_activity = 0,
-           automation_paused_at = NULL, automation_pause_reason = '', updated_at = CURRENT_TIMESTAMP WHERE space_id = ?`,
+           automation_paused_at = NULL, automation_pause_reason = '', updated_at = CURRENT_TIMESTAMP WHERE space_id = ?
+           AND automation_pause_reason <> 'model_unavailable'`,
         ).bind(space.id).run();
       }
       if (!apiKey) {
@@ -7288,6 +7309,7 @@ export async function POST(request: Request) {
       try {
         await maybeGenerateWeeklyReview(database, enrichedSpace, user.userId, completedAt, apiKey);
       } catch (supplementalError) {
+        if (modelFailureCode(supplementalError) === "insufficient_balance") throw supplementalError;
         console.error("Failed to generate the non-blocking weekly review", supplementalError);
       }
       await database.prepare(
@@ -8606,7 +8628,7 @@ export async function POST(request: Request) {
           retry.retryCount, retry.nextRetryAt, job.id, space.id, job.id, lockToken, leaseGeneration),
         database.prepare(
           `UPDATE monitor_runs SET status = 'error', next_run_at = ?, lock_token = NULL, lock_expires_at = NULL,
-           active_job_id = NULL, error = ?, updated_at = CURRENT_TIMESTAMP
+           active_job_id = NULL, error = ?${balanceHoldSql(retry.errorCode)}, updated_at = CURRENT_TIMESTAMP
            WHERE space_id = ? AND lock_token = ? AND active_job_id = ? AND lease_generation = ?`,
         ).bind(retry.nextRetryAt, message, space.id, lockToken, job.id, leaseGeneration),
       ]);
@@ -8642,6 +8664,14 @@ export async function POST(request: Request) {
       return Response.json(await readRunState(database, space, {
         cached: true, staleLease: true, leaseOwner: false,
       }), { status: 202 });
+    }
+    if (action === "enhance" && advanceLockJobId && modelFailureCode(error) === "insufficient_balance") {
+      await database.prepare(`UPDATE monitor_runs SET next_run_at = NULL, error = ?,
+        automation_pause_reason = 'model_unavailable', automation_paused_at = COALESCE(automation_paused_at, CURRENT_TIMESTAMP)
+        WHERE space_id = ? AND active_job_id IS NULL AND
+          (SELECT id FROM monitor_scan_jobs WHERE space_id = ? ORDER BY datetime(started_at) DESC, rowid DESC LIMIT 1) = ?`)
+        .bind(DEEPSEEK_BALANCE_ERROR, space.id, space.id, advanceLockJobId).run();
+      return Response.json(await readRunState(database, space, { credentialActionRequired: true }), { status: 502 });
     }
     return Response.json({ error: error instanceof Error ? error.message : "Unable to run monitoring" }, { status: 500 });
   } finally {

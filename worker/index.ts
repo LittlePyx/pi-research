@@ -1,3 +1,4 @@
+import { holdSavedBalanceFailures } from "../lib/monitor-balance-hold.mjs";
 import { applyInitialSearchPauses } from "../lib/monitor-search-setting.mjs";
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
@@ -702,6 +703,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
   await reconcileExpiredSchedulerTicks(env);
   const lease = await acquireSchedulerLease(env, trigger);
   if (!lease.acquired) return { acquired: false, trigger };
+  await holdSavedBalanceFailures(env.DB);
   if (env.PI_INITIAL_PAUSED_SEARCH_SPACES) await applyInitialSearchPauses(env.DB, env.PI_INITIAL_PAUSED_SEARCH_SPACES);
   if (env.RESEND_API_KEY && env.EMAIL_FROM) ctx.waitUntil(runEmailDigests(env).catch(() => { console.error('Email digest dispatch failed'); }));
   const routeModelKey = env.DEEPSEEK_API_KEY?.trim();

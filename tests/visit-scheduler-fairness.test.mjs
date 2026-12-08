@@ -63,6 +63,7 @@ function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedErr
   } };
   const context = vm.createContext({
     Request, Response, Date, JSON, Promise, crypto,
+    holdSavedBalanceFailures: async () => {},
     MONITOR_YIELD_RUN_LEASE_SQL,
     SCHEDULED_MONITOR_ERROR_SPACE_SQL, RECORD_MONITOR_ERROR_ATTEMPT_SQL, scheduledMonitorProgressSnapshot,
     SCHEDULED_MONITOR_SPACE_SQL, SCHEDULED_MONITOR_INCIDENT_SPACE_SQL,
