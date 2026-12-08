@@ -102,7 +102,7 @@ function createFixture() {
       last_trigger TEXT NOT NULL DEFAULT 'visit',
       last_user_activity_at TEXT,
       automation_paused_at TEXT,
-      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, auto_search_enabled INTEGER
     );
     CREATE TABLE monitored_papers (
       id TEXT PRIMARY KEY NOT NULL,

@@ -686,7 +686,7 @@ export async function enqueueMonitorCandidates(
           WHEN next_run_at IS NULL OR datetime(next_run_at) > CURRENT_TIMESTAMP THEN CURRENT_TIMESTAMP
           ELSE next_run_at END,
          updated_at = CURRENT_TIMESTAMP
-         WHERE space_id = ? AND status IN ('idle', 'ready', 'error') AND automation_paused_at IS NULL`,
+         WHERE space_id = ? AND status IN ('idle', 'ready', 'error') AND automation_paused_at IS NULL AND auto_search_enabled IS NOT 0`,
       ).bind(spaceId),
     ]);
   }

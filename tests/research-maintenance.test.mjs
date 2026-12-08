@@ -13,7 +13,7 @@ const abstract='This paper derives explicit bounds for Gaussian entropy under st
 function fixture() {
   const db=new DatabaseSync(':memory:');
   db.exec(`CREATE TABLE research_spaces(id TEXT PRIMARY KEY,owner_user_id TEXT);
-  CREATE TABLE monitor_runs(space_id TEXT,automation_paused_at TEXT,last_user_activity_at TEXT);
+  CREATE TABLE monitor_runs(space_id TEXT,automation_paused_at TEXT,last_user_activity_at TEXT, auto_search_enabled INTEGER);
   CREATE TABLE monitored_papers(id TEXT PRIMARY KEY,space_id TEXT,canonical_id TEXT,doi TEXT,title TEXT,discovered_at TEXT);
   CREATE TABLE paper_insights(paper_id TEXT,space_id TEXT,abstract_text TEXT,ever_recommended INTEGER);
   CREATE TABLE research_tracks(id TEXT PRIMARY KEY,space_id TEXT,title_en TEXT,title_zh TEXT,position INTEGER,monitoring_status TEXT);
@@ -29,7 +29,7 @@ function fixture() {
   vm.runInContext(compiled,context);
   function addSpace(id,paused=false,inactive=false) {
     db.prepare('INSERT INTO research_spaces VALUES(?,?)').run(id,'anonymous:'+id);
-    db.prepare("INSERT INTO monitor_runs VALUES(?,?,datetime('now',?))").run(id,paused?'paused':null,inactive?'-8 days':'-1 hour');
+    db.prepare("INSERT INTO monitor_runs (space_id, automation_paused_at, last_user_activity_at) VALUES(?,?,datetime('now',?))").run(id,paused?'paused':null,inactive?'-8 days':'-1 hour');
     db.prepare("INSERT INTO research_tracks VALUES(?,?, 'Gaussian entropy', '高斯熵',0,'active')").run('t'+id,id);
     for(let n=0;n<6;n++){db.prepare("INSERT INTO monitored_papers VALUES(?,?,?,?,?,datetime('now'))").run(id+n,id,'doi:'+id+n,'doi-'+n,'Paper '+n);db.prepare('INSERT INTO paper_insights VALUES(?,?,?,0)').run(id+n,id,abstract);}
   }

@@ -142,6 +142,7 @@ export const monitorRuns = sqliteTable(
     lastTrigger: text("last_trigger").notNull().default("visit"),
     lastUserActivityAt: text("last_user_activity_at"),
     scheduledRunsSinceActivity: integer("scheduled_runs_since_activity").notNull().default(0),
+    autoSearchEnabled: integer("auto_search_enabled"),
     automationPausedAt: text("automation_paused_at"),
     automationPauseReason: text("automation_pause_reason").notNull().default(""),
     error: text("error"),

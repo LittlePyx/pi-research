@@ -4,7 +4,7 @@ import {automaticRouteWorkSql} from './research-map-evidence';
 import {AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE,routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane} from './research-maintenance-policy';
 
 export const MAINTENANCE_ELIGIBLE_SQL = `SELECT s.id,s.owner_user_id FROM research_spaces s JOIN monitor_runs r ON r.space_id=s.id
- WHERE s.owner_user_id LIKE 'anonymous:%' AND r.automation_paused_at IS NULL
+ WHERE s.owner_user_id LIKE 'anonymous:%' AND r.automation_paused_at IS NULL AND r.auto_search_enabled IS NOT 0
  AND datetime(r.last_user_activity_at)>datetime('now','-7 days')
  AND EXISTS(SELECT 1 FROM monitored_papers p WHERE p.space_id=s.id)`;
 type RoutePaper={id:string;canonicalId:string;title:string;abstractText:string;trackId:string;titleEn:string;titleZh:string};
@@ -14,7 +14,7 @@ export type MaintenanceGraph=(input:{spaceId:string;workspaceId:string;paperId:s
 /** Runs outside page requests. One small batch per lease, spaces and lanes rotate. */
 export async function runResearchMaintenance(database:D1Database,review?:MaintenanceReview,now=Date.now(),refreshGraph?:MaintenanceGraph,refreshRoles?:(input:{spaceId:string;workspaceId:string})=>Promise<void>,confirmRouteEvidence?:(spaceId:string)=>Promise<number>,scope?:{spaceId:string;ownerId:string;retry?:boolean}) {
   const eligible=scope?`SELECT s.id,s.owner_user_id FROM research_spaces s JOIN monitor_runs r ON r.space_id=s.id
-    WHERE s.id=? AND s.owner_user_id=? AND r.automation_paused_at IS NULL
+    WHERE s.id=? AND s.owner_user_id=? AND r.automation_paused_at IS NULL AND r.auto_search_enabled IS NOT 0
     AND EXISTS (SELECT 1 FROM research_map_evidence_proposals ep WHERE ep.space_id=s.id AND ${automaticRouteWorkSql})`
     :MAINTENANCE_ELIGIBLE_SQL;
   const scopeArgs=scope?[scope.spaceId,scope.ownerId]:[];
@@ -97,7 +97,7 @@ export async function runResearchMaintenance(database:D1Database,review?:Mainten
             FROM monitored_papers p JOIN research_tracks t ON t.space_id=p.space_id LEFT JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id
             WHERE p.id=? AND p.space_id=? AND t.id=? AND p.title=? AND substr(COALESCE(i.abstract_text,''),1,5000)=? AND t.title_en=? AND t.title_zh=? AND p.canonical_id=?
             AND ${routeReviewEligibleSql} AND EXISTS(SELECT 1 FROM research_maintenance m WHERE m.space_id=p.space_id AND m.lock_token=? AND m.lease_until>?)
-            AND EXISTS(SELECT 1 FROM monitor_runs run WHERE run.space_id=p.space_id AND run.automation_paused_at IS NULL)
+            AND EXISTS(SELECT 1 FROM monitor_runs run WHERE run.space_id=p.space_id AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0)
             ON CONFLICT(track_id,paper_id) DO UPDATE SET paper_title=excluded.paper_title,abstract_text=excluded.abstract_text,route_title=excluded.route_title,relevance=excluded.relevance,assessment_json=excluded.assessment_json,retry_at=excluded.retry_at,checked_at=excluded.checked_at`)
             .bind(crypto.randomUUID(),assessment.relevance,JSON.stringify(assessment),now+86400000,now,paper.id,due.space_id,paper.trackId,paper.title,paper.abstractText,paper.titleEn,paper.titleZh,paper.canonicalId,token,Date.now()).run();
           if(write.meta.changes){saved++;if(['direct','partial'].includes(assessment.relevance))related++;}

@@ -1,3 +1,4 @@
+import { applyInitialSearchPauses } from "../lib/monitor-search-setting.mjs";
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import nativeHandler from "vinext/server/app-router-entry";
@@ -95,6 +96,7 @@ interface Env {
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
   EMAIL_SITE_URL?: string;
+  PI_INITIAL_PAUSED_SEARCH_SPACES?: string;
   PI_DEVELOPMENT_UNBOUNDED?: string;
   MONITOR_SCHEDULER_SECRET?: string;
   MONITOR_INDEPENDENT_SCHEDULER_SECRET?: string;
@@ -165,7 +167,7 @@ async function continueReadyReview(env: Env, ctx: ExecutionContext, completed: s
   while (Date.now() < deadline) {
     const due = await env.DB.prepare(`SELECT 1 FROM monitor_runs r JOIN monitor_scan_jobs j ON j.space_id=r.space_id
       WHERE r.space_id=? AND j.id=? AND j.checkpoint='complete' AND r.status='ready' AND r.active_job_id IS NULL
-      AND r.automation_paused_at IS NULL AND r.next_run_at<=?
+      AND r.automation_paused_at IS NULL AND r.auto_search_enabled IS NOT 0 AND r.next_run_at<=?
       AND j.id=(SELECT id FROM monitor_scan_jobs WHERE space_id=r.space_id ORDER BY datetime(started_at) DESC,rowid DESC LIMIT 1)`)
       .bind(spaceId,previousJobId,new Date().toISOString()).first();
     if (!due) return;
@@ -645,7 +647,7 @@ async function runScheduledResearchRouteSentinel(env: Env, preferredSpaceId?: st
   const selected = preferredSpaceId ? { id: preferredSpaceId } : await env.DB.prepare(
     `SELECT space.id FROM research_spaces space
      JOIN monitor_runs run ON run.space_id = space.id
-     WHERE space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL
+     WHERE space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
       AND run.last_user_activity_at IS NOT NULL
       AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
      ORDER BY datetime(run.last_user_activity_at) DESC LIMIT 1`,
@@ -700,6 +702,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
   await reconcileExpiredSchedulerTicks(env);
   const lease = await acquireSchedulerLease(env, trigger);
   if (!lease.acquired) return { acquired: false, trigger };
+  if (env.PI_INITIAL_PAUSED_SEARCH_SPACES) await applyInitialSearchPauses(env.DB, env.PI_INITIAL_PAUSED_SEARCH_SPACES);
   if (env.RESEND_API_KEY && env.EMAIL_FROM) ctx.waitUntil(runEmailDigests(env).catch(() => { console.error('Email digest dispatch failed'); }));
   const routeModelKey = env.DEEPSEEK_API_KEY?.trim();
   const maintenanceWork = trigger !== "visit_backstop" ? ensureRouteMaintenanceSchema(env.DB).then(() => runResearchMaintenance(env.DB, routeModelKey ? input =>
@@ -892,6 +895,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
           }), env, ctx);
           state = await response.json().catch(() => ({})) as typeof state;
           if (!response.ok || !state.monitor) throw new Error(`Scheduled monitor advance returned ${response.status}`);
+          if (state.monitor.automation?.paused) return { paused: true, deferred: false, advanced, completed: false };
           await recordProgress("advance", state.monitor.scanJob);
           if (state.monitor.leaseOwner === false || state.monitor.alreadyAdvancing) {
             return { paused: false, deferred: false, advanced, completed: false, following: true };

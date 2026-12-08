@@ -477,7 +477,7 @@ const automaticRouteCandidate = `${openRouteCandidateSql} AND ep.confidence >= $
   SELECT 1 FROM monitored_papers p
   JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
   JOIN research_tracks t ON t.id = ep.track_id AND t.space_id = ep.space_id
-  JOIN monitor_runs run ON run.space_id = ep.space_id AND run.automation_paused_at IS NULL
+  JOIN monitor_runs run ON run.space_id = ep.space_id AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
   WHERE p.id = ep.paper_id AND p.space_id = ep.space_id
    AND length(trim(i.abstract_text)) >= 120
    AND ${routeReviewEligibleSql}

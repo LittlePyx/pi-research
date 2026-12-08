@@ -501,9 +501,10 @@ type MonitorState = {
   cadenceHours: number;
   lastTrigger?: string;
   automation?: {
+    userEnabled?: boolean;
     enabled: boolean;
     paused?: boolean;
-    pauseReason?: "unattended_runs" | "inactive" | "daily_budget" | "model_unavailable" | "space_deleted" | null;
+    pauseReason?: "user_paused" | "unattended_runs" | "inactive" | "daily_budget" | "model_unavailable" | "space_deleted" | null;
     pauseMessageZh?: string;
     pauseMessageEn?: string;
     pausedAt?: string | null;
@@ -1608,17 +1609,22 @@ function startMonitorPolling(spaceId: string, onUpdate: (monitor: MonitorState) 
   };
 }
 
+function pipelinePaused(monitor: MonitorState, trigger: "manual" | "visit") {
+  return monitor.automation?.paused && !(trigger === "manual" && monitor.automation.pauseReason === "user_paused");
+}
+
 async function followMonitorPipeline(
   spaceId: string,
   initialMonitor: MonitorState,
   onUpdate: (monitor: MonitorState) => void,
   isCancelled: () => boolean = () => false,
+  trigger: "manual" | "visit" = "manual",
 ): Promise<MonitorState> {
   let current = initialMonitor;
   let lastReclaimAttemptAt = 0;
   for (let step = 0; step < 400 && !isCancelled() && !["ready", "error"].includes(current.status); step += 1) {
     await new Promise((resolve) => window.setTimeout(resolve, 5000));
-    if (isCancelled()||current.automation?.paused) break;
+    if (isCancelled()||pipelinePaused(current, trigger)) break;
     try {
       const response = await fetch("/api/monitor?spaceId=" + encodeURIComponent(spaceId), { cache: "no-store", signal: AbortSignal.timeout(20_000) });
       const data = await response.json().catch(() => ({})) as { monitor?: MonitorState };
@@ -1629,7 +1635,7 @@ async function followMonitorPipeline(
     } catch {
       // The elected owner remains authoritative; a later read can catch up.
     }
-    if (current.automation?.paused || current.automationDeferred || !isMonitorScanning(current.status)) break;
+    if (pipelinePaused(current, trigger) || current.automationDeferred || !isMonitorScanning(current.status)) break;
     const now = Date.now();
     if (!isCancelled() && shouldReclaimMonitorLease(current, { now, lastAttemptAt: lastReclaimAttemptAt })) {
       lastReclaimAttemptAt = now;
@@ -1637,7 +1643,7 @@ async function followMonitorPipeline(
         const response = await fetch("/api/monitor", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ spaceId, trigger: "visit", action: "start", jobId: current.scanJob?.id }),
+          body: JSON.stringify({ spaceId, trigger, action: "start", jobId: current.scanJob?.id }),
           signal: AbortSignal.timeout(45_000),
         });
         const data = await response.json().catch(() => ({})) as { monitor?: MonitorState };
@@ -1647,7 +1653,7 @@ async function followMonitorPipeline(
         }
         if (response.ok && data.monitor?.leaseOwner && !data.monitor.alreadyRunning
           && !data.monitor.automationDeferred && !data.monitor.throttled && isMonitorScanning(data.monitor.status)) {
-          return advanceMonitorPipeline(spaceId, data.monitor, onUpdate, isCancelled);
+          return advanceMonitorPipeline(spaceId, data.monitor, onUpdate, isCancelled, trigger);
         }
       } catch {
         // A later read will retry after the bounded reclaim interval.
@@ -1662,10 +1668,11 @@ async function advanceMonitorPipeline(
   initialMonitor: MonitorState,
   onUpdate: (monitor: MonitorState) => void,
   isCancelled: () => boolean = () => false,
+  trigger: "manual" | "visit" = "manual",
 ): Promise<MonitorState> {
   let current = initialMonitor;
   for (let step = 0; step < 64 && !isCancelled(); step += 1) {
-    if (["ready", "error"].includes(current.status)||current.automation?.paused) break;
+    if (["ready", "error"].includes(current.status)||pipelinePaused(current, trigger)) break;
     let response: Response;
     let data: { monitor?: MonitorState; error?: string };
     try {
@@ -1674,7 +1681,7 @@ async function advanceMonitorPipeline(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           spaceId,
-          action: "advance",
+          action: "advance", trigger,
           jobId: current.scanJob?.id,
           leaseToken: current.leaseToken,
           leaseGeneration: current.leaseGeneration,
@@ -1686,27 +1693,27 @@ async function advanceMonitorPipeline(
       if (isCancelled()) return current;
       // A disconnected response does not tell us whether the stage persisted.
       // Read the authoritative job and use the existing lease-reclaim cadence.
-      return followMonitorPipeline(spaceId, current, onUpdate, isCancelled);
+      return followMonitorPipeline(spaceId, current, onUpdate, isCancelled, trigger);
     }
     if (data.monitor) {
       current = data.monitor;
       if (!isCancelled()) onUpdate(current);
     }
     if (!data.monitor && (response.ok || response.status === 408 || response.status === 429 || response.status >= 500)) {
-      return followMonitorPipeline(spaceId, current, onUpdate, isCancelled);
+      return followMonitorPipeline(spaceId, current, onUpdate, isCancelled, trigger);
     }
     if (!response.ok || !data.monitor) throw new Error(data.error || data.monitor?.error || data.monitor?.scanJob?.error || "scan stage unavailable");
     // Another tab or scheduler owns this checkpoint. Stop issuing POSTs and let
     // the read-only poll follow the authoritative job instead of creating a request storm.
     if (data.monitor.alreadyAdvancing || data.monitor.leaseOwner === false) {
-      return followMonitorPipeline(spaceId, current, onUpdate, isCancelled);
+      return followMonitorPipeline(spaceId, current, onUpdate, isCancelled, trigger);
     }
   }
   if (!isCancelled() && current.status === "ready" && current.scanJob?.checkpoint === "main_complete") {
     void fetch("/api/monitor", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ spaceId, action: "enhance", jobId: current.scanJob.id }),
+      body: JSON.stringify({ spaceId, trigger, action: "enhance", jobId: current.scanJob.id }),
     }).then(async (response) => {
       const data = await response.json().catch(() => ({})) as { monitor?: MonitorState };
       if (!isCancelled() && response.ok && data.monitor) onUpdate(data.monitor);
@@ -4071,10 +4078,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         return;
       }
       if (data.monitor.throttled && !dailyVisit && isCurrentSpace()) setToast(t.manualCooling);
-      if (!data.monitor.throttled && !data.monitor.automationDeferred && !data.monitor.automation?.paused && isMonitorScanning(data.monitor.status)) {
+      if (!data.monitor.throttled && !data.monitor.automationDeferred && !pipelinePaused(data.monitor, dailyVisit ? "visit" : "manual") && isMonitorScanning(data.monitor.status)) {
         stopPolling();
         const work = data.monitor.leaseOwner && !data.monitor.alreadyRunning ? advanceMonitorPipeline : followMonitorPipeline;
-        await work(spaceId, data.monitor, updateMonitor, () => !isCurrentSpace());
+        await work(spaceId, data.monitor, updateMonitor, () => !isCurrentSpace(), dailyVisit ? "visit" : "manual");
       }
     } catch (error) {
       handlePipelineFailure(error);
@@ -4098,7 +4105,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   });
 
   useEffect(() => {
-    if (demo || view !== "today" || todaySurface === "settings" || todaySurface === "records" || todayEdition || navigationIssue || monitorLoadFailed
+    if (monitor?.automation?.userEnabled === false || demo || view !== "today" || todaySurface === "settings" || todaySurface === "records" || todayEdition || navigationIssue || monitorLoadFailed
       || !workspaceReady || workspaceLoadFailed || (modelConnectionState !== "connected" && !(activeScanJob?.id && (modelConnectionState === "checking" || modelConnectionState === "unavailable"))) || monitoring || !monitor) return;
     let timer: number;
     const schedule = () => {
@@ -4119,6 +4126,24 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     document.addEventListener("visibilitychange", schedule);
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", schedule); };
   }, [activeSpace.id, activeScanJob?.id, demo, view, todaySurface, todayEdition, navigationIssue, workspaceReady, workspaceLoadFailed, monitorLoadFailed, modelConnectionState, monitoring, monitor]);
+
+  const setAutomaticSearch = async (enabled: boolean) => {
+    const spaceId = activeSpace.id;
+    setSavingPreferences(true);
+    try {
+      const response = await fetch("/api/monitor", {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ spaceId, autoSearchEnabled: enabled }),
+      });
+      const data = await response.json() as { monitor?: MonitorState };
+      if (!response.ok || !data.monitor || data.monitor.automation?.userEnabled !== enabled) throw new Error("setting_save_failed");
+      if (monitorSpaceRef.current === spaceId) setMonitor(data.monitor);
+    } catch {
+      if (monitorSpaceRef.current === spaceId) setToast({ tone: "error", message: locale === "zh" ? "自动搜索设置保存失败，请重试" : "Could not save automatic search. Try again." });
+    } finally {
+      setSavingPreferences(false);
+    }
+  };
 
   const openSourceSettings = () => {
     setSourceSection("suggested");
@@ -5810,6 +5835,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 </section>}
 
             {todaySurface==="discovery"&&<QualityReviewStatus monitor={monitor} locale={locale} phase={scanPhase} failureMessage={monitorFailureMessage(failedScanError, locale)} formatTime={formatMonitorDate} onOpenPaper={id => void openRoutePaper(id, "today")} onContinueReview={() => void runManualMonitor(true)} reviewDisabled={demo || !monitor || scanIsActive || monitoring || analysisBudgetBlocked} />}
+            {todaySurface === "settings" && !demo && !workspaceLoadFailed && <section className="v2-monitor-panel">
+              <label><input type="checkbox" role="switch" checked={monitor?.automation?.userEnabled === true}
+                disabled={!monitor?.automation || savingPreferences || monitorSpaceRef.current !== activeSpace.id}
+                onChange={event => void setAutomaticSearch(event.target.checked)} /> {locale === "zh" ? "本空间自动搜索" : "Automatic search for this space"}</label>
+            </section>}
             {todaySurface==="settings" && !workspaceLoadFailed && activeSpaceSupportsLearning && <ResearchMaintenance key={`maintenance:${activeSpace.id}`} spaceId={activeSpace.id} locale={locale} />}
             {todaySurface==="settings" && !workspaceLoadFailed && activeSpaceSupportsLearning && <EmailSubscription key={`email:${activeSpace.id}`} spaceId={activeSpace.id} locale={locale} />}
 

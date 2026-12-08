@@ -26,7 +26,7 @@ export const SCHEDULED_RESEARCH_ROUTE_EVOLUTION_SQL = `WITH route_evolution_cand
   AND insight.verification_status IN ('verified', 'revised')
   AND insight.verification_coverage_score >= 70
   AND space.owner_user_id LIKE 'anonymous:%'
-  AND run.automation_paused_at IS NULL
+  AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
   AND run.last_user_activity_at IS NOT NULL
   AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
  GROUP BY rt.id, rt.space_id, space.owner_user_id, rt.intelligence_updated_at

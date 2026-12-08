@@ -42,7 +42,7 @@ export const SCHEDULED_RESEARCH_TRACK_INTELLIGENCE_SQL = `SELECT
     AND (rt.intelligence_lock_expires_at IS NULL OR datetime(rt.intelligence_lock_expires_at) <= CURRENT_TIMESTAMP))
   )
   AND space.owner_user_id LIKE 'anonymous:%'
-  AND run.automation_paused_at IS NULL
+  AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
   AND run.last_user_activity_at IS NOT NULL
   AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
  ORDER BY refresh_requested DESC,

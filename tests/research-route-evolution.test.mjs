@@ -91,7 +91,7 @@ test("confirmed evidence schedules one provisional route assessment after intell
   try {
     sqlite.exec(`
       CREATE TABLE research_spaces (id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL);
-      CREATE TABLE monitor_runs (space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT);
+      CREATE TABLE monitor_runs (space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT, auto_search_enabled INTEGER);
       CREATE TABLE research_tracks (
         id TEXT PRIMARY KEY, space_id TEXT NOT NULL, build_status TEXT NOT NULL,
         monitoring_status TEXT NOT NULL, intelligence_status TEXT NOT NULL,
@@ -114,7 +114,7 @@ test("confirmed evidence schedules one provisional route assessment after intell
         outcome TEXT NOT NULL, metadata_json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
       INSERT INTO research_spaces VALUES ('space-a', 'anonymous:workspace-a');
-      INSERT INTO monitor_runs VALUES ('space-a', NULL, datetime('now'));
+      INSERT INTO monitor_runs (space_id, automation_paused_at, last_user_activity_at) VALUES ('space-a', NULL, datetime('now'));
       INSERT INTO research_tracks VALUES
         ('track-a', 'space-a', 'ready', 'active', 'ready', datetime('now'));
       INSERT INTO research_map_evidence_proposals VALUES

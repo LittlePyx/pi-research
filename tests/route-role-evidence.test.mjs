@@ -31,12 +31,12 @@ test('background correction retains the paper and protects changed evidence, con
  const db=new DatabaseSync(':memory:');
  db.exec(`CREATE TABLE research_track_papers(id,space_id,track_id,canonical_id,title,role,curation_status,rationale_zh,rationale_en,curation_updated_at);
  CREATE TABLE monitored_papers(id,space_id,canonical_id); CREATE TABLE paper_insights(paper_id,space_id,abstract_text);
- CREATE TABLE research_tracks(id,space_id,title_en,title_zh,monitoring_status); CREATE TABLE monitor_runs(space_id,automation_paused_at);
+ CREATE TABLE research_tracks(id,space_id,title_en,title_zh,monitoring_status); CREATE TABLE monitor_runs(space_id,automation_paused_at, auto_search_enabled INTEGER);
  CREATE TABLE research_map_evidence_proposals(paper_id,space_id,track_id,status);
  INSERT INTO research_tracks VALUES('r','s','Gaussian extremality','高斯极值性','active');
  INSERT INTO research_track_papers VALUES('tp','s','r','doi:p','Survey','foundation','active','','',NULL);
  INSERT INTO monitored_papers VALUES('p','s','doi:p'); INSERT INTO paper_insights VALUES('p','s','Original abstract');
- INSERT INTO monitor_runs VALUES('s',NULL);`);
+ INSERT INTO monitor_runs (space_id, automation_paused_at) VALUES('s',NULL);`);
  const update=(a='Original abstract',space='s')=>db.prepare(BACKGROUND_ROLE_UPDATE_SQL).run('方法背景','Method background','tp',space,'foundation',a,'Survey','Gaussian extremality','高斯极值性').changes;
  assert.equal(update('Stale abstract'),0); assert.equal(update(undefined,'other-space'),0);
  db.exec("UPDATE monitor_runs SET automation_paused_at='paused'");assert.equal(update(),0);

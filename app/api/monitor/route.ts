@@ -1,3 +1,4 @@
+import { applyInitialSearchPauses, AUTOMATIC_CLAIM_GUARD, SET_SPACE_SEARCH_SQL } from "../../../lib/monitor-search-setting.mjs";
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import {comparisonEligibility} from '../../../lib/comparison-eligibility';
 import {prepareLegacyEditionPreservation,prepareTaskBriefCapture} from '../../../lib/task-brief';
@@ -230,6 +231,7 @@ type RunRow = {
   last_trigger: string;
   last_user_activity_at: string | null;
   scheduled_runs_since_activity: number;
+  auto_search_enabled: number | null;
   automation_paused_at: string | null;
   automation_pause_reason: string;
   error: string | null;
@@ -2013,6 +2015,7 @@ async function ownedSpace(request: Request, spaceId: string) {
   const space = await database.prepare("SELECT id, name, description, owner_user_id AS ownerUserId FROM research_spaces WHERE id = ? AND owner_user_id = ?")
     .bind(spaceId, user.userId).first<SpaceRow>();
   if (!space) return { error: Response.json({ error: "Research space not found" }, { status: 404 }) };
+  await applyInitialSearchPauses(database, getRuntimeEnv().PI_INITIAL_PAUSED_SEARCH_SPACES, space.id);
   return { database, space, user };
 }
 
@@ -5096,7 +5099,7 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
     database.prepare(qualityQueueCountsSql(activeResearchRouteSupplyPredicate("p")))
       .bind(MONITOR_REVIEW_PIPELINE_RELEASED_AT, MONITOR_REVIEW_PIPELINE_RELEASED_AT, space.id)
       .first<{ pendingCount: number; verificationCount: number; retryCount: number; awaitingAbstractCount: number; abstractRetryAt: number | null }>(),
-    database.prepare("SELECT status, last_run_at, next_run_at, new_count, scanned_count, discovery_round, active_job_id, lease_generation, lock_expires_at, last_trigger, last_user_activity_at, scheduled_runs_since_activity, automation_paused_at, automation_pause_reason, error FROM monitor_runs WHERE space_id = ? LIMIT 1")
+    database.prepare("SELECT status, last_run_at, next_run_at, new_count, scanned_count, discovery_round, active_job_id, lease_generation, lock_expires_at, last_trigger, last_user_activity_at, scheduled_runs_since_activity, auto_search_enabled, automation_paused_at, automation_pause_reason, error FROM monitor_runs WHERE space_id = ? LIMIT 1")
       .bind(space.id).first<RunRow>(),
     database.prepare(
       `${LIBRARY_PAPER_SELECT}
@@ -5370,7 +5373,7 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
       || right.quality_score - left.quality_score || databaseTime(right.discovered_at) - databaseTime(left.discovered_at))
     .slice(0, 12)
     .map((paper) => toPaper(paper, now));
-  const automationPauseReason = (run?.automation_pause_reason || "") as AutomationPauseReason | "";
+  const automationPauseReason = run?.auto_search_enabled === 0 ? "user_paused" : (run?.automation_pause_reason || "") as AutomationPauseReason | "";
   const automationPauseCopy = monitorAutomationPauseCopy(automationPauseReason || null);
   let latestQueries: Partial<Record<Horizon, string[]>> = {};
   try { latestQueries = queryPlanRow ? JSON.parse(queryPlanRow.queries_json) as Partial<Record<Horizon, string[]>> : {}; } catch { latestQueries = {}; }
@@ -5661,8 +5664,9 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
       error: run?.error || null,
       cadenceHours: 24,
       automation: {
-        enabled: !run?.automation_paused_at,
-        paused: Boolean(run?.automation_paused_at),
+        userEnabled: run?.auto_search_enabled !== 0,
+        enabled: run?.auto_search_enabled !== 0 && !run?.automation_paused_at,
+        paused: run?.auto_search_enabled === 0 || Boolean(run?.automation_paused_at),
         pauseReason: automationPauseReason || null,
         pauseMessageZh: automationPauseCopy.zh,
         pauseMessageEn: automationPauseCopy.en,
@@ -5891,12 +5895,17 @@ export async function GET(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const payload = await request.json() as { spaceId?: string; priorityVenues?: string[]; trackedAuthors?: string[]; explorationMode?: ExplorationMode; reset?: boolean; rescan?: boolean };
+    const payload = await request.json() as { spaceId?: string; autoSearchEnabled?: boolean; priorityVenues?: string[]; trackedAuthors?: string[]; explorationMode?: ExplorationMode; reset?: boolean; rescan?: boolean };
     const spaceId = payload.spaceId?.trim() || "";
     if (!spaceId) return Response.json({ error: "spaceId is required" }, { status: 400 });
     const context = await ownedSpace(request, spaceId);
     if ("error" in context) return context.error;
     const { database, space } = context;
+    if ("autoSearchEnabled" in payload) {
+      if (typeof payload.autoSearchEnabled !== "boolean") return Response.json({ error: "Boolean setting required" }, { status: 400 });
+      await database.prepare(SET_SPACE_SEARCH_SQL).bind(crypto.randomUUID(), space.id, Number(payload.autoSearchEnabled)).run();
+      return Response.json(await readState(database, space));
+    }
     if (payload.reset) {
       await database.prepare("UPDATE monitor_preferences SET user_modified=0 WHERE space_id = ?").bind(space.id).run();
       await ensurePreference(database, space);
@@ -6565,7 +6574,7 @@ async function runLegacyMonitor(request: Request) {
       `UPDATE monitor_runs SET status = 'scanning', lock_token = ?, lock_expires_at = ?, active_job_id = ?,
        lease_generation = lease_generation + 1, last_trigger = ?,
        error = NULL, new_count = 0, scanned_count = 0, updated_at = CURRENT_TIMESTAMP
-       WHERE space_id = ? AND (lock_token IS NULL OR lock_expires_at IS NULL OR datetime(lock_expires_at) <= CURRENT_TIMESTAMP)`,
+       WHERE space_id = ? AND (lock_token IS NULL OR lock_expires_at IS NULL OR datetime(lock_expires_at) <= CURRENT_TIMESTAMP)` + (trigger === "manual" ? "" : AUTOMATIC_CLAIM_GUARD),
     ).bind(lockToken, monitorLeaseExpiry(now.getTime()), jobId, trigger, space.id).run();
     const acquired = await database.prepare("SELECT lock_token FROM monitor_runs WHERE space_id = ? LIMIT 1")
       .bind(space.id).first<{ lock_token: string | null }>();
@@ -6665,19 +6674,19 @@ async function runLegacyMonitor(request: Request) {
 }
 
 async function readMonitorPipelineState(database:D1Database, space:SpaceRow, extra:Record<string,unknown>={}) {
-  const row=await database.prepare(`SELECT r.status,r.lease_generation,r.automation_paused_at,
+  const row=await database.prepare(`SELECT r.status,r.lease_generation,r.automation_paused_at,r.auto_search_enabled,
     j.id,j.checkpoint,j.discovered_count,j.reviewed_count,j.recommended_count,
     CASE WHEN json_valid(j.work_queue_json) THEN json_extract(j.work_queue_json,'$.scanMode') END AS scan_mode
     FROM monitor_runs r LEFT JOIN monitor_scan_jobs j ON j.id=COALESCE(r.active_job_id,
       (SELECT id FROM monitor_scan_jobs WHERE space_id=r.space_id ORDER BY datetime(started_at) DESC,rowid DESC LIMIT 1))
     WHERE r.space_id=?`).bind(space.id).first<{
-    status:string; lease_generation:number; automation_paused_at:string|null; id:string|null; checkpoint:string;
+    status:string; lease_generation:number; auto_search_enabled:number|null; automation_paused_at:string|null; id:string|null; checkpoint:string;
     discovered_count:number; reviewed_count:number; recommended_count:number; scan_mode:string|null;
   }>();
   return {monitor:{
     status:row?.status||"idle",
     leaseGeneration:row?.lease_generation||0,
-    automation:{paused:Boolean(row?.automation_paused_at)},
+    automation:{userEnabled:row?.auto_search_enabled !== 0,paused:row?.auto_search_enabled === 0 || Boolean(row?.automation_paused_at)},
     scanJob:row?.id?{id:row.id,checkpoint:row.checkpoint,scanMode:row.scan_mode,
       discoveredCount:row.discovered_count,reviewedCount:row.reviewed_count,recommendedCount:row.recommended_count}:null,
     ...extra,
@@ -6692,7 +6701,6 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ error: "Invalid monitoring request" }, { status: 400 });
   }
-  if (payload.action === "legacy") return runLegacyMonitor(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(payload) }));
   const spaceId = payload.spaceId?.trim() || "";
   if (!spaceId) return Response.json({ error: "spaceId is required" }, { status: 400 });
   const context = await ownedSpace(request, spaceId);
@@ -6702,6 +6710,12 @@ export async function POST(request: Request) {
   const action = payload.action || "start";
   const trigger: ScanTrigger = payload.trigger === "scheduled" || payload.trigger === "manual" || payload.trigger === "visit"
     ? payload.trigger : payload.force ? "manual" : "visit";
+  if (trigger !== "manual") {
+    const setting = await database.prepare("SELECT auto_search_enabled FROM monitor_runs WHERE space_id = ?")
+      .bind(space.id).first<{ auto_search_enabled: number | null }>();
+    if (setting?.auto_search_enabled === 0) return Response.json(await readRunState(database, space, { cached: true, automationPaused: true }));
+  }
+  if (payload.action === "legacy") return runLegacyMonitor(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(payload) }));
   const reviewPending = payload.reviewPending === true;
   const dailyVisit = trigger === "visit" && payload.dailyVisit === true && !payload.jobId;
   if (reviewPending && (action !== "start" || trigger !== "manual")) return Response.json({ error: "Manual start required for candidate review" }, { status: 400 });
@@ -6875,7 +6889,7 @@ export async function POST(request: Request) {
         const quotaResponse = await enforceAnalysisBudget(minimumAnalysisCallsForCheckpoint(activeJob.checkpoint));
         if (quotaResponse) return quotaResponse;
         const resumedLock = crypto.randomUUID();
-        const resumed = await database.prepare(MONITOR_RESUME_RUN_CLAIM_SQL)
+        const resumed = await database.prepare(MONITOR_RESUME_RUN_CLAIM_SQL + (trigger === "manual" ? "" : AUTOMATIC_CLAIM_GUARD))
           .bind(resumedLock, monitorLeaseExpiry(now.getTime()), activeJob.id, activeJob.id, space.id).run();
         if (!Number(resumed.meta?.changes || 0)) {
           return Response.json(await readRunState(database, space, { cached: true, alreadyRunning: true, leaseOwner: false }), { status: 202 });
@@ -7100,7 +7114,7 @@ export async function POST(request: Request) {
       }
       let leaseResults: D1Result<unknown>[];
       try {
-        const claim = database.prepare(MONITOR_NEW_RUN_CLAIM_SQL + (claimDailyScan
+        const claim = database.prepare(MONITOR_NEW_RUN_CLAIM_SQL + (trigger === "manual" ? "" : AUTOMATIC_CLAIM_GUARD) + (claimDailyScan
           ? " AND (last_run_at IS NULL OR date(last_run_at, '+8 hours') IS NULL OR date(last_run_at, '+8 hours') <> ?)" : ""));
         leaseResults = await database.batch([
           claim.bind(

@@ -3,7 +3,7 @@ export const LEARNING_STAGE_ELIGIBLE_SQL = `SELECT p.id AS path_id, p.space_id, 
   FROM learning_paths p JOIN research_spaces s ON s.id = p.space_id
   JOIN monitor_runs r ON r.space_id = p.space_id
   WHERE p.status NOT IN ('completed', 'superseded') AND s.owner_user_id LIKE 'anonymous:%'
-    AND r.automation_paused_at IS NULL AND datetime(r.last_user_activity_at) > datetime('now', '-7 days')
+    AND r.automation_paused_at IS NULL AND r.auto_search_enabled IS NOT 0 AND datetime(r.last_user_activity_at) > datetime('now', '-7 days')
     AND EXISTS (SELECT 1 FROM learning_path_steps step WHERE step.path_id = p.id AND step.status != 'completed')`;
 
 export async function runLearningStageScheduler(options: {

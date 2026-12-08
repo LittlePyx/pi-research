@@ -168,7 +168,7 @@ test("the background selector prioritizes explicit refreshes and respects retry,
     sqlite.exec(`
       CREATE TABLE research_spaces (id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL);
       CREATE TABLE monitor_runs (
-        space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT
+        space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT, auto_search_enabled INTEGER
       );
       CREATE TABLE research_tracks (
         id TEXT PRIMARY KEY, space_id TEXT NOT NULL, build_status TEXT NOT NULL DEFAULT 'ready',
@@ -188,7 +188,7 @@ test("the background selector prioritizes explicit refreshes and respects retry,
         ('space-fresher', 'anonymous:workspace-fresher'),
         ('space-paused', 'anonymous:workspace-paused'),
         ('space-inactive', 'anonymous:workspace-inactive');
-      INSERT INTO monitor_runs VALUES
+      INSERT INTO monitor_runs (space_id, automation_paused_at, last_user_activity_at) VALUES
         ('space-a', NULL, datetime('now', '-10 minutes')),
         ('space-fresher', NULL, datetime('now')),
         ('space-paused', datetime('now'), datetime('now')),

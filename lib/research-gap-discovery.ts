@@ -175,7 +175,7 @@ export async function materializeStoredDirectionGapDiscovery(database: D1Databas
      LEFT JOIN research_syntheses synthesis ON synthesis.space_id = problem.space_id AND synthesis.track_id = problem.track_id
      WHERE problem.status = 'active' AND track.build_status IN ('ready', 'partial')
       AND COALESCE(track.monitoring_status, 'active') = 'active'
-      AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL
+      AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
       AND run.last_user_activity_at IS NOT NULL AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
       AND NOT EXISTS (SELECT 1 FROM research_gap_discovery_jobs job WHERE job.track_id = track.id AND job.purpose = 'route')
      ORDER BY datetime(run.last_user_activity_at) DESC, datetime(problem.updated_at) DESC LIMIT 3`,
@@ -215,7 +215,7 @@ export async function materializeStoredDirectionGapDiscovery(database: D1Databas
      WHERE track.intelligence_status = 'ready' AND track.intelligence_updated_at IS NOT NULL
       AND track.intelligence_json != '{}' AND track.build_status IN ('ready', 'partial')
       AND COALESCE(track.monitoring_status, 'active') = 'active'
-      AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL
+      AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
       AND run.last_user_activity_at IS NOT NULL AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
       AND NOT EXISTS (SELECT 1 FROM research_gap_discovery_jobs job WHERE job.track_id = track.id AND job.purpose = 'route')
      ORDER BY datetime(run.last_user_activity_at) DESC, datetime(track.intelligence_updated_at) DESC LIMIT 3`,
@@ -306,7 +306,7 @@ export async function claimResearchGapDiscovery(
         AND (track.build_status IN ('ready', 'partial')
           OR (job.purpose = 'learning' AND track.build_status IN ('queued', 'retryable', 'empty', 'failed')))
         AND COALESCE(track.monitoring_status, 'active') = 'active'
-        AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL
+        AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
         AND run.last_user_activity_at IS NOT NULL AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
        ORDER BY ${ordering} LIMIT 1`,
     );

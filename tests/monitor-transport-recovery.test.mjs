@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { shouldReclaimMonitorLease } from '../lib/monitor-follower-control.mjs';
 const source = fs.readFileSync(new URL('../app/research-app.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('client.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const compiled = ts.transpileModule(['advanceMonitorPipeline', 'followMonitorPipeline', 'isMonitorScanning'].map(name =>
+const compiled = ts.transpileModule(['advanceMonitorPipeline', 'followMonitorPipeline', 'isMonitorScanning', 'pipelinePaused'].map(name =>
   ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === name).getText(ast)).join('\n'),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const active = { status: 'deep_reviewing', scanJob: { id: 'same-job' }, leaseToken: 'fixture', leaseGeneration: 1,

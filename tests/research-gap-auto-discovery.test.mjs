@@ -48,7 +48,7 @@ async function fixture() {
       intelligence_updated_at TEXT, intelligence_status TEXT NOT NULL DEFAULT 'pending'
     );
     CREATE TABLE monitor_runs (
-      space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT
+      space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT, auto_search_enabled INTEGER
     );
     CREATE TABLE monitor_query_plans (space_id TEXT, plan_date TEXT);
     CREATE TABLE monitor_candidate_sources (
@@ -79,7 +79,7 @@ async function fixture() {
       '{"nextSearchQuery":"KLS conjecture stochastic localization Cheeger inequality","confidence":88}',
       datetime('now'), 'ready'
     );
-    INSERT INTO monitor_runs VALUES ('space-a', NULL, datetime('now'));
+    INSERT INTO monitor_runs (space_id, automation_paused_at, last_user_activity_at) VALUES ('space-a', NULL, datetime('now'));
     INSERT INTO monitor_query_plans VALUES ('space-a', date('now'));
   `);
   sqlite.exec((await readFile(new URL("../drizzle/0053_aberrant_sandman.sql", import.meta.url), "utf8"))
