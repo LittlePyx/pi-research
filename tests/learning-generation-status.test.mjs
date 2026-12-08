@@ -1,3 +1,4 @@
+import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -19,8 +20,8 @@ test("model planning sets a finite request deadline even during unbounded develo
   const code = ts.transpileModule(source.slice(start, source.indexOf("async function queueRouteLearningCandidates", start)), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const controller = new AbortController();
   let requestedTimeout = 0;
-  const build = new Function("usageCount", "unboundedDevelopmentRetries", "MODEL", "AbortSignal", "fetch", code + "\nreturn buildDraft;")(
-    async () => 999, () => true, "fixture-model",
+  const build = new Function("deepSeekFetch","usageCount", "unboundedDevelopmentRetries", "MODEL", "AbortSignal", "fetch", code + "\nreturn buildDraft;")(
+    deepSeekFetch,    async () => 999, () => true, "fixture-model",
     { timeout: (ms) => { requestedTimeout = ms; return controller.signal; } },
     async (_url, options) => {
       assert.equal(options.signal, controller.signal);

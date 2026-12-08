@@ -1,3 +1,4 @@
+import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
 import { isFatalModelFailure, modelFailureCode } from '../lib/monitor-fault-policy.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -11,6 +12,7 @@ import { matchScreeningRecords } from '../lib/screening-identity.mjs';
 const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
 function load(name, dependencies) {
+  dependencies={deepSeekFetch,...dependencies};
   dependencies = {
     matchScreeningRecords,
     createScreeningRequestTrace: input => createScreeningRequestTrace(input, { emit: () => {} }),

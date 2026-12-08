@@ -1,3 +1,4 @@
+import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import {libraryExportRows} from '../monitor/route';
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
@@ -122,7 +123,7 @@ async function analyzeReadingNote(database: D1Database, space: { id: string; nam
   ).bind(space.id).all<{ id: string; title_zh: string; title_en: string; summary_en: string }>();
   const allowedTrackIds = new Set(tracks.results.map((track) => track.id));
   try {
-    const response = await fetch("https://api.deepseek.com/chat/completions", {
+    const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
       method: "POST",
       headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({

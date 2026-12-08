@@ -1,3 +1,4 @@
+import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { readDesignReview, readRouteChoice } from "../../../lib/route-design";
 import { scholarlyReferenceProfiles, sharedReferenceEvidence, type ScholarlyReference } from "../../../lib/research-network";
 import { schemaInitializer } from "../../../lib/schema-initialization";
@@ -748,7 +749,7 @@ async function callDeepSeek<T>(database: D1Database, workspaceId: string, system
     usageCount(database, workspaceScope, date),
   ]);
   if (globalCount >= GLOBAL_DAILY_LIMIT || workspaceCount >= WORKSPACE_DAILY_LIMIT) throw new Error("Research-map analysis budget reached for today");
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
+  const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
     method: "POST",
     headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
     body: JSON.stringify({

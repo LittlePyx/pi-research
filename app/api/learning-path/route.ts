@@ -1,3 +1,4 @@
+import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { learningGoal, learningGoalPrompt, type LearningGoal, type LearningPlanPreview } from "../../../lib/learning-goal";
 import { ensureSchema, getApiUser, getDatabase, getRuntimeEnv } from "../../../db/repository";
 import { developmentUnboundedEnabled } from "../../../lib/development-policy.mjs";
@@ -568,7 +569,7 @@ async function buildDraft(database: D1Database, workspaceId: string, space: Spac
   }));
   // Drafting and review share one wall-clock deadline, not a new usage cap.
   const planningSignal = AbortSignal.timeout(240_000);
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
+  const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
     method: "POST",
     // A request deadline, not a usage budget. Explicit retries remain available.
     signal: planningSignal,
@@ -645,7 +646,7 @@ async function buildDraft(database: D1Database, workspaceId: string, space: Spac
     // Independent review: do not accept a self-rating in the draft response.
     // Missing/rejected review keeps the papers, but exposes only reading tasks.
     try {
-      const reviewResponse = await fetch("https://api.deepseek.com/chat/completions", {
+      const reviewResponse = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
         method: "POST", signal: planningSignal,
         headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -859,7 +860,7 @@ async function reviewCurrentLearningStage(database: D1Database, space: SpaceRow,
   const context = await contextForSpace(database, space, path.targetTrackId);
   const input = inputFor(path, step, context.candidates);
   const result = await reviewLearningStageBatches({ database, spaceId: space.id, input, judge: async prompt => {
-    const response = await fetch("https://api.deepseek.com/chat/completions", {
+    const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
       method: "POST", signal: AbortSignal.timeout(120_000),
       headers: { Authorization: "Bearer " + credential.apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({ model: MODEL, response_format: { type: "json_object" }, max_tokens: 5000,

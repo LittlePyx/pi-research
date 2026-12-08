@@ -1,3 +1,4 @@
+import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { applyInitialSearchPauses, AUTOMATIC_CLAIM_GUARD, SET_SPACE_SEARCH_SQL } from "../../../lib/monitor-search-setting.mjs";
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import {comparisonEligibility} from '../../../lib/comparison-eligibility';
@@ -2415,7 +2416,7 @@ async function ensureDailyQueryPlan(
     model = "deterministic-fallback";
   } else {
     try {
-      const response = await fetch("https://api.deepseek.com/chat/completions", {
+      const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
         method: "POST",
         headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -2783,7 +2784,7 @@ async function verifyRecommendationBatch(input: {
   if (auditable.some((review) => (review.verificationReport?.correctionRequested === true) !== correctionMode)) {
     throw new Error("Recommendation verification batch mixed audit and correction phases");
   }
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
+  const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${input.apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -3041,7 +3042,7 @@ async function quickScreenBatch(
       // Fast screening persists returned IDs and leaves all others pending.
       // Reuse the existing retry slot with less work after a timeout; rescue
       // still requires its complete group and must not take this partial path.
-      const response = await fetch("https://api.deepseek.com/chat/completions", {
+      const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
         method: "POST",
         headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -3515,7 +3516,7 @@ async function reviewCandidates(database: D1Database, space: SpaceRow, userId: s
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) {
       try {
-        const response = await fetch("https://api.deepseek.com/chat/completions", {
+        const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
           method: "POST",
           headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -3720,7 +3721,7 @@ async function reconcileRecommendedReviewTracks(
   const candidateById = new Map(candidates.map((candidate) => [candidate.canonicalId, candidate]));
   const validTrackIds = new Set(tracks.results.map((track) => track.id));
   try {
-    const response = await fetch("https://api.deepseek.com/chat/completions", {
+    const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
       method: "POST",
       headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -4041,7 +4042,7 @@ async function generateDailyBrief(
         abstract: candidate?.abstractText.slice(0, 12000) || "",
       };
     });
-    const response = await fetch("https://api.deepseek.com/chat/completions", {
+    const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
       method: "POST",
       headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -4288,7 +4289,7 @@ async function maybeGenerateWeeklyReview(database: D1Database, space: SpaceRow, 
     review = await fallback(!apiKey ? "DeepSeek is not configured" : "Weekly review analysis budget reached");
   } else {
     try {
-      const response = await fetch("https://api.deepseek.com/chat/completions", {
+      const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
         method: "POST",
         headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -6883,7 +6884,7 @@ export async function POST(request: Request) {
           await pauseMonitorAutomation(database, space.id, "model_unavailable");
           return Response.json(await readRunState(database, space, { cached: true, automationPaused: true }));
         }
-        return Response.json({ error: "请先在网页中连接 DeepSeek API Key" }, { status: 400 });
+        return Response.json({code:"model_connection_required",error:"Connect the workspace or verify a personal DeepSeek provider key before scanning."},{status:400});
       }
       await ensurePreference(database, space);
       const previous = await database.prepare(
@@ -7322,7 +7323,7 @@ export async function POST(request: Request) {
     }
 
     if (action !== "advance") return Response.json({ error: "Unknown monitoring action" }, { status: 400 });
-    if (!apiKey) return Response.json({ error: "请先在网页中连接 DeepSeek API Key" }, { status: 400 });
+    if (!apiKey) return Response.json({code:"model_connection_required",error:"Connect the workspace or verify a personal DeepSeek provider key before scanning."},{status:400});
     if (job.trigger_source === "scheduled") {
       const quotaResponse = await enforceAnalysisBudget(
         minimumAnalysisCallsForCheckpoint(job.checkpoint),

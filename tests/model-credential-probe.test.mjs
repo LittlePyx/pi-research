@@ -1,3 +1,4 @@
+import * as transport from "../lib/deepseek-transport.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -28,7 +29,7 @@ function harness(plan = []) {
     );
     return exports;
   }
-  const credentials = load("lib/model-credentials.ts", { "../db/repository": { getRuntimeEnv: () => ({}) } });
+  const credentials = load("lib/model-credentials.ts", {"./deepseek-transport.mjs":transport, "../db/repository": { getRuntimeEnv: () => ({}) } });
   const route = load("app/api/model-settings/route.ts", { "../../../db/repository": { getApiUser: () => authenticated ? { id: "test" } : null }, "../../../lib/model-credentials": credentials });
   const client = load("lib/model-settings-request.ts", { "./workspace-request": { workspaceFetch: fetch } });
   const request = (method = "POST", body = { apiKey: key }) => new Request("https://test.invalid/api/model-settings?verify=1", {

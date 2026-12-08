@@ -569,7 +569,7 @@ test("keeps a durable, view-aware paper inbox with reversible decisions", async 
   assert.match(client, /window\.history\.pushState/);
   assert.doesNotMatch(client, /<section className="v2-library-overview"/);
   assert.match(ask, /const model = credential\.model/);
-  assert.match(spaces, /modelConfigured \? "deepseek-flash"/);
+  assert.match(spaces, /modelConfigured \? credential\.model/);
   assert.match(css, /Pi Research V7 — durable reading inbox and calmer navigation/);
   assert.match(library, /onClick=\{\(\) => props\.onReturnInbox\(paper\)\}/);
 });

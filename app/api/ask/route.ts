@@ -1,3 +1,4 @@
+import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { savedSynthesisFindings } from "../../../lib/saved-synthesis-findings";
 import { sourceClaims } from "../../../lib/route-research-evidence";
 import { currentReadingMemories } from "../../../lib/current-reading-memories";
@@ -174,7 +175,7 @@ export async function POST(request: Request) {
       ].join("\n");
 
       phase = "model";
-      const response = await fetch("https://api.deepseek.com/chat/completions", {
+      const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
         method: "POST",
         headers: {
           "Authorization": "Bearer " + credential.apiKey,

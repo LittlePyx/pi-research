@@ -1,3 +1,4 @@
+import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
 import { upsertPreferenceSignal } from "../../../lib/preference-memory";
@@ -269,7 +270,7 @@ export async function POST(request: Request) {
       boundedFiles.map((file) => `\n[FILE: ${file.name}]\n${file.text}`).join("\n"),
     ].join("\n");
 
-    const response = await fetch("https://api.deepseek.com/chat/completions", {
+    const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
       method: "POST",
       headers: { Authorization: "Bearer " + credential.apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({

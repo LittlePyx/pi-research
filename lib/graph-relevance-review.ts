@@ -1,3 +1,4 @@
+import { deepSeekFetch } from "./deepseek-transport.mjs";
 import { groundedGraphRelevance, type GraphRelevance } from "./graph-task";
 import { MODEL_NAME } from "./model-credentials";
 
@@ -24,7 +25,7 @@ export async function reviewGraphEvidence(database: D1Database, spaceId: string,
       if (remainingTime <= 0) throw new GraphReviewError("model_timeout", phase);
       let response: Response;
       try {
-        response = await fetch("https://api.deepseek.com/chat/completions", {
+        response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
           method: "POST",
           signal: AbortSignal.timeout(Math.min(45_000, remainingTime)),
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },

@@ -1,6 +1,8 @@
+import { deepSeekFetch, bareModelKey, usesBailian, BAILIAN_FLASH } from "./deepseek-transport.mjs";
 import { getRuntimeEnv } from "../db/repository";
 
 export const MODEL_KEY_COOKIE = "pi_deepseek_api_key";
+export {bailianCredential, usesBailian, BAILIAN_FLASH} from './deepseek-transport.mjs';
 export const MODEL_NAME = "deepseek-flash";
 
 type ProbePhase = "models" | "chat";
@@ -27,7 +29,7 @@ async function probeJson(phase: ProbePhase, url: string, init: RequestInit, time
   });
   try {
     return await Promise.race([(async () => {
-      const response = await fetch(url, { ...init, signal: controller.signal });
+      const response = await deepSeekFetch(fetch, url, { ...init, signal: controller.signal });
       if (!response.ok) {
         const code = response.status === 401 ? "deepseek_credential_invalid"
           : response.status === 402 ? "deepseek_insufficient_balance"
@@ -72,13 +74,13 @@ function cookieValue(request: Request, name: string) {
 }
 
 export function validDeepSeekApiKey(value: string) {
-  const key = value.trim();
+  const key = bareModelKey(value.trim());
   return key.startsWith("sk-") && key.length >= 24 && key.length <= 300 && !/\s/.test(key);
 }
 
 export function resolveDeepSeekCredential(request: Request) {
   const browserKey = cookieValue(request, MODEL_KEY_COOKIE).trim();
-  if (validDeepSeekApiKey(browserKey)) return { apiKey: browserKey, source: "browser" as const, model: MODEL_NAME };
+  if (validDeepSeekApiKey(browserKey)) return { apiKey: browserKey, source: "browser" as const, model: usesBailian(browserKey)?BAILIAN_FLASH:MODEL_NAME };
   if(request.headers.get("X-Pi-Hosted-Model")==="connect")return {apiKey:"",source:null,model:MODEL_NAME};
   const serverKey = getRuntimeEnv().DEEPSEEK_API_KEY?.trim() || "";
   if (validDeepSeekApiKey(serverKey)) return { apiKey: serverKey, source: "server" as const, model: MODEL_NAME };

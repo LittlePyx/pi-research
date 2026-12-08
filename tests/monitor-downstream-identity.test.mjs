@@ -1,3 +1,4 @@
+import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -13,6 +14,7 @@ const helpers = ['cleanText', 'recommendationVerificationPayload', 'recommendati
   'recommendationVerificationRequiredFields', 'correctedRecommendationReview', 'isPublishedRecommendation',
   'pendingRecommendationReview', 'degradedRecommendationReview', 'allocatedTokenShare', 'paperReviewMapRole'];
 function load(name, dependencies) {
+  dependencies={deepSeekFetch,...dependencies};
   const nodes = [...helpers, name].map(key => {
     const node = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === key);
     assert.ok(node, key);

@@ -1,5 +1,6 @@
 import { getApiUser } from "../../../db/repository";
 import {
+  bailianCredential, usesBailian, BAILIAN_FLASH,
   clearModelKeyCookie,
   DeepSeekProbeError,
   MODEL_NAME,
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
   return Response.json({
     configured: Boolean(credential.apiKey),
     source: credential.source,
-    provider: credential.apiKey ? "deepseek" : null,
+    provider: credential.apiKey ? (usesBailian(credential.apiKey)?"bailian-cn":"deepseek") : null,
     model: credential.apiKey ? credential.model : MODEL_NAME,
     browserStored: credential.source === "browser",
   }, { headers: { "Cache-Control": "private, no-store" } });
@@ -46,8 +47,12 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   if (!getApiUser(request)) return workspaceFailure();
-  const body = await request.json().catch(() => null) as { apiKey?: string } | null;
-  const apiKey = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
+  const body = await request.json().catch(() => null) as { apiKey?: string; provider?:string } | null;
+  const raw = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
+  const provider = body?.provider ?? "deepseek";
+  if(!["deepseek","bailian-cn"].includes(provider)||(!raw.startsWith("sk-"))||(raw.startsWith("sk-ws-")&&provider!=="bailian-cn"))
+    return Response.json({error:"请选择密钥的签发平台 / Select the key issuer"},{status:400});
+  const apiKey=provider==="bailian-cn"?bailianCredential(raw):raw;
   if (!validDeepSeekApiKey(apiKey)) {
     return Response.json({ error: "请输入有效的 DeepSeek API Key" }, { status: 400, headers: { "Cache-Control": "private, no-store" } });
   }
@@ -56,8 +61,8 @@ export async function POST(request: Request) {
     return Response.json({
       configured: true,
       source: "browser",
-      provider: "deepseek",
-      model: MODEL_NAME,
+      provider,
+      model:provider==="bailian-cn"?BAILIAN_FLASH:MODEL_NAME,
       browserStored: true,
       availableModels,
     }, {

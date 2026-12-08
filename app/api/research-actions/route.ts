@@ -1,3 +1,4 @@
+import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { routeVerifiedAbstractClaims } from "../../../lib/verified-abstract-claims";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
@@ -107,7 +108,7 @@ async function recordUsage(database: D1Database, scope: string, date: string, in
 }
 
 async function callDeepSeek(apiKey: string, prompt: string) {
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
+  const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -130,7 +131,7 @@ async function callDeepSeek(apiKey: string, prompt: string) {
 }
 
 async function callEvidenceVerifier(apiKey: string, prompt: string) {
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
+  const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({

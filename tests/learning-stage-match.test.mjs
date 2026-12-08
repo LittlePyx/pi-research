@@ -1,3 +1,4 @@
+import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -61,6 +62,7 @@ test("the real model-output parser keeps unsupported stages empty and does not f
   const modelStep = (id, quote) => ({ ...milestone, resourceIds: [id], resourceEvidence: { [id]: { role: "primary", quote, reason: "A primary contribution directly proving the stage's named breakthrough." } } });
   let response = { steps: [modelStep(wrong.resource_id, wrong.title)] };
   const dependencies = {
+    deepSeekFetch,
     LEARNING_STAGE_ORDER, groundedStageEvidence, learningStageAccepts, learningStageSearchQuery, groundedGuidanceReview, learningGuidanceText,
     safeAutomaticResearchGapQuery: (value) => typeof value === "string" ? value : "", baseLearningQuery: () => "Eldan stochastic localization KLS bounds",
     cleanText: (value, max = 900) => String(value || "").trim().slice(0, max), boundedMinutes: () => 90,

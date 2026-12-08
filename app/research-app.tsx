@@ -2396,6 +2396,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [modelCredentialSource, setModelCredentialSource] = useState<"browser" | "server" | null>(null);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const [checkingModel, setCheckingModel] = useState(false);
+  const [modelKeyProvider,setModelKeyProvider]=useState<"deepseek"|"bailian-cn">("deepseek");
   const [modelApiKey, setModelApiKey] = useState("");
   const [modelSettingsError, setModelSettingsError] = useState("");
   const [askOpen, setAskOpen] = useState(false);
@@ -4049,6 +4050,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     }
     const isCurrentSpace = () => monitorSpaceRef.current === spaceId;
     const updateMonitor = (next: MonitorState) => { if (isCurrentSpace()) setMonitor(next); };
+    if(!dailyVisit && modelConnectionState==="unconfigured" && !modelCredentialSource){
+      setModelSettingsError(locale==="zh"?"扫描尚未开始。连接 ChatGPT 使用站点额度，或验证个人密钥后再扫描。":"Scan has not started. Connect your account or verify a personal key, then start the scan.");setModelSettingsOpen(true);return;
+    }
     monitorActionRef.current.add(spaceId);
     setMonitorRequest(dailyVisit ? "automatic" : "manual");
     const stopPolling = dailyVisit ? () => undefined : startMonitorPolling(spaceId, updateMonitor, false);
@@ -4056,6 +4060,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       if (!isCurrentSpace()) return;
       const message = monitorFailureMessage(error, locale);
       setToast(message);
+      if(!dailyVisit && monitorErrorText(error)==="model_connection_required"){setModelConnectionState("unconfigured");setModelSettingsOpen(true);return}
       if (isModelCredentialFailure(error)) {
         setModelConnectionState(modelConnectionFailureState(error));
         setModelSettingsError(message);
@@ -4073,6 +4078,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       });
       const data = await response.json().catch(() => ({})) as { monitor?: MonitorState; error?: string };
       if (data.monitor) updateMonitor(data.monitor);
+      if (!response.ok && (data as {code?:string}).code==="model_connection_required")throw new Error("model_connection_required");
       if (!response.ok || !data.monitor) throw new Error(data.error || data.monitor?.error || data.monitor?.scanJob?.error || "scan unavailable");
       if (!dailyVisit && data.monitor.status === "idle") {
         setToast(locale === "zh" ? "当前没有可接续的候选评审。" : "No candidate review is waiting to continue.");
@@ -5455,7 +5461,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       const { response, data } = await modelSettingsRequest("/api/model-settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apiKey }),
+        body: JSON.stringify({ apiKey,provider:modelKeyProvider }),
       });
       if (!response.ok) throw new Error(data.error || "DeepSeek connection failed");
       setModelConnectionState("connected");
@@ -6565,6 +6571,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
           <button className="v2-modal-backdrop" type="button" aria-label={t.close} onClick={closeModelSettings} />
           <ModelSettingsPanel title={locale === "zh" ? "模型设置" : "Model settings"} locale={locale} demo={demo}
             model={modelDisplayName(connectedModel || "deepseek-flash")} status={modelConnectionCopy.modal} connected={modelConnectionState === "connected"}
+            provider={modelKeyProvider} onProvider={provider=>{setModelKeyProvider(provider);setModelApiKey("");setModelSettingsError("")}} onConnect={workspaceSession?.mode==="account"?undefined:()=>{closeModelSettings();setSpaceSection("identity");setSpaceDialog(true)}}
             credentialSource={modelCredentialSource} busy={checkingModel} apiKey={modelApiKey} error={modelSettingsError}
             recovered={credentialFailureRecovered} recoveryDetail={locale === "zh" ? `${monitor?.scanJob?.discoveredCount || 0} 篇候选和 ${monitor?.scanJob?.reviewedCount || 0}/${monitor?.scanJob?.candidateCount || 0} 篇筛选进度均已保留。` : `${monitor?.scanJob?.discoveredCount || 0} candidates and ${monitor?.scanJob?.reviewedCount || 0}/${monitor?.scanJob?.candidateCount || 0} screening progress retained.`}
             onClose={closeModelSettings} onCheck={() => void refreshModelStatus()} onKey={value => { setModelApiKey(value); setModelSettingsError(""); }}

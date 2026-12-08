@@ -1,3 +1,4 @@
+import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
 import { sourceClaims, type SourceClaimRow } from "../../../lib/route-research-evidence";
@@ -82,7 +83,7 @@ async function requestSynthesisJson(
     const signal = AbortSignal.timeout(Math.min(attemptMs, remaining));
     let data: DeepSeekResponse;
     try {
-      const response = await fetch("https://api.deepseek.com/chat/completions", {
+      const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({

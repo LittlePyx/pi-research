@@ -1,3 +1,4 @@
+import { deepSeekFetch } from "./deepseek-transport.mjs";
 import { catalogSource, normalizeSourceTitle, type ResearchSourcePlan, type SourceSuggestion } from "./research-source-plan.ts";
 
 export type SourcePaper = { id: string; title: string; venue: string; recommended: number };
@@ -32,7 +33,7 @@ export async function rankResearchSources(
     papers: papers.filter(paper => normalizeSourceTitle(paper.venue) === normalizeSourceTitle(source.title))
       .slice(0, 2).map(paper => ({ id: paper.id, title: paper.title.slice(0, 240), recommended: Boolean(paper.recommended) })),
   }));
-  const response = await fetcher("https://api.deepseek.com/chat/completions", {
+  const response = await deepSeekFetch(fetcher, "https://api.deepseek.com/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${credential.apiKey}`, "Content-Type": "application/json" },
     signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),

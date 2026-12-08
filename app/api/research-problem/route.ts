@@ -1,3 +1,4 @@
+import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { sourceClaims } from "../../../lib/route-research-evidence";
 import { researchSynthesisInputRevision } from "../../../lib/research-synthesis";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
@@ -234,7 +235,7 @@ async function assertBudget(database: D1Database, userId: string) {
 }
 
 async function callDeepSeek(apiKey: string, system: string, prompt: string, maxTokens: number) {
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
+  const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({

@@ -1,3 +1,4 @@
+import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
@@ -65,6 +66,7 @@ test("real generation parser reviews accepted materials independently and fails 
   let verdict = "unsupported", failure = false, draftEmpty = false;
   const calls = [];
   const dependencies = {
+    deepSeekFetch,
     LEARNING_STAGE_ORDER, groundedStageEvidence, learningStageAccepts, learningStageSearchQuery, groundedGuidanceReview, learningGuidanceText,
     safeAutomaticResearchGapQuery: (value) => typeof value === "string" ? value : "", baseLearningQuery: () => step.evidenceQuery,
     cleanText: (value, max = 900) => String(value || "").trim().slice(0, max), boundedMinutes: () => 90,

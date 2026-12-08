@@ -50,8 +50,8 @@ export async function GET(request: Request) {
       user: {displayName:user.displayName},
       modelConfigured,
       modelConnectionState: modelConfigured ? "checking" : "unconfigured",
-      provider: modelConfigured ? "deepseek" : null,
-      model: modelConfigured ? "deepseek-flash" : null,
+      provider: modelConfigured ? (credential.model==="deepseek-v4.1-flash"?"bailian-cn":"deepseek") : null,
+      model: modelConfigured ? credential.model : null,
       modelCredentialSource: credential.source,
     },{headers:{'Cache-Control':'private, no-store'}});
   } catch (error) {
