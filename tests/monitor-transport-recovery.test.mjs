@@ -31,6 +31,14 @@ test('a canceled advance or response body follows the saved job without a duplic
     assert.deepEqual(updates, [ready]);
   }
 });
+test('busy storage resumes the same fenced job after a confirmed checkpoint transition',async()=>{
+  const calls=[],starting={...active,scanJob:{id:'same-job',checkpoint:'fresh_deduplicating'}};
+  const responses=[Response.json({code:'workspace_busy'},{status:503,headers:{'Retry-After':'10'}}),
+    Response.json({monitor:{...active,scanJob:{id:'same-job',checkpoint:'screening'}}}),Response.json({monitor:ready})];
+  const result=await run(async(url,init)=>{calls.push([url,init]);return responses.shift()})('space',starting,()=>{});
+  assert.equal(result.status,'ready');assert.equal(calls.length,3);assert.match(calls[1][0],/pipeline=1/);
+  assert.deepEqual(JSON.parse(calls[0][1].body),JSON.parse(calls[2][1].body));
+});
 test('a canceled view stops recovery and explicit server rejection stays visible', async () => {
   let canceled = false, calls = 0;
   const result = await run(async () => { calls++; canceled = true; throw new TypeError('offline'); })(

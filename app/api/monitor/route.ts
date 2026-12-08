@@ -5897,6 +5897,9 @@ export async function GET(request: Request) {
   try {
     const context = await ownedSpace(request, spaceId);
     if ("error" in context) return context.error;
+    if(new URL(request.url).searchParams.get("pipeline")==="1"){
+      return Response.json(await readMonitorPipelineState(context.database,context.space),{headers:{"Cache-Control":"private, no-store"}});
+    }
     try {
       await recordMonitorVisitActivity(context.database, context.space.id);
     } catch (error) {
@@ -8613,6 +8616,8 @@ export async function POST(request: Request) {
           cached: true, staleLease: true, leaseOwner: false,
         }), { status: 202 });
       }
+      const storageBusy=workspaceOverloadResponse(error);
+      if(storageBusy)return storageBusy;
       const message = normalizedMonitorError(error).slice(0, 300);
       const failedAt = new Date();
       const retry = monitorRetryDecision(message, job.retry_count || 0, failedAt.getTime());
@@ -8675,7 +8680,7 @@ export async function POST(request: Request) {
         .bind(DEEPSEEK_BALANCE_ERROR, space.id, space.id, advanceLockJobId).run();
       return Response.json(await readRunState(database, space, { credentialActionRequired: true }), { status: 502 });
     }
-    return Response.json({ error: error instanceof Error ? error.message : "Unable to run monitoring" }, { status: 500 });
+    return workspaceOverloadResponse(error) ?? Response.json({ error: error instanceof Error ? error.message : "Unable to run monitoring" }, { status: 500 });
   } finally {
     leaseHeartbeat?.stop();
     if (advanceLockJobId && advanceLockToken) {
