@@ -1,4 +1,4 @@
-import { arxivIdFromUrl, normalizeWorkTitle } from "./arxiv.ts";
+import { arxivIdFromUrl, discoverySearchTerms, normalizeWorkTitle } from "./arxiv.ts";
 
 export type DataCiteArxivRecord = {
   arxivId: string;
@@ -58,6 +58,16 @@ function cleanMetadataText(value: string) {
 }
 
 export function buildDataCiteArxivQuery(focus: string, from: Date, until: Date) {
+  // Limit recent DOI registrations before the provider ranks and paginates a full year's results.
+  // Submission dates from each returned record are still checked by the caller.
+  if (until.getTime() - from.getTime() <= 14 * 86_400_000) {
+    const terms = discoverySearchTerms(focus);
+    const field = (term: string) => `(titles.title:"${term}" OR descriptions.description:"${term}")`;
+    const dateRange = `created:[${from.toISOString().slice(0, 10)} TO ${until.toISOString().slice(0, 10)}T23:59:59Z]`;
+    if (!terms.length) return dateRange;
+    const related = terms.slice(1).map(field);
+    return [field(terms[0]), ...(related.length ? [`(${related.join(" OR ")})`] : []), dateRange].join(" AND ");
+  }
   const terms = normalizeWorkTitle(focus)
     .split(" ")
     .filter((term) => term.length >= 3 && /^[a-z0-9-]+$/i.test(term) && !QUERY_STOP_WORDS.has(term))

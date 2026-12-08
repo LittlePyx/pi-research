@@ -1,6 +1,7 @@
 'use client';
 import {lazy,Suspense,useEffect,useRef,useState,type ReactNode} from 'react';
 import { workspaceFetch as fetch } from '../../lib/workspace-request';
+import {recentInEdition} from '../../lib/bulletin-freshness';
 import {DigestOverview,type DigestOverviewData} from './digest-overview';
 import {MathText} from './math-text';
 import './research-entry.css';
@@ -227,8 +228,12 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
         const editorial=quantumEditorial(meta?.doi), sourceFigure=editorialPaperFigure(meta?.doi,meta?.url);
         const evidence=editorial&&'evidence' in editorial&&typeof editorial.evidence==='string'?editorial.evidence:undefined;
         const figure=readingFigure(p.id,index>0);
-        return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:sample?.[zh?2:3]||(zh?editorial?.role:undefined)||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
-          authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:editorial?.date||meta?.publishedAt?.slice(0,4),
+        const editionDay=currentBrief?.summary.briefDate;
+        const date=meta?.publishedAt?.slice(0,10);
+        const ageLabel=published&&editionDay&&date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<=editionDay
+          ? recentInEdition(date,editionDay)?(zh?'近两周新作':'Past two weeks'):(zh?'往期相关研究':'Earlier research') : undefined;
+        return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:sample?.[zh?2:3]||(zh?editorial?.role:undefined)||ageLabel||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
+          authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:editorial?.date||date,
           source:sourceFigure?.sourceNote==='public_pdf'?sourceFigure.sourceUrl:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,
           finding:zh?p.contributionZh:p.contributionEn,reason:zh?p.whyZh:p.whyEn,focus:zh?p.focusZh:p.focusEn,limit:zh?p.checkZh:p.checkEn,
           figure,evidenceUrl:sourceFigure?.figure?.sourceUrl||evidence,abstractEvidence:evidencePaperId===p.id?evidenceFor(p.id):undefined};

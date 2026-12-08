@@ -22,6 +22,7 @@ import { matchScreeningRecords } from "../../../lib/screening-identity.mjs";
 import { canonicalResponseId, uniqueCanonicalResponses } from "../../../lib/canonical-response.mjs";
 import { traceReviewQueue, traceReviewOutcome, traceReviewEvent, traceVerificationResponse, traceReviewPersistenceFailure } from "../../../lib/review-progress-trace.mjs";
 import { researchGapQuestion } from "../../../lib/research-gap-scope.mjs";
+import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
 import { crossrefPublicationDate } from "../../../lib/discovery/crossref";
@@ -660,8 +661,8 @@ const HORIZON_REVIEW_LIMITS: Record<Horizon, number> = { days: 12, months: 16, y
 const HORIZON_POOL_LIMITS: Record<Horizon, number> = { days: 80, months: 100, years: 140 };
 const CANDIDATE_WORK_QUEUE_LIMIT = Object.values(HORIZON_POOL_LIMITS).reduce((sum, value) => sum + value, 0);
 const HORIZONS = [
-  { key: "days" as const, daysFrom: 14, daysUntil: 0, sort: "relevance" },
-  { key: "months" as const, daysFrom: 180, daysUntil: 15, sort: "relevance" },
+  { key: "days" as const, daysFrom: 13, daysUntil: 0, sort: "relevance" },
+  { key: "months" as const, daysFrom: 180, daysUntil: 14, sort: "relevance" },
   { key: "years" as const, daysFrom: 365 * 5, daysUntil: 181, sort: "is-referenced-by-count" },
 ] as const;
 const MONITOR_REVIEW_PIPELINE_RELEASED_AT = "2026-08-19T11:36:00.000Z";
@@ -893,6 +894,7 @@ function focusTerms(space: SpaceRow) {
   return cleanText(`${space.description || space.name} ${space.memoryContext || ""}`)
     .toLocaleLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
+    .flatMap(term => [term, ...(term.match(/[a-z][a-z0-9-]*/g) || [])])
     .filter((term) => term.length >= 3 && !GENERIC_TERMS.has(term));
 }
 
@@ -1102,7 +1104,7 @@ function discoveryQueries(space: SpaceRow, horizon: typeof HORIZONS[number], pro
   const venueWindow = priorityJournalWindow(priorityVenues, round, horizon.key === "days" ? 4 : horizon.key === "months" ? 3 : 2);
   const authorWindow = rotatedSlice(trackedAuthors.filter(asciiOnly), round, horizon.key === "years" ? 2 : 3);
   const queries: DiscoveryQuery[] = [
-    { key: "topic-anchor", sourceKey: "crossref:topic", query: description, sort: horizon.key === "days" ? "published" : horizon.sort, rotating: false, channel: "topic" },
+    { key: "topic-anchor", sourceKey: "crossref:topic", query: description, sort: horizon.sort, rotating: false, channel: "topic" },
     { key: "profile-cluster", sourceKey: "crossref:profile", query: `${space.description} ${profileWindow.join(" ")}`, sort: "relevance", rotating: true, channel: "topic" },
   ];
   for (const [index, query] of (queryPlan?.queries[horizon.key] || []).entries()) {
@@ -1115,7 +1117,7 @@ function discoveryQueries(space: SpaceRow, horizon: typeof HORIZONS[number], pro
       routeId: isProblem ? problem.trackId : undefined,
       foundational: Boolean(isProblem && horizon.key === "years"),
       query,
-      sort: isProblem ? "relevance" : horizon.key === "days" ? "published" : horizon.sort,
+      sort: isProblem ? "relevance" : horizon.sort,
       rotating: true,
       channel: "topic",
       explorationRole: isAdjacentBridge ? "adjacent" : "core",
@@ -1910,9 +1912,7 @@ async function fetchDataCiteArxivHorizon(database: D1Database, space: SpaceRow, 
   endpoint.searchParams.set("prefix", "10.48550");
   endpoint.searchParams.set("page[size]", String(limit));
   endpoint.searchParams.set("page[number]", String(Math.floor(offset / limit) + 1));
-  // DataCite's year-level publication filter is broader than Pi's exact horizon.
-  // Rank by topical relevance, then enforce the precise submitted-date window
-  // locally so a fallback cannot flood the quality queue with merely recent work.
+  // Registration and submission can differ. Verify the source's submission date after retrieval.
   endpoint.searchParams.set("sort", "relevance");
   try {
     const response = await fetchExternalSource(endpoint, {
@@ -1939,8 +1939,9 @@ async function fetchDataCiteArxivHorizon(database: D1Database, space: SpaceRow, 
 
 function candidateWithinHorizon(candidate: { publishedAt: string | null }, horizon: typeof HORIZONS[number], now: Date) {
   if (!candidate.publishedAt) return false;
-  const published = Date.parse(candidate.publishedAt);
-  return published >= dateBefore(now, horizon.daysFrom).getTime() && published <= dateBefore(now, horizon.daysUntil).getTime() + 24 * 60 * 60 * 1000;
+  const published = candidate.publishedAt.slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(published) && published >= isoDate(dateBefore(now, horizon.daysFrom))
+    && published <= isoDate(dateBefore(now, horizon.daysUntil));
 }
 
 async function fetchCitationFrontier(
@@ -3915,16 +3916,16 @@ async function generateDailyBrief(
 ) {
   const briefDate = shanghaiDateKey(now);
   const candidateById = new Map(candidates.map((candidate) => [candidate.canonicalId, candidate]));
-  const rankedReviews = reviews.filter(isPublishedRecommendation).sort((left, right) => {
-    const tier = { must_read: 3, browse: 2, reserve: 1 };
-    return tier[right.recommendationTier] - tier[left.recommendationTier] || right.relevanceScore - left.relevanceScore;
-  });
+  const isRecent = (review: PaperReview) => recentInEdition(candidateById.get(review.canonicalId)?.publishedAt, briefDate);
+  const compareReviews = (left: PaperReview, right: PaperReview) => compareBulletinReviews(left, right, isRecent(left), isRecent(right));
+  const rankedReviews = reviews.filter(isPublishedRecommendation).sort(compareReviews);
   const selected = selectDiverseItems(
     rankedReviews,
     (review) => review.trackId || `horizon:${candidateById.get(review.canonicalId)?.horizon || "days"}`,
     (review) => candidateById.get(review.canonicalId)?.horizon || "days",
     6,
-  );
+    1,
+  ).sort(compareReviews);
   const analysisUnavailable = metrics.analysisUnavailable === 1;
   const verificationPending = Math.max(0, metrics.verificationPending || 0);
   const verificationFailed = Math.max(0, metrics.verificationFailed || 0);

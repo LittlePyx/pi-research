@@ -19,7 +19,7 @@ function render(result,resume,excludedReadingIds=[],demo=true,mode="reading",fal
  let stateIndex=0;
  const mod={exports:{}};
  const hookReact={...React,useState:initial=>[stateIndex++===0?result:initial,()=>{}],useEffect:()=>{},useRef:value=>({current:value})};
- new Function('require','exports',code)(name=>name==='next/image'?{default:()=>null}:name==='../../lib/editorial-paper-figure'?require('../lib/editorial-paper-figure.ts'):name==='../../lib/quantum-experiment-preview.mjs'?require('../lib/quantum-experiment-preview.mjs'):name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./digest-overview'?{DigestOverview:()=>null}:name==='./task-brief-evidence'?{TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hookReact:name==='./paper-figure'?{PaperFigure:()=>null}:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?mathText:name==='./research-bulletin'?bulletin:name.endsWith('.css')?{}:name.includes('workspace-request')?{workspaceFetch:()=>{throw Error('Rendering must not fetch')}}:require(name),mod.exports);
+ new Function('require','exports',code)(name=>name==='next/image'?{default:()=>null}:name==='../../lib/bulletin-freshness'?require('../lib/bulletin-freshness.ts'):name==='../../lib/editorial-paper-figure'?require('../lib/editorial-paper-figure.ts'):name==='../../lib/quantum-experiment-preview.mjs'?require('../lib/quantum-experiment-preview.mjs'):name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./digest-overview'?{DigestOverview:()=>null}:name==='./task-brief-evidence'?{TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hookReact:name==='./paper-figure'?{PaperFigure:()=>null}:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?mathText:name==='./research-bulletin'?bulletin:name.endsWith('.css')?{}:name.includes('workspace-request')?{workspaceFetch:()=>{throw Error('Rendering must not fetch')}}:require(name),mod.exports);
  return renderToStaticMarkup(React.createElement(mod.exports.ResearchEntry,{mode,fallbackPapers,spaceId:'test',locale:'en',demo,refreshKey:'',scanStatus:'',blocked:'',resume,excludedReadingIds,onRead:()=>{},onDiscover:()=>{},onRoute:()=>{},onSaved:()=>{},onReadingList:()=>{},onProgress:()=>{},...extra}));
 }
 const paper=id=>({id,title:id,whyEn:'Saved reason',focusEn:'Saved focus',checkEn:'Saved check'});
@@ -77,7 +77,7 @@ test('home gives the first three linked papers a shared lead and retains additio
 test('digest includes publication metadata and retains a useful empty edition',()=>{
  const extra={bibliography:[{id:'Paper',venue:'Verified Journal',authors:'Actual Author',publishedAt:'2024-01-01'}]};
  const selected=render({goal,papers:[paper('Paper')]},null,[],false,'home',[],extra);
- assert.match(selected,/Verified Journal · <time dateTime="2024">2024<\/time>/);assert.match(selected,/Actual Author/);assert.doesNotMatch(selected,/Discovery leads/);
+ assert.match(selected,/Verified Journal · <time dateTime="2024-01-01">2024-01-01<\/time>/);assert.match(selected,/Actual Author/);assert.doesNotMatch(selected,/Discovery leads/);
  const empty=render({goal:null,papers:[]},null,[],false,'home',[],extra);
  assert.match(empty,/pi-research-digest/);assert.doesNotMatch(empty,/<form/);assert.match(empty,/No published reading/);
 });

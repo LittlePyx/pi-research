@@ -83,11 +83,17 @@ function arxivTimestamp(date: Date, endOfDay = false) {
   return `${year}${month}${day}${endOfDay ? "2359" : "0000"}`;
 }
 
+const SEARCH_STOP_WORDS = new Set("a an and are as at by for from in into is of on or the to with using research study".split(" "));
+
+export function discoverySearchTerms(focus: string) {
+  // Separate script boundaries so acronyms embedded in a non-English brief survive.
+  const words = focus.normalize("NFKC").match(/[A-Za-z][A-Za-z0-9-]*/g) || [];
+  return [...new Set(words.filter(word => (word.length >= 3 || /^[A-Z]{2}$/.test(word)) &&
+    !SEARCH_STOP_WORDS.has(word.toLowerCase())).map(word => word.toLowerCase()))].slice(0, 8);
+}
+
 export function buildArxivSearchQuery(focus: string, from: Date, until: Date) {
-  const terms = normalizeWorkTitle(focus)
-    .split(" ")
-    .filter((term) => term.length >= 3 && /^[a-z0-9-]+$/i.test(term))
-    .slice(0, 8);
-  const topic = terms.length ? `all:"${terms.join(" ")}"` : "all:research";
+  const terms = discoverySearchTerms(focus).map(term => `all:"${term}"`);
+  const topic = terms.length > 1 ? `(${terms[0]} AND (${terms.slice(1).join(" OR ")}))` : terms[0] || "all:research";
   return `${topic} AND submittedDate:[${arxivTimestamp(from)} TO ${arxivTimestamp(until, true)}]`;
 }

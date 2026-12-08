@@ -16,6 +16,13 @@ test("DataCite arXiv fallback builds a bounded fielded year-window query", () =>
   assert.doesNotMatch(query, /"research"|"using"|"modern"/);
 });
 
+test("recent DataCite topics combine source fields and restrict registrations before pagination", () => {
+  const query = buildDataCiteArxivQuery("TESS transiting planet mass RV",new Date("2026-11-25Z"),new Date("2026-12-08Z"));
+  assert.match(query,/created:\[2026-11-25 TO 2026-12-08T23:59:59Z\]/);
+  assert.match(query,/titles\.title:"tess" OR descriptions\.description:"tess"/);
+  assert.match(query,/descriptions\.description:"rv"/);
+});
+
 test("DataCite arXiv fallback keeps abstract evidence and stable arXiv identity", () => {
   const records = parseDataCiteArxivRecords({
     data: [

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { compareBulletinReviews, recentInEdition } from "../lib/bulletin-freshness.ts";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../lib/discovery/arxiv.ts";
 import { hasStrongFitScoreContradiction, inferModelScoreScale, normalizeModelScore } from "../lib/discovery/model-score.ts";
 import { passesRecommendationGate } from "../lib/discovery/review-gate.ts";
@@ -32,10 +33,21 @@ test("parses real arXiv Atom fields without treating feed metadata as a paper", 
 
 test("builds rotating arXiv date-window queries and stable work identities", () => {
   const query = buildArxivSearchQuery("Information Theory and Learning", new Date("2026-08-01T00:00:00Z"), new Date("2026-08-18T00:00:00Z"));
-  assert.match(query, /all:"information theory and learning"/);
+  assert.match(query, /all:"information" AND \(all:"theory" OR all:"learning"\)/);
+  assert.match(buildArxivSearchQuery("来自TESS的 RV", new Date(0), new Date()), /all:"tess" AND \(all:"rv"\)/);
   assert.match(query, /submittedDate:\[202608010000 TO 202608182359\]/);
   assert.equal(arxivIdFromUrl("https://arxiv.org/abs/2608.12345v3"), "2608.12345");
   assert.equal(normalizeWorkTitle("A New Result — Preprint"), normalizeWorkTitle("A new result"));
+});
+
+test("edition recency only changes priority among similarly relevant verified papers", () => {
+  for (const [date, expected] of [["2026-11-24",false],["2026-11-25",true],["2026-12-08",true],["2026-12-09",false],[null,false]]) {
+    assert.equal(recentInEdition(date,"2026-12-08"),expected);
+  }
+  const lead = {recommendationTier:"must_read",relevanceScore:91};
+  assert.ok(compareBulletinReviews(lead,{...lead,relevanceScore:94},true,false)<0);
+  assert.ok(compareBulletinReviews(lead,{...lead,relevanceScore:99},true,false)>0);
+  assert.ok(compareBulletinReviews({...lead,recommendationTier:"browse"},lead,true,false)>0);
 });
 
 test("keeps the deterministic post-LLM recommendation gate strict", () => {
