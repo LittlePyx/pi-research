@@ -7,6 +7,7 @@ import { traceReviewPersistenceFailure } from '../lib/review-progress-trace.mjs'
 const source = fs.readFileSync(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
 const post = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'POST');
+const balanceHold = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'balanceHoldSql').getText(ast);
 const returns = [];
 let recovery, cleanup;
 function visit(node) {
@@ -35,7 +36,8 @@ function harness(returnStatement, fail) {
     normalizedMonitorError: e=>e.message, monitorRetryDecision:()=>({errorCode:'stage_failed',retryCount:1,nextRetryAt:'future',retryable:true}),
     recordReliabilityEvent: async (_db, event)=>recorded.push(event), readRunState:async()=>({status:'error'}),
   };
-  const code = ts.transpileModule(`async function run(){try {${returnStatement}} ${recovery} finally ${cleanup}}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const code = ts.transpileModule(`${balanceHold}
+async function run(){try {${returnStatement}} ${recovery} finally ${cleanup}}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   const run = new Function(...Object.keys(deps), `${code};return run;`)(...Object.values(deps));
   return {run, resolve, events, writes, recorded, work};
 }
