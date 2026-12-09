@@ -50,3 +50,32 @@ test('instrument expansions and host modifiers cannot substitute for the studied
   const narrow=discoveryAdmission('TESS planets','',['TESS transiting planet mass ground radial velocity'],parseTopicRules([{subject:['sub-Neptune'],focus:['RV mass measurement'],context:['TESS']}]));
   assert.equal(narrow(paper('Dense sub-Neptune in a nearby system','TESS discovered the transiting planet. Ground-based radial velocity data constrain its mass.')),true);
 });
+
+test('a concrete planet class supplies object evidence even when the planner names only the broad class',()=>{
+  const admit=discoveryAdmission('','',[],parseTopicRules([{subject:['exoplanet','transiting planet'],focus:['bulk density'],context:['TESS']}]));
+  assert.equal(admit(paper('A sub-Neptune and a super-Jovian in a binary','TESS detected the inner planet. The measured bulk density requires a volatile envelope.')),true);
+  assert.equal(admit(paper('Mass and bulk density of a meteorite','TESS photometry')),false);
+  assert.equal(admit(paper('A sub-Neptune detected with K2','We report its bulk density.')),false);
+  const narrow=discoveryAdmission('','',[],parseTopicRules([{subject:['hot Jupiter'],focus:['bulk density'],context:['TESS']}]));
+  assert.equal(narrow(paper('A sub-Neptune detected by TESS','We report its bulk density.')),false);
+});
+
+test('a scope requiring measured planet masses needs observed velocities, including spectra from named instruments',()=>{
+  const rules=parseTopicRules([{subject:['exoplanet'],focus:['bulk density','planetary mass'],context:['TESS']}]);
+  const adm=discoveryAdmission('TESS','用地面径向速度确认行星并测量质量或密度。',[],rules);
+  const t='A sub-Neptune observed with TESS';
+  assert.equal(adm(paper(t,'The host is an ideal target for future radial velocity observations to measure the planetary mass.')),false);
+  assert.equal(adm(paper(t,'We estimate bulk density using an empirical relation. No dynamical mass measurements are available.')),false);
+  assert.equal(adm(paper(t,'The HARPS-N data reveal its planetary mass. Future RV observations could characterize another companion.')),true);
+  assert.equal(adm(paper(t,'We derived the bulk density using 25 radial velocity measurements.')),true);
+  assert.equal(discoveryAdmission('TESS','Study planetary bulk density',[],rules)(paper(t,'Bulk density from transit timing.')),true);
+});
+
+test('use of a survey for follow-up does not override explicit discovery credit to a different mission',()=>{
+  const r=parseTopicRules([{subject:['exoplanet'],focus:['bulk density'],context:['TESS']}]);
+  const fn=discoveryAdmission('TESS planets','关注 TESS 凌日巡天发现的系外行星',[],r);
+  const t='Bulk density of a sub-Neptune from TESS photometry';
+  assert.equal(fn(paper(t,'The planet was discovered in data from the K2 mission.')),false);
+  assert.equal(fn(paper(t,'One planet was discovered by the K2 mission. The second planet was initially detected by TESS.')),true);
+  assert.equal(discoveryAdmission('TESS','Follow-up photometry',[],r)(paper(t,'It was discovered by the K2 mission.')),true);
+});

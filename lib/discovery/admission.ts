@@ -62,9 +62,42 @@ function objectEvidence(text:string) {
     .replace(/(?:系外行星|行星)(?:的)?(?:宿主恒星|宿主星|母恒星)/gu,"恒星");
 }
 
+// Papers often use a planet class in the title and call it "the inner planet"
+// in the abstract. Expand the broad class only; narrow requested classes keep
+// their own meanings. Focus and observing context still have to match.
+function subjectAliases(aliases: string[]) {
+  if (!aliases.some(alias=>/^(?:exoplanets?|extrasolar planets?|系外行星)$/.test(alias))) return aliases;
+  return [...new Set([...aliases,"sub neptune","mini neptune","super earth","super jovian","hot jupiter","warm jupiter","超级地球","亚海王星","迷你海王星","热木星"])];
+}
+
+function requiresPlanetVelocities(scope:string) {
+  return /(?:exoplanet|extrasolar|planet|行星)/iu.test(scope)
+    && /(?:用|通过|结合|依靠|基于|要求|使用|using|with|from|via|require[ds]?|combining)[^。.;；]{0,65}(?:径向速度|视向速度|radial[ -]velocit|\bRVs?\b)/iu.test(scope)
+    && /(?:mass|densit|质量|密度)/iu.test(scope);
+}
+
+function hasVelocityObservations(text:string) {
+  const method=/(?:\bradial[ -]velocit(?:y|ies)\b|\bRVs?\b|\bDoppler\b|径向速度|视向速度|\b(?:HARPS(?:-N)?|CARMENES|ESPRESSO|HIRES|MAROON-X|NIRPS|SOPHIE|NEID|HPF|KPF)\b)/iu;
+  const observation=/(?:\b(?:data|measurements?|observations?|observed|obtained|confirm(?:s|ed)?|present|analy[sz]ed|combined|detected|monitored|collected|archival|spectra|fit|reveal(?:s|ed)?|time series|measured)\b|实测|取得|测得|使用了|观测数据|联合拟合|证实)/iu;
+  const prospective=/(?:\b(?:future|forthcoming|propos(?:e|ed|al)|prospects?|will (?:allow|enable|require|measure)|not yet|no (?:available |dynamical |precise )?(?:mass |velocity )?measurements?|(?:suitable|promising|ideal|excellent|favorable|favourable) (?:candidate|target)|targets? for (?:further |additional )?(?:radial|RV|follow.up))\b|未来|有待|尚无|尚未|后续可)/iu;
+  return text.split(/(?<!\d)[.!?。！？;；]|[.!?](?!\d)/u).some(sentence =>
+    method.test(sentence) && observation.test(sentence) && !prospective.test(sentence));
+}
+
+function contradictsTessDiscovery(text:string) {
+  // Distinguish explicit discovery credit from later measurements by a survey.
+  // A multi-planet paper can genuinely report both origins.
+  const other=/\b(?:initially|originally|first)\s+(?:an?\s+)?(?:K2|Kepler|CoRoT|WASP)\s+candidate|\b(?:discovered|first (?:detected|identified))\s+(?:by|using|with|in)\s+(?:(?:data|photometry|light curves?)\s+from\s+)?(?:the\s+)?(?:K2|Kepler|CoRoT|WASP)\b/iu;
+  const tess=/(?:\bTESS\b\s+(?:mission\s+)?(?:first\s+|initially\s+|has\s+)?(?:discovered|found|identified|detected)\b|\b(?:discovered|first detected|initially detected|initially identified)\s+(?:by|using|with|in)\s+(?:(?:data|photometry|light curves?)\s+from\s+)?(?:the\s+)?TESS\b)/iu;
+  return other.test(text) && !tess.test(text);
+}
+
 export function discoveryAdmission(name:string,scope:string,coreQueries:string[],rules:TopicRule[] = []) {
+  const positiveScope=positiveResearchScope(scope);
+  const needsVelocities=requiresPlanetVelocities(positiveScope);
+  const needsTessDiscovery=/\bTESS\b.{0,22}(?:发现的|探测到的)|(?:discovered|first detected|identified) (?:by|with|using) TESS|TESS.discovered/iu.test(positiveScope);
   const compiled = rules.map(rule => ({
-    subject: rule.subject.filter(alias => !rule.context?.includes(alias)).map(phrase),
+    subject: subjectAliases(rule.subject.filter(alias => !rule.context?.includes(alias))).map(phrase),
     focus: rule.focus.map(phrase),
     context: (rule.context || []).map(phrase),
   }));
@@ -75,7 +108,10 @@ export function discoveryAdmission(name:string,scope:string,coreQueries:string[]
     const title=normalized(candidate.title || "");
     const raw=(candidate.title || "")+" "+(candidate.abstractText || "");
     const text=normalized(raw);
-    const studied=normalized(objectEvidence(raw));
+    if (needsTessDiscovery && contradictsTessDiscovery(raw)) return false;
+    const scientificText=objectEvidence(raw);
+    if (needsVelocities && !hasVelocityObservations(scientificText)) return false;
+    const studied=normalized(scientificText);
     if (compiled.length) {
       const inContext = compiled.filter(rule=>!rule.context.length || rule.context.some(hit=>hit(text)));
       if (!inContext.length) return false;
