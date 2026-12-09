@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { createFirstArrivalQueue, firstArrivalPriority } from "../lib/discovery/query-evidence.ts";
 
 const route = readFileSync(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
 const ast = ts.createSourceFile("monitor.ts", route, ts.ScriptTarget.Latest, true);
@@ -11,7 +12,7 @@ function realFunction(name, deps) {
   return new Function(...Object.keys(deps), js + ";return " + name)(...Object.values(deps));
 }
 const candidate = name => ({
-  canonicalId: name, title: name, abstractText: "Long and directly relevant evidence. ".repeat(16),
+  canonicalId: name, title: name, abstractText: "We measured polymer conductivity and found improved conductivity in the polymer. ".repeat(7),
   doi: name, publishedAt: "2026-12-08", provenance: [], relevanceScore: 80
 });
 
@@ -22,7 +23,7 @@ test("an eligible first arrival starts while the directory is still pending and 
   const first = candidate("first"), late = candidate("late"), other = candidate("other");
   const ineligible = {...candidate("no abstract"), abstractText: ""};
   const deps = {
-    createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
+    createFirstArrivalQueue, firstArrivalPriority, createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
     setScanSource: async () => {}, routeDiscoveryQueries: async () => [], discoveryQueries: () => [],
     prioritizeDiscoveryPlans: async () => [], fetchOnlineJournalCandidates: () => directory.promise,
     fetchSemanticScholarHorizon: async () => [ineligible], fetchOpenAlexHorizon: () => openAlex.promise,
@@ -36,7 +37,7 @@ test("an eligible first arrival starts while the directory is still pending and 
   const offers = [];
   const fetchHorizon = realFunction("fetchHorizon", deps);
   let complete = false;
-  const pending = fetchHorizon({}, {id:"s",description:"topic"}, {key:"days"}, new Date("2026-12-09"), [], [], "general", 0, "job", 0, undefined,
+  const pending = fetchHorizon({}, {id:"s",description:"polymer conductivity"}, {key:"days"}, new Date("2026-12-09"), [], [], "general", 0, "job", 0, undefined,
     async (paper, timing) => { offers.push(paper.canonicalId); assert.ok(timing.firstAnyCandidateArrivalMs <= timing.firstCandidateArrivalMs); published.resolve(); }
   ).then(result => { complete = true; return result; });
   await new Promise(resolve => setImmediate(resolve));
@@ -54,7 +55,7 @@ test("an eligible first arrival starts while the directory is still pending and 
 function reviewFixture({qualified = true, existing = false, spareBudget = true, audit = ["correct", "pass"]} = {}) {
   const events = [], snapshots = [];
   const work = {horizonStats:{days:{}}, currentCandidateIds:[], discoveredCandidateIds:[],
-    freshLaneReviewedIds:[], verificationAttempts:{}};
+    freshLaneReviewedIds:[], screens:[], verificationAttempts:{}};
   const db = {prepare: () => ({bind: () => ({run: async () => events.push("visible")})})};
   const deps = {
     MONITOR_MINIMUM_NEW_SCAN_ANALYSIS_CALLS: 3, VERIFICATION_ATTEMPT_LIMIT: 2,
@@ -103,5 +104,38 @@ test("duplicates, tight budgets, screening rejections and unapproved audits do n
     const f=reviewFixture(options); await f.run();
     assert.deepEqual(f.events,expected);
     assert.equal(f.timing.firstPublishedVerificationPassedMs,undefined);
+  }
+});
+
+test("a pending first audit hands the slot to the strongest subsequent arrival before the source window closes", async () => {
+  const first = Promise.withResolvers(), second = Promise.withResolvers();
+  const calls = [];
+  const queue = createFirstArrivalQueue(p => p, async paper => {
+    calls.push(paper);
+    if (calls.length === 1) { await first.promise; return "next"; }
+    second.resolve(); return "stop";
+  }, 2);
+  queue.offer([{item:"first",priority:4}]);
+  queue.offer([{item:"related",priority:3}, {item:"first",priority:10}]);
+  queue.offer([{item:"direct",priority:7}]);
+  assert.deepEqual(calls,["first"]);
+  first.resolve();
+  await second.promise;
+  await queue.settle();
+  queue.offer([{item:"third",priority:8}]);
+  assert.deepEqual(calls,["first","direct"]);
+});
+
+test("frozen query terms in future plans alone cannot occupy the early review slots", () => {
+  for (const [query, direct, indirect] of [
+    ["polymer conductivity pressure", "We measured polymer conductivity under pressure and found a 15% increase.", "We discuss durability. Future work could measure polymer conductivity under pressure."],
+    ["kernel convergence bound", "We prove a tighter kernel convergence bound for dependent samples.", "Kernel convergence bounds are an open question. We provide historical context."],
+    ["TESS transit radial velocity mass", "We determined the mass of the TESS transit planet using radial velocity data.", "We examined TESS transit candidates for radial velocity follow-up. Future work could measure mass."]
+  ]) {
+    const assess=firstArrivalPriority(query,[query]);
+    const strong=assess({title:query,abstractText:direct}), weak=assess({title:query,abstractText:indirect});
+    assert.equal(strong.direct,true);
+    assert.equal(weak.direct,false);
+    assert.ok(strong.score > weak.score);
   }
 });

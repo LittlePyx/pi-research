@@ -5,7 +5,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import * as identity from '../lib/canonical-response.mjs';
 import * as evidence from '../lib/evidence-verification.ts';
-import { ABSTRACT_SCOPE_RULE } from '../lib/abstract-integrity.ts';
+import { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE } from '../lib/abstract-integrity.ts';
 import * as draft from '../lib/recommendation-draft.mjs';
 
 const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
@@ -22,7 +22,7 @@ function load(name, dependencies) {
     assert.ok(node, key);
     return node.getText(ast);
   });
-  const deps = { ABSTRACT_SCOPE_RULE, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
+  const deps = { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
     MONITOR_MODEL: 'fixture', VERIFICATION_TIMEOUT_MS: 1000, VERIFICATION_CORRECTION_TIMEOUT_MS: 1000,
     recordUsage: async () => {}, traceVerificationResponse: () => {}, ...dependencies };
   const code = ts.transpileModule(nodes.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;

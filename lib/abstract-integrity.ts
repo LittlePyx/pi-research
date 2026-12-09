@@ -16,3 +16,4 @@ export function isAbstractPlaceholder(value: string) {
 }
 
 export const ABSTRACT_SCOPE_RULE = "Read the entire supplied abstract, including its closing scope statements. Audit limitations and absence claims too: 'not covered', 'not stated', or 'unknown whether covered' must not contradict a setting explicitly named anywhere in the abstract. Distinguish a named setting from unprovided theorem assumptions; acknowledge the named setting and qualify only the missing details. Never infer absence from a shortened excerpt.";
+export const MEASUREMENT_DRAFT_RULE = "When the abstract explicitly reports a result but its typeset numbers or units are missing or corrupted, describe the supported result qualitatively. Quote a numerical value or uncertainty only when its meaning and unit are legible in the provided evidence. Keep factual claims in the reading rationale just as tightly grounded; describe potential uses as suggestions.";

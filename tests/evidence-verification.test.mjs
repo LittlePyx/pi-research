@@ -160,6 +160,11 @@ test("one clean post-revision pass is recorded as revised; a second failure degr
   assert.equal(resolvedEvidenceVerificationStatus({ initial, revised: cleanRevision }), "revised");
   assert.equal(resolvedEvidenceVerificationStatus({ initial, revised: failedRevision }), "degraded");
   assert.equal(evidenceVerificationReport({ initial, revised: cleanRevision }).coverageScore, 94);
+  const rejected = evidenceVerificationReport({ initial, revised: failedRevision });
+  assert.equal(rejected.coverageScore, 60);
+  assert.equal(rejected.revised.clean, false);
+  assert.ok(rejected.revised.gateFailures.includes("unsupported fields: contribution"));
+  assert.ok(rejected.revised.gateFailures.includes("no grounded claim checks"));
 });
 
 test("a corrected draft is decided by grounded core evidence instead of an arbitrary model score", () => {

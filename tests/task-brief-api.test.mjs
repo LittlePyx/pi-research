@@ -36,6 +36,12 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
    insert('recommendation_audit_events',{id:'a1',space_id:'s',scan_job_id:'old',paper_id:'p',decision:'recommended',is_paper:1,recommended:1,horizon:'days',verification_status:'verified'}),
    insert('recommendation_audit_events',{id:'a2',space_id:'s',scan_job_id:'new',paper_id:'p',decision:'verification_pending',is_paper:1,recommended:0,horizon:'days',verification_status:'pending'})]);
   assert.deepEqual((await live()).papers,[],'old approval cannot publish a draft from the active job');
+  const auditPath='/api/task-brief?spaceId=s&jobId=new&auditPaperId=p&evidence=1';
+  const savedAudit=await call(auditPath);
+  assert.equal(savedAudit.status,200);
+  assert.equal((await savedAudit.json()).audit.status,'pending','audit evidence is pinned to the requested job');
+  assert.equal((await call(auditPath,null,'other-owner-000000000000')).status,404);
+  assert.equal((await call(auditPath.replace('jobId=new','jobId=missing'))).status,404);
   await sql([{sql:"UPDATE recommendation_audit_events SET recommended=1,decision='recommended',verification_status='revised' WHERE id='a2'"}]);
   assert.deepEqual((await live()).papers.map(p=>p.id),['p'],'an independently verified paper is readable before the current job has an edition');
   assert.equal((await call('/api/task-brief?spaceId=s&live=1',null,'other-owner-000000000000')).status,404);

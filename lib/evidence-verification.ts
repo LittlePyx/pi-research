@@ -157,13 +157,25 @@ export function sanitizeEvidenceVerificationDraft(
   const requiredFields = options.requiredFields?.length
     ? options.requiredFields.filter((field) => allowedFields.has(field))
     : Array.from(allowedFields);
-  const allFieldsCovered = !options.requireAllFields || requiredFields.every((field) => supportedFields.includes(field) && groundedFields.has(field));
+  const uncoveredFields = options.requireAllFields
+    ? requiredFields.filter(field => !supportedFields.includes(field) || !groundedFields.has(field))
+    : [];
+  const allFieldsCovered = uncoveredFields.length === 0;
   const clean = unsupportedFields.length === 0 && overstatements.length === 0 && contradictionRisks.length === 0
     && claimChecks.some((item) => item.grounded) && allFieldsCovered;
   const verdict: EvidenceVerificationVerdict = requestedVerdict === "verified" && (!clean || coverageScore < minimumCoverageScore)
     ? "revise" : requestedVerdict;
   return {
     verdict,
+    gateFailures: [
+      ...(requestedVerdict !== "verified" ? [`verifier verdict: ${requestedVerdict}`] : []),
+      ...(coverageScore < minimumCoverageScore ? [`coverage ${coverageScore} below ${minimumCoverageScore}`] : []),
+      ...(uncoveredFields.length ? ["missing grounded coverage: " + uncoveredFields.join(", ")] : []),
+      ...(!groundedFields.size ? ["no grounded claim checks"] : []),
+      ...(unsupportedFields.length ? ["unsupported fields: " + unsupportedFields.join(", ")] : []),
+      ...(overstatements.length ? ["unresolved overstatement"] : []),
+      ...(contradictionRisks.length ? ["unresolved contradiction risk"] : []),
+    ],
     coverageScore,
     supportedFields,
     unsupportedFields,
@@ -190,7 +202,7 @@ export function evidenceVerificationReport(input: {
   revised?: ReturnType<typeof sanitizeEvidenceVerificationDraft> | null;
 }) {
   const status = resolvedEvidenceVerificationStatus(input);
-  const final = status === "revised" ? input.revised! : input.initial;
+  const final = input.revised ?? input.initial;
   return {
     status,
     coverageScore: final.coverageScore,

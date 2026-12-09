@@ -8,7 +8,7 @@ import {paperUserStateView} from '../../../lib/paper-user-state.mjs';
 import { readingNoteHash } from "../../../lib/reading-note-consistency.mjs";
 import { currentReadingMemories } from "../../../lib/current-reading-memories";
 import { PROBLEM_QUERY_POLICY, parseProblemQueries, protectProblemQueries, problemSourceKey, type ProblemQueries } from "../../../lib/problem-query-plan";
-import { ABSTRACT_SCOPE_RULE } from "../../../lib/abstract-integrity";
+import { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE } from "../../../lib/abstract-integrity";
 import { buildPreferenceGuidance, feedbackExampleContext, FEEDBACK_POLICY_VERSION, PREFERENCE_GUIDANCE_RULES } from "../../../lib/feedback-policy.mjs";
 import { catalogSource, mergeSourceTitles, normalizeSourceTitle, priorityJournalWindow, researchSourcePlan, sourcePlanIssn } from "../../../lib/research-source-plan";
 import { readDailyReviewProgress, needsDailyReviewTopup, dailyReviewTopupDue, DAILY_TOPUP_INTERVAL_MS } from "../../../lib/daily-review-target";
@@ -22,7 +22,7 @@ import { matchScreeningRecords } from "../../../lib/screening-identity.mjs";
 import { canonicalResponseId, uniqueCanonicalResponses } from "../../../lib/canonical-response.mjs";
 import { traceReviewQueue, traceReviewOutcome, traceReviewEvent, traceVerificationResponse, traceReviewPersistenceFailure } from "../../../lib/review-progress-trace.mjs";
 import { researchGapQuestion } from "../../../lib/research-gap-scope.mjs";
-import { shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence";
+import { createFirstArrivalQueue, firstArrivalPriority, shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence";
 import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
@@ -597,6 +597,7 @@ type ScanWorkQueue = {
   freshLaneCompleted: boolean;
   freshLaneExtraBatch?: boolean;
   firstArrivalId?: string;
+  earlyCandidateIds?: string[];
   verificationStarts?: Record<string, number>;
   freshLaneCandidateIds: string[];
   freshLaneReviewedIds: string[];
@@ -1710,13 +1711,15 @@ async function fetchHorizon(
   jobId: string,
   discoveredBefore: number,
   queryPlan?: QueryPlan,
-  onFirstArrival?: (candidate: Candidate, timing: Record<string, number>) => Promise<void>,
+  onFirstArrival?: (candidate: Candidate, timing: Record<string, number>) => Promise<"next" | "stop">,
+  originalScope = space.description,
+  remainingEarlyReviews = 2,
+  priorTiming?: Record<string, number>,
+  priorEarlyIds: string[] = [],
 ) {
   const rows = horizon.key === "years" ? 36 : 30;
   const reader = createCrossrefReader<CrossrefPage>();
-  const timing: Record<string, number> = {discoverStartedAtMs: Date.now()};
-  let earlyReview: Promise<PromiseSettledResult<void>> | undefined;
-  let firstForPool: Candidate | undefined;
+  const timing: Record<string, number> = {...priorTiming, discoverStartedAtMs: priorTiming?.discoverStartedAtMs ?? Date.now()};
   type SourceCandidate = Omit<Candidate, "qualityScore" | "priorityVenue">;
   const score = (item: SourceCandidate) => {
     const signals = relevanceSignals(`${item.title} ${item.abstractText} ${item.venue}`, space, profileKey);
@@ -1724,20 +1727,29 @@ async function fetchHorizon(
     const raw = item.relevanceScore + signals.score * 20 + calibration.priorityBoost;
     return scoreCandidate({...item, relevanceScore: Math.max(0, calibration.likelyWrongType ? Math.min(5, raw) : raw)}, priorityVenues, now);
   };
+  const journalQueries = queryPlan?.problemQueries?.days ? [queryPlan.problemQueries.days] : queryPlan?.queries.days || [originalScope];
+  const priority = onFirstArrival ? firstArrivalPriority(originalScope, journalQueries) : undefined;
+  const earlyQueue = onFirstArrival ? createFirstArrivalQueue<Candidate>(
+    candidate => normalizeWorkTitle(candidate.title) || candidate.canonicalId,
+    candidate => {
+      timing.firstCandidateArrivalMs ??= Date.now() - timing.discoverStartedAtMs;
+      return onFirstArrival(candidate, timing);
+    },
+    remainingEarlyReviews,
+  ) : undefined;
   const observe = (batch: SourceCandidate[]) => {
-    if (!onFirstArrival || !batch.length) return batch;
-    const sinceStart = Date.now() - timing.discoverStartedAtMs;
-    timing.firstAnyCandidateArrivalMs ??= sinceStart;
-    if (earlyReview) return batch;
-    const recent = batch.filter(item => item.abstractText.trim().length >= 400 &&
+    if (!earlyQueue || !priority || !batch.length) return batch;
+    timing.firstAnyCandidateArrivalMs ??= Date.now() - timing.discoverStartedAtMs;
+    if (!earlyQueue.accepting) return batch;
+    const recent = batch.filter(item => !priorEarlyIds.includes(item.canonicalId) && item.abstractText.trim().length >= 400 &&
       recentInEdition(item.publishedAt, shanghaiDateKey(now)) && Boolean(item.doi || item.url));
-    const [first] = shortlistByQueryEvidence(recent.map(score).filter(candidateHasReviewableEvidence)
-      .sort((a, b) => candidateScreeningPriority(b) - candidateScreeningPriority(a)), journalQueries, 1);
-    if (first) {
-      firstForPool = first;
-      timing.firstCandidateArrivalMs = sinceStart;
-      earlyReview = Promise.allSettled([onFirstArrival(first, timing)]).then(([outcome]) => outcome);
-    }
+    const entries = recent.map(score).filter(candidateHasReviewableEvidence)
+      .sort((a, b) => candidateScreeningPriority(b) - candidateScreeningPriority(a))
+      .flatMap(item => {
+        const fit = priority(item);
+        return fit.direct ? [{item, priority:fit.score}] : [];
+      });
+    earlyQueue.offer(entries);
     return batch;
   };
   async function timed<T>(name: string, run: () => Promise<T>) {
@@ -1745,7 +1757,6 @@ async function fetchHorizon(
     try { return await run(); }
     finally { timing[name] = Date.now() - start; }
   }
-  const journalQueries = queryPlan?.problemQueries?.days ? [queryPlan.problemQueries.days] : queryPlan?.queries.days || [space.description];
   await setScanSource(database, jobId, horizon.key, "Crossref · Semantic Scholar · OpenAlex · arXiv · DataCite", horizon.key === "days" ? 8 : horizon.key === "months" ? 24 : 40, discoveredBefore);
   const fetchCrossref = async () => {
     const eligiblePlans = await timed("searchPreparationMs", async () => {
@@ -1836,7 +1847,7 @@ async function fetchHorizon(
     return result.value;
   }
   // Settle every operation started under this advance lock before allowing a retry.
-  if ([journalResult,crossrefResult,semanticResult,openAlexResult,arxivResult,dataCiteResult].some(r=>r.status==="rejected")) await earlyReview;
+  if ([journalResult,crossrefResult,semanticResult,openAlexResult,arxivResult,dataCiteResult].some(r=>r.status==="rejected")) await earlyQueue?.settle();
   const onlineJournals = completed(journalResult), normalizedCrossref = completed(crossrefResult);
   const semantic = completed(semanticResult), openAlex = completed(openAlexResult);
   const arxiv = completed(arxivResult), dataCite = completed(dataCiteResult);
@@ -1847,7 +1858,8 @@ async function fetchHorizon(
   ));
   const [frontierResult] = await Promise.allSettled([frontier]);
   timing.allSourcesSettledMs = Date.now() - timing.discoverStartedAtMs;
-  if (earlyReview) completed(await earlyReview);
+  if (frontierResult.status === "fulfilled") observe(frontierResult.value);
+  await earlyQueue?.settle();
   const citationFrontier = completed(frontierResult);
   const normalized = [...onlineJournals, ...normalizedCrossref, ...semantic, ...openAlex, ...dataCite, ...arxiv, ...citationFrontier];
   const unique = new Map<string, Candidate>();
@@ -1881,8 +1893,8 @@ async function fetchHorizon(
     journalQueries, 6,
   ) : [];
   const candidates = [...new Set([...journalMatches, ...ranked])].slice(0, HORIZON_POOL_LIMITS[horizon.key]);
-  if (firstForPool) {
-    const first = unique.get(normalizeWorkTitle(firstForPool.title) || firstForPool.canonicalId);
+  for (const key of earlyQueue?.selected.keys() || []) {
+    const first = unique.get(key);
     if (first && !candidates.includes(first)) candidates.push(first);
   }
   return {
@@ -2942,6 +2954,8 @@ async function verifyRecommendationBatch(input: {
             ? "Every corrected paper-fact claim must remain grounded in the numbered evidence units. Missing detail must be described as unknown, not invented as a limitation. The verification object is the final evidence decision: cover the fields summary, problem, method, contribution, and limitations when populated, and cite a supplied evidenceId for every supported or qualified core claim. Personalized fit and reading guidance remain research-context judgments."
             : "claimChecks must cover the paper-fact fields summary, problem, method, contribution, and limitations when populated. Personalized whyRead, readingFocus, researchProblemImpact, and researchDecision are research-context judgments, not abstract claims. Every supported or qualified core check must reference one supplied evidenceId. Do not repeat evidence quotes; return only the evidenceId.",
           ABSTRACT_SCOPE_RULE,
+          MEASUREMENT_DRAFT_RULE,
+          "For each supported requiredFactField, use its exact name in supportedFields and in a claimCheck grounded in a supplied evidenceId. In correction mode, list only issues still present in the merged draft as unresolved. If a required fact cannot be grounded, name the field and return insufficient.",
           "Treat title, authors, venue, date, and citation count only as metadata. Evidence units support only what they state or directly entail. Route context and user fit do not prove paper findings.",
           "Write audit reasons and claim checks in concise English only; the corrected draft fields remain bilingual. Budget at most 1000 output tokens per paper for the verification object. Use short claim excerpts (at most 25 words) and reasons (at most 15 words); summarize related issues without omitting any unsupported core claim. Do not repeat the draft or evidence text in the audit. Cover all required paper-fact fields with evidence IDs even when only a non-core field was corrected.",
           "Flag novelty, proof, optimality, completeness, causality, empirical validation, convergence, or contradiction wording unless a supplied evidence unit explicitly entails it.",
@@ -2960,6 +2974,7 @@ async function verifyRecommendationBatch(input: {
               } : null,
               evidenceSource: evidence?.source || "abstract",
               evidenceUnits: evidence?.units || [],
+              requiredFactFields: recommendationVerificationRequiredFields(review),
               priorAudit: correctionMode ? review.verificationReport?.audit || null : undefined,
               draft: recommendationVerificationPayload(review),
             };
@@ -3041,7 +3056,7 @@ async function verifyRecommendationBatch(input: {
       if (!revised.clean) {
         return { ...degradedRecommendationReview(correctedReview, {
           ...report,
-          reason: cleanText(`Evidence-grounded correction did not pass the final deterministic gate. ${revised.reason}`).slice(0, 900),
+          reason: cleanText(`Evidence-grounded correction did not pass the final deterministic gate. ${revised.gateFailures.join("; ")}. ${revised.reason}`).slice(0, 900),
         }), ...usage };
       }
       return {
@@ -3638,6 +3653,7 @@ async function reviewCandidates(database: D1Database, space: SpaceRow, userId: s
       "Horizon standards: days = genuinely relevant new development; months = relevant, new, and high quality; years = highly relevant, durable, useful, and methodologically or strategically instructive.",
       "Use only supplied title, abstract, authors, venue, date, citation, and priority-venue evidence. Never invent a theorem, method, experiment, result, section, or conclusion.",
       ABSTRACT_SCOPE_RULE,
+      MEASUREMENT_DRAFT_RULE,
       "Because only metadata and abstracts are supplied, never cite section, page, figure, table, appendix, or theorem numbers in readingFocus or any other field.",
       "Never claim that a work is the first, provides a complete characterization, proves a result, validates it experimentally, establishes a convergence rate, or is optimal unless the supplied abstract explicitly states that exact point.",
       "For recommended papers, write one coherent 100-180 Chinese-character paragraph in summaryZh and the equivalent in 55-95 English words in summaryEn. Identify the paper's field and what it seeks to understand, the specific problem studied, the method, and the evidenced outcome. Include a metric or comparison only if the source reports it; preserve the stated conditions. Omit unavailable details instead of guessing.",
@@ -3672,6 +3688,7 @@ async function reviewCandidates(database: D1Database, space: SpaceRow, userId: s
       `Set recommended=true only for a concrete research fit with relevanceScore >= ${RECOMMENDATION_THRESHOLD} and credible quality. Scores are integers from 0 to 100.`,
       "Each item must include canonicalId, isPaper, recommended, relevanceScore, qualityScore, recommendationTier, readMinutes, readDepth, summaryZh, summaryEn, whyReadZh, whyReadEn, problemZh, problemEn, methodZh, methodEn, contributionZh, contributionEn, limitationsZh, limitationsEn, readingFocusZh, readingFocusEn, researchQuestionsZh, researchQuestionsEn, screeningReason, trackId, mapRole, mapRationaleZh, mapRationaleEn.",
       "For every recommended paper, both researchQuestions lists must contain at least 2 concrete questions and every bilingual narrative field must be populated.",
+      MEASUREMENT_DRAFT_RULE,
       "For a recommended paper, keep each bilingual narrative concrete but concise and grounded only in the title, abstract, authors, venue, date, and citations supplied. For a rejected paper, leave narrative fields empty and explain the rejection briefly.",
       `Research space: ${space.name} — ${cleanText(space.description).slice(0, 600)}`,
       `Research-map directions: ${JSON.stringify(compactMapTracks.map((track) => ({ id: track.id, titleZh: track.titleZh, titleEn: track.titleEn, summaryEn: track.summaryEn })))}`,
@@ -4750,7 +4767,7 @@ function selectResearchLeadScreeningCandidates(candidates: Candidate[], limit: n
   return [...aged, ...fill];
 }
 
-function selectFreshLaneScreeningCandidates(candidates: Candidate[], limit: number, queries: string[]) {
+function selectFreshLaneScreeningCandidates(candidates: Candidate[], limit: number, queries: string[], scope: string) {
   // The newest-paper lane is small, so reserve independent screening positions
   // for route gaps/networks, route structure, and directed route searches before
   // generic queries can fill the batch.
@@ -4762,7 +4779,10 @@ function selectFreshLaneScreeningCandidates(candidates: Candidate[], limit: numb
   const reservedIds = new Set(routeCandidates.map((candidate) => candidate.canonicalId));
   const ranked = candidates.filter(candidate => !reservedIds.has(candidate.canonicalId))
     .sort((left, right) => candidateScreeningPriority(right) - candidateScreeningPriority(left));
-  const matches = shortlistByQueryEvidence(ranked, queries, Math.min(Math.ceil(limit / 2), limit - routeCandidates.length));
+  const fit = firstArrivalPriority(scope, queries);
+  const matches = shortlistByQueryEvidence(ranked, queries, ranked.length).map(candidate => ({candidate, fit:fit(candidate)}))
+    .sort((a, b) => Number(b.fit.direct) - Number(a.fit.direct) || (a.fit.direct ? b.fit.score - a.fit.score : 0))
+    .slice(0, Math.min(Math.ceil(limit / 2), limit - routeCandidates.length)).map(hit => hit.candidate);
   for (const candidate of matches) reservedIds.add(candidate.canonicalId);
   const fill = selectHorizonScreeningCandidates(
     candidates.filter((candidate) => !reservedIds.has(candidate.canonicalId)),
@@ -6197,6 +6217,9 @@ function parseScanWorkQueue(value: string | null | undefined): ScanWorkQueue {
     return {
       verificationStarts: Object.fromEntries(Object.entries(parsed.verificationStarts || {})
         .filter(([id, value]) => id && Number.isFinite(value) && value >= 0).slice(0, DEEP_REVIEW_MAX_LIMIT)),
+      earlyCandidateIds: Array.isArray(parsed.earlyCandidateIds)
+        ? parsed.earlyCandidateIds.filter((id): id is string => typeof id === "string").slice(0, 2)
+        : typeof parsed.firstArrivalId === "string" ? [parsed.firstArrivalId] : [],
       firstArrivalId: typeof parsed.firstArrivalId === "string" ? parsed.firstArrivalId : undefined,
       scanMode: parsed.scanMode === "fresh_only" || parsed.scanMode === "quality_queue" ? parsed.scanMode : "full",
       discoveredCandidateIds: Array.isArray(parsed.discoveredCandidateIds)
@@ -6461,6 +6484,7 @@ function chooseBudgetedDeepCandidateIds(
   limit = DEEP_REVIEW_LIMIT,
   pinnedIds: Iterable<string> = [],
   includeContinuity = false,
+  priority?: ReturnType<typeof firstArrivalPriority>,
 ) {
   const currentIds = new Set(currentCandidateIds);
   const pinned = new Set(pinnedIds);
@@ -6473,9 +6497,11 @@ function chooseBudgetedDeepCandidateIds(
     if (!eligible) return [];
     const route = candidate.provenance.find(isMonitorRouteProvenance);
     const eligibilityBoost = screen && isPrimaryDeepCandidate(screen) ? 24 : screen && isRescueDeepCandidate(screen) ? 8 : 0;
+    const evidence = priority?.(candidate);
+    const evidenceBoost = evidence?.direct ? Math.min(12, 2 * evidence.score) : 0;
     return [{
       canonicalId: candidate.canonicalId,
-      score: (screen ? deepCandidateScore(screen) : 100) + candidateScreeningPriority(candidate) * 0.18 + eligibilityBoost,
+      score: (screen ? deepCandidateScore(screen) : 100) + candidateScreeningPriority(candidate) * 0.18 + eligibilityBoost + evidenceBoost,
       isCurrentDiscovery: currentIds.has(candidate.canonicalId),
       isRouteOrigin: Boolean(route),
       routeKey: route?.routeId || route?.sourceKey || "",
@@ -6732,12 +6758,13 @@ async function reviewFirstArrival(
 ) {
   await assertOwned();
   const budget = await readMonitorAnalysisBudget(database,userId,space.id,MONITOR_MINIMUM_NEW_SCAN_ANALYSIS_CALLS + 4);
-  if (!budget.available) return;
+  if (!budget.available) return "stop" as const;
   // The final merged pool records its source appearances once.
   const stored = await persistCandidatePool(database, space.id, [{...candidate, provenance: []}]);
   const id = stored.newCanonicalIds[0];
-  if (!id || !stored.queuedForReviewCount) return;
-  work.firstArrivalId = id;
+  if (!id || !stored.queuedForReviewCount) return "next" as const;
+  work.firstArrivalId ??= id;
+  (work.earlyCandidateIds ??= []).push(id);
   work.horizonStats.days.sourceTiming = timing;
   work.currentCandidateIds = [...new Set([...work.currentCandidateIds, id])];
   work.discoveredCandidateIds = [...new Set([...work.discoveredCandidateIds, id])];
@@ -6745,22 +6772,23 @@ async function reviewFirstArrival(
   const paper = {...candidate, canonicalId:id};
   const record = (key:string) => { timing[key] = Date.now() - timing.discoverStartedAtMs; };
   try {
-    record("earlyScreenStartedMs");
+    if (timing.earlyScreenStartedMs === undefined) record("earlyScreenStartedMs");
+    else record("earlyNextScreenStartedMs");
     const screenResult = await quickScreenCandidates(database, space, userId, [paper], apiKey, "fast", jobId);
     await assertOwned();
     const screens = await persistQuickScreens(database, space.id, screenResult.screens);
-    work.screens = screens;
+    work.screens = [...work.screens.filter(screen => screen.canonicalId !== id), ...screens];
     await saveScanWorkQueue(database, jobId, work);
-    if (!screens.some(isPrimaryDeepCandidate)) return;
-    record("earlyDeepStartedMs");
+    if (!screens.some(isPrimaryDeepCandidate)) return "next" as const;
+    if (timing.earlyDeepStartedMs === undefined) record("earlyDeepStartedMs");
     const [draft] = await reviewCandidates(database, space, userId, priorityVenues, [paper], jobId, lockToken, apiKey, false);
-    if (!draft) return;
+    if (!draft) return "next" as const;
     let review = draft;
     for (let attempt = 0; review.verificationRetryable && hasCompleteRecommendationDraft(review)
           && attempt < VERIFICATION_ATTEMPT_LIMIT; attempt++) {
       await assertOwned();
       if (timing.earlyVerificationStartedMs === undefined) record("earlyVerificationStartedMs");
-      (work.verificationStarts ??= {})[id] ??= timing.earlyVerificationStartedMs;
+      (work.verificationStarts ??= {})[id] ??= Date.now() - timing.discoverStartedAtMs;
       work.verificationAttempts[id] = attempt + 1;
       await saveScanWorkQueue(database, jobId, work);
       const verified = await verifyRecommendationBatch({database, scanJobId:jobId, spaceId:space.id,
@@ -6769,11 +6797,11 @@ async function reviewFirstArrival(
       await assertOwned();
       const persisted = await persistReviewBatch(database, space.id, jobId, [paper], verified);
       await persistRecommendationAuditBatch(database, space.id, jobId, [paper], persisted, 0, 0);
-      if (!persisted.length) return;
+      if (!persisted.length) return "next" as const;
       review = persisted[0];
       if (isPublishedRecommendation(review)) {
         record("earlyVerificationPassedMs");
-        timing.firstPublishedVerificationStartedMs = timing.earlyVerificationStartedMs;
+        timing.firstPublishedVerificationStartedMs = work.verificationStarts[id];
         timing.firstPublishedVerificationPassedMs = timing.earlyVerificationPassedMs;
         await database.prepare(`UPDATE monitor_scan_jobs SET first_recommendation_at=COALESCE(first_recommendation_at,CURRENT_TIMESTAMP),
           recommended_count=MAX(recommended_count,1) WHERE id=? AND space_id=?`).bind(jobId,space.id).run();
@@ -6782,12 +6810,14 @@ async function reviewFirstArrival(
     if (!review.verificationRetryable) work.freshLaneReviewedIds = [...new Set([...work.freshLaneReviewedIds,id])];
     await assertOwned();
     await saveScanWorkQueue(database,jobId,work);
+    return isPublishedRecommendation(review) ? "stop" as const : "next" as const;
   } catch (error) {
     if (error instanceof MonitorLeaseLostError || isNonRetryableDeepSeekError(error) || workspaceOverloadResponse(error)) throw error;
     // A durable screen or draft can be continued by the usual checkpoints.
     await recordReliabilityEvent(database,{spaceId:space.id,scanJobId:jobId,kind:"early_review_deferred",
       stage:"discovering_days",source:MONITOR_MODEL,outcome:"degraded",errorCode:monitorErrorCode(error),
       message:"First-arrival review returned to the saved scan pipeline",metadata:{canonicalId:id}});
+    return "next" as const;
   }
 }
 
@@ -8125,16 +8155,18 @@ export async function POST(request: Request) {
           await saveScanWorkQueue(database, job.id, work);
         }
         const firstFullScan = horizonKey === "days" && job.trigger_source === "manual" && work.scanMode === "full"
-          && !validatedRun?.last_run_at && !job.resume_of_job_id && !work.firstArrivalId && !work.discoveredCandidateIds.length;
+          && !validatedRun?.last_run_at && !job.resume_of_job_id && !job.first_recommendation_at
+          && (work.earlyCandidateIds?.length || 0) < 2;
         const batch = await fetchHorizon(database, memory, horizon, new Date(), preference.priorityVenues, preference.trackedAuthors,
           preference.profileKey, Math.max(0, run?.discovery_round || 0), job.id, job.discovered_count, queryPlan,
           firstFullScan ? (candidate, timing) => reviewFirstArrival(database, memory, user.userId, preference.priorityVenues,
-            candidate, work, job.id, lockToken, apiKey, space.description, timing, assertLeaseOwned) : undefined);
+            candidate, work, job.id, lockToken, apiKey, space.description, timing, assertLeaseOwned) : undefined,
+          space.description, 2 - (work.earlyCandidateIds?.length || 0), work.horizonStats[horizonKey]?.sourceTiming, work.earlyCandidateIds);
         const persistStart = Date.now();
         const stored = await persistCandidatePool(database, space.id, batch.candidates);
         const persistPoolMs = Date.now() - persistStart;
         const newlyDiscoveredIds = stored.newCanonicalIds;
-        const newCandidates = stored.newCandidateCount + Number(horizonKey === "days" && Boolean(work.firstArrivalId && work.currentCandidateIds.includes(work.firstArrivalId)));
+        const newCandidates = stored.newCandidateCount + (horizonKey === "days" ? work.earlyCandidateIds?.length || 0 : 0);
         work.discoveredCandidateIds = Array.from(new Set([
           ...work.discoveredCandidateIds,
           ...stored.canonicalIds,
@@ -8174,34 +8206,38 @@ export async function POST(request: Request) {
         const newestCandidates = selectFreshLaneScreeningCandidates(
           discovered.filter(candidate => recentInEdition(candidate.publishedAt, shanghaiDateKey(new Date())) && (candidate.awaitingFirstScreen || currentIds.has(candidate.canonicalId))),
           FRESH_LANE_SCREEN_LIMIT,
-          work.frozenQueryPlan?.queries.days || [space.description],
+          work.frozenQueryPlan?.problemQueries?.days ? [work.frozenQueryPlan.problemQueries.days] : work.frozenQueryPlan?.queries.days || [space.description],
+          space.description,
         );
-        const first = work.firstArrivalId ? discovered.find(candidate=>candidate.canonicalId===work.firstArrivalId) : undefined;
-        if (first && !newestCandidates.some(candidate=>candidate.canonicalId===first.canonicalId)) newestCandidates.push(first);
-        // Reconcile a completed audit even if the original request stopped before saving the queue.
-        if (first && !work.freshLaneReviewedIds.includes(first.canonicalId)) {
-          const finished=await database.prepare(`SELECT 1 FROM recommendation_audit_events WHERE space_id=? AND scan_job_id=?
+        const earlyIds = new Set(work.earlyCandidateIds || []);
+        const early = discovered.filter(candidate => earlyIds.has(candidate.canonicalId));
+        for (const candidate of early) {
+          const id = candidate.canonicalId;
+          if (!newestCandidates.some(item => item.canonicalId === id)) newestCandidates.push(candidate);
+          if (work.freshLaneReviewedIds.includes(id)) continue;
+          // A crash can leave the final audit committed before the queue marker.
+          const finished = await database.prepare(`SELECT 1 FROM recommendation_audit_events WHERE space_id=? AND scan_job_id=?
             AND paper_id=(SELECT id FROM monitored_papers WHERE space_id=? AND canonical_id=?)
             AND (decision IN ('not_paper','rejected') OR (recommended=1 AND verification_status IN ('verified','revised')))`)
-            .bind(space.id,job.id,space.id,first.canonicalId).first();
-          if (finished) work.freshLaneReviewedIds.push(first.canonicalId);
+            .bind(space.id,job.id,space.id,id).first();
+          if (finished) work.freshLaneReviewedIds.push(id);
         }
         work.freshLaneCandidateIds = newestCandidates.map((candidate) => candidate.canonicalId);
         work.freshLaneActive = work.freshLaneCandidateIds.length > 0;
         work.candidateIds = [...work.freshLaneCandidateIds];
-        const earlyScreens = work.screens.filter(screen=>screen.canonicalId===first?.canonicalId);
+        const earlyScreens = work.screens.filter(screen => earlyIds.has(screen.canonicalId));
         const cachedScreens = await loadCachedQuickScreens(database, space.id, work.candidateIds);
         work.screens = [...new Map([...cachedScreens,...earlyScreens].map(screen=>[screen.canonicalId,screen])).values()];
         work.deepIds = [];
         work.guardedFallbackIds = [];
-        work.deepCompletedIds = first && work.freshLaneReviewedIds.includes(first.canonicalId) ? [first.canonicalId] : [];
+        work.deepCompletedIds = work.freshLaneReviewedIds.filter(id => earlyIds.has(id));
         work.deepDeferredIds = [];
         work.evidenceExcludedIds = [];
         work.verificationIds = [];
         work.verificationCompletedIds = [];
-        const earlyAttempts = first ? work.verificationAttempts[first.canonicalId] || 0 : 0;
-        work.verificationDeferredIds = first && !work.deepCompletedIds.length && earlyAttempts >= VERIFICATION_ATTEMPT_LIMIT ? [first.canonicalId] : [];
-        work.verificationAttempts = first && earlyAttempts ? {[first.canonicalId]:earlyAttempts} : {};
+        work.verificationAttempts = Object.fromEntries(Object.entries(work.verificationAttempts).filter(([id]) => earlyIds.has(id)));
+        work.verificationDeferredIds = Object.keys(work.verificationAttempts).filter(id =>
+          !work.deepCompletedIds.includes(id) && work.verificationAttempts[id] >= VERIFICATION_ATTEMPT_LIMIT);
         work.rescueScreenIds = [];
         work.rescueScreened = false;
         work.horizonStats.days.queued = newestCandidates.length;
@@ -8336,13 +8372,16 @@ export async function POST(request: Request) {
               return Response.json(await readOwnedState({ rescueScreening: true }), { status: 202 });
             }
           }
+          const plan = work.frozenQueryPlan;
+          const priority = work.freshLaneActive ? firstArrivalPriority(space.description,
+            plan?.problemQueries?.days ? [plan.problemQueries.days] : plan?.queries.days || [space.description]) : undefined;
           work.deepIds = chooseBudgetedDeepCandidateIds(
-            candidates, work.screens, work.currentCandidateIds, activeDeepLimit, work.deepCompletedIds,
+            candidates, work.screens, work.currentCandidateIds, activeDeepLimit, work.deepCompletedIds, false, priority,
           );
           if (work.deepIds.length < Math.min(3, activeDeepLimit)) {
             work.deepIds = chooseBudgetedDeepCandidateIds(
               candidates, work.screens, work.currentCandidateIds, activeDeepLimit,
-              new Set([...work.deepCompletedIds, ...work.deepIds]), true,
+              new Set([...work.deepCompletedIds, ...work.deepIds]), true, priority,
             );
           }
           if (!work.deepIds.length) {
