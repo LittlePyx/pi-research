@@ -4399,10 +4399,12 @@ async function persistCandidatePool(database: D1Database, spaceId: string, candi
 async function pendingCandidateQueue(database: D1Database, spaceId: string, canonicalIds?: string[]): Promise<Candidate[]> {
   const restrictedIds = Array.from(new Set(canonicalIds || [])).slice(0, CANDIDATE_WORK_QUEUE_LIMIT);
   const explicitlyRestricted = canonicalIds !== undefined;
+  if (explicitlyRestricted && !restrictedIds.length) return [];
+  const frozenIds = explicitlyRestricted ? [JSON.stringify(restrictedIds)] : [];
   const candidateCondition = explicitlyRestricted
-    ? restrictedIds.length ? `p.canonical_id IN (${restrictedIds.map(() => "?").join(", ")})` : "0 = 1"
+    ? "p.canonical_id IN (SELECT value FROM json_each(?))"
     : pendingQualityCandidateCondition;
-  const candidateParameters = explicitlyRestricted ? restrictedIds : [MONITOR_REVIEW_PIPELINE_RELEASED_AT, MONITOR_REVIEW_PIPELINE_RELEASED_AT];
+  const candidateParameters = explicitlyRestricted ? frozenIds : [MONITOR_REVIEW_PIPELINE_RELEASED_AT, MONITOR_REVIEW_PIPELINE_RELEASED_AT];
   // A frozen in-flight queue must keep a paper addressable after it becomes
   // recommended; final reconciliation and job counts still need that record.
   const recommendationEligibility = explicitlyRestricted ? "1 = 1" : "COALESCE(i.ever_recommended, 0) = 0";
@@ -4424,6 +4426,7 @@ async function pendingCandidateQueue(database: D1Database, spaceId: string, cano
        LEFT JOIN monitor_discovery_coverage coverage ON coverage.space_id = cs.space_id
         AND coverage.horizon = source_paper.horizon AND coverage.source_key = cs.source_key AND coverage.query_key = cs.query_key
        WHERE cs.space_id = ?
+        ${explicitlyRestricted ? "AND cs.paper_id IN (SELECT id FROM monitored_papers WHERE space_id = ? AND canonical_id IN (SELECT value FROM json_each(?)))" : ""}
         AND NOT EXISTS (
          SELECT 1 FROM research_track_papers inactive_route_paper
          WHERE inactive_route_paper.space_id = cs.space_id
@@ -4476,7 +4479,7 @@ async function pendingCandidateQueue(database: D1Database, spaceId: string, cano
        relevance_score DESC,
        CASE WHEN length(trim(abstract_text)) >= 120 THEN 1 ELSE 0 END DESC,
        quality_score DESC, citation_count DESC, datetime(discovered_at) DESC LIMIT 360`,
-  ).bind(spaceId, spaceId, ...candidateParameters).all<{
+  ).bind(spaceId, ...(explicitlyRestricted ? [spaceId, ...frozenIds] : []), spaceId, ...candidateParameters).all<{
     paper_id: string; canonical_id: string; doi: string | null; title: string; authors: string; venue: string; url: string;
     published_at: string | null; source: string; horizon: Horizon; citation_count: number; relevance_score: number;
     abstract_text: string; quality_score: number; priority_venue: number; quality_queue_lane: Candidate["qualityQueueLane"];
@@ -6750,20 +6753,30 @@ async function runLegacyMonitor(request: Request) {
 }
 
 async function readMonitorPipelineState(database:D1Database, space:SpaceRow, extra:Record<string,unknown>={}) {
-  const row=await database.prepare(`SELECT r.status,r.lease_generation,r.automation_paused_at,r.auto_search_enabled,
-    j.id,j.checkpoint,j.discovered_count,j.reviewed_count,j.recommended_count,
+  const row=await database.prepare(`SELECT r.status,r.lease_generation,
+    datetime(r.lock_expires_at) > CURRENT_TIMESTAMP AS lease_active,
+    (j.advance_lock_token IS NOT NULL AND datetime(j.advance_lock_expires_at) > CURRENT_TIMESTAMP) AS advancing,
+    r.automation_paused_at,r.automation_pause_reason,r.auto_search_enabled,
+    j.id,j.status AS job_status,j.checkpoint,j.current_horizon,j.current_source,j.progress,
+    j.discovered_count,j.reviewed_count,j.recommended_count,j.new_candidate_count,j.duplicate_count,r.lock_expires_at,
     CASE WHEN json_valid(j.work_queue_json) THEN json_extract(j.work_queue_json,'$.scanMode') END AS scan_mode
     FROM monitor_runs r LEFT JOIN monitor_scan_jobs j ON j.id=COALESCE(r.active_job_id,
       (SELECT id FROM monitor_scan_jobs WHERE space_id=r.space_id ORDER BY datetime(started_at) DESC,rowid DESC LIMIT 1))
     WHERE r.space_id=?`).bind(space.id).first<{
-    status:string; lease_generation:number; auto_search_enabled:number|null; automation_paused_at:string|null; id:string|null; checkpoint:string;
+    status:string; lease_generation:number; lease_active:number|null; advancing:number|null; automation_pause_reason:string|null; auto_search_enabled:number|null; automation_paused_at:string|null; id:string|null; checkpoint:string;
+    job_status:string; current_horizon:string; current_source:string; progress:number; new_candidate_count:number; duplicate_count:number; lock_expires_at:string|null;
     discovered_count:number; reviewed_count:number; recommended_count:number; scan_mode:string|null;
   }>();
   return {monitor:{
     status:row?.status||"idle",
     leaseGeneration:row?.lease_generation||0,
-    automation:{userEnabled:row?.auto_search_enabled !== 0,paused:row?.auto_search_enabled === 0 || Boolean(row?.automation_paused_at)},
-    scanJob:row?.id?{id:row.id,checkpoint:row.checkpoint,scanMode:row.scan_mode,
+    leaseActive:Boolean(row?.lease_active),
+    leaseExpiresAt:row?.lock_expires_at || null,
+    advanceInFlight:Boolean(row?.advancing),
+    automation:{userEnabled:row?.auto_search_enabled !== 0,pauseReason:row?.auto_search_enabled === 0 ? "user_paused" : row?.automation_pause_reason || null,paused:row?.auto_search_enabled === 0 || Boolean(row?.automation_paused_at)},
+    scanJob:row?.id?{id:row.id,status:row.job_status,checkpoint:row.checkpoint,scanMode:row.scan_mode,
+      currentHorizon:row.current_horizon,currentSource:row.current_source,progress:row.progress,
+      newCandidateCount:row.new_candidate_count,duplicateCount:row.duplicate_count,
       discoveredCount:row.discovered_count,reviewedCount:row.reviewed_count,recommendedCount:row.recommended_count}:null,
     ...extra,
   }};
@@ -6771,7 +6784,7 @@ async function readMonitorPipelineState(database:D1Database, space:SpaceRow, ext
 
 export async function POST(request: Request) {
   const readRunState = new URL(request.url).searchParams.get("pipeline") === "1" ? readMonitorPipelineState : readState;
-  let payload: { spaceId?: string; force?: boolean; reviewPending?: boolean; dailyVisit?: boolean; trigger?: ScanTrigger; action?: "start" | "advance" | "enhance" | "legacy"; jobId?: string; idempotencyKey?: string; leaseToken?: string; leaseGeneration?: number };
+  let payload: { spaceId?: string; force?: boolean; reviewPending?: boolean; dailyVisit?: boolean; trigger?: ScanTrigger; action?: "start" | "advance" | "enhance" | "legacy"; expectedCheckpoint?: string; jobId?: string; idempotencyKey?: string; leaseToken?: string; leaseGeneration?: number };
   try {
     payload = await request.json();
   } catch {
@@ -7320,11 +7333,10 @@ export async function POST(request: Request) {
       job.checkpoint = durableCheckpoint;
     }
     const work = parseScanWorkQueue(job.work_queue_json);
-    if (await pruneExplicitlyWithdrawnScanWork(database, space.id, work)) {
-      await saveScanWorkQueue(database, job.id, work);
-    }
-    const preference = await ensurePreference(database, space);
-    const enrichedSpace = await enrichSpaceWithImportedMemory(database, space);
+    let preferencePromise: ReturnType<typeof ensurePreference> | undefined;
+    const getPreference = () => preferencePromise ??= ensurePreference(database, space);
+    let memoryPromise: ReturnType<typeof enrichSpaceWithImportedMemory> | undefined;
+    const getSpaceWithMemory = () => memoryPromise ??= enrichSpaceWithImportedMemory(database, space);
 
     if (action === "enhance") {
       if (!["main_complete", "complete"].includes(job.checkpoint)) return Response.json(await readRunState(database, space, { enhancementPending: true }), { status: 202 });
@@ -7338,6 +7350,9 @@ export async function POST(request: Request) {
         return Response.json(await readRunState(database, space, { enhancementPending: true }), { status: 202 });
       advanceLockJobId = job.id;
       advanceLockToken = enhancementToken;
+      if (await pruneExplicitlyWithdrawnScanWork(database, space.id, work)) {
+        await saveScanWorkQueue(database, job.id, work);
+      }
       const candidates = await pendingCandidateQueue(database, space.id, work.deepIds);
       const reviews = await loadPersistedReviews(database, space.id, work.deepCompletedIds);
       const completedAt = job.completed_at ? new Date(job.completed_at) : new Date();
@@ -7348,7 +7363,7 @@ export async function POST(request: Request) {
         deferred: work.deepDeferredIds.length,
         recommended: recommendedCount,
       });
-      await generateDailyBrief(database, enrichedSpace, user.userId, job.id, candidates, reviews, {
+      await generateDailyBrief(database, await getSpaceWithMemory(), user.userId, job.id, candidates, reviews, {
         scanned: job.discovered_count,
         newCandidates: job.new_candidate_count,
         duplicates: job.duplicate_count,
@@ -7364,7 +7379,7 @@ export async function POST(request: Request) {
         rejected: Math.max(0, work.screens.length - recommendedCount),
       }, completedAt, apiKey);
       try {
-        await maybeGenerateWeeklyReview(database, enrichedSpace, user.userId, completedAt, apiKey);
+        await maybeGenerateWeeklyReview(database, await getSpaceWithMemory(), user.userId, completedAt, apiKey);
       } catch (supplementalError) {
         if (modelFailureCode(supplementalError) === "insufficient_balance") throw supplementalError;
         console.error("Failed to generate the non-blocking weekly review", supplementalError);
@@ -7391,9 +7406,9 @@ export async function POST(request: Request) {
     advanceLockToken = crypto.randomUUID();
     const advanceLock = await database.prepare(
       `UPDATE monitor_scan_jobs SET advance_lock_token = ?, advance_lock_expires_at = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND space_id = ? AND status NOT IN ('ready', 'error')
+       WHERE id = ? AND space_id = ? AND checkpoint = ? AND status NOT IN ('ready', 'error')
         AND (advance_lock_token IS NULL OR advance_lock_expires_at IS NULL OR datetime(advance_lock_expires_at) <= CURRENT_TIMESTAMP)`,
-    ).bind(advanceLockToken, monitorLeaseExpiry(Date.now(), MONITOR_ADVANCE_LEASE_MS), job.id, space.id).run();
+    ).bind(advanceLockToken, monitorLeaseExpiry(Date.now(), MONITOR_ADVANCE_LEASE_MS), job.id, space.id, payload.expectedCheckpoint ?? job.checkpoint).run();
     if (!Number(advanceLock.meta?.changes || 0)) {
       advanceLockToken = "";
       return Response.json(await readRunState(database, space, {
@@ -7428,10 +7443,17 @@ export async function POST(request: Request) {
       leaseGeneration,
       advanceLockToken,
     });
+    if (await pruneExplicitlyWithdrawnScanWork(database, space.id, work)) {
+      await saveScanWorkQueue(database, job.id, work);
+    }
     const readOwnedState = async (extra: Record<string, unknown> = {}) => {
       await leaseHeartbeat?.assertOwned();
-      return readRunState(database, space, {
+      const progressOnly = new URL(request.url).searchParams.get("progress") === "1" &&
+        (job.checkpoint === "fresh_deduplicating" || job.checkpoint.startsWith("discovering_"));
+      const readProgress = progressOnly ? readMonitorPipelineState : readRunState;
+      return readProgress(database, space, {
         ...extra,
+        progressOnly,
         leaseOwner: true,
         leaseToken: lockToken,
         leaseGeneration,
@@ -7558,7 +7580,7 @@ export async function POST(request: Request) {
       const completedAt = new Date();
       const reviewableIds = new Set(candidates.map((candidate) => candidate.canonicalId));
       const reviewableReviews = reviews.filter((review) => reviewableIds.has(review.canonicalId));
-      const reconciledReviews = await reconcileRecommendedReviewTracks(database, enrichedSpace, user.userId, candidates, reviewableReviews, apiKey);
+      const reconciledReviews = await reconcileRecommendedReviewTracks(database, await getSpaceWithMemory(), user.userId, candidates, reviewableReviews, apiKey);
       // Re-run the guarded persistence even when route reconciliation made no
       // change: a user may have withdrawn a paper while that LLM call was in flight.
       const finalizedReviews = await persistReviewBatch(database, space.id, job.id, candidates, reconciledReviews);
@@ -7642,7 +7664,7 @@ export async function POST(request: Request) {
           metadata: { completionState: completion.state, verificationPending, verificationFailed, ...completion, rejectionBreakdown },
         });
       }
-      await generateDailyBrief(database, enrichedSpace, user.userId, job.id, candidates, finalizedReviews, {
+      await generateDailyBrief(database, await getSpaceWithMemory(), user.userId, job.id, candidates, finalizedReviews, {
         scanned: job.discovered_count,
         newCandidates: work.newCandidateCount,
         duplicates: duplicateCount,
@@ -7756,7 +7778,7 @@ export async function POST(request: Request) {
         outcome: recommended ? "success" : verificationPending || work.deepDeferredIds.length ? "degraded" : "info",
         message: "Internal fresh-paper yield and failure attribution was recorded for adaptive discovery calibration",
         metadata: {
-          profileKey: preference.profileKey,
+          profileKey: (await getPreference()).profileKey,
           qualityGateUnchanged: true,
           currentDiscoveryPool: work.currentCandidateIds.length,
           guardedFallbackReviews: work.guardedFallbackIds.length,
@@ -7867,18 +7889,18 @@ export async function POST(request: Request) {
     try {
       if (job.checkpoint === "planning" || job.checkpoint === "queued") {
         await setStage("planning", "scanning", 5, "DeepSeek 正在规划本轮检索");
-        work.frozenQueryPlan = await ensureDailyQueryPlan(database, enrichedSpace, user.userId, preference, apiKey);
+        work.frozenQueryPlan = await ensureDailyQueryPlan(database, await getSpaceWithMemory(), user.userId, await getPreference(), apiKey);
         await saveScanWorkQueue(database, job.id, work);
         await setStage("discovering_days", "discovering_days", 10, "正在检索近 14 天", "days");
       } else if (["discovering_days", "discovering_months", "discovering_years"].includes(job.checkpoint)) {
         const horizonKey = job.checkpoint.replace("discovering_", "") as Horizon;
         const horizon = HORIZONS.find((item) => item.key === horizonKey)!;
-        const queryPlan = work.frozenQueryPlan || await ensureDailyQueryPlan(database, enrichedSpace, user.userId, preference, apiKey);
+        const queryPlan = work.frozenQueryPlan || await ensureDailyQueryPlan(database, await getSpaceWithMemory(), user.userId, await getPreference(), apiKey);
         if (!work.frozenQueryPlan) {
           work.frozenQueryPlan = queryPlan;
           await saveScanWorkQueue(database, job.id, work);
         }
-        const batch = await fetchHorizon(database, enrichedSpace, horizon, new Date(), preference.priorityVenues, preference.trackedAuthors, preference.profileKey, Math.max(0, run?.discovery_round || 0), job.id, job.discovered_count, queryPlan);
+        const batch = await fetchHorizon(database, await getSpaceWithMemory(), horizon, new Date(), (await getPreference()).priorityVenues, (await getPreference()).trackedAuthors, (await getPreference()).profileKey, Math.max(0, run?.discovery_round || 0), job.id, job.discovered_count, queryPlan);
         const stored = await persistCandidatePool(database, space.id, batch.candidates);
         const newlyDiscoveredIds = stored.newCanonicalIds;
         const newCandidates = stored.newCandidateCount;
@@ -8026,7 +8048,7 @@ export async function POST(request: Request) {
           await database.prepare(
             "UPDATE monitor_scan_jobs SET current_source = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
           ).bind(`DeepSeek 正在筛选第 ${batchStart}–${batchEnd} / ${work.candidateIds.length} 篇；本批完成后自动保存`, job.id).run();
-          const result = await quickScreenCandidates(database, enrichedSpace, user.userId, candidates, apiKey, "fast", job.id);
+          const result = await quickScreenCandidates(database, await getSpaceWithMemory(), user.userId, candidates, apiKey, "fast", job.id);
           const persistedScreens = await persistQuickScreens(database, space.id, result.screens);
           const byId = new Map(work.screens.map((screen) => [screen.canonicalId, screen]));
           for (const screen of persistedScreens) byId.set(screen.canonicalId, screen);
@@ -8082,7 +8104,7 @@ export async function POST(request: Request) {
             work.guardedFallbackIds = chooseGuardedFallbackDeepCandidateIds(
               candidates,
               work.screens,
-              preference.profileKey,
+              (await getPreference()).profileKey,
               work.freshLaneActive ? 1 : 2,
             );
             work.deepIds = [...work.guardedFallbackIds];
@@ -8091,11 +8113,11 @@ export async function POST(request: Request) {
               scanJobId: job.id,
               kind: "guarded_deep_review_handoff",
               stage: "screening",
-              source: preference.profileKey,
+              source: (await getPreference()).profileKey,
               outcome: "info",
               message: "A zero-yield fast-screen batch handed a bounded evidence-ready near miss to deep review without changing the recommendation gate",
               metadata: {
-                profileKey: preference.profileKey,
+                profileKey: (await getPreference()).profileKey,
                 selectedIds: work.guardedFallbackIds,
                 maximumFallbackReviews: work.freshLaneActive ? 1 : 2,
                 qualityGateUnchanged: true,
@@ -8130,7 +8152,7 @@ export async function POST(request: Request) {
         }
       } else if (job.checkpoint === "rescue_screening") {
         const candidates = await pendingCandidateQueue(database, space.id, work.rescueScreenIds);
-        const result = await quickScreenCandidates(database, enrichedSpace, user.userId, candidates, apiKey, "rescue", job.id);
+        const result = await quickScreenCandidates(database, await getSpaceWithMemory(), user.userId, candidates, apiKey, "rescue", job.id);
         const persistedScreens = await persistQuickScreens(database, space.id, result.screens);
         const byId = new Map(work.screens.map((screen) => [screen.canonicalId, screen]));
         for (const screen of persistedScreens) byId.set(screen.canonicalId, screen);
@@ -8223,7 +8245,7 @@ export async function POST(request: Request) {
           await database.prepare(
             "UPDATE monitor_scan_jobs SET current_source = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
           ).bind(`DeepSeek 正在解读第 ${batchStart}${batchEnd > batchStart ? `–${batchEnd}` : ""} / ${work.deepIds.length} 篇；任一篇完成都会立即保存`, job.id).run();
-          const result = await runIncrementalDeepReview(database, enrichedSpace, user.userId, preference.priorityVenues, candidates, job.id, lockToken, apiKey, async (savedReviews) => {
+          const result = await runIncrementalDeepReview(database, await getSpaceWithMemory(), user.userId, (await getPreference()).priorityVenues, candidates, job.id, lockToken, apiKey, async (savedReviews) => {
             work.deepCompletedIds = Array.from(new Set([...work.deepCompletedIds, ...savedReviews.map((review) => review.canonicalId)]));
             work.deepFailureCount = 0;
             await saveScanWorkQueue(database, job.id, work);

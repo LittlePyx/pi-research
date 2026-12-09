@@ -34,10 +34,10 @@ test('a canceled advance or response body follows the saved job without a duplic
 test('busy storage resumes the same fenced job after a confirmed checkpoint transition',async()=>{
   const calls=[],starting={...active,scanJob:{id:'same-job',checkpoint:'fresh_deduplicating'}};
   const responses=[Response.json({code:'workspace_busy'},{status:503,headers:{'Retry-After':'10'}}),
-    Response.json({monitor:{...active,scanJob:{id:'same-job',checkpoint:'screening'}}}),Response.json({monitor:ready})];
+    Response.json({monitor:{...active,leaseActive:true,advanceInFlight:false,scanJob:{id:'same-job',checkpoint:'screening'}}}),Response.json({monitor:ready})];
   const result=await run(async(url,init)=>{calls.push([url,init]);return responses.shift()})('space',starting,()=>{});
   assert.equal(result.status,'ready');assert.equal(calls.length,3);assert.match(calls[1][0],/pipeline=1/);
-  assert.deepEqual(JSON.parse(calls[0][1].body),JSON.parse(calls[2][1].body));
+  assert.deepEqual({...JSON.parse(calls[0][1].body), expectedCheckpoint:'screening'},JSON.parse(calls[2][1].body));
 });
 test('a canceled view stops recovery and explicit server rejection stays visible', async () => {
   let canceled = false, calls = 0;
@@ -47,4 +47,32 @@ test('a canceled view stops recovery and explicit server rejection stays visible
   assert.deepEqual(result, active);
   await assert.rejects(run(async () => ({ ok: false, json: async () => ({ error: 'explicit server failure' }) }))(
     'space', active, () => {}), /explicit server failure/);
+});
+
+test('an unchanged deduplication checkpoint resumes once under its original lease', async () => {
+  const initial = {...active, scanJob: {id: 'same-job', checkpoint: 'fresh_deduplicating'}};
+  const saved = {...initial, leaseActive: true, advanceInFlight: false, automation: {paused: true, pauseReason: 'user_paused'}};
+  const busy = () => Response.json({code: 'workspace_busy'}, {status: 503, headers: {'Retry-After': '10'}});
+  for (const [overrides, checkpoint, retry] of [
+    [{}, 'fresh_deduplicating', true],
+    [{advanceInFlight: true}, 'fresh_deduplicating', false],
+    [{leaseGeneration: 2}, 'fresh_deduplicating', false],
+    [{leaseActive: false}, 'fresh_deduplicating', false],
+    [{scanJob: {id: 'other-job', checkpoint: 'fresh_deduplicating'}}, 'fresh_deduplicating', false],
+    [{automation: {paused: true, pauseReason: 'model_unavailable'}}, 'fresh_deduplicating', false],
+    [{}, 'screening', false],
+    [{}, 'discovering_days', false],
+  ]) {
+    const calls = [];
+    const start = {...initial, scanJob: {...initial.scanJob, checkpoint}};
+    const observation = {...saved, scanJob: start.scanJob, ...overrides};
+    const fetch = async (url, init = {}) => {
+      calls.push(init.body ? JSON.parse(init.body) : 'read');
+      if (calls.length === 1 || (retry && calls.length === 3)) return busy();
+      return Response.json({monitor: calls.length === 2 ? observation : ready});
+    };
+    assert.equal((await run(fetch)('space', start, () => {})).status, 'ready');
+    assert.deepEqual(calls.map(v => v.action || v), retry ? ['advance','read','advance','read'] : ['advance','read','read']);
+    if (retry) assert.deepEqual(calls[2], {...calls[0], expectedCheckpoint: checkpoint});
+  }
 });

@@ -192,3 +192,18 @@ test("single-flight migration preserves jobs while fencing legacy duplicates", a
   ]);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM monitor_scan_jobs").get().count, 2);
 });
+test("the advance claim rejects a stale checkpoint even with a free lock", async () => {
+  const db = leaseDatabase();
+  try {
+    db.exec(`ALTER TABLE monitor_scan_jobs ADD COLUMN checkpoint TEXT;
+      ALTER TABLE monitor_scan_jobs ADD COLUMN updated_at TEXT;
+      INSERT INTO monitor_scan_jobs (id,space_id,status,checkpoint) VALUES ('job','space','scanning','screening')`);
+    const route = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
+    const sql = route.match(/const advanceLock = await database\.prepare\(\s*`([^`]+)`/)[1];
+    const claim = db.prepare(sql);
+    const attempt = checkpoint => claim.run('owner', '2099-01-01', 'job', 'space', checkpoint).changes;
+    assert.equal(attempt('fresh_deduplicating'), 0);
+    assert.equal(attempt('screening'), 1);
+    assert.equal(attempt('screening'), 0);
+  } finally { db.close(); }
+});

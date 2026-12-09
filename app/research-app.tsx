@@ -496,6 +496,9 @@ type MonitorState = {
   leaseToken?: string | null;
   leaseGeneration?: number;
   leaseExpiresAt?: string | null;
+  leaseActive?: boolean;
+  advanceInFlight?: boolean;
+  progressOnly?: boolean;
   idempotentReplay?: boolean;
   automationDeferred?: boolean;
   cadenceHours: number;
@@ -1671,18 +1674,19 @@ async function advanceMonitorPipeline(
   trigger: "manual" | "visit" = "manual",
 ): Promise<MonitorState> {
   let current = initialMonitor;
-  let reconciledBusy=false;
+  let reconciledBusy = false;
+  let expectedCheckpoint: string | undefined;
   for (let step = 0; step < 64 && !isCancelled(); step += 1) {
     if (["ready", "error"].includes(current.status)||pipelinePaused(current, trigger)) break;
     let response: Response;
     let data: { monitor?: MonitorState; error?: string; code?:string };
     try {
-      response = await fetch("/api/monitor", {
+      response = await fetch("/api/monitor?progress=1", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           spaceId,
-          action: "advance", trigger,
+          action: "advance", trigger, expectedCheckpoint,
           jobId: current.scanJob?.id,
           leaseToken: current.leaseToken,
           leaseGeneration: current.leaseGeneration,
@@ -1697,26 +1701,35 @@ async function advanceMonitorPipeline(
       return followMonitorPipeline(spaceId, current, onUpdate, isCancelled, trigger);
     }
     if (data.monitor) {
-      current = data.monitor;
+      const update = data.monitor;
+      current = update.progressOnly && current.scanJob && update.scanJob?.id === current.scanJob.id
+        ? {...current, ...update, automation: {...current.automation, ...update.automation} as MonitorState["automation"],
+            scanJob: {...current.scanJob, ...update.scanJob}}
+        : update;
       if (!isCancelled()) onUpdate(current);
     }
-    if(!reconciledBusy && response.status===503 && data.code==="workspace_busy" && current.leaseToken && current.scanJob?.id){
-      reconciledBusy=true;
-      const delay=Math.max(10, Math.min(60,Number(response.headers.get("Retry-After"))||10));
-      await new Promise(resolve=>window.setTimeout(resolve,delay*1000));
-      if(isCancelled())return current;
-      try{
-        const check=await fetch("/api/monitor?pipeline=1&spaceId="+encodeURIComponent(spaceId),{cache:"no-store",signal:AbortSignal.timeout(15000)});
-        const saved=check.ok?(await check.json() as {monitor?:MonitorState}).monitor:null;
-        // Only continue under the original fencing token after a committed stage transition.
-        if(saved?.scanJob?.id===current.scanJob.id && saved.leaseGeneration===current.leaseGeneration &&
-          saved.scanJob.checkpoint && saved.scanJob.checkpoint!==current.scanJob.checkpoint && isMonitorScanning(saved.status)){
-          current={...current,status:saved.status,scanJob:{...current.scanJob,checkpoint:saved.scanJob.checkpoint}};
+    expectedCheckpoint = undefined;
+    if (!reconciledBusy && response.status === 503 && data.code === "workspace_busy" && current.leaseToken && current.scanJob?.id) {
+      reconciledBusy = true;
+      const delay = Math.max(10, Math.min(60, Number(response.headers.get("Retry-After")) || 10));
+      await new Promise(resolve => window.setTimeout(resolve, delay * 1000));
+      if (isCancelled()) return current;
+      try {
+        const check = await fetch("/api/monitor?pipeline=1&spaceId=" + encodeURIComponent(spaceId), { cache: "no-store", signal: AbortSignal.timeout(15000) });
+        const saved = check.ok ? (await check.json() as {monitor?: MonitorState}).monitor : null;
+        const checkpoint = saved?.scanJob?.checkpoint;
+        if (saved?.scanJob?.id === current.scanJob.id && saved.leaseGeneration === current.leaseGeneration &&
+            saved.leaseActive && saved.advanceInFlight === false && isMonitorScanning(saved.status) && !pipelinePaused(saved, trigger) &&
+            checkpoint && (checkpoint !== current.scanJob.checkpoint || checkpoint === "fresh_deduplicating")) {
+          // This local deduplication stage can be rebuilt from its frozen candidate IDs.
+          // The server compares the checkpoint atomically when claiming the advance.
+          current = {...current, status: saved.status, scanJob: {...current.scanJob, checkpoint}};
+          expectedCheckpoint = checkpoint;
           continue;
         }
-      }catch{/* An uncertain read follows the existing lease recovery path. */}
+      } catch { /* An uncertain read follows the normal lease recovery path. */ }
     }
-    if(response.ok)reconciledBusy=false;
+    if (response.ok) reconciledBusy = false;
     if (!data.monitor && (response.ok || response.status === 408 || response.status === 429 || response.status >= 500)) {
       return followMonitorPipeline(spaceId, current, onUpdate, isCancelled, trigger);
     }
