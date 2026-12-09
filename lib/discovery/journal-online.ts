@@ -219,9 +219,6 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
     }
     await Promise.all([worker(), worker()]);
   }
-  async function readSupplemental() {
-    for (let index=primary.length; index<journals.length; index++) await readJournal(index);
-  }
-  await Promise.all([readPrimary(), readSupplemental()]);
+  await Promise.all([readPrimary(), ...journals.slice(primary.length).map((_,index) => readJournal(primary.length + index))]);
   return { feeds, seedErrors, fallbackIssns, fallbackError };
 }

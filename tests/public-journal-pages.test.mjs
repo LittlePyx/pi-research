@@ -193,9 +193,9 @@ test('one successful seed filling five journals still resolves a failed topic fr
     });
     const pending=discoverOnlineJournalWorks([successful,missing],'2026-12-09',read,read.remember,read.load,read.observedSamples);
     try {
-      await primaryRequested.promise;
+      await Promise.race([primaryRequested.promise,pending]);
       await new Promise(resolve=>setImmediate(resolve));
-      assert.ok(paths.some(u=>u.pathname==='/journals/'+extras[0]+'/works'),'supplementary live pages start while the main directory is blocked');
+      for (const id of extras.slice(0,2)) assert.ok(paths.some(u=>u.pathname==='/journals/'+id+'/works'),'each supplemental live read starts while the main directory is blocked');
     } finally { releasePrimary.resolve(); }
     const result=await pending;
     assert.equal(result.seedErrors.length,1);
