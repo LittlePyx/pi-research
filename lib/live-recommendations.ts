@@ -1,0 +1,39 @@
+import {monitorPaperNotDismissedSql} from './monitor-route-planning';
+
+export type LivePaper = {
+  id:string; title:string; authors:string; venue:string; publishedAt:string|null; doi:string|null; url:string;
+  contributionZh:string; contributionEn:string; whyZh:string; whyEn:string;
+  focusZh:string; focusEn:string; checkZh:string; checkEn:string; verifiedAt:string;
+};
+export type LiveReading = {jobId:string|null; running:boolean; lastRunAt:string|null; papers:LivePaper[]};
+
+export async function readLiveRecommendations(db:D1Database, spaceId:string):Promise<LiveReading> {
+  const run = await db.prepare(`SELECT r.last_run_at AS lastRunAt, j.id AS jobId
+    FROM monitor_runs r LEFT JOIN monitor_scan_jobs j ON j.id=r.active_job_id AND j.space_id=r.space_id
+      AND j.status NOT IN ('ready','error')
+      AND COALESCE(json_extract(j.work_queue_json,'$.scanMode'),'') != 'quality_queue'
+      AND (j.resume_of_job_id IS NULL OR EXISTS (SELECT 1 FROM monitor_scan_jobs prior
+        WHERE prior.id=j.resume_of_job_id AND prior.space_id=j.space_id AND prior.status='error'))
+    WHERE r.space_id=?`).bind(spaceId).first<{lastRunAt:string|null;jobId:string|null}>();
+  const jobId = run?.jobId || null;
+  let papers:LivePaper[] = [];
+  if (jobId) {
+    const result = await db.prepare(`SELECT p.id,p.title,p.authors,p.venue,p.published_at AS publishedAt,p.doi,p.url,
+      COALESCE(NULLIF(i.contribution_zh,''),i.summary_zh) AS contributionZh,
+      COALESCE(NULLIF(i.contribution_en,''),i.summary_en) AS contributionEn,
+      i.why_read_zh AS whyZh,i.why_read_en AS whyEn,i.reading_focus_zh AS focusZh,i.reading_focus_en AS focusEn,
+      i.limitations_zh AS checkZh,i.limitations_en AS checkEn,a.reviewed_at AS verifiedAt
+      FROM recommendation_audit_events a JOIN monitored_papers p ON p.id=a.paper_id AND p.space_id=a.space_id
+      JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id
+      JOIN monitor_runs r ON r.space_id=a.space_id AND r.active_job_id=a.scan_job_id
+      WHERE a.space_id=? AND a.scan_job_id=? AND a.is_paper=1 AND a.decision='recommended'
+        AND a.recommended=1 AND a.verification_status IN ('verified','revised')
+        AND i.llm_recommended=1 AND i.verification_status IN ('verified','revised')
+        AND ${monitorPaperNotDismissedSql('p.space_id','p.id')}
+        AND NOT EXISTS (SELECT 1 FROM paper_delivery_state d WHERE d.space_id=p.space_id AND d.paper_id=p.id
+          AND julianday(d.snoozed_until)>julianday('now'))
+      ORDER BY datetime(a.reviewed_at),a.rowid LIMIT 6`).bind(spaceId,jobId).all<LivePaper>();
+    papers = result.results;
+  }
+  return {jobId, running:Boolean(jobId), lastRunAt:run?.lastRunAt || null, papers};
+}

@@ -7,6 +7,7 @@ import {MathText} from './math-text';
 import './research-entry.css';
 import type {PaperFigure as SavedCover} from '../../lib/paper-figure';
 import {editorialPaperFigure} from '../../lib/editorial-paper-figure';
+import type {LivePaper} from '../../lib/live-recommendations';
 import type {TaskBriefView} from '../../lib/task-brief';
 import {TaskBriefEvidence} from './task-brief-evidence';
 import {publishedBriefReading,taskBriefReading} from '../../lib/task-brief-presentation.mjs';
@@ -37,7 +38,7 @@ function checkedResult(value:unknown, requireGoal=false):Result {
  if(data.papers.some(p=>!p||typeof p.id!=='string'||typeof p.title!=='string'))throw Error('Invalid reading response');
  return data;
 }
-export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations,todayCovers}: {
+export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations,todayCovers,livePapers=[]}: {
  spaceId:string;spaceName?:string;fieldDescription?:string;locale:'zh'|'en';demo:boolean;refreshKey:string;scanStatus:string;blocked:string;
  onDiscover:()=>void;onRead:(id:string,task?:{trackId:string;question:string})=>void;onRoute:(id:string)=>void;onSaved:()=>void;onReadingList:(ids:string[])=>void;
  resume:{id:string;title:string;readingNote:string}|null;onProgress:()=>void;
@@ -46,6 +47,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  searchPapers?:{id:string;researchProblemId?:string}[];
  taskBrief?:TaskBriefView|null;taskBriefError?:boolean;retryTaskBrief?:()=>void;overview?:DigestOverviewData|null;onLibrary?:()=>void;discoveryNoticeVisible?:boolean;
  mode?:"home"|"reading"|"discovery";fallbackPapers?:Reading[];onFeaturedReadings?:(ids:string[])=>void;
+ livePapers?:LivePaper[];
  published?:boolean;archived?:boolean;briefLoading?:boolean;unreadRecommendations?:ReactNode;todayCovers?:{covers?:Record<string,SavedCover>;readyFor:(id:string)=>boolean};
 }) {
  const zh=locale==='zh';
@@ -145,7 +147,9 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const queued=visiblePapers.filter(p=>p.id!==resume?.id);
  const taskReadings=taskBriefReading(currentBrief,goal?.id,excludedReadingIds);
  const usingTaskReadings=published?Boolean(currentBrief&&currentBrief.job.trigger!=='legacy'):Boolean(taskReadings?.some(p=>p.id!==resume?.id));
- const homeReadings=published?publishedBriefReading(currentBrief):(usingTaskReadings?taskReadings!:(goal?queued:fallbackPapers)).filter((p,i,a)=>p.id!==resume?.id&&!excludedReadingIds.includes(p.id)&&a.findIndex(x=>x.id===p.id)===i);
+ const liveIssue=published&&!archived&&livePapers.length>0;
+ const editionReadings=liveIssue?livePapers:publishedBriefReading(currentBrief);
+ const homeReadings=published?editionReadings:(usingTaskReadings?taskReadings!:(goal?queued:fallbackPapers)).filter((p,i,a)=>p.id!==resume?.id&&!excludedReadingIds.includes(p.id)&&a.findIndex(x=>x.id===p.id)===i);
  const digestPapers=homeReadings.slice(0,3);
  const moreReadings=homeReadings.slice(3);
  const featuredKey=mode==='home'&&!editing&&(published||!readError&&result)?homeReadings.map(p=>p.id).join('|'):'';
@@ -157,7 +161,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const showNextAction=emptyHome&&result&&!readError&&!editing&&!(viewProgress&&discoveryNoticeVisible);
  const metadataFor=(id:string)=>{
   const record=currentBrief?.records.find(r=>r.paperId===id);
-  const paper=bibliography.find(p=>p.id===id);
+  const paper=(liveIssue?livePapers.find(p=>p.id===id):undefined)||bibliography.find(p=>p.id===id);
   return record?{...paper,...record,url:record.url||paper?.url,doi:record.doi||paper?.doi}:paper;
  };
  const readingFigure=(id:string,defer=false,thumbnail=false)=>{
@@ -232,7 +236,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
         const date=meta?.publishedAt?.slice(0,10);
         const ageLabel=published&&editionDay&&date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<=editionDay
           ? recentInEdition(date,editionDay)?(zh?'近两周新作':'Past two weeks'):(zh?'往期相关研究':'Earlier research') : undefined;
-        return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:sample?.[zh?2:3]||(zh?editorial?.role:undefined)||ageLabel||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
+        return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:liveIssue?(zh?'本轮已核验':'Verified this scan'):sample?.[zh?2:3]||(zh?editorial?.role:undefined)||ageLabel||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
           authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:editorial?.date||date,
           source:sourceFigure?.sourceNote==='public_pdf'?sourceFigure.sourceUrl:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,
           finding:zh?p.contributionZh:p.contributionEn,reason:zh?p.whyZh:p.whyEn,focus:zh?p.focusZh:p.focusEn,limit:zh?p.checkZh:p.checkEn,

@@ -25,6 +25,24 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
   assert.equal((await call('/capture',input)).status,200);
   await sql([{sql:"INSERT INTO paper_thumbnails(paper_key,state,metadata_json,image) VALUES('doi:10.fixture/p','ready',?,X'01')",
    values:[JSON.stringify({label:'1',caption:'System diagram',sourceUrl:'https://example.test/p#fig1'})]}]);
+  const live = async () => {
+   const response = await call('/api/task-brief?spaceId=s&live=1');
+   assert.equal(response.status,200,await response.clone().text());
+   return response.json();
+  };
+  await sql([insert('monitor_runs',{id:'r',space_id:'s',active_job_id:'new',status:'deep_reviewing'}),
+   {sql:"UPDATE monitor_scan_jobs SET status='deep_reviewing' WHERE id='new'"},
+   {sql:"UPDATE paper_insights SET verification_status='verified' WHERE paper_id='p'"},
+   insert('recommendation_audit_events',{id:'a1',space_id:'s',scan_job_id:'old',paper_id:'p',decision:'recommended',is_paper:1,recommended:1,horizon:'days',verification_status:'verified'}),
+   insert('recommendation_audit_events',{id:'a2',space_id:'s',scan_job_id:'new',paper_id:'p',decision:'verification_pending',is_paper:1,recommended:0,horizon:'days',verification_status:'pending'})]);
+  assert.deepEqual((await live()).papers,[],'old approval cannot publish a draft from the active job');
+  await sql([{sql:"UPDATE recommendation_audit_events SET recommended=1,decision='recommended',verification_status='revised' WHERE id='a2'"}]);
+  assert.deepEqual((await live()).papers.map(p=>p.id),['p'],'an independently verified paper is readable before the current job has an edition');
+  assert.equal((await call('/api/task-brief?spaceId=s&live=1',null,'other-owner-000000000000')).status,404);
+  await sql([{sql:"UPDATE paper_insights SET verification_status='degraded' WHERE paper_id='p'"}]);
+  assert.deepEqual((await live()).papers,[],'withdrawn verification removes a live card');
+  await sql([{sql:"UPDATE monitor_runs SET active_job_id=NULL,status='ready' WHERE id='r'"}]);
+  assert.equal((await live()).running,false);
   const original=await get('jobId=old&evidence=1');assert.equal(original.job.id,'old');assert.equal(original.scope.problemId,'problem-frozen');assert.deepEqual(original.plan.years,['foundations']);assert.equal(original.records[0].abstractHash,createHash('sha256').update(candidate.abstractText).digest('hex'));
   await call('/capture',input);assert.equal((await sql([{sql:'SELECT COUNT(*) n FROM monitor_task_briefs'}]))[0].results[0].n,1,'repeated capture is idempotent');
   await sql([{sql:"UPDATE paper_insights SET abstract_text='Later source text',llm_recommended=0 WHERE paper_id='p'"}]);
