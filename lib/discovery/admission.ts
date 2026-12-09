@@ -66,7 +66,7 @@ function objectEvidence(text:string) {
 // in the abstract. Expand the broad class only; narrow requested classes keep
 // their own meanings. Focus and observing context still have to match.
 function subjectAliases(aliases: string[]) {
-  if (!aliases.some(alias=>/^(?:exoplanets?|extrasolar planets?|系外行星)$/.test(alias))) return aliases;
+  if (!aliases.some(alias=>/^(?:(?:transiting )?exoplanets?|extrasolar planets?|系外行星)$/.test(alias))) return aliases;
   return [...new Set([...aliases,"sub neptune","mini neptune","super earth","super jovian","hot jupiter","warm jupiter","超级地球","亚海王星","迷你海王星","热木星"])];
 }
 
@@ -113,6 +113,9 @@ export function discoveryAdmission(name:string,scope:string,coreQueries:string[]
   const compiled = rules.map(rule => ({
     subject: subjectAliases(rule.subject.filter(alias => !rule.context?.includes(alias))).map(phrase),
     focus: rule.focus.map(phrase),
+    // The observed result may say "a mass of 13.9" instead of "planet mass".
+    // Only substitute for an equivalent broad measurement in this same rule.
+    acceptsMeasuredPlanet: rule.focus.some(alias=>/^(?:(?:planetary|planet|bulk) (?:masses|mass|density|densities)|(?:rv |radial velocity )?(?:mass measurements?|mass determination)|(?:radial velocity|rv) confirmation|行星质量|行星密度|质量测量|密度测量|径向速度确认)$/u.test(alias)),
     context: (rule.context || []).map(phrase),
   }));
   const coreGroups = coreQueries.map(positiveResearchScope).map(terms).filter(group=>group.length>=3).map(group=>group.map(phrase));
@@ -125,14 +128,15 @@ export function discoveryAdmission(name:string,scope:string,coreQueries:string[]
     if (needsTessDiscovery && contradictsTessDiscovery(raw)) return false;
     const scientificText=objectEvidence(raw);
     if (needsVelocities && !hasVelocityObservations(scientificText)) return false;
-    if (needsVelocities && needsTessDiscovery &&
+    const confirmedScope = needsVelocities && needsTessDiscovery;
+    if (confirmedScope &&
         (!/\bTESS\b|transiting exoplanet survey satellite/iu.test(raw) ||
          !hasPlanetMassResult(candidate.title || "",scientificText))) return false;
     const studied=normalized(scientificText);
     if (compiled.length) {
       const inContext = compiled.filter(rule=>!rule.context.length || rule.context.some(hit=>hit(text)));
       if (!inContext.length) return false;
-      if (inContext.some(rule=>rule.subject.some(hit=>hit(studied)) && (!rule.focus.length || rule.focus.some(hit=>hit(text))))) return true;
+      if (inContext.some(rule=>rule.subject.some(hit=>hit(studied)) && (!rule.focus.length || rule.focus.some(hit=>hit(text)) || (confirmedScope && rule.acceptsMeasuredPlanet)))) return true;
       // A nearly literal hit on a specific core query may use terminology absent
       // from the planned aliases. A single generic keyword is never this fallback.
       const fallbackText = inContext.some(rule=>rule.subject.some(hit=>hit(studied))) ? studied : title;

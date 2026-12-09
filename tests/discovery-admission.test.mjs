@@ -89,3 +89,11 @@ test('missing model rules still require a planetary mass result and the specifie
   assert.equal(fn(paper('Transiting planet confirmation from TESS','We analyzed radial velocity measurements. We determined a mass of 13.9 Earth masses.')),true);
   assert.equal(fn(paper('A high-density sub-Neptune','We used TESS and radial velocity data. We confirm the planet with a radius of radiusb and a mass of massb.')),true);
 });
+
+test('a documented measured quantity satisfies the matching planner concept even when the exact term is absent',()=>{
+  const scope='关注 TESS 凌日巡天发现的行星，用地面径向速度测量质量或密度。';
+  const source=paper('A sub-Neptune and a giant in a binary','The inner planet was detected by TESS. We used HARPS-N data and report a mass of 13.9 and a bulk density of 2.58.');
+  const fn=(focus)=>discoveryAdmission('TESS',scope,[],parseTopicRules([{subject:['transiting exoplanet'],focus,context:['TESS']}]));
+  assert.equal(fn(['planet mass','planetary density'])(source),true);
+  assert.equal(fn(['atmospheric escape rate'])(source),false);
+});
