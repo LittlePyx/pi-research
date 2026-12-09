@@ -36,6 +36,18 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
    insert('recommendation_audit_events',{id:'a1',space_id:'s',scan_job_id:'old',paper_id:'p',decision:'recommended',is_paper:1,recommended:1,horizon:'days',verification_status:'verified'}),
    insert('recommendation_audit_events',{id:'a2',space_id:'s',scan_job_id:'new',paper_id:'p',decision:'verification_pending',is_paper:1,recommended:0,horizon:'days',verification_status:'pending'})]);
   assert.deepEqual((await live()).papers,[],'old approval cannot publish a draft from the active job');
+  const originPath='/api/library-catalog?spaceId=s&paperId=p&origins=1';
+  await sql([
+   insert('monitor_candidate_sources',{id:'paper-origin',space_id:'s',paper_id:'p',source_key:'fixture-source',channel:'topic',query_key:'q',appearances:3}),
+   ...['days','months'].map(horizon=>insert('monitor_discovery_coverage',{id:'coverage-'+horizon,space_id:'s',source_key:'fixture-source',channel:'topic',query_key:'q',query_text:'topic query',horizon,attempt_count:2})),
+   insert('monitor_discovery_coverage',{id:'unrelated-key',space_id:'s',source_key:'fixture-source',channel:'topic',query_key:'other',query_text:'other query',horizon:'years'}),
+  ]);
+  const origins=await (await call(originPath)).json();
+  assert.equal(origins.paper.id,'p');assert.equal(origins.observations.length,1);
+  assert.equal(origins.observations[0].appearances,3);
+  assert.deepEqual(origins.coverage.map(x=>[x.horizon,x.queryText,x.attempts]),[['days','topic query',2],['months','topic query',2]]);
+  assert.equal((await call(originPath,null,'other-owner-000000000000')).status,404);
+  assert.equal((await call(originPath.replace('paperId=p','paperId=missing'))).status,404);
   const auditPath='/api/task-brief?spaceId=s&jobId=new&auditPaperId=p&evidence=1';
   const savedAudit=await call(auditPath);
   assert.equal(savedAudit.status,200);

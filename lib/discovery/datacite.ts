@@ -1,4 +1,6 @@
-import { arxivIdFromUrl, discoverySearchTerms, normalizeWorkTitle } from "./arxiv.ts";
+import { normalizePublicationDoi, preprintDoi } from "../registry-doi.ts";
+import { arxivPublicationUrl } from "../publication-versions.ts";
+import { discoverySearchTerms, normalizeWorkTitle } from "./arxiv.ts";
 
 export type DataCiteArxivRecord = {
   arxivId: string;
@@ -19,6 +21,7 @@ type DataCitePayload = {
     id?: string;
     attributes?: {
       doi?: string;
+      types?: {resourceTypeGeneral?:string};
       url?: string;
       titles?: Array<{ title?: string }>;
       creators?: Array<{ name?: string; givenName?: string; familyName?: string }>;
@@ -89,7 +92,12 @@ export function parseDataCiteArxivRecords(payload: unknown): DataCiteArxivRecord
     const attributes = entry.attributes || {};
     const dataCiteDoi = String(attributes.doi || entry.id || "").trim().toLocaleLowerCase();
     const url = String(attributes.url || "").trim();
-    const arxivId = arxivIdFromDataCiteDoi(dataCiteDoi) || arxivIdFromUrl(url);
+    const objectUrl = arxivPublicationUrl(dataCiteDoi);
+    const urlIdentity = url ? arxivPublicationUrl(url) : null;
+    const objectType = attributes.types?.resourceTypeGeneral?.toLowerCase();
+    const validObject = objectUrl && (!entry.id || normalizePublicationDoi(entry.id) === normalizePublicationDoi(dataCiteDoi))
+      && (!url || (urlIdentity === objectUrl)) && (!objectType || ["preprint","text","journalarticle"].includes(objectType));
+    const arxivId = validObject ? arxivIdFromDataCiteDoi(dataCiteDoi) : "";
     const submitted = attributes.dates?.find((date) => date.dateType?.toLocaleLowerCase() === "submitted")?.date;
     const issued = attributes.dates?.find((date) => date.dateType?.toLocaleLowerCase() === "issued")?.date;
     const available = attributes.dates?.find((date) => date.dateType?.toLocaleLowerCase() === "available")?.date;
@@ -97,8 +105,11 @@ export function parseDataCiteArxivRecords(payload: unknown): DataCiteArxivRecord
       || attributes.descriptions?.[0]?.description || "";
     const category = attributes.subjects?.find((subject) => subject.subjectScheme?.toLocaleLowerCase() === "arxiv")?.subject || "";
     const categoryMatch = category.match(/\(([^()]+)\)\s*$/);
-    const publishedDoi = attributes.relatedIdentifiers?.find((related) => related.relationType === "IsVersionOf"
-      && related.relatedIdentifierType?.toLocaleUpperCase() === "DOI")?.relatedIdentifier?.trim().toLocaleLowerCase() || null;
+    const versionLinks = new Set((attributes.relatedIdentifiers || []).filter(related =>
+      (related.relationType === "IsVersionOf" || related.relationType === "IsIdenticalTo") &&
+      related.relatedIdentifierType?.toUpperCase() === "DOI")
+      .map(related => normalizePublicationDoi(related.relatedIdentifier)).filter(doi => doi && !preprintDoi(doi)));
+    const publishedDoi = versionLinks.size === 1 ? [...versionLinks][0] || null : null;
     return {
       arxivId,
       dataCiteDoi,

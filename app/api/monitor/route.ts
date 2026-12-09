@@ -1,3 +1,5 @@
+import { discoveryAdmission, parseTopicRules, positiveResearchScope, type TopicRule } from "../../../lib/discovery/admission";
+import { crossrefJournalIdentity } from "../../../lib/registry-identities";
 import { repairVerifiedPublicationLinks } from "../../../lib/publication-version-repair";
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { applyInitialSearchPauses, AUTOMATIC_CLAIM_GUARD, SET_SPACE_SEARCH_SQL } from "../../../lib/monitor-search-setting.mjs";
@@ -159,6 +161,8 @@ type Horizon = "days" | "months" | "years";
 type ScanTrigger = "manual" | "scheduled" | "visit";
 type CrossrefDate = { "date-parts"?: number[][] };
 type CrossrefItem = {
+  member?:string|number; resource?:{primary?:{URL?:string}};
+  relation?: Record<string, {id?:string; "id-type"?:string}[]>;
   ISSN?: string[];
   indexed?: {timestamp?: number};
   DOI?: string;
@@ -221,6 +225,7 @@ type SpaceRow = {
 type ExplorationMode = "focused" | "balanced" | "open";
 type PreferenceRow = { profile_key: string; priority_venues: string; tracked_authors: string; exploration_mode: string; user_modified: number };
 type QueryPlan = {
+  topicRules?: TopicRule[];
   problemQueries?: ProblemQueries;
   planDate: string;
   explorationMode: ExplorationMode;
@@ -997,6 +1002,7 @@ async function normalizeItem(item: CrossrefItem, horizon: Horizon): Promise<Omit
   const journal = item.type === "journal-article" && doi && !preprintDoi(doi);
   const version = journal ? {
     journalDoi:doi, journalVenue:venue || null, journalUrl:"https://doi.org/" + doi,
+    registryDois:crossrefJournalIdentity(doi,item.type,title,authors,item.relation,item.member,item.resource?.primary?.URL),
     journalPublishedOnline:online?.["date-parts"]?.[0]?.length === 3 ? crossrefPublicationDate({"published-online":online}) : null,
     journalPublishedAt:publishedAt,
   } : item.type === "posted-content" ? {preprintUrl:arxivPublicationUrl(doi) || item.URL || (doi ? "https://doi.org/"+doi : null), preprintPublishedAt:publishedAt} : {};
@@ -1137,7 +1143,8 @@ function rotatedSlice(items: string[], round: number, size: number) {
 
 function discoveryQueries(space: SpaceRow, horizon: typeof HORIZONS[number], profileKey: string, round: number, priorityVenues: string[], trackedAuthors: string[], queryPlan?: QueryPlan): DiscoveryQuery[] {
   const profile = getDomainProfile(profileKey);
-  const description = cleanText(`${space.name} ${space.description}`).slice(0, 320);
+  const scope = positiveResearchScope(space.description || "");
+  const description = cleanText(`${space.name} ${scope}`).slice(0, 320);
   const profileTerms = profile.keywords.filter(asciiOnly);
   const memoryTerms = `${space.discoveryMemoryContext ?? space.memoryContext ?? ""}; ${space.positiveExamples || ""}`.split(";").map(cleanText).filter((term) => term.length >= 4 && asciiOnly(term));
   const profileWindow = rotatedSlice(profileTerms, round, 3);
@@ -1146,8 +1153,12 @@ function discoveryQueries(space: SpaceRow, horizon: typeof HORIZONS[number], pro
   const authorWindow = rotatedSlice(trackedAuthors.filter(asciiOnly), round, horizon.key === "years" ? 2 : 3);
   const queries: DiscoveryQuery[] = [
     { key: "topic-anchor", sourceKey: "crossref:topic", query: description, sort: horizon.sort, rotating: false, channel: "topic" },
-    { key: "profile-cluster", sourceKey: "crossref:profile", query: `${space.description} ${profileWindow.join(" ")}`, sort: "relevance", rotating: true, channel: "topic" },
   ];
+  const coreQuery = queryPlan?.problemQueries?.[horizon.key] || queryPlan?.queries[horizon.key]?.[0];
+  if (profileWindow.length || !coreQuery) {
+    queries.push({ key:"profile-cluster", sourceKey:"crossref:profile", query:`${scope} ${profileWindow.join(" ")}`,
+      sort:"relevance", rotating:true, channel:"topic" });
+  }
   for (const [index, query] of (queryPlan?.queries[horizon.key] || []).entries()) {
     const problem = queryPlan?.problemQueries;
     const isProblem = problem && query === problem[horizon.key];
@@ -1171,7 +1182,7 @@ function discoveryQueries(space: SpaceRow, horizon: typeof HORIZONS[number], pro
     queries.push({
       key: "priority-journal",
       sourceKey: `crossref:journal:${(sourcePlanIssn(venue) || PRIORITY_JOURNAL_ISSNS.get(normalizeVenue(venue))) || normalizeVenue(venue)}`,
-      query: `${space.description} ${profileWindow.slice(0, 2).join(" ")}`,
+      query: `${scope} ${profileWindow.slice(0, 2).join(" ")}`,
       venue,
       sort: horizon.key === "years" ? "is-referenced-by-count" : horizon.key === "days" ? "published" : "relevance",
       rotating: horizon.key !== "days",
@@ -1183,7 +1194,7 @@ function discoveryQueries(space: SpaceRow, horizon: typeof HORIZONS[number], pro
     queries.push({
       key: "tracked-author",
       sourceKey: `crossref:author:${normalizeVenue(author)}`,
-      query: `${space.description} ${profileWindow.slice(0, 2).join(" ")}`,
+      query: `${scope} ${profileWindow.slice(0, 2).join(" ")}`,
       author,
       sort: horizon.key === "days" ? "published" : horizon.sort,
       rotating: horizon.key !== "days",
@@ -1194,7 +1205,7 @@ function discoveryQueries(space: SpaceRow, horizon: typeof HORIZONS[number], pro
     queries.push({
       key: "durable-cluster",
       sourceKey: "crossref:durable",
-      query: `${space.name} ${memoryWindow.join(" ") || profileWindow.join(" ")}`,
+      query: `${coreQuery || description} ${memoryWindow.join(" ") || profileWindow.join(" ")}`,
       sort: "is-referenced-by-count",
       rotating: true,
       channel: "topic",
@@ -1670,7 +1681,9 @@ async function setScanSource(database: D1Database, jobId: string, horizon: Horiz
   ).bind(horizon, source, progress, discoveredCount, jobId).run();
 }
 
-async function fetchOnlineJournalCandidates(database: D1Database, spaceId: string, queries: string[], now: Date, reader: ReturnType<typeof createCrossrefReader<CrossrefPage>>, timing: Record<string, number>) {
+type TopicAdmission = ReturnType<typeof discoveryAdmission>;
+
+async function fetchOnlineJournalCandidates(database: D1Database, spaceId: string, queries: string[], now: Date, reader: ReturnType<typeof createCrossrefReader<CrossrefPage>>, timing: Record<string, number>, admitted: TopicAdmission) {
   const started = Date.now();
   const seedDeadline = started + 12_000;
   let directoryDeadline: number | undefined;
@@ -1718,7 +1731,7 @@ async function fetchOnlineJournalCandidates(database: D1Database, spaceId: strin
     const rows = await Promise.all(feed.works.map(work => normalizeItem(work, "days")));
     const candidates = rows.filter((row): row is NonNullable<typeof row> => row !== null)
       .map(row => ({ ...row, discoveryChannel: plan.channel, provenance: [{ sourceKey: plan.sourceKey, queryKey, channel: plan.channel }] }));
-    await recordDiscoveryCoverage(database, spaceId, "days", plan, 0, candidates, feed.error);
+    await recordDiscoveryCoverage(database, spaceId, "days", plan, 0, candidates.filter(admitted), feed.error);
     return candidates;
   }));
   return batches.flat();
@@ -1753,6 +1766,9 @@ async function fetchHorizon(
     return scoreCandidate({...item, relevanceScore: Math.max(0, calibration.likelyWrongType ? Math.min(5, raw) : raw)}, priorityVenues, now);
   };
   const journalQueries = queryPlan?.problemQueries?.days ? [queryPlan.problemQueries.days] : queryPlan?.queries.days || [originalScope];
+  const admitted = discoveryAdmission(space.name, originalScope, [
+    ...(queryPlan?.queries[horizon.key]?.slice(0,1) || []), ...(queryPlan?.problemQueries ? [queryPlan.problemQueries[horizon.key]] : []),
+  ], queryPlan?.topicRules);
   const priority = onFirstArrival ? firstArrivalPriority(originalScope, journalQueries) : undefined;
   const earlyQueue = onFirstArrival ? createFirstArrivalQueue<Candidate>(
     candidate => normalizeWorkTitle(candidate.title) || candidate.canonicalId,
@@ -1768,7 +1784,7 @@ async function fetchHorizon(
     if (!earlyQueue.accepting) return batch;
     const recent = batch.filter(item => !priorEarlyIds.includes(item.canonicalId) && item.abstractText.trim().length >= 400 &&
       recentInEdition(item.publishedAt, shanghaiDateKey(now)) && Boolean(item.doi || item.url));
-    const entries = recent.map(score).filter(candidateHasReviewableEvidence)
+    const entries = recent.filter(admitted).map(score).filter(candidateHasReviewableEvidence)
       .sort((a, b) => candidateScreeningPriority(b) - candidateScreeningPriority(a))
       .flatMap(item => {
         const fit = priority(item);
@@ -1804,7 +1820,7 @@ async function fetchHorizon(
       if (plan.channel === "author" && plan.author) endpoint.searchParams.set("query.author", plan.author);
       if (!(plan.channel === "journal" && horizon.key === "days") && plan.channel !== "author") endpoint.searchParams.set("query.bibliographic", plan.query);
       endpoint.searchParams.set("filter", plan.foundational ? `until-pub-date:${isoDate(now)}` : `from-pub-date:${isoDate(dateBefore(now, horizon.daysFrom))},until-pub-date:${isoDate(dateBefore(now, horizon.daysUntil))}`);
-      endpoint.searchParams.set("select", "ISSN,DOI,URL,title,type,abstract,author,container-title,published,published-online,published-print,is-referenced-by-count,score");
+      endpoint.searchParams.set("select", "ISSN,DOI,URL,title,type,abstract,author,container-title,published,published-online,published-print,is-referenced-by-count,score,relation,member,resource");
       endpoint.searchParams.set("rows", String(planRows));
       endpoint.searchParams.set("offset", String(offset));
       endpoint.searchParams.set("sort", plan.sort);
@@ -1839,7 +1855,7 @@ async function fetchHorizon(
         }));
         const normalized = normalizedItems.filter((candidate): candidate is Exclude<(typeof normalizedItems)[number], null> => candidate !== null);
         const nextOffset = await advanceDiscoveryOffset(database, space.id, horizon.key, plan, offset, planRows);
-        await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized);
+        await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized.filter(admitted));
         return observe(normalized);
       } catch (error) {
         await recordDiscoveryCoverage(database, space.id, horizon.key, plan, offset, [], error instanceof Error ? error.message.slice(0, 180) : "Crossref request failed");
@@ -1860,12 +1876,12 @@ async function fetchHorizon(
     return batches.flat();
   };
   const [journalResult, crossrefResult, semanticResult, openAlexResult, arxivResult, dataCiteResult] = await Promise.allSettled([
-    timed("journalDirectoryMs", () => horizon.key === "days" ? fetchOnlineJournalCandidates(database, space.id, journalQueries, now, reader, timing).then(observe) : Promise.resolve([])),
+    timed("journalDirectoryMs", () => horizon.key === "days" ? fetchOnlineJournalCandidates(database, space.id, journalQueries, now, reader, timing, admitted).then(observe) : Promise.resolve([])),
     timed("crossrefSearchMs", fetchCrossref),
-    timed("semanticScholarMs", () => fetchSemanticScholarHorizon(database, space, horizon, now, round, queryPlan).then(observe)),
-    timed("openAlexMs", () => fetchOpenAlexHorizon(database, space, horizon, now, round, queryPlan).then(observe)),
-    timed("arxivMs", () => fetchArxivHorizon(database, space, horizon, now, round, queryPlan).then(observe)),
-    timed("dataCiteMs", () => fetchDataCiteArxivHorizon(database, space, horizon, now, round, queryPlan).then(observe)),
+    timed("semanticScholarMs", () => fetchSemanticScholarHorizon(database, space, horizon, now, round, queryPlan, admitted).then(observe)),
+    timed("openAlexMs", () => fetchOpenAlexHorizon(database, space, horizon, now, round, queryPlan, admitted).then(observe)),
+    timed("arxivMs", () => fetchArxivHorizon(database, space, horizon, now, round, queryPlan, admitted).then(observe)),
+    timed("dataCiteMs", () => fetchDataCiteArxivHorizon(database, space, horizon, now, round, queryPlan, admitted).then(observe)),
   ]);
   function completed<T>(result:PromiseSettledResult<T>):T {
     if (result.status === "rejected") throw result.reason;
@@ -1879,7 +1895,7 @@ async function fetchHorizon(
   const frontier = timed("citationFrontierMs", () => fetchCitationFrontier(
     database, space, horizon, now, round, jobId,
     discoveredBefore + normalizedCrossref.length + semantic.length + openAlex.length + arxiv.length + dataCite.length,
-    horizon.key === "years" ? ["references"] : ["citations"],
+    horizon.key === "years" ? ["references"] : ["citations"], admitted,
   ));
   const [frontierResult] = await Promise.allSettled([frontier]);
   timing.allSourcesSettledMs = Date.now() - timing.discoverStartedAtMs;
@@ -1889,7 +1905,11 @@ async function fetchHorizon(
   const normalized = [...onlineJournals, ...normalizedCrossref, ...semantic, ...openAlex, ...dataCite, ...arxiv, ...citationFrontier];
   const merged = await coalesceDiscoveredPublications(normalized
     .filter((item): item is Omit<Candidate, "qualityScore" | "priorityVenue"> => Boolean(item)).map(score));
-  const ranked = merged.sort((left, right) => right.qualityScore - left.qualityScore);
+  const ranked = merged.filter(admitted).sort((left, right) => right.qualityScore - left.qualityScore);
+  timing.admissionExamined = merged.length;
+  timing.admissionOutOfScope = merged.length - ranked.length;
+  timing.admissionEligible = ranked.length;
+  timing.admissionRuleCount = queryPlan?.topicRules?.length || 0;
   // A strong abstract match gets a place in triage, never a promotion to a recommendation.
   const journalMatches = onlineJournals.length ? shortlistByQueryEvidence(
     ranked.filter(candidate => candidate.provenance.some(source => source.sourceKey.startsWith("crossref:online-directory:"))),
@@ -1904,6 +1924,7 @@ async function fetchHorizon(
   return {
     candidates,
     rawCount: normalized.length,
+    comparableCount: candidates.length + normalized.length - merged.length,
     sourceTiming: { ...timing, ...reader.metrics, ...reader.trace },
   };
 }
@@ -1933,7 +1954,7 @@ function monitorSemanticScholarFetch(database: D1Database, spaceId: string, endp
   });
 }
 
-async function fetchSemanticScholarHorizon(database: D1Database, space: SpaceRow, horizon: typeof HORIZONS[number], now: Date, round: number, queryPlan?: QueryPlan) {
+async function fetchSemanticScholarHorizon(database: D1Database, space: SpaceRow, horizon: typeof HORIZONS[number], now: Date, round: number, queryPlan: QueryPlan | undefined, admitted: TopicAdmission) {
   const profileQuery = sourceFocusQuery(space, round, horizon.key, queryPlan);
   if (profileQuery.length < 4) return [] as Array<Omit<Candidate, "qualityScore" | "priorityVenue">>;
   const plan: DiscoveryQuery = { key: "semantic-topic", sourceKey: "semantic_scholar:topic", query: profileQuery, sort: "relevance", rotating: horizon.key !== "days", channel: "semantic" };
@@ -1966,7 +1987,7 @@ async function fetchSemanticScholarHorizon(database: D1Database, space: SpaceRow
       return candidate ? { ...candidate, provenance: [{ sourceKey: plan.sourceKey, channel: plan.channel, queryKey }] } : null;
     }))).filter((item): item is Omit<Candidate, "qualityScore" | "priorityVenue"> => Boolean(item));
     const nextOffset = await advanceDiscoveryOffset(database, space.id, horizon.key, plan, offset, limit);
-    await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized);
+    await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized.filter(admitted));
     return normalized;
   } catch (error) {
     await recordDiscoveryCoverage(database, space.id, horizon.key, plan, offset, [], error instanceof Error ? error.message.slice(0, 180) : "Semantic Scholar request failed");
@@ -1975,7 +1996,7 @@ async function fetchSemanticScholarHorizon(database: D1Database, space: SpaceRow
   }
 }
 
-async function fetchOpenAlexHorizon(database: D1Database, space: SpaceRow, horizon: typeof HORIZONS[number], now: Date, round: number, queryPlan?: QueryPlan) {
+async function fetchOpenAlexHorizon(database: D1Database, space: SpaceRow, horizon: typeof HORIZONS[number], now: Date, round: number, queryPlan: QueryPlan | undefined, admitted: TopicAdmission) {
   const profileQuery = sourceFocusQuery(space, round, horizon.key, queryPlan);
   if (profileQuery.length < 4) return [] as Array<Omit<Candidate, "qualityScore" | "priorityVenue">>;
   const plan: DiscoveryQuery = { key: "openalex-topic", sourceKey: "openalex:topic", query: profileQuery, sort: "relevance", rotating: horizon.key !== "days", channel: "semantic" };
@@ -2004,7 +2025,7 @@ async function fetchOpenAlexHorizon(database: D1Database, space: SpaceRow, horiz
       return candidate ? { ...candidate, provenance: [{ sourceKey: plan.sourceKey, channel: plan.channel, queryKey }] } : null;
     }))).filter((item): item is Omit<Candidate, "qualityScore" | "priorityVenue"> => Boolean(item));
     const nextOffset = await advanceDiscoveryOffset(database, space.id, horizon.key, plan, offset, limit);
-    await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized);
+    await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized.filter(admitted));
     return normalized;
   } catch (error) {
     await recordDiscoveryCoverage(database, space.id, horizon.key, plan, offset, [], error instanceof Error ? error.message.slice(0, 180) : "OpenAlex request failed");
@@ -2012,7 +2033,7 @@ async function fetchOpenAlexHorizon(database: D1Database, space: SpaceRow, horiz
   }
 }
 
-async function fetchArxivHorizon(database: D1Database, space: SpaceRow, horizon: typeof HORIZONS[number], now: Date, round: number, queryPlan?: QueryPlan) {
+async function fetchArxivHorizon(database: D1Database, space: SpaceRow, horizon: typeof HORIZONS[number], now: Date, round: number, queryPlan: QueryPlan | undefined, admitted: TopicAdmission) {
   const profileQuery = sourceFocusQuery(space, round, horizon.key, queryPlan);
   if (profileQuery.length < 4) return [] as Array<Omit<Candidate, "qualityScore" | "priorityVenue">>;
   const plan: DiscoveryQuery = { key: "arxiv-topic", sourceKey: "arxiv:topic", query: profileQuery, sort: "relevance", rotating: horizon.key !== "days", channel: "preprint" };
@@ -2038,7 +2059,7 @@ async function fetchArxivHorizon(database: D1Database, space: SpaceRow, horizon:
       return candidate ? { ...candidate, provenance: [{ sourceKey: plan.sourceKey, channel: plan.channel, queryKey }] } : null;
     }))).filter((item): item is Omit<Candidate, "qualityScore" | "priorityVenue"> => Boolean(item));
     const nextOffset = await advanceDiscoveryOffset(database, space.id, horizon.key, plan, offset, limit);
-    await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized);
+    await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized.filter(admitted));
     return normalized;
   } catch (error) {
     await recordDiscoveryCoverage(database, space.id, horizon.key, plan, offset, [], error instanceof Error ? error.message.slice(0, 180) : "arXiv request failed");
@@ -2046,7 +2067,7 @@ async function fetchArxivHorizon(database: D1Database, space: SpaceRow, horizon:
   }
 }
 
-async function fetchDataCiteArxivHorizon(database: D1Database, space: SpaceRow, horizon: typeof HORIZONS[number], now: Date, round: number, queryPlan?: QueryPlan) {
+async function fetchDataCiteArxivHorizon(database: D1Database, space: SpaceRow, horizon: typeof HORIZONS[number], now: Date, round: number, queryPlan: QueryPlan | undefined, admitted: TopicAdmission) {
   const profileQuery = sourceFocusQuery(space, round, horizon.key, queryPlan);
   if (profileQuery.length < 4) return [] as Array<Omit<Candidate, "qualityScore" | "priorityVenue">>;
   const plan: DiscoveryQuery = { key: "datacite-arxiv-topic", sourceKey: "datacite:arxiv", query: profileQuery, sort: "relevance", rotating: horizon.key !== "days", channel: "preprint" };
@@ -2075,7 +2096,7 @@ async function fetchDataCiteArxivHorizon(database: D1Database, space: SpaceRow, 
         : null;
     }))).filter((item): item is Omit<Candidate, "qualityScore" | "priorityVenue"> => Boolean(item));
     const nextOffset = await advanceDiscoveryOffset(database, space.id, horizon.key, plan, offset, limit);
-    await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized);
+    await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized.filter(admitted));
     return normalized;
   } catch (error) {
     await recordDiscoveryCoverage(database, space.id, horizon.key, plan, offset, [], error instanceof Error ? error.message.slice(0, 180) : "DataCite request failed");
@@ -2099,6 +2120,7 @@ async function fetchCitationFrontier(
   jobId: string,
   discoveredBefore: number,
   relations: Array<"references" | "citations">,
+  admitted: TopicAdmission,
 ) {
   const seeds = await database.prepare(CITATION_SCAN_SEEDS_SQL)
     .bind(space.id, space.id, space.id).all<{ canonical_id: string; track_id: string; doi: string | null; url: string; title: string }>();
@@ -2145,7 +2167,7 @@ async function fetchCitationFrontier(
       const newIds = new Set(await findNewCandidateIds(database, space.id, eligible));
       const normalized = eligible.filter(candidate => newIds.has(candidate.canonicalId));
       const nextOffset = await advanceDiscoveryOffset(database, space.id, horizon.key, plan, offset, limit);
-      await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized);
+      await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized.filter(admitted));
       return normalized;
     } catch (error) {
       await recordDiscoveryCoverage(database, space.id, horizon.key, plan, offset, [], error instanceof Error ? error.message.slice(0, 180) : `Semantic Scholar ${relation} failed`);
@@ -2451,15 +2473,16 @@ async function ensureDailyQueryPlan(
     actionRunRevision: guidance?.action_run_revision || "",
     confirmedEvidence: confirmedEvidence.results,
   });
-  const guidanceDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(PROBLEM_QUERY_POLICY + ":" + FEEDBACK_POLICY_VERSION + ":note-consistency-v1:" + guidanceIdentity + ":" + JSON.stringify(signals.map(({id,kind,labelEn,evidence,confidence,observedAt})=>({id,kind,labelEn,evidence,confidence,observedAt})))));
+  const guidanceDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(PROBLEM_QUERY_POLICY + ":" + FEEDBACK_POLICY_VERSION + ":topic-admission-v1:note-consistency-v1:" + guidanceIdentity + ":" + JSON.stringify(signals.map(({id,kind,labelEn,evidence,confidence,observedAt})=>({id,kind,labelEn,evidence,confidence,observedAt})))));
   const guidanceRevision = Array.from(new Uint8Array(guidanceDigest)).slice(0, 12).map((value) => value.toString(16).padStart(2, "0")).join("");
-  let existingQueries: (Partial<Record<Horizon, string[]>> & { guidanceRevision?: string; problemQueries?: ProblemQueries }) = {};
+  let existingQueries: (Partial<Record<Horizon, string[]>> & { guidanceRevision?: string; topicRules?: TopicRule[]; problemQueries?: ProblemQueries }) = {};
   try { existingQueries = existing ? JSON.parse(existing.queries_json) as typeof existingQueries : {}; } catch { existingQueries = {}; }
   const staleFallback = Boolean(existing && apiKey && existing.model === "deterministic-fallback");
   const stalePipelinePlan = Boolean(existing && databaseTime(existing.created_at) < MONITOR_QUERY_PLAN_RELEASED_AT);
   const staleGuidancePlan = Boolean(existing && existingQueries.guidanceRevision !== guidanceRevision);
   if (existing && !staleFallback && !stalePipelinePlan && !staleGuidancePlan) {
     return {
+      topicRules: parseTopicRules(existingQueries.topicRules),
       problemQueries: parseProblemQueries(existingQueries.problemQueries),
       planDate: existing.plan_date,
       explorationMode: preference.explorationMode,
@@ -2552,6 +2575,7 @@ async function ensureDailyQueryPlan(
     yieldCalibration = { profileKey: preference.profileKey };
   }
   let queries: Record<Horizon, string[]> = { days: [], months: [], years: [] };
+  let topicRules: TopicRule[] = [];
   let problemQueries: ProblemQueries | undefined;
   let rationaleZh = "";
   let rationaleEn = "";
@@ -2578,6 +2602,7 @@ async function ensureDailyQueryPlan(
               "The three horizons are simultaneous: days = newest 14 days; months = new and high-quality 6 months; years = durable, foundational, methodologically useful 5 years.",
               "For the days horizon, prioritize a direct update to a core route and an under-covered route or active research problem. Pi evaluates this newest horizon first; do not spend both slots on synonyms for one fashionable subtopic. Journal issue, tracked-author, citation-frontier, arXiv, OpenAlex, and Semantic Scholar branches run alongside these planned queries.",
               "Move beyond yesterday's obvious wording. Cover core depth, one adjacent bridge when mode allows, unresolved questions, under-covered subdirections, methods, and representative venues. When a grounded cross-paper synthesis or direction assessment contains an evidence gap or nextSearchQuery, use at least one horizon slot to test that gap instead of merely repeating broad topic keywords. Do not include dates, API syntax, Boolean operators, journal names alone, or generic words such as research/study/paper.",
+              "Also supply topicRules for admission to this space, using the user's positive scope. Return one {subject:[...],focus:[...],context:[...]} per independent research direction, usually one. Subject aliases identify the actual object studied. Focus aliases identify the requested measurement, technique or phenomenon. Context aliases specify a REQUIRED named survey, dataset, population or setting only when explicitly required by the user, otherwise []. Keep these separate: an instrument or survey name alone does not identify the object studied. Prefer a precise measured quantity over an ambiguous word shared with other objects. Each array contains interchangeable specific short expressions in English AND the language of the space, common instrument/target designations and acronyms where appropriate. The title or abstract must match one subject AND one focus from the SAME rule and, if context is required, at least one context alias. Allow an empty focus only for a genuinely unrestricted subject. Never make generic words like measurement, study, detection, data, method or quality sufficient by themselves. Excluded topics, venue names and speculative tangents must not supply positive aliases.",
               "Return {\"days\":[...],\"months\":[...],\"years\":[...],\"rationaleZh\":\"...\",\"rationaleEn\":\"...\"}.",
               activeProblems.results.length ? `Also return problemQueries: {problemId,trackId,days,months,years} for this exact active problem: ${JSON.stringify(activeProblems.results[0])}. Use concise English bibliographic queries: days targets recent progress, months targets the exact method, assumptions and uncertainty, years targets foundational theorems, source/model assumptions and second-order conditions where relevant. The years problem branch searches without a lower publication-date bound. These three slots are mandatory and must address this problem directly, not substitute a broad neighboring topic. Other queries retain space-wide coverage.` : "No active problem: omit problemQueries.",
               `Explicit and inferred preference evidence: ${JSON.stringify(buildPreferenceGuidance(signals))}`,
@@ -2609,6 +2634,7 @@ async function ensureDailyQueryPlan(
         recordUsage(database, "monitor-space:" + space.id, planDate, data.usage?.prompt_tokens || 0, data.usage?.completion_tokens || 0),
       ]);
       const parsed = parseJsonObject(data.choices?.[0]?.message?.content || "");
+      topicRules = parseTopicRules(parsed.topicRules);
       problemQueries = activeProblems.results.length ? parseProblemQueries(parsed.problemQueries, activeProblems.results[0]) : undefined;
       if (activeProblems.results.length && !problemQueries) throw new Error("Active problem queries are missing or invalid");
       queries = {
@@ -2635,8 +2661,8 @@ async function ensureDailyQueryPlan(
      queries_json = excluded.queries_json, rationale_zh = excluded.rationale_zh,
      rationale_en = excluded.rationale_en, model = excluded.model, error = excluded.error,
      created_at = CURRENT_TIMESTAMP`,
-  ).bind(crypto.randomUUID(), space.id, planDate, preference.explorationMode, JSON.stringify({ ...queries, guidanceRevision, problemQueries }), rationaleZh, rationaleEn, model, error).run();
-  return { planDate, explorationMode: preference.explorationMode, queries, problemQueries, rationaleZh, rationaleEn, model, error };
+  ).bind(crypto.randomUUID(), space.id, planDate, preference.explorationMode, JSON.stringify({ ...queries, guidanceRevision, problemQueries, topicRules }), rationaleZh, rationaleEn, model, error).run();
+  return { planDate, explorationMode: preference.explorationMode, queries, problemQueries, topicRules, rationaleZh, rationaleEn, model, error };
 }
 
 async function enrichSpaceWithImportedMemory(database: D1Database, space: SpaceRow): Promise<SpaceRow> {
@@ -6179,6 +6205,7 @@ function parseFrozenQueryPlan(value: unknown): QueryPlan | undefined {
   const explorationMode: ExplorationMode = ["focused", "balanced", "open"].includes(parsed.explorationMode || "")
     ? parsed.explorationMode as ExplorationMode : "balanced";
   return {
+    topicRules: parseTopicRules(parsed.topicRules),
     problemQueries: parseProblemQueries(parsed.problemQueries),
     planDate: typeof parsed.planDate === "string" ? parsed.planDate : "",
     explorationMode,
@@ -6900,7 +6927,7 @@ async function runLegacyMonitor(request: Request) {
       ).bind(jobId, space.id, resumable ? Math.max(2, (previousJob?.attempt || 1) + 1) : 1, trigger, resumable ? previousJob?.id || null : null).run();
       await setScanSource(database, jobId, "days", "DeepSeek · daily query plan", 6, 0);
       const queryPlan = await ensureDailyQueryPlan(database, enrichedSpace, user.userId, preference, apiKey);
-      const batches: Array<{ candidates: Candidate[]; rawCount: number }> = [];
+      const batches: Awaited<ReturnType<typeof fetchHorizon>>[] = [];
       let discoveredCount = 0;
       for (const horizon of HORIZONS) {
         await updateRunPhase(database, space.id, jobId, lockToken, `discovering_${horizon.key}`, discoveredCount);
@@ -6912,7 +6939,7 @@ async function runLegacyMonitor(request: Request) {
       await updateRunPhase(database, space.id, jobId, lockToken, "deduplicating", discoveredCount);
       const candidateList = await coalesceDiscoveredPublications(batches.flatMap(batch => batch.candidates));
       const scannedCount = candidateList.length;
-      const rawCandidateCount = batches.reduce((sum, batch) => sum + batch.rawCount, 0);
+      const rawCandidateCount = batches.reduce((sum, batch) => sum + batch.comparableCount, 0);
       const { newCandidateCount } = await persistCandidatePool(database, space.id, candidateList);
       const duplicateCount = Math.max(0, rawCandidateCount - newCandidateCount);
       const pendingQueue = await pendingCandidateQueue(database, space.id);
@@ -8188,7 +8215,7 @@ export async function POST(request: Request) {
         ])).slice(0, CANDIDATE_WORK_QUEUE_LIMIT);
         work.candidateIds = Array.from(new Set([...work.candidateIds, ...stored.canonicalIds]));
         work.currentCandidateIds = Array.from(new Set([...work.currentCandidateIds, ...newlyDiscoveredIds])).slice(0, CANDIDATE_WORK_QUEUE_LIMIT);
-        work.rawCandidateCount += batch.rawCount;
+        work.rawCandidateCount += batch.comparableCount;
         work.newCandidateCount = work.currentCandidateIds.length;
         work.horizonStats[horizonKey] = {
           sourceTiming: { ...batch.sourceTiming, persistPoolMs },

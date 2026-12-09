@@ -132,16 +132,16 @@ test('seed discovery debt is scoped to the publication window and fallback has a
   const errs=()=>sql.prepare("SELECT last_error FROM monitor_discovery_coverage WHERE source_key LIKE '%:venue-discovery' AND last_error IS NOT NULL").all();
   try {
     const timing={};
-    const papers=await scan(db,'space-a',[topic,'transit velocity radius'],new Date('2026-12-09'),reader,timing);
+    const papers=await scan(db,'space-a',[topic,'transit velocity radius'],new Date('2026-12-09'),reader,timing,()=>true);
     assert.deepEqual(papers.map(r=>r.canonicalId),['current']);
     assert.equal(timing.journalSeedErrors,2);assert.equal(timing.journalFallbackFeeds,1);assert.equal(timing.partialJournalFeeds,0);
     assert.equal(events.at(-1).deadline-ms,18000);
     assert.match(errs()[0].last_error,/window ending 2026-12-09.*1234-567X.*Seed 1.*Seed 2/);
     failing=false;
-    await scan(db,'space-b',[topic,'transit velocity radius'],new Date('2026-12-09'),reader,{});
-    await scan(db,'space-a',[topic,'transit velocity radius'],new Date('2026-12-10'),reader,{});
+    await scan(db,'space-b',[topic,'transit velocity radius'],new Date('2026-12-09'),reader,{},()=>true);
+    await scan(db,'space-a',[topic,'transit velocity radius'],new Date('2026-12-10'),reader,{},()=>true);
     assert.equal(errs().length,1);
-    await scan(db,'space-a',[topic,'transit velocity radius'],new Date('2026-12-09'),reader,{});
+    await scan(db,'space-a',[topic,'transit velocity radius'],new Date('2026-12-09'),reader,{},()=>true);
     assert.equal(errs().length,0);
   } finally { sql.close(); }
 });

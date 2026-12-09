@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, foreignKey, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const researchSpaces = sqliteTable(
   "research_spaces",
@@ -422,6 +422,19 @@ export const paperPublicationVersions = sqliteTable("paper_publication_versions"
   index("idx_publication_versions_doi").on(table.spaceId, table.journalDoi),
   index("idx_publication_versions_preprint").on(table.spaceId, table.preprintUrl),
 ]);
+
+export const paperRegistryDois = sqliteTable("paper_registry_dois", {
+  spaceId:text("space_id").notNull().references(() => researchSpaces.id,{onDelete:"cascade"}),
+  paperId:text("paper_id").notNull().references(() => monitoredPapers.id,{onDelete:"cascade"}),
+  doi:text("doi").notNull(), kind:text("kind").notNull(), title:text("title").notNull(),
+  authors:text("authors").notNull(), identicalTo:text("identical_to"),
+}, table => [primaryKey({columns:[table.spaceId,table.doi]}),index("idx_registry_doi_target").on(table.spaceId,table.identicalTo)]);
+
+export const paperRegistryLocations = sqliteTable("paper_registry_locations", {
+  spaceId:text("space_id").notNull(),doi:text("doi").notNull(),titleKey:text("title_key").notNull(),
+  member:text("member").notNull(),url:text("url").notNull(),digest:text("digest"),byline:text("byline"),checkedAt:integer("checked_at"),
+}, table => [primaryKey({columns:[table.spaceId,table.doi]}), index("idx_registry_title_key").on(table.spaceId,table.titleKey),
+  foreignKey({columns:[table.spaceId,table.doi],foreignColumns:[paperRegistryDois.spaceId,paperRegistryDois.doi]}).onDelete("cascade")]);
 
 export const paperDeliveryState = sqliteTable(
   "paper_delivery_state",

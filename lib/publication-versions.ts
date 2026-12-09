@@ -1,4 +1,8 @@
+import {journalIdentityStatements, registryIdentitiesDdl, type JournalIdentity} from "./registry-identities.ts";
+import {normalizePublicationDoi,preprintDoi} from "./registry-doi.ts";
+export {normalizePublicationDoi,preprintDoi} from "./registry-doi.ts";
 export type PublicationVersion = {
+  registryDois?: JournalIdentity[];
   journalDoi?: string | null;
   journalVenue?: string | null;
   journalUrl?: string | null;
@@ -25,6 +29,7 @@ export const publicationVersionsDdl = [
     preprint_url TEXT, preprint_published_at TEXT)`,
   "CREATE INDEX IF NOT EXISTS idx_publication_versions_doi ON paper_publication_versions (space_id,journal_doi)",
   "CREATE INDEX IF NOT EXISTS idx_publication_versions_preprint ON paper_publication_versions (space_id,preprint_url)",
+  ...registryIdentitiesDdl,
 ];
 
 const initialized = new WeakMap<D1Database, Promise<void>>();
@@ -35,15 +40,6 @@ export function ensurePublicationVersions(db: D1Database) {
   initialized.set(db, work);
   void work.catch(() => initialized.delete(db));
   return work;
-}
-
-export function normalizePublicationDoi(value?: string | null) {
-  const doi = value?.trim().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i, "").toLowerCase();
-  return doi && /^10\.\d{4,9}\/\S+$/.test(doi) ? doi : null;
-}
-
-export function preprintDoi(doi: string | null | undefined) {
-  return /^(?:10\.48550\/arxiv\.|10\.1101\/(?:\d{4}\.\d{2}\.\d{2}\.\d+|\d{5,7})(?:v\d+)?$|10\.2139\/ssrn\.|10\.21203\/rs\.)/i.test(doi || "");
 }
 
 export function arxivPublicationUrl(value?: string | null) {
@@ -84,6 +80,7 @@ export function mergePublicationVersions(a: PublicationVersion, b: PublicationVe
   const earlier = (x?: string | null,y?: string | null) => x && y ? (x < y ? x : y) : x || y || null;
   const journal = b.journalPublishedOnline && !a.journalPublishedOnline ? b : a;
   return {
+    registryDois:[...new Map([...(a.registryDois || []),...(b.registryDois || [])].map(record=>[record.doi,record])).values()],
     journalDoi:a.journalDoi || b.journalDoi, journalVenue:journal.journalVenue || a.journalVenue || b.journalVenue,
     journalUrl:a.journalUrl || b.journalUrl, journalPublishedOnline:earlier(a.journalPublishedOnline,b.journalPublishedOnline),
     journalPublishedAt:earlier(a.journalPublishedAt,b.journalPublishedAt),
@@ -121,5 +118,6 @@ export function publicationVersionStatements(db: D1Database, spaceId: string, pa
       FROM ${table} v WHERE v.paper_id=p.id AND v.space_id=p.space_id)
       WHERE p.space_id=? AND p.${field}=? AND EXISTS (SELECT 1 FROM ${table} v WHERE v.paper_id=p.id AND v.space_id=p.space_id)`).bind(spaceId,paperId),
   ];
-  return v.journalDoi || v.preprintUrl ? statements : statements.slice(1);
+  return [...(v.journalDoi || v.preprintUrl ? statements : statements.slice(1)),
+    ...journalIdentityStatements(db,spaceId,paperId,byCanonical,v.registryDois || [])];
 }

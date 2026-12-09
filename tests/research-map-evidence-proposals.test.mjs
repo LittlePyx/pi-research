@@ -1,3 +1,4 @@
+import {crossrefJournalIdentity} from "../lib/registry-identities.ts";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -1703,4 +1704,56 @@ test("journal identity can join a renamed arXiv paper only with an observed link
     assert.equal(distinct.newCandidateCount,1);
     assert.notDeepEqual(distinct.canonicalIds,first.canonicalIds);
   } finally {sqlite.close();}
+});
+
+
+test("a DOI registry identity assertion requires a second compatible article; verified aliases survive either arrival order", async () => {
+  const title = "Independent measurements of a hypothetical material", authors = "Alice Smith, Chen Li";
+  const a="10.1234/article-a", b="10.2345/article-b";
+  const article=(doi,target,options={})=>{
+    const t=options.title || title, people=options.authors || authors, type=options.type || "journal-article";
+    const link=target ? {[options.relation || "is-identical-to"]:[{id:target,"id-type":options.idType || "doi"}]}:undefined;
+    return queueCandidate({title:t, authors:people,doi,canonicalId:"doi:"+doi,source:"crossref",horizon:options.horizon || "days",
+      version:{journalDoi:doi,journalUrl:"https://doi.org/"+doi,journalVenue:"Materials Journal",
+        registryDois:crossrefJournalIdentity(doi,type,t,people,link)}});
+  };
+  for (const [first, second, sameBatch] of [[article(a,b),article(b,null),true],[article(b,null),article(a,b),true],
+    [article(a,b),article(b,null,{horizon:"months"}),false],[article(b,null),article(a,b),false]]) {
+    const {database,sqlite}=createFixture();
+    try {
+      const initial=await enqueueMonitorCandidates(database,"space-a",sameBatch?[first,second]:[first]);
+      assert.equal(initial.newCandidateCount,1);
+      const canonical=initial.canonicalIds[0], paper=sqlite.prepare("SELECT id FROM monitored_papers WHERE canonical_id=?").get(canonical).id;
+      sqlite.prepare("UPDATE paper_insights SET llm_recommended=1 WHERE paper_id=?").run(paper);
+      if (!sameBatch) assert.equal((await enqueueMonitorCandidates(database,"space-a",[second])).newCandidateCount,0);
+      for(const doi of [a,b]) {
+        const later=await enqueueMonitorCandidates(database,"space-a",[article(doi,null,{horizon:"years"})]);
+        assert.deepEqual(later.canonicalIds,[canonical]);
+        assert.equal(later.newCandidateCount,0);
+      }
+      assert.deepEqual(sqlite.prepare("SELECT doi FROM paper_registry_dois WHERE paper_id=? ORDER BY doi").all(paper).map(r=>r.doi),[a,b]);
+      assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM monitored_papers WHERE title=?").get(title).n,1);
+      assert.equal(sqlite.prepare("SELECT llm_recommended FROM paper_insights WHERE paper_id=?").get(paper).llm_recommended,1);
+    } finally {sqlite.close();}
+  }
+  {
+    const {database,sqlite}=createFixture();
+    try {
+      const c="10.3456/different";
+      await enqueueMonitorCandidates(database,"space-a",[article(a,b)]);
+      await enqueueMonitorCandidates(database,"space-a",[article(a,c)]);
+      assert.equal(sqlite.prepare("SELECT identical_to FROM paper_registry_dois WHERE doi=?").get(a).identical_to,"");
+      const later=await enqueueMonitorCandidates(database,"space-a",[article(b,null),article(c,a)]);
+      assert.equal(later.newCandidateCount,2);
+    } finally {sqlite.close();}
+  }
+  for(const [left,right] of [[article(a,null),article(b,null)],
+    [article(a,b,{relation:"is-version-of"}),article(b,null)], [article(a,b,{idType:"url"}),article(b,null)],
+    [article(a,b),article(b,null,{type:"dataset"})], [article(a,b),article(b,null,{title:"Independent measurements of a different material"})],
+    [article(a,b),article(b,null,{authors:"Another Smith, Other Li"})], [article(a,b),article(b,"10.3456/unrelated")]]) {
+    const {database,sqlite}=createFixture();
+    try {
+      assert.equal((await enqueueMonitorCandidates(database,"space-a",[left,right])).newCandidateCount,2);
+    } finally {sqlite.close();}
+  }
 });

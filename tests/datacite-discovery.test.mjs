@@ -63,3 +63,18 @@ test("DataCite arXiv fallback keeps abstract evidence and stable arXiv identity"
     citationCount: 7,
   });
 });
+
+
+test("a registered arXiv object can identify one related journal DOI, never an associated dataset or an ambiguous link", () => {
+  const doi="10.48550/arxiv.2601.12345";
+  const link=(doi,type="IsIdenticalTo")=>({relationType:type,relatedIdentifierType:"DOI",relatedIdentifier:doi});
+  const record=(overrides={})=>({data:[{id:doi,attributes:{doi,url:"https://arxiv.org/abs/2601.12345",
+    titles:[{title:"A measured result"}],descriptions:[{descriptionType:"Abstract",description:"A result."}],
+    relatedIdentifiers:[link("10.1234/paper")], ...overrides}}]});
+  assert.equal(parseDataCiteArxivRecords(record())[0].publishedDoi,"10.1234/paper");
+  assert.equal(parseDataCiteArxivRecords(record({relatedIdentifiers:[link("10.1234/paper"),link("10.1234/other","IsVersionOf")]}))[0].publishedDoi,null);
+  assert.equal(parseDataCiteArxivRecords(record({relatedIdentifiers:[link("10.1234/paper","IsSupplementTo")]}))[0].publishedDoi,null);
+  for(const changed of [{doi:"10.1234/other"},{url:"https://other.test/arxiv.org/abs/2601.12345"},
+    {url:"https://arxiv.org/abs/2601.99999"},{types:{resourceTypeGeneral:"Dataset"}}])
+    assert.deepEqual(parseDataCiteArxivRecords(record(changed)),[]);
+});

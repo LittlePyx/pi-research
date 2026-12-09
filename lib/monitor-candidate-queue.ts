@@ -1,3 +1,5 @@
+import {verifyPublisherGroups} from "./publisher-identity.ts";
+import { journalIdentityMatches, storedJournalIdentities, type StoredJournalIdentity } from "./registry-identities.ts";
 import { candidateVersion, ensurePublicationVersions, mergePublicationVersions, preferredPublicationFields, preprintDoi, publicationVersionStatements, type PublicationVersion } from "./publication-versions.ts";
 export type MonitorCandidateHorizon = "days" | "months" | "years";
 export type MonitorCandidateChannel = "topic" | "journal" | "author" | "semantic" | "preprint" | "citation";
@@ -533,18 +535,33 @@ function uniqueCandidates(candidates: MonitorCandidateInput[]) {
   return Array.from(byCanonicalId.values());
 }
 
+function reuseRegistryDois<T extends MonitorCandidateInput>(inputs:T[], stored:StoredJournalIdentity[]):T[] {
+  const matches=journalIdentityMatches(inputs,stored);
+  return inputs.map((candidate,index)=>{
+    const match=matches[index];
+    if (!match || (match.doi===candidate.doi && match.canonicalId===candidate.canonicalId)) return candidate;
+    const version={...candidateVersion(candidate),journalDoi:match.doi,journalUrl:"https://doi.org/"+match.doi};
+    return {...preferredPublicationFields(candidate,version),canonicalId:match.canonicalId};
+  });
+}
+
 export async function coalesceDiscoveredPublications<T extends MonitorCandidateInput>(inputs: T[]): Promise<T[]> {
   const normalized = await Promise.all(inputs.map(async candidate => ({
     ...candidate, version:candidateVersion(candidate), canonicalId:await sharedCanonicalId(candidate),
   })));
   // Input subtypes carry discovery-channel data through the selected representative.
-  return uniqueCandidates(coalesceBatchWorkIdentities(normalized)).map(candidate =>
+  return uniqueCandidates(coalesceBatchWorkIdentities(reuseRegistryDois(normalized,[]))).map(candidate =>
     preferredPublicationFields(candidate,candidateVersion(candidate))) as T[];
 }
 
 export async function resolvePublicationIdentities<T extends MonitorCandidateInput>(db: D1Database, spaceId: string, inputs: T[]): Promise<T[]> {
-  const rows = await existingRowsForTitles(db,spaceId,inputs);
-  return uniqueCandidates(reuseExistingWorkIdentities(inputs,rows)) as T[];
+  const [registry,locations]=await Promise.all([
+    storedJournalIdentities(db,spaceId,inputs),
+    verifyPublisherGroups(db,spaceId,inputs.flatMap(input=>input.version?.registryDois || [])),
+  ]);
+  const linked=reuseRegistryDois(inputs,[...registry,...locations]);
+  const rows=await existingRowsForTitles(db,spaceId,linked);
+  return uniqueCandidates(reuseExistingWorkIdentities(linked,rows)) as T[];
 }
 
 async function existingCanonicalIds(database: D1Database, spaceId: string, canonicalIds: string[]) {

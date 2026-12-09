@@ -9,6 +9,25 @@ export async function GET(request:Request) {
   if(!Number.isSafeInteger(offset)||offset<0||offset>100000)return Response.json({error:'Invalid offset'},{status:400});
   const db=getDatabase();await ensureSchema(db);
   if(!await db.prepare('SELECT id FROM research_spaces WHERE id=? AND owner_user_id=?').bind(spaceId,user.userId).first())return Response.json({error:'Space not found'},{status:404});
+ if (url.searchParams.get("origins")==="1") {
+   const paperId=url.searchParams.get("paperId")?.trim();
+   if (!paperId || paperId.length>128) return Response.json({error:"A paper ID is required"},{status:400});
+   const paper=await db.prepare(
+     "SELECT id, canonical_id AS canonicalId, source, horizon, discovered_at AS discoveredAt, relevance_score AS discoveryScore, citation_count AS citationCount FROM monitored_papers WHERE space_id=? AND id=?"
+   ).bind(spaceId,paperId).first();
+   if (!paper) return Response.json({error:"Paper not found in this space"},{status:404});
+   const [observations,coverage]=await db.batch([
+     db.prepare(`SELECT source_key AS sourceKey, channel, query_key AS queryKey, appearances,
+       first_seen_at AS firstSeenAt, last_seen_at AS lastSeenAt FROM monitor_candidate_sources
+       WHERE space_id=? AND paper_id=? ORDER BY first_seen_at,source_key,query_key`).bind(spaceId,paperId),
+     db.prepare(`SELECT c.source_key AS sourceKey, c.query_key AS queryKey, c.horizon, c.query_text AS queryText,
+       c.attempt_count AS attempts, c.first_scanned_at AS firstScannedAt, c.last_scanned_at AS lastScannedAt
+       FROM monitor_candidate_sources cs JOIN monitor_discovery_coverage c
+         ON c.space_id=cs.space_id AND c.source_key=cs.source_key AND c.query_key=cs.query_key
+       WHERE cs.space_id=? AND cs.paper_id=? ORDER BY c.source_key,c.query_key,c.horizon`).bind(spaceId,paperId),
+   ]);
+   return Response.json({paper,observations:observations.results,coverage:coverage.results},{headers:{"Cache-Control":"private, no-store"}});
+ }
   const track=trackId?await db.prepare('SELECT title_en FROM research_tracks WHERE id=? AND space_id=?').bind(trackId,spaceId).first<{title_en:string}>():null;
   if(trackId&&!track)return Response.json({error:'Route not found'},{status:404});
   const routeMaterials=Boolean(trackId)&&url.searchParams.get('view')==='route-materials';

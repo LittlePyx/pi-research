@@ -64,7 +64,7 @@ async function matchObservedJournals(observe: ObservedSamples, score: (text:stri
     .sort((a,b) => b.strongest-a.strongest || b.weight-a.weight || a.issn.localeCompare(b.issn));
 }
 
-const directorySelect = "DOI,URL,title,type,abstract,author,container-title,published,published-online,published-print,is-referenced-by-count";
+const directorySelect = "DOI,URL,title,type,abstract,author,container-title,published,published-online,published-print,is-referenced-by-count,relation,member,resource";
 function directoryUrl(issn: string, from: string, day: string, offset: number) {
   return url(`/journals/${issn}/works`, {filter: `type:journal-article,from-online-pub-date:${from},until-online-pub-date:${day}`,
     sort: "published-online", order: "desc", rows: String(pageSize), offset: String(offset), select: "indexed," + directorySelect});

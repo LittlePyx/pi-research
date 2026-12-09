@@ -1,7 +1,9 @@
+import {discoveryAdmission} from "../lib/discovery/admission.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import {crossrefJournalIdentity} from "../lib/registry-identities.ts";
 import {arxivPublicationUrl, preprintDoi} from "../lib/publication-versions.ts";
 import {crossrefPublicationDate} from "../lib/discovery/crossref.ts";
 import { createFirstArrivalQueue, firstArrivalPriority } from "../lib/discovery/query-evidence.ts";
@@ -26,7 +28,7 @@ test("an eligible first arrival starts while the directory is still pending and 
   const ineligible = {...candidate("no abstract"), abstractText: ""};
   const deps = {
     coalesceDiscoveredPublications: async items => [...new Map(items.map(item=>[item.canonicalId,item])).values()],
-    createFirstArrivalQueue, firstArrivalPriority, createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
+    discoveryAdmission, createFirstArrivalQueue, firstArrivalPriority, createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
     setScanSource: async () => {}, routeDiscoveryQueries: async () => [], discoveryQueries: () => [],
     prioritizeDiscoveryPlans: async () => [], fetchOnlineJournalCandidates: () => directory.promise,
     fetchSemanticScholarHorizon: async () => [ineligible], fetchOpenAlexHorizon: () => openAlex.promise,
@@ -51,7 +53,7 @@ test("an eligible first arrival starts while the directory is still pending and 
   const result = await pending;
   assert.deepEqual(offers, ["first"]);
   assert.equal(result.rawCount, 5);
-  assert.deepEqual(result.candidates.map(x => x.canonicalId).sort(), ["first","late","no abstract","other"]);
+  assert.deepEqual(result.candidates.map(x => x.canonicalId).sort(), ["first","late","other"]);
   assert.ok(result.sourceTiming.allSourcesSettledMs >= result.sourceTiming.firstCandidateArrivalMs);
 });
 
@@ -145,7 +147,7 @@ test("frozen query terms in future plans alone cannot occupy the early review sl
 
 test("Crossref records keep an explicit online date and a repository DOI remains a preprint", async () => {
   const normalize = realFunction("normalizeItem", {cleanText: s=>s, PAPER_TYPES:new Set(["journal-article","posted-content"]),
-    isResearchPaper:()=>true, publicationDate:crossrefPublicationDate, crossrefPublicationDate, preprintDoi, arxivPublicationUrl});
+    isResearchPaper:()=>true, publicationDate:crossrefPublicationDate, crossrefPublicationDate, preprintDoi, arxivPublicationUrl, crossrefJournalIdentity});
   const item = {title:["Work"], DOI:"10.1234/published", type:"journal-article", "container-title":["Journal"],
     "published-print":{"date-parts":[[2026,10,1]]}, "published-online":{"date-parts":[[2026,12,8]]}};
   const journal = await normalize(item,"days");

@@ -1,5 +1,5 @@
 // Bump when the bootstrap schema or its compatibility repairs change.
-export const SCHEMA_BOOTSTRAP_REVISION = "0062-publication-versions-v1";
+export const SCHEMA_BOOTSTRAP_REVISION = "0063-registry-doi-evidence-v1";
 
 export function schemaInitializer(initialize: (database: D1Database) => Promise<void>, revision = SCHEMA_BOOTSTRAP_REVISION) {
   const pending = new WeakMap<D1Database, Promise<void>>();
