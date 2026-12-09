@@ -60,3 +60,28 @@ test('a shared live index check validates unchanged public heads and refreshes e
   assert.deepEqual(updated[0],original[0]);assert.notDeepEqual(updated[1],original[1]);
   changes=page([],101);calls.length=0;await go();assert.equal(calls.length,3);sql.close();
 });
+test('each scan checks the full live DOI manifest, reuses identical revisions and fetches new or corrected entries',async()=>{
+  const date = '2026-12-09';
+  const version=(id,n,revision)=>({...work(id,n),indexed:{timestamp:revision}});
+  const unchanged=version(ids[0],1,100), old=version(ids[1],2,101), removed=version(ids[0],3,102);
+  const revised={...version(ids[1],2,110),title:[topic+' corrected']},added=version(ids[0],4,111);
+  const manifest=[unchanged,revised,added].map(({ISSN,DOI,indexed})=>({ISSN,DOI,indexed}));
+  const requests=[];
+  const read=async u=>{
+    requests.push(u);
+    if(u.searchParams.has('query.bibliographic'))return page(seed);
+    if(u.searchParams.get('select')==='ISSN,DOI,indexed'){
+      assert.match(u.searchParams.get('filter'),/until-online-pub-date:2026-12-09/);
+      return page(manifest);
+    }
+    assert.deepEqual(new Set(u.searchParams.get('filter').split(',')),new Set(['doi:d2','doi:d4']));
+    return page([revised,added]);
+  };
+  const result=await discoverOnlineJournalWorks([topic],date,read,async()=>{},async()=>[unchanged,old,removed]);
+  assert.equal(requests.length,3);
+  assert.deepEqual(result.feeds.flatMap(f=>f.works.map(w=>w.DOI)).sort(),['d1','d2','d4']);
+  assert.equal(result.feeds[1].works[0].title[0],topic+' corrected');
+  const warmed=[unchanged,revised,added];requests.length=0;
+  await discoverOnlineJournalWorks([topic],date,read,async()=>{},async()=>warmed);
+  assert.equal(requests.length,2);assert.equal(requests[1].searchParams.get('select'),'ISSN,DOI,indexed');
+});

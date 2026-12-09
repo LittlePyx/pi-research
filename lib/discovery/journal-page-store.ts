@@ -45,5 +45,14 @@ export function journalPageReader<T>(db: D1Database, day: string, live: (url: UR
     await remember(url, page, observed);
     return page;
   }
-  return Object.assign(read, {remember});
+  async function load(issns: string[]): Promise<T[]> {
+    if (!issns.length) return [];
+    try {
+      await ensurePageStore(db);
+      const rows = await db.prepare(`SELECT page_json FROM public_crossref_journal_pages
+        WHERE window_end = ? AND issn IN (${issns.map(() => "?").join(",")})`).bind(day, ...issns).all<{page_json:string}>();
+      return rows.results.flatMap(row => (JSON.parse(row.page_json) as DirectoryPage<T>).items || []);
+    } catch { return []; }
+  }
+  return Object.assign(read, {remember, load});
 }

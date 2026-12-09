@@ -28,7 +28,7 @@ export function createCrossrefReader<T>(request = fetch) {
   }
   async function fetchPage(endpoint: URL, branch: "directory" | "search", deadline: number, label: string, attempts: number) {
     for (let attempt = 0; attempt < attempts; attempt++) {
-      if (active >= 2) await new Promise<void>(resolve => pending.push(resolve));
+      if (active >= 3) await new Promise<void>(resolve => pending.push(resolve));
       else active++;
       try {
         // Release the start gate as soon as an HTTP call starts, not when its body finishes.
@@ -46,15 +46,17 @@ export function createCrossrefReader<T>(request = fetch) {
         metrics[branch === "directory" ? "directoryRequests" : "searchRequests"]++;
         count("http:" + label);
         if (attempt) count("retry:" + label);
+        const dispatched = Date.now();
         const response = await request(endpoint, {
           headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
-          signal: AbortSignal.timeout(Math.max(1, Math.min(branch === "directory" ? 8000 : 20000, deadline - Date.now()))),
+          signal: AbortSignal.timeout(Math.max(1, Math.min(label.startsWith("online:combined:") ? 12000 : branch === "directory" ? 8000 : 20000, deadline - Date.now()))),
         });
+        trace["headersMs:" + label] = (trace["headersMs:" + label] || 0) + Date.now() - dispatched;
         if (response.status === 429) {
           metrics[branch === "directory" ? "directory429s" : "search429s"]++;
           count("429:" + label);
           successes = 0;
-          spacing = Math.min(1500, Math.ceil(spacing * 1.5));
+          spacing = Math.min(1000, Math.ceil(spacing * 1.4));
           const header = response.headers.get("Retry-After")?.trim();
           const retryAt = header && /^\d+(?:\.\d+)?$/.test(header) ? Date.now() + Number(header) * 1000 : Date.parse(header || "");
           nextStart = Math.max(nextStart, Number.isFinite(retryAt) ? retryAt : Date.now() + 1000);

@@ -158,6 +158,7 @@ type ScanTrigger = "manual" | "scheduled" | "visit";
 type CrossrefDate = { "date-parts"?: number[][] };
 type CrossrefItem = {
   ISSN?: string[];
+  indexed?: {timestamp?: number};
   DOI?: string;
   URL?: string;
   title?: string[];
@@ -1645,12 +1646,20 @@ async function fetchOnlineJournalCandidates(database: D1Database, spaceId: strin
   const deadline = Date.now() + 24_000;
   const day = shanghaiDateKey(now);
   const read = journalPageReader<CrossrefItem>(database, day, endpoint => {
-    const batch = endpoint.pathname === "/works" && endpoint.searchParams.get("filter")?.startsWith("issn:");
-    const label = batch ? "online:combined:" + endpoint.searchParams.get("offset")
-      : endpoint.pathname === "/works" ? "online:historical-seed:" + (1 + queries.findIndex(q => q.trim() === endpoint.searchParams.get("query.bibliographic"))) : "online:" + endpoint.pathname.split("/")[2] + ":" + endpoint.searchParams.get("offset");
-    return reader.read(endpoint, "directory", deadline, label, batch ? 1 : 2);
+    const filter = endpoint.searchParams.get("filter") || "";
+    const bulk = endpoint.pathname === "/works" && (filter.startsWith("issn:") || filter.startsWith("doi:"));
+    let label: string;
+    if (bulk) {
+      const operation = filter.startsWith("doi:") ? "updated-dois" : endpoint.searchParams.get("select") === "ISSN,DOI,indexed" ? "manifest" : "combined";
+      label = "online:" + operation + ":" + (endpoint.searchParams.get("offset") || "0");
+    } else {
+      label = endpoint.pathname === "/works" ? "online:historical-seed:" + (1 + queries.findIndex(q => q.trim() === endpoint.searchParams.get("query.bibliographic")))
+        : "online:" + endpoint.pathname.split("/")[2] + ":" + endpoint.searchParams.get("offset");
+    }
+    return reader.read(endpoint, "directory", deadline, label);
   });
-  const { feeds, seedErrors } = await discoverOnlineJournalWorks(queries, day, read, (url, page, observed) => read.remember(url, page, observed));
+  const { feeds, seedErrors } = await discoverOnlineJournalWorks(queries, day, read,
+    (url, page, observed) => read.remember(url, page, observed), read.load);
   timing.recoveredJournalPages = feeds.reduce((total, feed) => total + feed.recoveredPages, 0);
   timing.journalFeeds = feeds.length;
   timing.partialJournalFeeds = feeds.filter(feed => feed.error).length;
@@ -1715,6 +1724,7 @@ async function fetchHorizon(
       if (plan.channel === "author" && plan.author) endpoint.searchParams.set("query.author", plan.author);
       if (!(plan.channel === "journal" && horizon.key === "days") && plan.channel !== "author") endpoint.searchParams.set("query.bibliographic", plan.query);
       endpoint.searchParams.set("filter", plan.foundational ? `until-pub-date:${isoDate(now)}` : `from-pub-date:${isoDate(dateBefore(now, horizon.daysFrom))},until-pub-date:${isoDate(dateBefore(now, horizon.daysUntil))}`);
+      endpoint.searchParams.set("select", "ISSN,DOI,URL,title,type,abstract,author,container-title,published,published-online,published-print,is-referenced-by-count,score");
       endpoint.searchParams.set("rows", String(planRows));
       endpoint.searchParams.set("offset", String(offset));
       endpoint.searchParams.set("sort", plan.sort);

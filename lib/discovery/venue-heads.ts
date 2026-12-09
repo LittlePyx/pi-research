@@ -11,13 +11,17 @@ export function publicVenueHeads<T extends {ISSN?:string[]}>(db: D1Database, ids
     live: (url: URL, label: string, attempts?: number) => Promise<Head<T>>, metrics: Record<string, number>) {
   const issuers = [...new Set(ids.filter(id => /^\d{4}-\d{3}[\dX]$/i.test(id)))];
   let snapshots: Promise<Map<string, Snapshot>> | undefined;
-  async function validate() {
+  async function validate(example: URL) {
     const usable = new Map<string, Snapshot>();
     if (issuers.length < 2) return usable;
     await ensureHeads(db);
     const rows = (await db.prepare(`SELECT issn, endpoint, observed_ms, page_json FROM public_crossref_venue_heads
       WHERE issn IN (${issuers.map(()=>"?").join(",")}) AND observed_ms >= ?`)
-      .bind(...issuers, Date.now() - 30 * 60_000).all<Snapshot>()).results;
+      .bind(...issuers, Date.now() - 30 * 60_000).all<Snapshot>()).results.filter(r => {
+        const peer = new URL(example.href);
+        peer.pathname = "/journals/" + r.issn + "/works";
+        return r.endpoint === peer.href;
+      });
     if (rows.length < 2) return usable;
     const since = Math.min(...rows.map(r => r.observed_ms)) - 10 * 60_000;
     // Index time catches late deposits and corrections even when their publication date is older.
@@ -41,8 +45,8 @@ export function publicVenueHeads<T extends {ISSN?:string[]}>(db: D1Database, ids
     // Only topic-independent, public first pages belong in this cross-workspace store.
     if (!id || !issuers.includes(id) || endpoint.origin !== "https://api.crossref.org" || params.get("offset") !== "0"
         || params.get("sort") !== "published" || params.get("order") !== "desc"
-        || [...params.keys()].some(k=>!["filter","rows","offset","sort","order","mailto"].includes(k))) return live(endpoint,label);
-    snapshots ??= validate().catch(()=>new Map<string,Snapshot>());
+        || [...params.keys()].some(k=>!["filter","rows","offset","sort","order","mailto","select"].includes(k))) return live(endpoint,label);
+    snapshots ??= validate(endpoint).catch(()=>new Map<string,Snapshot>());
     const saved = (await snapshots).get(id);
     if (saved?.endpoint === endpoint.href) {
       try {

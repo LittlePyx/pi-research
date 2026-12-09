@@ -30,13 +30,13 @@ test("search and directory share start spacing, concurrency, and long Retry-Afte
   let active = 0, max = 0;
   const reader = createCrossrefReader(async url => {
     starts.push(Date.now()); max = Math.max(max, ++active);
-    await new Promise(resolve => setTimeout(resolve, 850)); active--;
+    await new Promise(resolve => setTimeout(resolve, 1250)); active--;
     return url.pathname === "/last" ? new Response(null, {status: 429, headers: {"Retry-After": "120"}}) : page([]);
   });
   const deadline = Date.now() + 9000;
   const settled = await Promise.allSettled(["a","b","c","last"].map((id,i) =>
     reader.read(new URL("https://example.org/" + id), i % 2 ? "search" : "directory", deadline)));
-  assert.equal(max, 2);
+  assert.equal(max, 3);
   assert.deepEqual(settled.map(r => r.status), ["fulfilled","fulfilled","fulfilled","rejected"]);
   assert.ok(starts.slice(1).every((time,i) => time - starts[i] >= 470));
   await assert.rejects(reader.read(new URL("https://example.org/new"), "directory", deadline), /rate limiting/);

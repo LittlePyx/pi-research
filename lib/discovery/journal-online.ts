@@ -3,11 +3,12 @@ import { crossrefPublicationDate } from "./crossref.ts";
 
 type DateParts = { "date-parts"?: number[][] };
 type JournalWork = {
-  DOI?: string; ISSN?: string[]; "container-title"?: string[]; title?: string[]; abstract?: string;
+  indexed?: {timestamp?:number}; DOI?: string; ISSN?: string[]; "container-title"?: string[]; title?: string[]; abstract?: string;
   "published-online"?: DateParts; "published-print"?: DateParts; published?: DateParts;
 };
 type Page = { items: JournalWork[]; "total-results": number; partial?: string };
 type ReadPage = (url: URL) => Promise<Page>;
+type LoadWorks = (issns: string[]) => Promise<JournalWork[]>;
 type PublicPageWriter = (url: URL, page: Page, observed?: number) => Promise<void>;
 type Feed = { issn: string; venue: string; works: JournalWork[]; todayReviewed: number; todayMatched: number; recoveredPages: number; error?: string };
 const pageSize = 80;
@@ -43,13 +44,13 @@ function selectJournals(samples: JournalWork[], score: (text: string) => number)
 const directorySelect = "DOI,URL,title,type,abstract,author,container-title,published,published-online,published-print,is-referenced-by-count";
 function directoryUrl(issn: string, from: string, day: string, offset: number) {
   return url(`/journals/${issn}/works`, {filter: `type:journal-article,from-online-pub-date:${from},until-online-pub-date:${day}`,
-    sort: "published-online", order: "desc", rows: String(pageSize), offset: String(offset), select: directorySelect});
+    sort: "published-online", order: "desc", rows: String(pageSize), offset: String(offset), select: "indexed," + directorySelect});
 }
 
 // Only a complete, attributable live result may replace the individual directories.
 // If the query is too broad, a page moved during pagination or the provider is busy,
 // the caller runs the regular paginated reads with their existing partial-page recovery.
-async function combinedDirectories(ids: string[], from: string, day: string, read: ReadPage) {
+async function combinedDirectories(ids: string[], from: string, day: string, read: ReadPage, select: string) {
   const buckets = new Map(ids.map(id => [id, [] as JournalWork[]]));
   const seen = new Set<string>();
   const rows = 3 * pageSize;
@@ -57,7 +58,7 @@ async function combinedDirectories(ids: string[], from: string, day: string, rea
   for (let offset = 0; offset < 2 * rows; offset += rows) {
     const response = await read(url("/works", {
       filter: [...ids.map(id => "issn:" + id), "type:journal-article", "from-online-pub-date:" + from, "until-online-pub-date:" + day].join(","),
-      sort: "published-online", order: "desc", rows: String(rows), offset: String(offset), select: "ISSN," + directorySelect,
+      sort: "published-online", order: "desc", rows: String(rows), offset: String(offset), select,
     }));
     const count = response["total-results"];
     if (!Number.isSafeInteger(count) || count < 0 || count > 2 * rows || (total !== undefined && total !== count)
@@ -74,8 +75,53 @@ async function combinedDirectories(ids: string[], from: string, day: string, rea
   }
 }
 
+const fullDirectorySelect = "ISSN,indexed," + directorySelect;
+
+// A live DOI/index manifest covers the whole publication window, including items
+// first deposited today with an older online date. Cached text is reusable only
+// when its DOI and Crossref index revision match the live entry exactly.
+async function currentDirectories(ids:string[], from:string, day:string, read:ReadPage, load?:LoadWorks) {
+  const prior = new Map<string,JournalWork>();
+  if (load) for (const item of await load(ids)) {
+    if (item.DOI && item.indexed?.timestamp) prior.set(item.DOI.toLowerCase(),item);
+  }
+  if (prior.size) {
+    const manifest = await combinedDirectories(ids, from, day, read, "ISSN,DOI,indexed");
+    if (!manifest) return;
+    const missing = new Set<string>();
+    for (const group of manifest.values()) for (const item of group) {
+      const key = item.DOI!.toLowerCase();
+      if (!item.indexed?.timestamp || prior.get(key)?.indexed?.timestamp !== item.indexed.timestamp) missing.add(key);
+    }
+    if (missing.size <= 24) {
+      if (missing.size) {
+        const endpoint = url("/works", { filter:[...missing].map(id => "doi:" + id).join(","), rows:String(missing.size), select:fullDirectorySelect });
+        if (endpoint.href.length > 6000) return combinedDirectories(ids, from, day, read, fullDirectorySelect);
+        const delta = await read(endpoint);
+        if (delta.partial || delta["total-results"] !== missing.size || delta.items.length !== missing.size) return;
+        for (const work of delta.items) {
+          const key = work.DOI?.toLowerCase();
+          if (!key || !missing.delete(key)) return;
+          prior.set(key,work);
+        }
+      }
+      for (const [id, group] of manifest) {
+        const resolved: JournalWork[] = [];
+        for (const item of group) {
+          const full = prior.get(item.DOI!.toLowerCase());
+          if (!full || !item.indexed?.timestamp || item.indexed.timestamp !== full.indexed?.timestamp) return;
+          resolved.push(full);
+        }
+        manifest.set(id,resolved);
+      }
+      return manifest;
+    }
+  }
+  return combinedDirectories(ids,from,day,read,fullDirectorySelect);
+}
+
 // Historic works select serials only. All candidates come from a separate online-date directory.
-export async function discoverOnlineJournalWorks(queries: string[], day: string, read: ReadPage, remember?: PublicPageWriter) {
+export async function discoverOnlineJournalWorks(queries: string[], day: string, read: ReadPage, remember?: PublicPageWriter, load?: LoadWorks) {
   const topics = [...new Set(queries.map(q => q.trim()).filter(Boolean))].slice(0, 2);
   const from = dayBefore(day, 2);
   const samples: JournalWork[] = [], seedErrors: string[] = [];
@@ -92,7 +138,7 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
   const journals = selectJournals(samples, score);
   const observed = Date.now();
   const combined = remember && journals.length > 1
-    ? await combinedDirectories(journals.map(j => j.issn), from, day, read).catch(() => undefined) : undefined;
+    ? await currentDirectories(journals.map(j => j.issn), from, day, read, load).catch(() => undefined) : undefined;
   const feeds: Feed[] = [];
   let nextJournal = 0;
   async function readJournals() {
