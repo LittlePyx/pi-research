@@ -9,6 +9,8 @@ type JournalWork = {
 type Page = { items: JournalWork[]; "total-results": number; partial?: string };
 type ReadPage = (url: URL) => Promise<Page>;
 type LoadWorks = (issns: string[]) => Promise<JournalWork[]>;
+type ObservedJournalWork = {issn: string; venue: string; doi: string; title: string; abstractText: string};
+type ObservedSamples = () => AsyncIterable<ObservedJournalWork>;
 type PublicPageWriter = (url: URL, page: Page, observed?: number) => Promise<void>;
 type Feed = { issn: string; venue: string; works: JournalWork[]; todayReviewed: number; todayMatched: number; recoveredPages: number; error?: string };
 const pageSize = 80;
@@ -39,6 +41,22 @@ function selectJournals(samples: JournalWork[], score: (text: string) => number)
   return [...groups.values()].filter(group => group.works.size >= 2)
     .map(group => ({ ...group, weight: [...group.works.values()].reduce((sum, fit) => sum + fit * fit, 0) }))
     .sort((a, b) => b.weight - a.weight).slice(0, 5);
+}
+
+// Historical observations identify places to search. Only a new online-date directory read
+// can supply candidate papers. No search phrase or per-space journal ranking is persisted.
+async function matchObservedJournals(observe: ObservedSamples, score: (text:string)=>number) {
+  const groups = new Map<string, {issn:string; venue:string; matches:Map<string,number>}>();
+  for await (const paper of observe()) {
+    const fit = score(paper.title + " " + paper.abstractText.replace(/<[^>]*>/g, " "));
+    if (fit < 0.25) continue;
+    const group = groups.get(paper.issn) || {issn:paper.issn, venue:paper.venue, matches:new Map<string,number>()};
+    group.matches.set(paper.doi, Math.max(group.matches.get(paper.doi) || 0, fit));
+    groups.set(paper.issn, group);
+  }
+  return [...groups.values()].filter(group => group.matches.size >= 2 || [...group.matches.values()].some(fit => fit >= 0.5))
+    .map(group => ({issn:group.issn, venue:group.venue, weight:[...group.matches.values()].reduce((sum,fit) => sum + fit*fit, 0)}))
+    .sort((a,b) => b.weight-a.weight || a.issn.localeCompare(b.issn));
 }
 
 const directorySelect = "DOI,URL,title,type,abstract,author,container-title,published,published-online,published-print,is-referenced-by-count";
@@ -121,7 +139,7 @@ async function currentDirectories(ids:string[], from:string, day:string, read:Re
 }
 
 // Historic works select serials only. All candidates come from a separate online-date directory.
-export async function discoverOnlineJournalWorks(queries: string[], day: string, read: ReadPage, remember?: PublicPageWriter, load?: LoadWorks) {
+export async function discoverOnlineJournalWorks(queries: string[], day: string, read: ReadPage, remember?: PublicPageWriter, load?: LoadWorks, observedSamples?: ObservedSamples) {
   const topics = [...new Set(queries.map(q => q.trim()).filter(Boolean))].slice(0, 2);
   const from = dayBefore(day, 2);
   const samples: JournalWork[] = [], seedErrors: string[] = [];
@@ -130,12 +148,27 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
     filter: `type:journal-article,from-pub-date:${dayBefore(day, 730)},until-pub-date:${dayBefore(from, 1)}`,
     select: "DOI,ISSN,container-title,title,abstract",
   }))));
-  for (const seed of seeds) {
+  for (const [index,seed] of seeds.entries()) {
     if (seed.status === "fulfilled") samples.push(...seed.value.items);
-    else seedErrors.push(message(seed.reason));
+    else seedErrors.push(`Seed ${index + 1}: ${message(seed.reason)}`);
   }
   const score = queryEvidenceScorer(topics);
-  const journals = selectJournals(samples, score);
+  const seeded = selectJournals(samples, score);
+  const journals: {issn:string; venue:string}[] = [...seeded];
+  const fallbackIssns:string[] = [];
+  let fallbackError = "";
+  if (seedErrors.length && journals.length < 5 && observedSamples) {
+    const observed = await matchObservedJournals(observedSamples, score).catch(error => {
+      fallbackError = message(error);
+      return [];
+    });
+    for (const journal of observed) {
+      if (journals.some(item => item.issn === journal.issn)) continue;
+      journals.push(journal);
+      fallbackIssns.push(journal.issn);
+      if (journals.length === 5) break;
+    }
+  }
   const observed = Date.now();
   const combined = remember && journals.length > 1
     ? await currentDirectories(journals.map(j => j.issn), from, day, read, load).catch(() => undefined) : undefined;
@@ -173,5 +206,5 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
     }
   }
   await Promise.all([readJournals(), readJournals()]);
-  return { feeds, seedErrors };
+  return { feeds, seedErrors, fallbackIssns, fallbackError };
 }

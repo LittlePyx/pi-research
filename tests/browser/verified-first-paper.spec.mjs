@@ -21,20 +21,20 @@ test('a visible latest edition receives another tab’s verified paper and hands
     }
     return route.fulfill({json:{brief:phase==='ready'?issue:null,archive:{editions:[],currentId:null,changes:null}}});
   });
-  await page.clock.install();
   await page.goto('/#today?space=acceptance-library');
   await expect.poll(()=>polls).toBeGreaterThan(0);
   await expect(page.locator('.pi-bulletin-paper')).toHaveCount(0);
   phase='reading';
-  await page.clock.fastForward(31000);
   const card=page.locator('.pi-bulletin-paper');
-  await expect(card).toHaveCount(1);
+  // Keep the browser's real User Timing implementation and wait for its idle poll.
+  await expect(card).toHaveCount(1,{timeout:40000});
   await expect(card.getByRole('button',{name:paper.title})).toBeVisible();
   await expect(card).toContainText('本轮已核验');
+  await expect.poll(() => page.evaluate(() => performance.getEntriesByName('pi:first-verified-home:scan', 'mark').length)).toBe(1);
   phase='ready';
-  await page.clock.fastForward(3500);
   await expect(card).not.toContainText('本轮已核验');
   await expect(card.getByRole('button',{name:paper.title})).toBeVisible();
   await expect(card).toHaveCount(1);
+  expect(await page.evaluate(() => performance.getEntriesByName('pi:first-verified-home:scan', 'mark').length)).toBe(1);
   expect(starts).toBe(0);
 });

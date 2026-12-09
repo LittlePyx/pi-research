@@ -44,14 +44,15 @@ test("builds rotating arXiv date-window queries and stable work identities", () 
 
 test("a scan checkpoints the stored paper identity across repeated provider discoveries", async () => {
   const route=readFileSync(new URL("../app/api/monitor/route.ts",import.meta.url),"utf8");
-  const phase=route.slice(route.indexOf("const persistStart = Date.now();"),route.indexOf("work.horizonStats[horizonKey] = {",route.indexOf("const stored = await persistCandidatePool")));
+  const start=route.indexOf("const persistStart = Date.now();");
+  const phase=route.slice(start,route.indexOf("work.horizonStats[horizonKey] = {",start));
   assert.ok(phase.length > 0);
-  const run=new Function("persistCandidatePool","work","batch","CANDIDATE_WORK_QUEUE_LIMIT","database","space","return (async()=>{"+phase+"})()");
+  const run=new Function("persistCandidatePool","work","batch","CANDIDATE_WORK_QUEUE_LIMIT","database","space","horizonKey","return (async()=>{"+phase+"})()");
   const work={discoveredCandidateIds:[],candidateIds:[],currentCandidateIds:[],rawCandidateCount:0};
   const batch={candidates:[{canonicalId:"arxiv:source-id"}],rawCount:1};
   const stored={canonicalIds:["title:persisted"],newCanonicalIds:["title:persisted"],newCandidateCount:1};
-  await run(async()=>stored,work,batch,320,{}, {id:"space"});
-  await run(async()=>({...stored,newCanonicalIds:[],newCandidateCount:0}),work,batch,320,{}, {id:"space"});
+  await run(async()=>stored,work,batch,320,{}, {id:"space"},"days");
+  await run(async()=>({...stored,newCanonicalIds:[],newCandidateCount:0}),work,batch,320,{}, {id:"space"},"days");
   for(const ids of [work.discoveredCandidateIds,work.candidateIds,work.currentCandidateIds])assert.deepEqual(ids,stored.canonicalIds);
   assert.equal(work.newCandidateCount,1);
 });

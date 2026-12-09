@@ -69,9 +69,10 @@ async function verificationStep(result, attempt) {
   visit(ast);
   assert.ok(checkpointTry);
   const saved = [], events = [];
-  const work = { verificationFailureCount: 2, verificationAttempts: { [id]: attempt },
+  const timing = { discoverStartedAtMs: Date.now() - 50 };
+  const work = { verificationFailureCount: 2, verificationStarts: { [id]: 10 }, verificationAttempts: { [id]: attempt },
     verificationIds: [id], verificationCompletedIds: [], verificationDeferredIds: [] };
-  const deps = { ...evidence, ...draft, work, database: {}, space: { id: 'space' }, job: { id: 'job' },
+  const deps = { ...evidence, ...draft, work, timing, database: {}, space: { id: 'space' }, job: { id: 'job' },
     usageDate: '2026-09-10', workspaceScope: 'fixture', spaceScope: 'fixture', apiKey: 'fixture-only',
     batchCandidates: [{ canonicalId: id }], batchDrafts: [review], batchIds: [id], verificationAttempts: new Map([[id, attempt]]),
     VERIFICATION_ATTEMPT_LIMIT: 3, VERIFICATION_CONTENT_PASS_LIMIT: 2, VERIFICATION_CIRCUIT_FAILURE_LIMIT: 3, MONITOR_MODEL: 'fixture',
@@ -84,7 +85,7 @@ async function verificationStep(result, attempt) {
   const code = ts.transpileModule(`${functions.join('\n')}\nasync function run() { ${checkpointTry.getText(ast)} }`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   await new Function(...Object.keys(deps), `${code}; return run();`)(...Object.values(deps));
-  return { saved, events, work };
+  return { saved, events, work, timing };
 }
 
 test('last transport slot preserves a successful audit and defers only its unperformed correction', async () => {
@@ -108,6 +109,8 @@ test('last transport slot preserves a successful audit and defers only its unper
   assert.equal(completed.saved[0].verificationStatus, 'revised');
   assert.equal(completed.saved[0].verificationRetryable, false);
   assert.deepEqual(completed.work.verificationCompletedIds, [id]);
+  assert.equal(completed.timing.firstPublishedVerificationStartedMs,10);
+  assert.ok(completed.timing.firstPublishedVerificationPassedMs >= 10);
 });
 
 test('transport exhaustion saves no fabricated verdict and real insufficient decisions remain terminal', async () => {

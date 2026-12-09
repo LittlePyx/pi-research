@@ -38,7 +38,7 @@ function checkedResult(value:unknown, requireGoal=false):Result {
  if(data.papers.some(p=>!p||typeof p.id!=='string'||typeof p.title!=='string'))throw Error('Invalid reading response');
  return data;
 }
-export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations,todayCovers,livePapers=[]}: {
+export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations,todayCovers,livePapers=[],liveJobId}: {
  spaceId:string;spaceName?:string;fieldDescription?:string;locale:'zh'|'en';demo:boolean;refreshKey:string;scanStatus:string;blocked:string;
  onDiscover:()=>void;onRead:(id:string,task?:{trackId:string;question:string})=>void;onRoute:(id:string)=>void;onSaved:()=>void;onReadingList:(ids:string[])=>void;
  resume:{id:string;title:string;readingNote:string}|null;onProgress:()=>void;
@@ -48,6 +48,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  taskBrief?:TaskBriefView|null;taskBriefError?:boolean;retryTaskBrief?:()=>void;overview?:DigestOverviewData|null;onLibrary?:()=>void;discoveryNoticeVisible?:boolean;
  mode?:"home"|"reading"|"discovery";fallbackPapers?:Reading[];onFeaturedReadings?:(ids:string[])=>void;
  livePapers?:LivePaper[];
+ liveJobId?:string;
  published?:boolean;archived?:boolean;briefLoading?:boolean;unreadRecommendations?:ReactNode;todayCovers?:{covers?:Record<string,SavedCover>;readyFor:(id:string)=>boolean};
 }) {
  const zh=locale==='zh';
@@ -148,6 +149,24 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const taskReadings=taskBriefReading(currentBrief,goal?.id,excludedReadingIds);
  const usingTaskReadings=published?Boolean(currentBrief&&currentBrief.job.trigger!=='legacy'):Boolean(taskReadings?.some(p=>p.id!==resume?.id));
  const liveIssue=published&&!archived&&livePapers.length>0;
+ const digestElement = useRef<HTMLElement>(null);
+ const visibleJobId = mode === 'home' && liveIssue && !editing ? liveJobId : undefined;
+ useEffect(() => {
+   if (!visibleJobId) return;
+   const name = 'pi:first-verified-home:' + visibleJobId;
+   const markVisible = () => {
+     const card = digestElement.current?.querySelector('.pi-bulletin-paper');
+     if (document.visibilityState === 'visible' && card?.getClientRects().length && !performance.getEntriesByName(name, 'mark').length) {
+       performance.mark(name);
+     }
+   };
+   const frame = requestAnimationFrame(markVisible);
+   document.addEventListener('visibilitychange', markVisible);
+   return () => {
+     cancelAnimationFrame(frame);
+     document.removeEventListener('visibilitychange', markVisible);
+   };
+ }, [visibleJobId]);
  const editionReadings=liveIssue?livePapers:publishedBriefReading(currentBrief);
  const homeReadings=published?editionReadings:(usingTaskReadings?taskReadings!:(goal?queued:fallbackPapers)).filter((p,i,a)=>p.id!==resume?.id&&!excludedReadingIds.includes(p.id)&&a.findIndex(x=>x.id===p.id)===i);
  const digestPapers=homeReadings.slice(0,3);
@@ -222,7 +241,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
   {(mode!=="home"||editing||removing)&&questionControls}
   {mode!=='home'&&(editing||!goal)&&continuation}
   {(mode==='home'||goal)&&!editing&&(mode==="home"?<>
-   <section className="pi-research-digest" aria-label={zh?'阅读与发现简报':'Reading and discovery brief'}>
+   <section ref={digestElement} className="pi-research-digest" aria-label={zh?'阅读与发现简报':'Reading and discovery brief'}>
     <ResearchBulletin locale={locale} compact
       field={fieldEdition&&!archived?{scope:fieldDescription?.trim()||spaceName,action:<button ref={addButton} type="button" onClick={startDraft}>
         {zh?'提出研究问题':'Add a research question'}
