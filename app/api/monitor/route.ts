@@ -26,6 +26,7 @@ import { shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence"
 import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
+import { journalPageReader } from "../../../lib/discovery/journal-page-store";
 import { createCrossrefReader } from "../../../lib/discovery/crossref-reader";
 import { discoverOnlineJournalWorks } from "../../../lib/discovery/journal-online";
 import { crossrefPublicationDate } from "../../../lib/discovery/crossref";
@@ -590,6 +591,7 @@ type ScanWorkQueue = {
   currentCandidateIds: string[];
   freshLaneActive: boolean;
   freshLaneCompleted: boolean;
+  freshLaneExtraBatch?: boolean;
   freshLaneCandidateIds: string[];
   freshLaneReviewedIds: string[];
   freshLaneDeferredIds: string[];
@@ -654,6 +656,7 @@ const DEEP_REVIEW_BATCH_SIZE = 1;
 const DEEP_REVIEW_CONCURRENCY = 2;
 const FRESH_LANE_SCREEN_LIMIT = 8;
 const FRESH_LANE_DEEP_REVIEW_LIMIT = 2;
+const FRESH_LANE_TOTAL_REVIEW_LIMIT = 2 * FRESH_LANE_DEEP_REVIEW_LIMIT;
 const DEEP_REVIEW_LIMIT = 8;
 const DEEP_REVIEW_RESCUE_LIMIT = 6;
 const DEEP_REVIEW_MAX_LIMIT = DEEP_REVIEW_LIMIT + DEEP_REVIEW_RESCUE_LIMIT;
@@ -1636,7 +1639,10 @@ async function setScanSource(database: D1Database, jobId: string, horizon: Horiz
 
 async function fetchOnlineJournalCandidates(database: D1Database, spaceId: string, queries: string[], now: Date, reader: ReturnType<typeof createCrossrefReader<CrossrefPage>>, timing: Record<string, number>) {
   const deadline = Date.now() + 24_000;
-  const { feeds, seedErrors } = await discoverOnlineJournalWorks(queries, shanghaiDateKey(now), endpoint => reader.read(endpoint, "directory", deadline));
+  const day = shanghaiDateKey(now);
+  const read = journalPageReader<CrossrefItem>(database, day, endpoint => reader.read(endpoint, "directory", deadline));
+  const { feeds, seedErrors } = await discoverOnlineJournalWorks(queries, day, read);
+  timing.recoveredJournalPages = feeds.reduce((total, feed) => total + feed.recoveredPages, 0);
   timing.journalFeeds = feeds.length;
   timing.partialJournalFeeds = feeds.filter(feed => feed.error).length;
   timing.journalSeedErrors = seedErrors.length;
@@ -6107,9 +6113,10 @@ function parseScanWorkQueue(value: string | null | undefined): ScanWorkQueue {
       currentCandidateIds: Array.isArray(parsed.currentCandidateIds) ? parsed.currentCandidateIds.filter((id): id is string => typeof id === "string").slice(0, CANDIDATE_WORK_QUEUE_LIMIT) : [],
       freshLaneActive: parsed.freshLaneActive === true,
       freshLaneCompleted: parsed.freshLaneCompleted === true,
+      freshLaneExtraBatch: parsed.freshLaneExtraBatch === true,
       freshLaneCandidateIds: Array.isArray(parsed.freshLaneCandidateIds) ? parsed.freshLaneCandidateIds.filter((id): id is string => typeof id === "string").slice(0, FRESH_LANE_SCREEN_LIMIT) : [],
-      freshLaneReviewedIds: Array.isArray(parsed.freshLaneReviewedIds) ? parsed.freshLaneReviewedIds.filter((id): id is string => typeof id === "string").slice(0, FRESH_LANE_DEEP_REVIEW_LIMIT) : [],
-      freshLaneDeferredIds: Array.isArray(parsed.freshLaneDeferredIds) ? parsed.freshLaneDeferredIds.filter((id): id is string => typeof id === "string").slice(0, FRESH_LANE_DEEP_REVIEW_LIMIT) : [],
+      freshLaneReviewedIds: Array.isArray(parsed.freshLaneReviewedIds) ? parsed.freshLaneReviewedIds.filter((id): id is string => typeof id === "string").slice(0, FRESH_LANE_TOTAL_REVIEW_LIMIT) : [],
+      freshLaneDeferredIds: Array.isArray(parsed.freshLaneDeferredIds) ? parsed.freshLaneDeferredIds.filter((id): id is string => typeof id === "string").slice(0, FRESH_LANE_TOTAL_REVIEW_LIMIT) : [],
       screens: Array.isArray(parsed.screens) ? parsed.screens.filter((screen): screen is QuickScreen => Boolean(screen && typeof screen.canonicalId === "string")).slice(0, CANDIDATE_WORK_QUEUE_LIMIT).map((screen) => ({
         ...screen,
         horizon: ["days", "months", "years"].includes(screen.horizon || "") ? screen.horizon : undefined,
@@ -7496,7 +7503,7 @@ export async function POST(request: Request) {
     const stageStartedAt = Date.now();
     let firstRecommendationAt = job.first_recommendation_at;
 
-    const setStage = async (checkpoint: string, status: string, progress: number, source: string, horizon = "") => {
+    const setStage = async (checkpoint: string, status: string, progress: number, source: string, horizon = "", saveQueue = false) => {
       await leaseHeartbeat?.assertOwned();
       const updates = await database.batch([
         database.prepare(
@@ -7506,12 +7513,12 @@ export async function POST(request: Request) {
         database.prepare(
           `UPDATE monitor_scan_jobs SET status = ?, checkpoint = ?, current_horizon = ?, current_source = ?,
            progress = MAX(progress, ?), last_success_stage = ?, last_success_source = ?,
-           failure_kind = '', failure_source = '', next_retry_at = NULL, error = NULL, updated_at = CURRENT_TIMESTAMP
+           failure_kind = '', failure_source = '', next_retry_at = NULL, error = NULL, ${saveQueue ? 'work_queue_json = ?, ' : ''}updated_at = CURRENT_TIMESTAMP
            WHERE id = ? AND EXISTS (
             SELECT 1 FROM monitor_runs r WHERE r.space_id = ? AND r.active_job_id = ?
              AND r.lock_token = ? AND r.lease_generation = ? AND datetime(r.lock_expires_at) > CURRENT_TIMESTAMP
            )`,
-        ).bind(status, checkpoint, horizon, source, progress, job.checkpoint, job.current_source,
+        ).bind(status, checkpoint, horizon, source, progress, job.checkpoint, job.current_source, ...(saveQueue ? [JSON.stringify(work)] : []),
           job.id, space.id, job.id, lockToken, leaseGeneration),
       ]);
       if (!Number(updates[0]?.meta?.changes || 0) || !Number(updates[1]?.meta?.changes || 0)) {
@@ -7532,12 +7539,33 @@ export async function POST(request: Request) {
     const continueAfterFreshLane = async () => {
       const freshReviews = await loadPersistedReviews(database, space.id, work.deepCompletedIds);
       const published = freshReviews.filter(isPublishedRecommendation).length;
-      work.freshLaneReviewedIds = Array.from(new Set([...work.freshLaneReviewedIds, ...work.deepCompletedIds])).slice(0, FRESH_LANE_DEEP_REVIEW_LIMIT);
+      if (!published && work.scanMode === "full" && work.deepIds.length && !work.freshLaneExtraBatch) {
+        const tried = new Set([...work.deepIds, ...work.evidenceExcludedIds, ...work.deepDeferredIds]);
+        const primary = work.screens.filter(screen => !tried.has(screen.canonicalId) && isPrimaryDeepCandidate(screen));
+        if (primary.length) {
+          const candidates = await pendingCandidateQueue(database, space.id, primary.map(screen => screen.canonicalId));
+          const next = chooseBudgetedDeepCandidateIds(candidates.filter(candidateHasReviewableEvidence),
+            primary, work.currentCandidateIds, FRESH_LANE_DEEP_REVIEW_LIMIT);
+          if (next.length) {
+            // Leave the normal full-pass reserve and room for verifying/correcting each new draft.
+            const budget = await readMonitorAnalysisBudget(database, user.userId, space.id,
+              MONITOR_MINIMUM_NEW_SCAN_ANALYSIS_CALLS + next.length * 3);
+            if (job.trigger_source === "manual" ? budget.available : budget.backgroundAvailable) {
+              work.freshLaneExtraBatch = true;
+              work.deepIds.push(...next);
+              await setStage("deep_reviewing", "deep_reviewing", 44,
+                "首批尚无通过核验的推荐，优先解读已筛出且证据齐全的近期论文", "", true);
+              return Response.json(await readOwnedState({ extraFreshReviews: next.length }), { status: 202 });
+            }
+          }
+        }
+      }
+      work.freshLaneReviewedIds = Array.from(new Set([...work.freshLaneReviewedIds, ...work.deepCompletedIds])).slice(0, FRESH_LANE_TOTAL_REVIEW_LIMIT);
       work.freshLaneDeferredIds = Array.from(new Set([
         ...work.freshLaneDeferredIds,
         ...work.deepDeferredIds,
         ...work.verificationDeferredIds,
-      ])).slice(0, FRESH_LANE_DEEP_REVIEW_LIMIT);
+      ])).slice(0, FRESH_LANE_TOTAL_REVIEW_LIMIT);
       work.freshLaneActive = false;
       work.freshLaneCompleted = true;
       await saveScanWorkQueue(database, job.id, work);

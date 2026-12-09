@@ -6,8 +6,8 @@ type JournalWork = {
   DOI?: string; ISSN?: string[]; "container-title"?: string[]; title?: string[]; abstract?: string;
   "published-online"?: DateParts; "published-print"?: DateParts; published?: DateParts;
 };
-type ReadPage = (url: URL) => Promise<{ items: JournalWork[]; "total-results": number }>;
-type Feed = { issn: string; venue: string; works: JournalWork[]; todayReviewed: number; todayMatched: number; error?: string };
+type ReadPage = (url: URL) => Promise<{ items: JournalWork[]; "total-results": number; partial?: string }>;
+type Feed = { issn: string; venue: string; works: JournalWork[]; todayReviewed: number; todayMatched: number; recoveredPages: number; error?: string };
 const pageSize = 80;
 function dayBefore(day: string, days: number) {
   return new Date(Date.parse(day) - days * 86400000).toISOString().slice(0, 10);
@@ -60,7 +60,7 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
     while (nextJournal < journals.length) {
       const index = nextJournal++;
       const {issn,venue} = journals[index];
-      const feed: Feed = { issn, venue, works: [], todayReviewed: 0, todayMatched: 0 };
+      const feed: Feed = { issn, venue, works: [], todayReviewed: 0, todayMatched: 0, recoveredPages: 0 };
       const hits = new Map<string, { work: JournalWork; fit: number }>();
       try {
         for (let page = 0; page < 3; page++) {
@@ -70,6 +70,7 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
             sort: "published-online", order: "desc", rows: String(pageSize), offset: String(offset),
             select: "DOI,URL,title,type,abstract,author,container-title,published,published-online,published-print,is-referenced-by-count",
           }));
+          if (result.partial) { feed.error = result.partial; feed.recoveredPages++; }
           for (const work of result.items) {
             const title = work.title?.[0], firstPublication = crossrefPublicationDate(work);
             if (!title || !work.DOI || !firstPublication || firstPublication < from || firstPublication > day) continue;

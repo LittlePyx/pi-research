@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const researchSpaces = sqliteTable(
   "research_spaces",
@@ -1684,3 +1684,11 @@ export const personalizationPilotRuns = sqliteTable('personalization_pilot_runs'
   status:text('status').notNull().default('pending'),resultJson:text('result_json').notNull().default('{}'),
   createdAt:integer('created_at').notNull(),
 });
+
+export const publicCrossrefJournalPages = sqliteTable("public_crossref_journal_pages", {
+  issn: text("issn").notNull(),
+  pageOffset: integer("page_offset").notNull(),
+  windowEnd: text("window_end").notNull(),
+  observedMs: integer("observed_ms").notNull(),
+  pageJson: text("page_json").notNull(),
+}, page => [primaryKey({columns: [page.issn, page.pageOffset]})]);

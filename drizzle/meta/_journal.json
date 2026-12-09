@@ -533,6 +533,13 @@
       "when": 1796732749789,
       "tag": "0075_space_auto_search",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "6",
+      "when": 1796797479042,
+      "tag": "0076_public_journal_pages",
+      "breakpoints": true
     }
   ]
 }
