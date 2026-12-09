@@ -97,3 +97,12 @@ test('a documented measured quantity satisfies the matching planner concept even
   assert.equal(fn(['planet mass','planetary density'])(source),true);
   assert.equal(fn(['atmospheric escape rate'])(source),false);
 });
+
+test('using a required discovery survey solely to identify stellar rotation cannot credit it with the planet',()=>{
+  const scope='关注 TESS 凌日巡天发现的行星，用地面径向速度测量质量。';
+  const fn=discoveryAdmission('TESS',scope,[],parseTopicRules([{subject:['exoplanet'],focus:['planet mass'],context:['TESS']}]));
+  const title='Radial velocity detection of a sub-Neptune';
+  const body='We report a planet mass of 8 from radial velocity observations. Photometry from K2 and TESS confirms stellar rotation as its origin.';
+  assert.equal(fn(paper(title,body)),false);
+  assert.equal(fn(paper(title,body+' We also identified the planetary transit in TESS data.')),true);
+});

@@ -84,6 +84,14 @@ function hasVelocityObservations(text:string) {
     method.test(sentence) && observation.test(sentence) && !prospective.test(sentence));
 }
 
+function surveyOnlyMeasuresStar(title:string,abstractText:string) {
+  const mentions=[title,...abstractText.split(/(?<!\d)[.!?。！？;；]|[.!?](?!\d)/u)]
+    .map(objectEvidence).filter(s=>/\bTESS\b|transiting exoplanet survey satellite/iu.test(s));
+  const stellar=/\b(?:stellar (?:rotation|activity|variability|pulsations?|oscillations?)|rotation (?:period|signal)|asteroseismology|starspots?)\b|恒星(?:自转|活动|振荡)|星震/iu;
+  const planetary=/\b(?:transits?|transiting (?:planets?|exoplanets?)|planetary (?:signal|ephemeris)|planet candidates?|TOI[- ]?\d+)\b|行星凌日|凌星信号/iu;
+  return mentions.length>0 && mentions.every(s=>stellar.test(s) && !planetary.test(s));
+}
+
 function contradictsTessDiscovery(text:string) {
   // Distinguish explicit discovery credit from later measurements by a survey.
   // A multi-planet paper can genuinely report both origins.
@@ -125,7 +133,7 @@ export function discoveryAdmission(name:string,scope:string,coreQueries:string[]
     const title=normalized(candidate.title || "");
     const raw=(candidate.title || "")+" "+(candidate.abstractText || "");
     const text=normalized(raw);
-    if (needsTessDiscovery && contradictsTessDiscovery(raw)) return false;
+    if (needsTessDiscovery && (contradictsTessDiscovery(raw) || surveyOnlyMeasuresStar(candidate.title || "",candidate.abstractText || ""))) return false;
     const scientificText=objectEvidence(raw);
     if (needsVelocities && !hasVelocityObservations(scientificText)) return false;
     const confirmedScope = needsVelocities && needsTessDiscovery;
