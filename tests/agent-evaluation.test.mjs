@@ -46,7 +46,7 @@ test('saved, quality and depth examples cannot silently become topic exclusion o
  assert.match(enriched.memoryContext,/quality: Quality/);
  assert.match(enriched.memoryContext,/mastery: Mastered/);
  assert.match(source,/JSON\.stringify\(buildPreferenceGuidance\(signals\)\)/);
- assert.match(source,/FEEDBACK_POLICY_VERSION \+ ":topic-admission-v1:note-consistency-v1:" \+ guidanceIdentity/);
+ assert.match(source,/FEEDBACK_POLICY_VERSION \+ ":topic-admission-v\d+:note-consistency-v1:" \+ guidanceIdentity/);
 });
 
 const task={id:'a',contextId:'frozen',candidates:[

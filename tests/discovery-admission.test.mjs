@@ -79,3 +79,13 @@ test('use of a survey for follow-up does not override explicit discovery credit 
   assert.equal(fn(paper(t,'One planet was discovered by the K2 mission. The second planet was initially detected by TESS.')),true);
   assert.equal(discoveryAdmission('TESS','Follow-up photometry',[],r)(paper(t,'It was discovered by the K2 mission.')),true);
 });
+
+test('missing model rules still require a planetary mass result and the specified survey',()=>{
+  const scope='关注 TESS 凌日巡天发现的系外行星，用地面径向速度测量质量。';
+  const fn=discoveryAdmission('TESS 行星质量测量',scope,['TESS planet radial velocity mass measurements']);
+  assert.equal(fn(paper('An X-ray census of red giants','We obtain radial velocity measurements and a stellar mass of 1.1 from TESS photometry.')),false);
+  assert.equal(fn(paper('A sub-Neptune from a different survey','We report the planet mass from radial velocity data.')),false);
+  assert.equal(fn(paper('Potential TESS super-Earths','Future radial velocity measurements will provide the planet mass.')),false);
+  assert.equal(fn(paper('Transiting planet confirmation from TESS','We analyzed radial velocity measurements. We determined a mass of 13.9 Earth masses.')),true);
+  assert.equal(fn(paper('A high-density sub-Neptune','We used TESS and radial velocity data. We confirm the planet with a radius of radiusb and a mass of massb.')),true);
+});

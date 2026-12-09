@@ -17,8 +17,8 @@ export function parseTopicRules(value: unknown): TopicRule[] {
       .map(normalized).filter(item => item.length >= 2 && !generic.has(item));
     return [...new Set(phrases)].slice(0, 20);
   }
-  if (!Array.isArray(value)) return [];
-  return value.slice(0,4).flatMap(row => {
+  const rows = Array.isArray(value) ? value : value && typeof value === "object" ? [value] : [];
+  return rows.slice(0,4).flatMap(row => {
     if (!row || typeof row !== "object" || !Array.isArray(row.focus)) return [];
     const subject = aliases(row.subject);
     const focus = aliases(row.focus);
@@ -79,7 +79,7 @@ function requiresPlanetVelocities(scope:string) {
 function hasVelocityObservations(text:string) {
   const method=/(?:\bradial[ -]velocit(?:y|ies)\b|\bRVs?\b|\bDoppler\b|径向速度|视向速度|\b(?:HARPS(?:-N)?|CARMENES|ESPRESSO|HIRES|MAROON-X|NIRPS|SOPHIE|NEID|HPF|KPF)\b)/iu;
   const observation=/(?:\b(?:data|measurements?|observations?|observed|obtained|confirm(?:s|ed)?|present|analy[sz]ed|combined|detected|monitored|collected|archival|spectra|fit|reveal(?:s|ed)?|time series|measured)\b|实测|取得|测得|使用了|观测数据|联合拟合|证实)/iu;
-  const prospective=/(?:\b(?:future|forthcoming|propos(?:e|ed|al)|prospects?|will (?:allow|enable|require|measure)|not yet|no (?:available |dynamical |precise )?(?:mass |velocity )?measurements?|(?:suitable|promising|ideal|excellent|favorable|favourable) (?:candidate|target)|targets? for (?:further |additional )?(?:radial|RV|follow.up))\b|未来|有待|尚无|尚未|后续可)/iu;
+  const prospective=/(?:\b(?:future|forthcoming|predicted (?:RV|radial)|absence of radial velocities|without (?:an? )?(?:measured )?(?:radial.velocity|RV)|will provide|propos(?:e|ed|al)|prospects?|will (?:allow|enable|require|measure)|not yet|no (?:available |dynamical |precise )?(?:mass |velocity )?measurements?|(?:suitable|promising|ideal|excellent|favorable|favourable) (?:candidate|target)|targets? for (?:further |additional )?(?:radial|RV|follow.up))\b|未来|有待|尚无|尚未|后续可)/iu;
   return text.split(/(?<!\d)[.!?。！？;；]|[.!?](?!\d)/u).some(sentence =>
     method.test(sentence) && observation.test(sentence) && !prospective.test(sentence));
 }
@@ -90,6 +90,20 @@ function contradictsTessDiscovery(text:string) {
   const other=/\b(?:initially|originally|first)\s+(?:an?\s+)?(?:K2|Kepler|CoRoT|WASP)\s+candidate|\b(?:discovered|first (?:detected|identified))\s+(?:by|using|with|in)\s+(?:(?:data|photometry|light curves?)\s+from\s+)?(?:the\s+)?(?:K2|Kepler|CoRoT|WASP)\b/iu;
   const tess=/(?:\bTESS\b\s+(?:mission\s+)?(?:first\s+|initially\s+|has\s+)?(?:discovered|found|identified|detected)\b|\b(?:discovered|first detected|initially detected|initially identified)\s+(?:by|using|with|in)\s+(?:(?:data|photometry|light curves?)\s+from\s+)?(?:the\s+)?TESS\b)/iu;
   return other.test(text) && !tess.test(text);
+}
+
+// A degraded query plan may carry no aliases. An instrument and a stellar
+// velocity series still cannot establish an empirical planet-mass result.
+function hasPlanetMassResult(title:string,text:string) {
+  const target=/\b(?:exoplanets?|planets?|planetary system|[A-Za-z]+[- ](?:Neptune|Jupiter|Jovian|Earth|Saturn)s?|TOI[- ]?\d+)\b|系外行星|亚海王星|超级地球/iu;
+  const directObject=target.test(title) ||
+    /\b(?:we (?:discover|report|confirm|characteri[sz]e)|we present the (?:discovery|confirmation|characteri[sz]ation))\b[^.!?]{0,100}\b(?:transiting planet|exoplanet|sub[- ]Neptune|hot Jupiter)\b/iu.test(text);
+  if (!directObject) return false;
+  const values=/(?:\b(?:mass(?:es)?|(?:bulk |mean )?densit(?:y|ies))\s*(?:(?:of|is|are|about|around|approximately|below|limit of)\s*)?(?:[=:~≈<>$\\( ]|sim|lesssim|leq)*\d|\b(?:M[\s$_{\\]*(?:oplus|earth|jup|jupiter)|earth[- ]mass(?:es)?|jupiter[- ]mass(?:es)?)\b|[质量密度]{2}约?为\s*[0-9])/iu;
+  const result=/(?:\b(?:derived|determined|measured|refined|updated|constrained|yield(?:s|ed)?|resulted in|we (?:measure|report|determine|constrain|infer|confirm))\b[^.!?]{0,100}\b(?:mass(?:es)?|bulk densit(?:y|ies))\b|\b(?:mass(?:es)?|bulk densit(?:y|ies))\b[^.!?]{0,48}\b(?:was|were|are) (?:measured|determined|constrained)|测得.{0,36}(?:质量|密度))/iu;
+  const prospective=/(?:\b(?:predicted|hypothetical|simulated|empirical mass.radius|will provide|will allow|future measurements?|suitable target|prime target|proposed|no dynamical|assum(?:ed|ing) (?:an? )?mass)\b|预测|未来|尚未)/iu;
+  return text.split(/(?<!\d)[.!?。！？;；]|[.!?](?!\d)/u).some(sentence=>
+    !prospective.test(sentence) && (values.test(sentence) || result.test(sentence)));
 }
 
 export function discoveryAdmission(name:string,scope:string,coreQueries:string[],rules:TopicRule[] = []) {
@@ -111,6 +125,9 @@ export function discoveryAdmission(name:string,scope:string,coreQueries:string[]
     if (needsTessDiscovery && contradictsTessDiscovery(raw)) return false;
     const scientificText=objectEvidence(raw);
     if (needsVelocities && !hasVelocityObservations(scientificText)) return false;
+    if (needsVelocities && needsTessDiscovery &&
+        (!/\bTESS\b|transiting exoplanet survey satellite/iu.test(raw) ||
+         !hasPlanetMassResult(candidate.title || "",scientificText))) return false;
     const studied=normalized(scientificText);
     if (compiled.length) {
       const inContext = compiled.filter(rule=>!rule.context.length || rule.context.some(hit=>hit(text)));
