@@ -25,7 +25,7 @@ export function useLiveRecommendations(spaceId:string, enabled:boolean, scanId:s
           if (previous?.spaceId===spaceId && previous.jobId===data.jobId && previous.running===data.running &&
               previous.lastRunAt===data.lastRunAt && JSON.stringify(previous.papers)===JSON.stringify(data.papers)) return previous;
           // Keep readable cards during the handoff to the completed edition.
-          if (!data.running && previous?.spaceId===spaceId && previous.papers.length &&
+          if (!data.running && !data.jobId && previous?.spaceId===spaceId && previous.papers.length &&
               (previous.running || previous.lastRunAt===data.lastRunAt)) {
             return previous.running ? {...previous,running:false,lastRunAt:data.lastRunAt} : previous;
           }

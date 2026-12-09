@@ -39,6 +39,18 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
   await sql([{sql:"UPDATE recommendation_audit_events SET recommended=1,decision='recommended',verification_status='revised' WHERE id='a2'"}]);
   assert.deepEqual((await live()).papers.map(p=>p.id),['p'],'an independently verified paper is readable before the current job has an edition');
   assert.equal((await call('/api/task-brief?spaceId=s&live=1',null,'other-owner-000000000000')).status,404);
+  await sql([{sql:"UPDATE monitor_scan_jobs SET status='error' WHERE id='new'"},
+    {sql:"UPDATE monitor_runs SET active_job_id=NULL,status='error' WHERE id='r'"}]);
+  const interrupted=await live();
+  assert.equal(interrupted.running,false);
+  assert.deepEqual(interrupted.papers.map(p=>p.id),['p']);
+  await sql([insert('monitor_scan_jobs',{id:'resume',space_id:'s',status:'screening',resume_of_job_id:'new',started_at:'2026-10-13 03:00:00'}),
+    {sql:"UPDATE monitor_runs SET active_job_id='resume',status='screening' WHERE id='r'"}]);
+  assert.deepEqual((await live()).papers.map(p=>p.id),['p'],'the resumed scan retains its verified parent paper');
+  await sql([insert('recommendation_audit_events',{id:'a3',space_id:'s',scan_job_id:'resume',paper_id:'p',decision:'verification_pending',is_paper:1,recommended:0,horizon:'days',verification_status:'pending'})]);
+  assert.deepEqual((await live()).papers,[],'a newer pending audit supersedes the previous verdict');
+  await sql([{sql:"DELETE FROM recommendation_audit_events WHERE id='a3'"},{sql:"UPDATE monitor_runs SET active_job_id='new',status='deep_reviewing' WHERE id='r'"},
+    {sql:"DELETE FROM monitor_scan_jobs WHERE id='resume'"},{sql:"UPDATE monitor_scan_jobs SET status='deep_reviewing' WHERE id='new'"}]);
   await sql([{sql:"UPDATE paper_insights SET verification_status='degraded' WHERE paper_id='p'"}]);
   assert.deepEqual((await live()).papers,[],'withdrawn verification removes a live card');
   await sql([{sql:"UPDATE monitor_runs SET active_job_id=NULL,status='ready' WHERE id='r'"}]);

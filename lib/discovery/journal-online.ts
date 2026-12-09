@@ -14,6 +14,8 @@ type ObservedSamples = () => AsyncIterable<ObservedJournalWork>;
 type PublicPageWriter = (url: URL, page: Page, observed?: number) => Promise<void>;
 type Feed = { issn: string; venue: string; works: JournalWork[]; todayReviewed: number; todayMatched: number; recoveredPages: number; error?: string };
 const pageSize = 80;
+const primaryJournalLimit = 5;
+const supplementalJournalLimit = 2;
 function dayBefore(day: string, days: number) {
   return new Date(Date.parse(day) - days * 86400000).toISOString().slice(0, 10);
 }
@@ -40,7 +42,7 @@ function selectJournals(samples: JournalWork[], score: (text: string) => number)
   }
   return [...groups.values()].filter(group => group.works.size >= 2)
     .map(group => ({ ...group, weight: [...group.works.values()].reduce((sum, fit) => sum + fit * fit, 0) }))
-    .sort((a, b) => b.weight - a.weight).slice(0, 5);
+    .sort((a, b) => b.weight - a.weight).slice(0, primaryJournalLimit);
 }
 
 // Historical observations identify places to search. Only a new online-date directory read
@@ -55,8 +57,11 @@ async function matchObservedJournals(observe: ObservedSamples, score: (text:stri
     groups.set(paper.issn, group);
   }
   return [...groups.values()].filter(group => group.matches.size >= 2 || [...group.matches.values()].some(fit => fit >= 0.5))
-    .map(group => ({issn:group.issn, venue:group.venue, weight:[...group.matches.values()].reduce((sum,fit) => sum + fit*fit, 0)}))
-    .sort((a,b) => b.weight-a.weight || a.issn.localeCompare(b.issn));
+    .map(group => {
+      const fits = [...group.matches.values()];
+      return {issn:group.issn, venue:group.venue, strongest:Math.max(...fits), weight:fits.reduce((sum,fit) => sum + fit*fit, 0)};
+    })
+    .sort((a,b) => b.strongest-a.strongest || b.weight-a.weight || a.issn.localeCompare(b.issn));
 }
 
 const directorySelect = "DOI,URL,title,type,abstract,author,container-title,published,published-online,published-print,is-referenced-by-count";
@@ -157,54 +162,66 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
   const journals: {issn:string; venue:string}[] = [...seeded];
   const fallbackIssns:string[] = [];
   let fallbackError = "";
-  if (seedErrors.length && journals.length < 5 && observedSamples) {
-    const observed = await matchObservedJournals(observedSamples, score).catch(error => {
+  if (seedErrors.length && observedSamples) {
+    const missedTopics = topics.filter((_, index) => seeds[index].status === "rejected");
+    const observed = await matchObservedJournals(observedSamples, queryEvidenceScorer(missedTopics)).catch(error => {
       fallbackError = message(error);
       return [];
     });
+    const capacity = Math.max(primaryJournalLimit, seeded.length + supplementalJournalLimit);
     for (const journal of observed) {
+      if (journals.length >= capacity) break;
       if (journals.some(item => item.issn === journal.issn)) continue;
+      if (journals.length >= primaryJournalLimit && journal.strongest < 0.5) continue;
       journals.push(journal);
       fallbackIssns.push(journal.issn);
-      if (journals.length === 5) break;
     }
   }
   const observed = Date.now();
-  const combined = remember && journals.length > 1
-    ? await currentDirectories(journals.map(j => j.issn), from, day, read, load).catch(() => undefined) : undefined;
+  // Preserve the original grouped request and its pagination budget. Up to two extra
+  // ISSNs use their own ordinary directory pages under the same network deadline.
+  const primary = journals.slice(0, primaryJournalLimit);
   const feeds: Feed[] = [];
-  let nextJournal = 0;
-  async function readJournals() {
-    while (nextJournal < journals.length) {
-      const index = nextJournal++;
-      const {issn,venue} = journals[index];
-      const feed: Feed = { issn, venue, works: [], todayReviewed: 0, todayMatched: 0, recoveredPages: 0 };
-      const hits = new Map<string, { work: JournalWork; fit: number }>();
-      try {
-        for (let page = 0; page < 3; page++) {
-          const offset = page * pageSize;
-          const endpoint = directoryUrl(issn, from, day, offset);
-          const group = combined?.get(issn);
-          const result: Page = group ? {items: group.slice(offset, offset + pageSize), "total-results": group.length} : await read(endpoint);
-          if (group && remember) await remember(endpoint, result, observed);
-          if (result.partial) { feed.error = result.partial; feed.recoveredPages++; }
-          for (const work of result.items) {
-            const title = work.title?.[0], firstPublication = crossrefPublicationDate(work);
-            if (!title || !work.DOI || !firstPublication || firstPublication < from || firstPublication > day) continue;
-            if (firstPublication === day) feed.todayReviewed++;
-            const abstract = (work.abstract || "").replace(/<[^>]*>/g, " ");
-            const fit = score(title + " " + abstract);
-            if (fit >= (abstract.trim().length >= 120 ? 0.5 : 0.75)) hits.set(work.DOI.toLowerCase(), { work, fit });
-          }
-          if (offset + result.items.length >= result["total-results"] || result.items.length < pageSize) break;
-          if (page === 2) feed.error = "Online-date directory exceeded three pages; coverage is partial";
+  async function readJournal(index:number, combined?:Map<string,JournalWork[]>) {
+    const {issn,venue} = journals[index];
+    const feed: Feed = { issn, venue, works: [], todayReviewed: 0, todayMatched: 0, recoveredPages: 0 };
+    const hits = new Map<string, { work: JournalWork; fit: number }>();
+    try {
+      for (let page = 0; page < 3; page++) {
+        const offset = page * pageSize;
+        const endpoint = directoryUrl(issn, from, day, offset);
+        const group = combined?.get(issn);
+        const result: Page = group ? {items: group.slice(offset, offset + pageSize), "total-results": group.length} : await read(endpoint);
+        if (group && remember) await remember(endpoint, result, observed);
+        if (result.partial) { feed.error = result.partial; feed.recoveredPages++; }
+        for (const work of result.items) {
+          const title = work.title?.[0], firstPublication = crossrefPublicationDate(work);
+          if (!title || !work.DOI || !firstPublication || firstPublication < from || firstPublication > day) continue;
+          if (firstPublication === day) feed.todayReviewed++;
+          const abstract = (work.abstract || "").replace(/<[^>]*>/g, " ");
+          const fit = score(title + " " + abstract);
+          if (fit >= (abstract.trim().length >= 120 ? 0.5 : 0.75)) hits.set(work.DOI.toLowerCase(), { work, fit });
         }
-      } catch (error) { feed.error = message(error); }
-      feed.works = [...hits.values()].sort((a, b) => b.fit - a.fit).slice(0, 12).map(hit => hit.work);
-      feed.todayMatched = feed.works.filter(work => crossrefPublicationDate(work) === day).length;
-      feeds[index] = feed;
-    }
+        if (offset + result.items.length >= result["total-results"] || result.items.length < pageSize) break;
+        if (page === 2) feed.error = "Online-date directory exceeded three pages; coverage is partial";
+      }
+    } catch (error) { feed.error = message(error); }
+    feed.works = [...hits.values()].sort((a, b) => b.fit - a.fit).slice(0, 12).map(hit => hit.work);
+    feed.todayMatched = feed.works.filter(work => crossrefPublicationDate(work) === day).length;
+    feeds[index] = feed;
   }
-  await Promise.all([readJournals(), readJournals()]);
+  async function readPrimary() {
+    const combined = remember && primary.length > 1
+      ? await currentDirectories(primary.map(j => j.issn), from, day, read, load).catch(() => undefined) : undefined;
+    let next = 0;
+    async function worker() {
+      while (next < primary.length) await readJournal(next++, combined);
+    }
+    await Promise.all([worker(), worker()]);
+  }
+  async function readSupplemental() {
+    for (let index=primary.length; index<journals.length; index++) await readJournal(index);
+  }
+  await Promise.all([readPrimary(), readSupplemental()]);
   return { feeds, seedErrors, fallbackIssns, fallbackError };
 }

@@ -233,6 +233,65 @@ test('fast screening retains thirteen valid papers after one identity mismatch a
   }
 });
 
+test('rescue screening maps short request IDs back to exact stored IDs and requires a complete, unambiguous batch', async () => {
+  const ids = ['doi:10.1130/0091-7613(1990)018<0812:lbotao>2.3.co;2', 'arxiv:2608.12345', 'R1', 'title:' + 'a1'.repeat(32)];
+  const candidates = ids.map((canonicalId, i) => ({
+    canonicalId, title: 'paper ' + i, abstractText: 'Original abstract ' + i, horizon: 'months'
+  }));
+  const db = {prepare: () => ({bind: () => ({first: async () => ({profile_key: 'general_research'})})})};
+  const space = {id:'s',name:'s',description:'study'};
+  for (const scenario of ['shuffled', 'mixed legacy', 'missing', 'unknown', 'extra unknown', 'duplicate', 'legacy alias collision', 'invalid score']) {
+    const traces = [];
+    let calls = 0;
+    const realBatch = load('quickScreenBatch', {
+      loadRouteReviewTitles: async () => [], benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [],
+      MONITOR_MODEL:'fixture', QUICK_SCREEN_FAST_TIMEOUT_MS:1000, QUICK_SCREEN_RESCUE_TIMEOUT_MS:1000, QUICK_SCREEN_RETRY_TIMEOUT_MS:1000,
+      monitorErrorCode: () => 'invalid_response', isNonRetryableDeepSeekError: () => false, setTimeout: cb => cb(),
+      parseQuickScreenPayload: load('parseQuickScreenPayload',{parseJsonObject:JSON.parse}),
+      inferModelScoreScale: () => 'percent', normalizeModelScore: Number, cleanText: load('cleanText',{}),
+      hasStrongFitScoreContradiction: () => false, shanghaiDateKey: () => '2026-12-09', recordUsage: async () => {},
+      recordReliabilityEvent: async (_db,event) => traces.push(event.metadata.validation),
+      fetch: async (_url,request) => {
+        calls++;
+        const prompt = JSON.parse(request.body).messages[1].content;
+        const records = JSON.parse(prompt.split('Records: ')[1]);
+        assert.equal(new Set(records.map(r => r.canonicalId)).size, 4);
+        for (const [i, record] of records.entries()) {
+          assert.match(record.canonicalId,/^R[0-9]+$/);
+          assert.ok(!ids.includes(record.canonicalId));
+          assert.equal(record.title,candidates[i].title);
+          assert.equal(record.abstract,candidates[i].abstractText);
+        }
+        const screens = records.map((r,i) => ({
+          canonicalId:r.canonicalId, isPaper:true, relevanceScore:81+i, qualityScore:80, screeningReason:'Paper ' + i
+        }));
+        if (scenario === 'mixed legacy') screens[2].canonicalId = ids[2];
+        if (scenario === 'missing') screens.pop();
+        if (scenario === 'unknown') screens[3].canonicalId = 'title:' + 'b'.repeat(64);
+        if (scenario === 'extra unknown') screens.push({...screens[0],canonicalId:'R999'});
+        if (scenario === 'duplicate') screens[3].canonicalId = screens[2].canonicalId;
+        if (scenario === 'legacy alias collision') screens[3].canonicalId = ids[2];
+        if (scenario === 'invalid score') screens[3].qualityScore = null;
+        const content = JSON.stringify({screens:screens.reverse()});
+        return {ok:true,status:200,json:async () => ({choices:[{finish_reason:'stop',message:{content}}]})};
+      }
+    });
+    const run = load('quickScreenCandidates',screenDependencies(realBatch));
+    const result = await run(db,space,'user',candidates,'fixture-only','rescue','existing-job');
+    if (['shuffled','mixed legacy'].includes(scenario)) {
+      assert.equal(calls,1);
+      assert.deepEqual(result.errors,[]);
+      assert.deepEqual(result.screens.map(s => [s.canonicalId,s.relevanceScore]),ids.map((id,i) => [id,81+i]));
+    } else {
+      assert.equal(calls,2);
+      assert.deepEqual(result.screens,[]);
+      assert.match(result.errors[0]?.message,/unique valid identity/);
+      if (scenario === 'unknown') assert.deepEqual(traces[0].missingIds,[ids[3]]);
+      if (scenario === 'legacy alias collision') assert.deepEqual(traces[0].duplicateIds,[ids[2]]);
+    }
+  }
+});
+
 test('an HTTP 402 with a non-JSON body stops the screening batch on its first call', async () => {
   let calls = 0;
   const diagnostics = [];

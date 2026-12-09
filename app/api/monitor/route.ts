@@ -3138,8 +3138,21 @@ async function quickScreenBatch(
       .bind(space.id).first<{ profile_key: string }>(),
   ]);
   const benchmarkProfileKey = preferenceRow?.profile_key || inferDomainProfile(space.name, space.description).key;
+  const referenceIds = new Map<string, string>();
+  const canonicalByReference = new Map<string, string>();
+  if (deliberate) {
+    // Keep request-local references disjoint from every real ID, including older formats.
+    const existingIds = new Set(candidates.map(paper => paper.canonicalId));
+    let next = 1;
+    for (const paper of candidates) {
+      let reference: string;
+      do { reference = "R" + next++; } while (existingIds.has(reference));
+      referenceIds.set(paper.canonicalId, reference);
+      canonicalByReference.set(reference, paper.canonicalId);
+    }
+  }
   const recordsFor = (batch: Candidate[]) => batch.map((paper) => ({
-    canonicalId: paper.canonicalId, title: paper.title, authors: paper.authors,
+    canonicalId: referenceIds.get(paper.canonicalId) ?? paper.canonicalId, title: paper.title, authors: paper.authors,
     venue: paper.venue, publishedAt: paper.publishedAt, horizon: paper.horizon,
     citations: paper.citationCount, priorityVenue: paper.priorityVenue,
     discoverySource: paper.source, routeOrigins: routeReviewOrigins(paper, routeTitles),
@@ -3147,7 +3160,9 @@ async function quickScreenBatch(
   }));
   const promptFor = (records: ReturnType<typeof recordsFor>) => [
     "Return one JSON object only with shape {\"screens\":[...]}. Screen every supplied record.",
-    "Each screen must contain canonicalId, isPaper, relevanceScore, qualityScore, and screeningReason.",
+    deliberate
+      ? "Each screen must contain canonicalId, isPaper, relevanceScore, qualityScore, and screeningReason. Copy each record's short canonicalId exactly once, even if you reorder the results."
+      : "Each screen must contain canonicalId, isPaper, relevanceScore, qualityScore, and screeningReason.",
     "relevanceScore and qualityScore must be integer scores on a 0-100 scale, never decimals on a 0-1 scale. 0 means no fit/evidence and 100 means exceptional fit/evidence.",
     deliberate
       ? "This is a second-pass review of near-miss papers after abstract enrichment. Reconsider subtle theoretical or methodological fit carefully; do not preserve an earlier low score merely because the connection is not stated in generic keywords."
@@ -3213,9 +3228,14 @@ async function quickScreenBatch(
       if (!content.trim()) throw new Error("DeepSeek returned an empty screening result");
       const parsedScreens = parseQuickScreenPayload(content);
       trace.phase("validate");
-      const { byId, diagnostics } = matchScreeningRecords(batch.map(candidate => candidate.canonicalId), parsedScreens);
+      const resolved = deliberate ? parsedScreens.map(item => {
+        const ref = typeof item?.canonicalId === "string" ? item.canonicalId.trim() : "";
+        const canonicalId = canonicalByReference.get(ref);
+        return canonicalId === undefined ? item : {...item, canonicalId};
+      }) : parsedScreens;
+      const { byId, diagnostics } = matchScreeningRecords(batch.map(candidate => candidate.canonicalId), resolved);
       trace.validation(diagnostics);
-      if (!byId.size || deliberate && byId.size !== batch.length) {
+      if (!byId.size || deliberate && (byId.size !== batch.length || diagnostics.unexpectedCount > 0)) {
         throw new Error("DeepSeek did not screen every candidate with a unique valid identity");
       }
       // A missing/mistyped ID must not discard other fully validated records.

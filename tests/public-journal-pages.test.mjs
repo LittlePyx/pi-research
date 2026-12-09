@@ -145,3 +145,63 @@ test('seed discovery debt is scoped to the publication window and fallback has a
     assert.equal(errs().length,0);
   } finally { sql.close(); }
 });
+
+test('one successful seed filling five journals still resolves a failed topic from public evidence', async () => {
+  const dbFile = new DatabaseSync(':memory:');
+  const db = {prepare(sql) {
+    const stmt = dbFile.prepare(sql);
+    let args = [];
+    return {bind(...values){args=values;return this}, async run(){return stmt.run(...args)},
+      async first(){return stmt.get(...args)}, async all(){return {results:stmt.all(...args)}}};
+  }};
+  const primary = ['1000-0001','1000-0002','1000-0003','1000-0004','1000-0005'];
+  const extras = ['2000-0001','2000-0002','2000-0003'];
+  const successful = 'coastal marsh estuary salinity', missing = 'wetland methane flux chamber';
+  const urlFor = id=>new URL('https://api.crossref.org/journals/'+id+'/works?offset=0');
+  const past = journalPageReader(db,'2026-12-08',async()=>{throw Error('Unexpected previous-day network call')});
+  const record=(id,doi,title)=>({DOI:doi,ISSN:[id],title:[title],'container-title':['Journal '+id]});
+  try {
+    for (const id of [primary[0],...extras,'3000-0001']) {
+      const topic=id==='3000-0001'?successful:missing;
+      const items=[record(id,'observed-'+id,topic)];
+      await past.remember(urlFor(id),{items,'total-results':items.length});
+    }
+    const paths = [];
+    const primaryRequested=Promise.withResolvers(), releasePrimary=Promise.withResolvers();
+    const read = journalPageReader(db,'2026-12-09',async url=>{
+      paths.push(url);
+      if(url.searchParams.get('query.bibliographic')===missing) throw Error('historical seed timed out');
+      if(url.searchParams.get('query.bibliographic')===successful){
+        const items=primary.flatMap(id=>[0,1].map(i=>record(id,'seed-'+id+i,successful)));
+        return {items,'total-results':items.length};
+      }
+      if(url.pathname==='/works'){
+        const ids=url.searchParams.get('filter').split(',').filter(part=>part.startsWith('issn:')).map(part=>part.slice(5));
+        assert.deepEqual(ids,primary,'the established live directory query retains its five ISSNs');
+        primaryRequested.resolve();
+        await releasePrimary.promise;
+        return {items:[],'total-results':0};
+      }
+      const id=url.pathname.split('/')[2];
+      assert.ok(extras.slice(0,2).includes(id),'extra requests stay bounded and match the failed seed');
+      assert.match(url.searchParams.get('filter'),/until-online-pub-date:2026-12-09/);
+      const extra={...record(id,'today-'+id,missing),'published-online':{'date-parts':[[2026,12,9]]}};
+      if(id===extras[0]&&url.searchParams.get('offset')==='0'){
+        return {items:Array.from({length:80},(_,i)=>record(id,'unrelated-'+i,'roads')), 'total-results':81};
+      }
+      return {items:[extra],'total-results':id===extras[0]?81:1};
+    });
+    const pending=discoverOnlineJournalWorks([successful,missing],'2026-12-09',read,read.remember,read.load,read.observedSamples);
+    try {
+      await primaryRequested.promise;
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.ok(paths.some(u=>u.pathname==='/journals/'+extras[0]+'/works'),'supplementary live pages start while the main directory is blocked');
+    } finally { releasePrimary.resolve(); }
+    const result=await pending;
+    assert.equal(result.seedErrors.length,1);
+    assert.deepEqual(result.feeds.map(f=>f.issn),[...primary,...extras.slice(0,2)]);
+    assert.deepEqual(result.fallbackIssns,extras.slice(0,2));
+    assert.deepEqual(result.feeds.slice(5).map(f=>f.works[0]?.DOI),extras.slice(0,2).map(id=>'today-'+id));
+    assert.equal(paths.filter(u=>u.pathname.startsWith('/journals/')).length,3);
+  } finally { dbFile.close(); }
+});
