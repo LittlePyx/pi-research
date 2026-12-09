@@ -38,3 +38,15 @@ test('an explicitly required observing context is separate from the object and m
   assert.equal(admit(paper('Stellar radial velocity measurements from TESS')),false);
   assert.equal(admit(paper('A sub-Neptune detected by TESS','We estimated its planetary mass')),true);
 });
+
+test('instrument expansions and host modifiers cannot substitute for the studied object',()=>{
+  const rules=parseTopicRules([{subject:['planet','exoplanet','TESS','sub-Neptune'],focus:['radial velocity','mass'],context:['TESS']}]);
+  const admit=discoveryAdmission('TESS planet masses','',['TESS ground based radial velocity planet mass'],rules);
+  const observing='We used the Transiting Exoplanet Survey Satellite (TESS) and High Accuracy Radial velocity Planet Searcher (HARPSpol).';
+  assert.equal(admit(paper('Stellar magnetic braking',observing+' We determined the mass of the exoplanet host star.')),false);
+  assert.equal(admit(paper('Stellar magnetic braking',observing+' We determined the mass of the planet-hosting star.')),false);
+  assert.equal(admit(paper('Asteroseismology of a nearby star',observing+' We also used radial velocities to measure the mass of its planet.')),true);
+  assert.equal(admit(paper('Mass of an orbiting sub-Neptune',observing)),true);
+  const narrow=discoveryAdmission('TESS planets','',['TESS transiting planet mass ground radial velocity'],parseTopicRules([{subject:['sub-Neptune'],focus:['RV mass measurement'],context:['TESS']}]));
+  assert.equal(narrow(paper('Dense sub-Neptune in a nearby system','TESS discovered the transiting planet. Ground-based radial velocity data constrain its mass.')),true);
+});

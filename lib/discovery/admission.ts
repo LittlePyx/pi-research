@@ -51,9 +51,20 @@ function phrase(alias:string) {
   return (text:string)=>regex.test(text);
 }
 
+// In an expanded instrument name, a word describes the name, not necessarily
+// what the authors studied. Keep the acronym so the required context can match.
+function objectEvidence(text:string) {
+  return text
+    .replace(/\b(?:[A-Z][\p{L}\p{N}-]*\s+(?:(?:[A-Z][\p{L}\p{N}-]*|of|for|the|and|velocity)\s+){0,8})(?:Satellite|Searcher|Telescope|Spectrograph|Observatory|Detector|Instrument)\s*\(([\p{L}\p{N}-]{2,16})\)/gu, "$1")
+    // A study of a host remains evidence about the host. An independent
+    // mention of the object anywhere else in the paper survives this reduction.
+    .replace(/\b(?:[\p{L}]+[- ](?:host(?:ing)?|bearing))[- ](stars?|galaxies|galaxy|cells?|organisms?|materials?)\b/giu,"$1")
+    .replace(/(?:系外行星|行星)(?:的)?(?:宿主恒星|宿主星|母恒星)/gu,"恒星");
+}
+
 export function discoveryAdmission(name:string,scope:string,coreQueries:string[],rules:TopicRule[] = []) {
   const compiled = rules.map(rule => ({
-    subject: rule.subject.map(phrase),
+    subject: rule.subject.filter(alias => !rule.context?.includes(alias)).map(phrase),
     focus: rule.focus.map(phrase),
     context: (rule.context || []).map(phrase),
   }));
@@ -61,20 +72,24 @@ export function discoveryAdmission(name:string,scope:string,coreQueries:string[]
   const groups = [positiveResearchScope(name||""),positiveResearchScope(scope),...coreQueries.map(positiveResearchScope)]
     .map(terms).filter(g=>g.length).map(group=>group.map(phrase));
   return (candidate:{title:string;abstractText:string})=>{
-    const text=normalized((candidate.title||"")+" "+(candidate.abstractText||""));
+    const title=normalized(candidate.title || "");
+    const raw=(candidate.title || "")+" "+(candidate.abstractText || "");
+    const text=normalized(raw);
+    const studied=normalized(objectEvidence(raw));
     if (compiled.length) {
       const inContext = compiled.filter(rule=>!rule.context.length || rule.context.some(hit=>hit(text)));
       if (!inContext.length) return false;
-      if (inContext.some(rule=>rule.subject.some(hit=>hit(text)) && (!rule.focus.length || rule.focus.some(hit=>hit(text))))) return true;
+      if (inContext.some(rule=>rule.subject.some(hit=>hit(studied)) && (!rule.focus.length || rule.focus.some(hit=>hit(text))))) return true;
       // A nearly literal hit on a specific core query may use terminology absent
       // from the planned aliases. A single generic keyword is never this fallback.
-      return coreGroups.some(group=>group.filter(hit=>hit(text)).length>=Math.max(3,Math.ceil(0.8*group.length)));
+      const fallbackText = inContext.some(rule=>rule.subject.some(hit=>hit(studied))) ? studied : title;
+      return coreGroups.some(group=>group.filter(hit=>hit(fallbackText)).length>=Math.max(3,Math.ceil(0.8*group.length)));
     }
     // Existing or offline plans have no bilingual concept groups. Match a specific
     // query in the paper itself, with support for CJK and one-concept spaces.
     return groups.some(group=>{
       const required=group.length===1?1:Math.max(2,Math.ceil(group.length*0.45));
-      return group.filter(hit => hit(text)).length >= required;
+      return group.filter(hit => hit(studied)).length >= required;
     });
   };
 }
