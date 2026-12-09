@@ -43,20 +43,23 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
   const topics = [...new Set(queries.map(q => q.trim()).filter(Boolean))].slice(0, 2);
   const from = dayBefore(day, 2);
   const samples: JournalWork[] = [], seedErrors: string[] = [];
-  for (const query of topics) {
-    try {
-      const sample = await read(url("/works", {
-        "query.bibliographic": query, sort: "relevance", rows: "48",
-        filter: `type:journal-article,from-pub-date:${dayBefore(day, 730)},until-pub-date:${dayBefore(from, 1)}`,
-        select: "DOI,ISSN,container-title,title,abstract",
-      }));
-      samples.push(...sample.items);
-    } catch (error) { seedErrors.push(message(error)); }
+  const seeds = await Promise.allSettled(topics.map(query => read(url("/works", {
+    "query.bibliographic": query, sort: "relevance", rows: "48",
+    filter: `type:journal-article,from-pub-date:${dayBefore(day, 730)},until-pub-date:${dayBefore(from, 1)}`,
+    select: "DOI,ISSN,container-title,title,abstract",
+  }))));
+  for (const seed of seeds) {
+    if (seed.status === "fulfilled") samples.push(...seed.value.items);
+    else seedErrors.push(message(seed.reason));
   }
   const score = queryEvidenceScorer(topics);
-  const journals = selectJournals(samples, score), feeds: Feed[] = [];
-  for (let start = 0; start < journals.length; start += 2) {
-    const pair = await Promise.all(journals.slice(start, start + 2).map(async ({ issn, venue }) => {
+  const journals = selectJournals(samples, score);
+  const feeds: Feed[] = [];
+  let nextJournal = 0;
+  async function readJournals() {
+    while (nextJournal < journals.length) {
+      const index = nextJournal++;
+      const {issn,venue} = journals[index];
       const feed: Feed = { issn, venue, works: [] };
       const hits = new Map<string, { work: JournalWork; fit: number }>();
       try {
@@ -79,9 +82,9 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
         }
       } catch (error) { feed.error = message(error); }
       feed.works = [...hits.values()].sort((a, b) => b.fit - a.fit).slice(0, 12).map(hit => hit.work);
-      return feed;
-    }));
-    feeds.push(...pair);
+      feeds[index] = feed;
+    }
   }
+  await Promise.all([readJournals(), readJournals()]);
   return { feeds, seedErrors };
 }

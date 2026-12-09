@@ -37,3 +37,23 @@ test('one incomplete directory retains earlier hits and records its coverage lim
   });
   assert.deepEqual(r.feeds[0].works.map(w=>w.DOI),['measured']);assert.match(r.feeds[0].error,/429/);
 });
+test('journal directory fills each free slot without waiting for an unrelated slow journal', async()=>{
+  const topic='planet transit velocity mass', names=['1000-0001','1000-0002','1000-0003'];
+  const works=names.flatMap((id,index)=>[venue(id,id,'a'+index,topic),venue(id,id,'b'+index,topic)]);
+  const started=[], gate=Promise.withResolvers();
+  let active=0,peak=0;
+  const read=async url=>{
+    if(url.pathname==='/works')return {items:works,'total-results':works.length};
+    const id=url.pathname.split('/')[2];
+    started.push(id);active++;peak=Math.max(peak,active);
+    if(started.length===1) await gate.promise;
+    active--;return {items:[],'total-results':0};
+  };
+  const result=discoverOnlineJournalWorks([topic],'2026-12-09',read);
+  await new Promise(resolve=>setImmediate(resolve));
+  const beforeRelease=started.length;
+  gate.resolve();
+  const {feeds}=await result;
+  assert.equal(beforeRelease,3);assert.equal(peak,2);
+  assert.deepEqual(feeds.map(f=>f.issn),started);
+});

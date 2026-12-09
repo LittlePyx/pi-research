@@ -8269,7 +8269,14 @@ export async function POST(request: Request) {
         const deferredIds = new Set(work.deepDeferredIds);
         const remainingIds = work.deepIds.filter((id) => !completedIds.has(id) && !deferredIds.has(id));
         if (remainingIds.length) {
-          const concurrency = work.deepCompletedIds.length ? DEEP_REVIEW_CONCURRENCY : 1;
+          let concurrency = work.deepCompletedIds.length ? DEEP_REVIEW_CONCURRENCY : 1;
+          if (!work.deepCompletedIds.length && work.freshLaneActive && work.scanMode === "full" && remainingIds.length > 1) {
+            // Two already-selected papers can be drafted together. Reserve room for
+            // their audits and corrections before using the second review slot.
+            const firstBatchBudget = await readMonitorAnalysisBudget(database, user.userId, space.id, DEEP_REVIEW_CONCURRENCY * 3);
+            const available = job.trigger_source === "manual" ? firstBatchBudget.available : firstBatchBudget.backgroundAvailable;
+            if (available) concurrency = DEEP_REVIEW_CONCURRENCY;
+          }
           const ids = remainingIds.slice(0, concurrency * DEEP_REVIEW_BATCH_SIZE);
           const candidates = await pendingCandidateQueue(database, space.id, ids);
           const batchStart = work.deepCompletedIds.length + 1;
