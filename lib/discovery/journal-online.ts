@@ -20,18 +20,22 @@ function url(path: string, params: Record<string, string>) {
 function message(error: unknown) {
   return error instanceof Error ? error.message.slice(0, 140) : "Crossref request failed";
 }
-function selectJournals(samples: JournalWork[]) {
-  const groups = new Map<string, { issn: string; venue: string; works: Set<string> }>();
+function selectJournals(samples: JournalWork[], score: (text: string) => number) {
+  const groups = new Map<string, { issn: string; venue: string; works: Map<string, number> }>();
   for (const work of samples) {
     const venue = work["container-title"]?.[0]?.replace(/&amp;/gi, "&").trim();
     const issn = work.ISSN?.filter(id => /^\d{4}-\d{3}[\dX]$/i.test(id)).sort()[0];
     if (!venue || !issn || !work.DOI) continue;
-    const group = groups.get(issn) || { venue, issn, works: new Set<string>() };
-    group.works.add(work.DOI.toLowerCase());
+    const fit = score((work.title?.[0] || "") + " " + (work.abstract || "").replace(/<[^>]*>/g, " "));
+    if (fit < 0.25) continue;
+    const group = groups.get(issn) || { venue, issn, works: new Map<string, number>() };
+    const doi = work.DOI.toLowerCase();
+    group.works.set(doi, Math.max(group.works.get(doi) || 0, fit));
     groups.set(issn, group);
   }
   return [...groups.values()].filter(group => group.works.size >= 2)
-    .sort((a, b) => b.works.size - a.works.size).slice(0, 5);
+    .map(group => ({ ...group, weight: [...group.works.values()].reduce((sum, fit) => sum + fit * fit, 0) }))
+    .sort((a, b) => b.weight - a.weight).slice(0, 5);
 }
 
 // Historic works select serials only. All candidates come from a separate online-date directory.
@@ -44,13 +48,13 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
       const sample = await read(url("/works", {
         "query.bibliographic": query, sort: "relevance", rows: "48",
         filter: `type:journal-article,from-pub-date:${dayBefore(day, 730)},until-pub-date:${dayBefore(from, 1)}`,
-        select: "DOI,ISSN,container-title",
+        select: "DOI,ISSN,container-title,title,abstract",
       }));
       samples.push(...sample.items);
     } catch (error) { seedErrors.push(message(error)); }
   }
-  const journals = selectJournals(samples), feeds: Feed[] = [];
   const score = queryEvidenceScorer(topics);
+  const journals = selectJournals(samples, score), feeds: Feed[] = [];
   for (let start = 0; start < journals.length; start += 2) {
     const pair = await Promise.all(journals.slice(start, start + 2).map(async ({ issn, venue }) => {
       const feed: Feed = { issn, venue, works: [] };
