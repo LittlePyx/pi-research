@@ -26,6 +26,7 @@ import { shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence"
 import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
+import { discoverOnlineJournalWorks } from "../../../lib/discovery/journal-online";
 import { crossrefPublicationDate } from "../../../lib/discovery/crossref";
 import {
   benchmarkCalibrationPrompt,
@@ -1631,6 +1632,31 @@ async function setScanSource(database: D1Database, jobId: string, horizon: Horiz
   ).bind(horizon, source, progress, discoveredCount, jobId).run();
 }
 
+async function fetchOnlineJournalCandidates(database: D1Database, spaceId: string, queries: string[], now: Date) {
+  const deadline = AbortSignal.timeout(24_000);
+  const { feeds, seedErrors } = await discoverOnlineJournalWorks(queries, shanghaiDateKey(now), async endpoint => {
+    const response = await fetch(endpoint, {
+      headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
+      signal: AbortSignal.any([deadline, AbortSignal.timeout(8_000)]),
+    });
+    if (!response.ok) throw new Error(`Crossref returned ${response.status}`);
+    const payload = await response.json() as { message: { items: CrossrefItem[]; "total-results": number } };
+    return payload.message;
+  });
+  const base = { key: "online-directory", query: queries.join(" | "), sort: "published" as const, rotating: false, channel: "journal" as const };
+  if (seedErrors.length) await recordDiscoveryCoverage(database, spaceId, "days", { ...base, sourceKey: "crossref:online-directory:venue-discovery" }, 0, [], seedErrors.join("; "));
+  const batches = await Promise.all(feeds.map(async feed => {
+    const plan: DiscoveryQuery = { ...base, issn: feed.issn, venue: feed.venue, sourceKey: "crossref:online-directory:" + feed.issn };
+    const queryKey = await discoveryQueryKey(plan);
+    const rows = await Promise.all(feed.works.map(work => normalizeItem(work, "days")));
+    const candidates = rows.filter((row): row is NonNullable<typeof row> => row !== null)
+      .map(row => ({ ...row, discoveryChannel: plan.channel, provenance: [{ sourceKey: plan.sourceKey, queryKey, channel: plan.channel }] }));
+    await recordDiscoveryCoverage(database, spaceId, "days", plan, 0, candidates, feed.error);
+    return candidates;
+  }));
+  return batches.flat();
+}
+
 async function fetchHorizon(
   database: D1Database,
   space: SpaceRow,
@@ -1650,6 +1676,8 @@ async function fetchHorizon(
   const runnablePlans = (await Promise.all(plans.map(async (plan) => ({ plan, eligible: await shouldRunDiscoveryQuery(database, space.id, horizon.key, plan) }))))
     .filter((entry) => entry.eligible).map((entry) => entry.plan);
   const eligiblePlans = await prioritizeDiscoveryPlans(database, space.id, runnablePlans, queryPlan?.explorationMode || "balanced");
+  const journalQueries = queryPlan?.problemQueries?.days ? [queryPlan.problemQueries.days] : queryPlan?.queries.days || [space.description];
+  const onlineJournals = horizon.key === "days" ? await fetchOnlineJournalCandidates(database, space.id, journalQueries, now) : [];
   const requestOptions: RequestInit = {
     headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
     signal: AbortSignal.timeout(20_000),
@@ -1724,7 +1752,7 @@ async function fetchHorizon(
     discoveredBefore + normalizedCrossref.length + semantic.length + openAlex.length + arxiv.length + dataCite.length,
     horizon.key === "years" ? ["references"] : ["citations"],
   );
-  const normalized = [...normalizedCrossref, ...semantic, ...openAlex, ...dataCite, ...arxiv, ...citationFrontier];
+  const normalized = [...onlineJournals, ...normalizedCrossref, ...semantic, ...openAlex, ...dataCite, ...arxiv, ...citationFrontier];
   const unique = new Map<string, Candidate>();
   for (const item of normalized
     .filter((item): item is Omit<Candidate, "qualityScore" | "priorityVenue"> => Boolean(item))
@@ -1758,8 +1786,14 @@ async function fetchHorizon(
       provenance: Array.from(new Map([...previous.provenance, ...item.provenance].map((entry) => [`${entry.sourceKey}|${entry.queryKey}`, entry])).values()),
     });
   }
+  const ranked = Array.from(unique.values()).sort((left, right) => right.qualityScore - left.qualityScore);
+  // A strong abstract match gets a place in triage, never a promotion to a recommendation.
+  const journalMatches = onlineJournals.length ? shortlistByQueryEvidence(
+    ranked.filter(candidate => candidate.provenance.some(source => source.sourceKey.startsWith("crossref:online-directory:"))),
+    journalQueries, 6,
+  ) : [];
   return {
-    candidates: Array.from(unique.values()).sort((left, right) => right.qualityScore - left.qualityScore).slice(0, HORIZON_POOL_LIMITS[horizon.key]),
+    candidates: [...new Set([...journalMatches, ...ranked])].slice(0, HORIZON_POOL_LIMITS[horizon.key]),
     rawCount: normalized.length,
   };
 }
