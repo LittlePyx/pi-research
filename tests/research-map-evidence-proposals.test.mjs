@@ -1650,3 +1650,57 @@ test("a pre-existing formal paper is not converted into a dismissible LLM propos
     sqlite.close();
   }
 });
+
+
+test("preprint and journal observations retain both editions and one reviewed work in both orders, across horizons and writers", async () => {
+  const title = "An independently linked paper with confirmed results";
+  const doi = "10.2345/published", archiveDoi = "10.48550/arxiv.2611.12345";
+  const archive = queueCandidate({title, doi:archiveDoi, canonicalId:"doi:"+archiveDoi,
+    url:"https://arxiv.org/abs/2611.12345v2",publishedAt:"2026-11-10", venue:"arXiv",source:"datacite",horizon:"months"});
+  const journal = queueCandidate({title,doi,canonicalId:"doi:"+doi,url:"https://doi.org/"+doi,
+    venue:"Journal of Results",publishedAt:"2026-12-04",source:"crossref",horizon:"days",
+    version:{journalDoi:doi,journalVenue:"Journal of Results",journalUrl:"https://doi.org/"+doi,
+      journalPublishedAt:"2026-12-04",journalPublishedOnline:"2026-12-08"}});
+  for (const [first,second,write] of [[archive,journal,"batch"],[journal,archive,"batch"],
+    [archive,journal,"monitor"],[journal,archive,"monitor"],[archive,journal,"route"],[journal,archive,"route"]]) {
+    const {database,sqlite}=createFixture();
+    try {
+      const initial = await enqueueMonitorCandidates(database,"space-a",write === "batch"?[first,second]:[first]);
+      assert.equal(initial.newCandidateCount,1);
+      const before = sqlite.prepare("SELECT id,canonical_id FROM monitored_papers WHERE title=?").get(title);
+      sqlite.prepare("UPDATE paper_insights SET analysis_source='deepseek',analysis_model='model',llm_recommended=1 WHERE paper_id=?").run(before.id);
+      if(write === "route") {
+        await upsertRouteGapResearchMapEvidence(database,"space-a","track-a",[{...second, confidence:90}]);
+      } else if(write === "monitor") {
+        assert.equal((await enqueueMonitorCandidates(database,"space-a",[second])).newCandidateCount,0);
+      }
+      // A later older-window preprint cannot reset the journal presentation or review.
+      await enqueueMonitorCandidates(database,"space-a",[{...archive,horizon:"years"}]);
+      const papers = sqlite.prepare("SELECT * FROM monitored_papers WHERE title=?").all(title);
+      assert.equal(papers.length,1);
+      const [row] = papers;
+      assert.deepEqual([row.id,row.canonical_id,row.doi,row.venue,row.url,row.published_at],
+        [before.id,before.canonical_id,doi,journal.venue,journal.url,"2026-12-08"]);
+      const v = sqlite.prepare("SELECT * FROM paper_publication_versions WHERE paper_id=?").get(row.id);
+      assert.deepEqual([v.journal_doi,v.journal_published_online,v.preprint_url,v.preprint_published_at],
+        [doi,"2026-12-08","https://arxiv.org/abs/2611.12345","2026-11-10"]);
+      assert.equal(sqlite.prepare("SELECT llm_recommended FROM paper_insights WHERE paper_id=?").get(row.id).llm_recommended,1);
+    } finally {sqlite.close();}
+  }
+});
+
+test("journal identity can join a renamed arXiv paper only with an observed link or compatible metadata", async () => {
+  const {database,sqlite}=createFixture();
+  try {
+    const arxiv=queueCandidate({canonicalId:"arxiv:2612.12345",title:"An earlier working title for these results",doi:null,
+      venue:"arXiv",url:"https://arxiv.org/abs/2612.12345",source:"arxiv",publishedAt:"2026-12-01"});
+    const first=await enqueueMonitorCandidates(database,"space-a",[arxiv]);
+    const linked=await enqueueMonitorCandidates(database,"space-a",[{...arxiv,title:"The definitive version of these results",doi:"10.1234/confirmed"}]);
+    assert.deepEqual(linked.canonicalIds,first.canonicalIds);
+    const journal=queueCandidate({title:"Renamed by the journal",doi:"10.1234/confirmed",venue:"Verified Journal",source:"crossref"});
+    assert.deepEqual((await enqueueMonitorCandidates(database,"space-a",[journal])).canonicalIds, first.canonicalIds);
+    const distinct = await enqueueMonitorCandidates(database,"space-a",[{...journal,doi:"10.1234/other"}]);
+    assert.equal(distinct.newCandidateCount,1);
+    assert.notDeepEqual(distinct.canonicalIds,first.canonicalIds);
+  } finally {sqlite.close();}
+});

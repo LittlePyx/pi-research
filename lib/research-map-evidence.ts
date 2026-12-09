@@ -1,3 +1,5 @@
+import { candidateVersion, ensurePublicationVersions, publicationVersionStatements, type PublicationVersion } from "./publication-versions.ts";
+import { coalesceDiscoveredPublications, resolvePublicationIdentities } from "./monitor-candidate-queue.ts";
 import { AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE, routeReviewCurrentSql, routeReviewEligibleSql } from "./research-maintenance-policy.ts";
 
 export type ResearchMapEvidenceProposalInput = {
@@ -75,6 +77,7 @@ export type ResearchMapEvidenceOutcome = {
 };
 
 export type RouteGapResearchMapEvidenceInput = {
+  version?: PublicationVersion;
   canonicalId: string;
   doi: string | null;
   title: string;
@@ -227,14 +230,18 @@ export async function upsertRouteGapResearchMapEvidence(
   trackId: string,
   inputs: RouteGapResearchMapEvidenceInput[],
 ) {
-  const uniqueInputs = Array.from(new Map(inputs.map((input) => [input.canonicalId, input])).values());
-  if (!uniqueInputs.length) return { pendingCount: 0, queuedCount: 0, paperIds: [] as string[] };
+  if (!inputs.length) return { pendingCount: 0, queuedCount: 0, paperIds: [] as string[] };
+  await ensurePublicationVersions(database);
+  const uniqueInputs = await resolvePublicationIdentities(database,spaceId,await coalesceDiscoveredPublications(inputs.map(input => ({
+    ...input, source:"research-route", horizon:researchEvidenceHorizon(input.publishedAt),
+    relevanceScore:input.confidence, qualityScore:input.confidence, priorityVenue:false, provenance:[],
+  }))));
   const placeholders = uniqueInputs.map(() => "?").join(", ");
   const legacyRows = await database.prepare(
     `SELECT p.id FROM monitored_papers p JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
      WHERE p.space_id = ? AND i.analysis_source = 'route-gap' AND p.canonical_id IN (${placeholders})`,
   ).bind(spaceId, ...uniqueInputs.map((input) => input.canonicalId)).all<{ id: string }>();
-  await database.batch(uniqueInputs.map((input) => database.prepare(
+  await database.batch(uniqueInputs.flatMap((input) => [database.prepare(
     `INSERT INTO monitored_papers
      (id, space_id, canonical_id, doi, title, authors, venue, url, published_at, source, horizon, citation_count, relevance_score)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'research-route', ?, ?, ?)
@@ -245,7 +252,7 @@ export async function upsertRouteGapResearchMapEvidence(
       relevance_score = MAX(monitored_papers.relevance_score, excluded.relevance_score), last_seen_at = CURRENT_TIMESTAMP`,
   ).bind(crypto.randomUUID(), spaceId, input.canonicalId, input.doi, input.title, input.authors, input.venue,
     input.url, input.publishedAt, researchEvidenceHorizon(input.publishedAt), input.citationCount,
-    normalizedConfidence(input.confidence))));
+    normalizedConfidence(input.confidence)), ...publicationVersionStatements(database,spaceId,input.canonicalId,candidateVersion(input),true)]));
   const persistedRows = await database.prepare(
     `SELECT id, canonical_id, horizon FROM monitored_papers WHERE space_id = ? AND canonical_id IN (${placeholders})`,
   ).bind(spaceId, ...uniqueInputs.map((input) => input.canonicalId)).all<{ id: string; canonical_id: string; horizon: string }>();

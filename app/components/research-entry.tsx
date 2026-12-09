@@ -256,8 +256,8 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
         const ageLabel=published&&editionDay&&date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<=editionDay
           ? recentInEdition(date,editionDay)?(zh?'近两周新作':'Past two weeks'):(zh?'往期相关研究':'Earlier research') : undefined;
         return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:liveIssue?(zh?'本轮已核验':'Verified this scan'):sample?.[zh?2:3]||(zh?editorial?.role:undefined)||ageLabel||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
-          authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:editorial?.date||date,
-          source:sourceFigure?.sourceNote==='public_pdf'?sourceFigure.sourceUrl:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,
+          authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:date||editorial?.date,
+          source:meta?.doi && meta.url === 'https://doi.org/'+meta.doi ? meta.url : sourceFigure?.sourceNote==='public_pdf'?sourceFigure.sourceUrl:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,
           finding:zh?p.contributionZh:p.contributionEn,reason:zh?p.whyZh:p.whyEn,focus:zh?p.focusZh:p.focusEn,limit:zh?p.checkZh:p.checkEn,
           figure,evidenceUrl:sourceFigure?.figure?.sourceUrl||evidence,abstractEvidence:evidencePaperId===p.id?evidenceFor(p.id):undefined};
       })}

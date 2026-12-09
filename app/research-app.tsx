@@ -15,6 +15,7 @@ import {initializeWorkspaceSession} from '../lib/workspace-initialization';
 import type {WorkspaceSession} from '../lib/workspace-identity';
 import "./today-focus.css";
 import {useLiveRecommendations} from "./components/use-live-recommendations";
+import {usePublicationVersions} from "./components/use-publication-versions";
 import {useTaskBrief} from "./components/use-task-brief";
 import {useTodayCovers} from "./components/today-figures";
 import {TodayEditionPicker} from "./components/today-edition-picker";
@@ -153,7 +154,7 @@ type View = "today" | "threads" | "thread-detail" | "learn" | "library" | "memor
 type LibraryFilter = "inbox" | "accepted" | "all" | "dismissed";
 type InboxFilter = "all" | "unseen" | "seen" | "snoozed";
 type LibraryStageFilter = "all" | "evaluated";
-type LibrarySort = "priority" | "newest" | "quality";
+type LibrarySort = "priority" | "newest" | "published" | "quality";
 type ResearchMapMode = "directions" | "papers";
 type PaperNetworkBuildPhase = "verified" | "pi" | null;
 const SHOW_INTERNAL_QUALITY_UI = false;
@@ -172,6 +173,10 @@ type Localized = { zh: string; en: string };
 type RouteDiscoveryKind = "route_foundation" | "route_milestone" | "route_frontier" | "route_gap" | "route_synthesis" | "route_network" | "route_version_shadow" | "route_learning" | "route_classic" | "route_search";
 type RouteDiscoveryType = "route_search" | "gap" | "synthesis" | "citation_network";
 type MonitorPaper = {
+  journalDoi?: string | null;
+  journalPublishedOnline?: string | null;
+  preprintUrl?: string | null;
+  preprintPublishedAt?: string | null;
   canonicalId?:string;
   comparisonEligibility?:import("../lib/comparison-eligibility").ComparisonEligibility;
   routeMembership?:{status:"included"|"excluded";category:string};
@@ -2652,6 +2657,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       return [paper.title, paper.authors, paper.venue,paper.doi,paper.readingNote, paper.summaryZh, paper.summaryEn, paper.whyReadZh, paper.whyReadEn]
         .join(" ").toLocaleLowerCase().includes(query);
     }).sort((first, second) => {
+      if (librarySort === "published") return timeValue(second.publishedAt) - timeValue(first.publishedAt) || timeValue(second.discoveredAt) - timeValue(first.discoveredAt);
       if (librarySort === "newest") return timeValue(second.discoveredAt) - timeValue(first.discoveredAt);
       if (librarySort === "quality") return second.qualityScore - first.qualityScore || second.relevanceScore - first.relevanceScore;
       return (qualityStageRank[first.qualityStage || "discovered"] - qualityStageRank[second.qualityStage || "discovered"])
@@ -2669,6 +2675,20 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const discoveryBriefOverview=locale==="zh"?discoveryBrief?.summary.overviewZh:discoveryBrief?.summary.overviewEn;
   const editionPublishedAt=taskBriefState.archive?.editions.find(edition=>edition.id===taskBriefState.brief?.snapshotId)?.publishedAt||taskBriefState.brief?.capturedAt;
   const libraryPage=useLibrarySearch<MonitorPaper>({spaceId:activeSpace.id,collection:libraryCollection,enabled:!demo&&view==='library'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),q:librarySearch,filter:libraryFilter,stage:libraryStageFilter,inbox:inboxFilter,sort:librarySort,tag:libraryTag,page:libraryPageNumber,onPage:page=>{setLibraryPageNumber(page);updateWorkspaceHash({libraryPage:page},'push');},refresh:JSON.stringify([libraryRevision,monitor?.lastRunAt,monitor?.historyCounts,selectedMonitorPaper?.id,selectedMonitorPaper?.feedback,selectedMonitorPaper?.saved,selectedMonitorPaper?.readingStatus,selectedMonitorPaper?.readingNote])});
+  usePublicationVersions(activeSpace.id, [
+    ...(selectedMonitorPaper ? [selectedMonitorPaper] : []),
+    ...(taskBriefState.brief?.records || []), ...(libraryPage.data?.papers || []), ...historyPapers,
+  ], view === "paper-detail" ? selectedMonitorPaper?.id : undefined, workspaceReady && !demo && !isMonitorScanning(monitor?.status), versions => {
+    const apply = (paper: MonitorPaper) => {
+      const version = versions.get(paper.id);
+      return version ? {...paper, ...version} : paper;
+    };
+    setSelectedMonitorPaper(paper => paper ? apply(paper) : paper);
+    setMonitor(current => current ? {...current, papers:current.papers.map(apply),
+      historyPapers:current.historyPapers?.map(apply)} : current);
+    setLibraryRevision(value => value + 1);
+    taskBriefState.reload();
+  });
   const visibleLibraryPapers = demo?libraryPapers.slice(0,libraryVisibleCount):libraryPage.data?.papers||[];
   const libraryTotal=demo?libraryPapers.length:libraryPage.data?.total;
   const libraryCounts=demo?{...monitor?.historyCounts,total:historyPapers.length}:libraryPage.data?.counts;
@@ -5441,9 +5461,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       </article>;
     })}</div>
   </section> : null;
-  const paperSourceUrl = paperFigureSource?.sourceNote === "public_pdf" ? paperFigureSource.sourceUrl
+  const paperSourceUrl = selectedMonitorPaper?.journalDoi ? "https://doi.org/" + selectedMonitorPaper.journalDoi
+    : paperFigureSource?.sourceNote === "public_pdf" ? paperFigureSource.sourceUrl
     : /^https?:\/\//i.test(selectedMonitorPaper?.url || "") ? selectedMonitorPaper?.url
     : selectedMonitorPaper?.doi ? "https://doi.org/" + selectedMonitorPaper.doi : undefined;
+  const preprintLabel = /^https?:\/\/(?:www\.|export\.)?arxiv\.org\//i.test(selectedMonitorPaper?.preprintUrl || "")
+    ? "arXiv" : locale === "zh" ? "预印本" : "Preprint";
   const paperWhyRead = (locale === "zh" ? selectedMonitorPaper?.whyReadZh : selectedMonitorPaper?.whyReadEn)?.trim();
   const paperProblemImpact = selectedMonitorPaper?.researchProblemId
     ? (locale === "zh" ? selectedMonitorPaper.researchProblemImpactZh : selectedMonitorPaper.researchProblemImpactEn)?.trim() : "";
@@ -6477,7 +6500,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               const focus = step.guidanceStatus === "grounded" && step.resources.some(resource => learningResourcePaperId(resource) === selectedMonitorPaper.id) ? (locale === "zh" ? step.readFocusZh : step.readFocusEn) : "";
               return <aside className="pi-paper-study-context"><span>{activeLearningState.path.target} / <MathText inline>{locale === "zh" ? step.titleZh : step.titleEn}</MathText></span>{focus && <p><strong>{locale === "zh" ? "本次阅读重点：" : "Reading focus: "}</strong><MathText inline>{focus}</MathText></p>}<button type="button" onClick={() => navigate("learn")}>{locale === "zh" ? "返回学习阶段" : "Return to stage"} →</button></aside>;
             })()}
-            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions"><a className="v2-original-link" href={paperSourceUrl || "#"} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{t.openOriginal} ↗</a><button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions" key={selectedMonitorPaper.id} {...paperActions.details}><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div className="pi-action-list">{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => { paperActions.close(true); returnPaperToInbox(selectedMonitorPaper); }}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "relevant"); }}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => { paperActions.close(true); saveFeedback(selectedMonitorPaper, "later"); }}>◷ {t.readLater}</button><button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "not_relevant"); }}>× {t.notRelevant}</button>{!demo&&<button type="button" onClick={() => { paperActions.close(true); sharePaperSnapshot(selectedMonitorPaper); }}>{t.sharePaper}</button>}</div></details></div></div>
+            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions"><a className="v2-original-link" href={paperSourceUrl || "#"} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{selectedMonitorPaper.journalDoi ? (locale === "zh" ? "期刊原文 · DOI" : "Journal article · DOI") : t.openOriginal}</a>{selectedMonitorPaper.preprintUrl && selectedMonitorPaper.preprintUrl !== paperSourceUrl && <a className="pi-preprint-link" href={selectedMonitorPaper.preprintUrl} target="_blank" rel="noreferrer" aria-label={preprintLabel === "arXiv" ? (locale === "zh" ? "arXiv 预印本" : "arXiv preprint") : preprintLabel}>{preprintLabel}</a>}<button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions" key={selectedMonitorPaper.id} {...paperActions.details}><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div className="pi-action-list">{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => { paperActions.close(true); returnPaperToInbox(selectedMonitorPaper); }}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "relevant"); }}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => { paperActions.close(true); saveFeedback(selectedMonitorPaper, "later"); }}>◷ {t.readLater}</button><button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "not_relevant"); }}>× {t.notRelevant}</button>{!demo&&<button type="button" onClick={() => { paperActions.close(true); sharePaperSnapshot(selectedMonitorPaper); }}>{t.sharePaper}</button>}</div></details></div></div>
             <div className="v2-paper-detail-grid">
               <div className="pi-paper-panel" hidden={paperPanel!=="reading"}>
                 <section className="pi-paper-overview" aria-labelledby="pi-paper-overview-title">

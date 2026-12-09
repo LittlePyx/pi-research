@@ -51,6 +51,18 @@ test('full-library search and exports find oldest notes beyond display limits an
   assert.equal((await call('/api/monitor?spaceId=other&paperId=route-p0000')).status,404);assert.equal((await call('/api/monitor?spaceId=s&paperId=foreign')).status,404);assert.equal((await call('/api/monitor?spaceId=s&paperId=missing')).status,404);
   assert.equal((await search("q="+encodeURIComponent("%' OR 1=1 --"))).total,0,'query is literal, not SQL');
   assert.equal((await call('/api/library/search?spaceId=other')).status,404);assert.equal((await call('/api/library/search?spaceId=s&offset=-1')).status,400);
+  // The publisher's online date wins over both the submission date and ingestion order.
+  await sql([
+   {sql:"UPDATE monitored_papers SET published_at='2026-12-08' WHERE id='p0001'"},
+   {sql:"UPDATE monitored_papers SET published_at='2026-11-13' WHERE id='p0002'"},
+   insert('paper_publication_versions',{paper_id:'p0002',space_id:'s',journal_doi:'10.1234/published',
+    journal_published_online:'2026-12-09',preprint_url:'https://arxiv.org/abs/2611.12345',preprint_published_at:'2026-11-13'}),
+  ]);
+  const chronological=(await search('sort=published')).papers;
+  assert.equal(chronological[0].id,'p0002');
+  assert.equal(chronological[0].publishedAt,'2026-12-09');
+  assert.equal(chronological[0].preprintUrl,'https://arxiv.org/abs/2611.12345');
+  assert.equal(chronological[1].id,'p0001');
   await sql([insert('paper_insights',{space_id:'s',paper_id:'p0001',llm_recommended:1,analysis_source:'deepseek',quality_score:90}),insert('paper_insights',{space_id:'s',paper_id:'p0002',analysis_source:'deepseek_rejected',screening_reason:'Abstract evidence unavailable after bounded enrichment'}),insert('paper_insights',{space_id:'s',paper_id:'p0003',analysis_source:'deepseek_verification_pending'})]);
   assert.deepEqual((await search('stage=evaluated')).papers.map(p=>p.id),['p0001','p0003']);
   assert.equal((await search('q=Sequence&filter=inbox')).total,2);

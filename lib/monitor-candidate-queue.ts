@@ -1,3 +1,4 @@
+import { candidateVersion, ensurePublicationVersions, mergePublicationVersions, preferredPublicationFields, preprintDoi, publicationVersionStatements, type PublicationVersion } from "./publication-versions.ts";
 export type MonitorCandidateHorizon = "days" | "months" | "years";
 export type MonitorCandidateChannel = "topic" | "journal" | "author" | "semantic" | "preprint" | "citation";
 
@@ -11,6 +12,7 @@ export type MonitorCandidateProvenance = {
 };
 
 export type MonitorCandidateInput = {
+  version?: PublicationVersion;
   canonicalId: string;
   doi: string | null;
   title: string;
@@ -54,6 +56,9 @@ type ExistingIdentityRow = PersistedPaperRow & {
   title: string;
   authors: string;
   published_at: string | null;
+  url: string; venue: string; source: string;
+  journal_doi: string | null; preprint_url: string | null; journal_venue: string | null; journal_url: string | null;
+  journal_published_at: string | null; journal_published_online: string | null; preprint_published_at: string | null;
 };
 
 type InsightStageRow = {
@@ -373,7 +378,26 @@ async function sharedCanonicalId(candidate: MonitorCandidateInput) {
   return "title:" + Array.from(new Uint8Array(digest)).map((value) => value.toString(16).padStart(2, "0")).join("");
 }
 
+function versionCompatible(a: MonitorCandidateInput, b: MonitorCandidateInput) {
+  const left = candidateVersion(a), right = candidateVersion(b);
+  if (left.journalDoi && right.journalDoi && left.journalDoi !== right.journalDoi) return false;
+  if (left.preprintUrl && right.preprintUrl && left.preprintUrl !== right.preprintUrl && !(left.journalDoi && left.journalDoi === right.journalDoi)) return false;
+  if (!((left.preprintUrl && right.journalDoi) || (right.preprintUrl && left.journalDoi))) return compatibleResearchWorkMetadata(a,b);
+  if (left.journalDoi && left.journalDoi === right.journalDoi) return true;
+  const aYear = Number(publicationYear(a.publishedAt)), bYear = Number(publicationYear(b.publishedAt));
+  return normalizedTitleKey(a.title) === normalizedTitleKey(b.title) && aYear && bYear && Math.abs(aYear-bYear) <= 2 &&
+    normalizedAuthorTokens(a.authors).some(token => normalizedAuthorTokens(b.authors).includes(token));
+}
+
 function coalesceBatchWorkIdentities(candidates: MonitorCandidateInput[]) {
+  const publishedLinks = new Map<string, Set<string>>();
+  for (const candidate of candidates) {
+    const {preprintUrl,journalDoi} = candidateVersion(candidate);
+    if (!preprintUrl || !journalDoi) continue;
+    const dois = publishedLinks.get(preprintUrl) || new Set<string>();
+    dois.add(journalDoi);
+    publishedLinks.set(preprintUrl,dois);
+  }
   const byTitle = new Map<string, MonitorCandidateInput[]>();
   for (const candidate of candidates) {
     const titleKey = normalizedTitleKey(candidate.title);
@@ -382,15 +406,21 @@ function coalesceBatchWorkIdentities(candidates: MonitorCandidateInput[]) {
     byTitle.set(titleKey, group);
   }
   return candidates.map((candidate) => {
-    if (candidate.doi) return candidate;
+    const version = candidateVersion(candidate);
+    if (version.preprintUrl && !version.journalDoi) {
+      const linked = publishedLinks.get(version.preprintUrl);
+      if (linked?.size === 1) return {...candidate, canonicalId:"doi:"+[...linked][0]};
+    }
+    if (candidate.doi && (!version.preprintUrl || version.journalDoi)) return candidate;
     const compatible = (byTitle.get(normalizedTitleKey(candidate.title)) || [])
-      .filter((entry) => compatibleResearchWorkMetadata(candidate, entry));
+      .filter((entry) => versionCompatible(candidate, entry));
     const doiCanonicals = Array.from(new Set(compatible
-      .map((entry) => normalizedDoi(entry.doi)).filter(Boolean).map((doi) => `doi:${doi}`)));
+      .map(entry => candidateVersion(entry).journalDoi || (!candidateVersion(entry).preprintUrl && normalizedDoi(entry.doi))).filter(Boolean).map(doi => `doi:${doi}`)));
     // A unique DOI discovered in the same batch is the strongest identity. If
     // multiple distinct DOI records share a title, keep them separate rather
     // than guessing which one owns the provider-only record.
-    if (doiCanonicals.length === 1) return { ...candidate, canonicalId: doiCanonicals[0] };
+    if (doiCanonicals.length === 1 && new Set(compatible.map(entry=>candidateVersion(entry).preprintUrl).filter(Boolean)).size <= 1) return { ...candidate, canonicalId: doiCanonicals[0] };
+    if (candidate.doi) return candidate;
     const providerCanonicals = Array.from(new Set(compatible.filter((entry) => !entry.doi).map((entry) => entry.canonicalId))).sort();
     const singleCompatibleCluster = compatible.every((left, index) => compatible.slice(index + 1)
       .every((right) => compatibleResearchWorkMetadata(left, right)));
@@ -408,10 +438,21 @@ async function existingRowsForTitles(database: D1Database, spaceId: string, cand
     const parameters = tokenGroups.flat();
     if (!clauses.length) continue;
     const result = await database.prepare(
-      `SELECT id, canonical_id, doi, title, authors, published_at FROM monitored_papers
-       WHERE space_id = ? AND (${clauses.join(" OR ")})`,
+      `SELECT p.id, canonical_id, doi, title, authors, published_at, url, venue, source, v.journal_doi, v.preprint_url, v.journal_venue, v.journal_url, v.journal_published_at, v.journal_published_online, v.preprint_published_at
+       FROM monitored_papers p LEFT JOIN paper_publication_versions v ON v.paper_id=p.id AND v.space_id=p.space_id
+       WHERE p.space_id = ? AND (${clauses.join(" OR ")})`,
     ).bind(spaceId, ...parameters).all<ExistingIdentityRow>();
     for (const row of result.results) rows.set(row.id, row);
+  }
+  const versions = candidates.map(candidateVersion);
+  const dois = JSON.stringify([...new Set(versions.map(v => v.journalDoi).filter(Boolean))]);
+  const preprints = JSON.stringify([...new Set(versions.map(v => v.preprintUrl).filter(Boolean))]);
+  if (dois !== "[]" || preprints !== "[]") {
+    const linked = await database.prepare(`SELECT p.id,p.canonical_id,p.doi,p.title,p.authors,p.published_at,p.url,p.venue,p.source,v.journal_doi,v.preprint_url,v.journal_venue,v.journal_url,v.journal_published_at,v.journal_published_online,v.preprint_published_at
+      FROM paper_publication_versions v JOIN monitored_papers p ON p.id=v.paper_id AND p.space_id=v.space_id
+      WHERE v.space_id=? AND (v.journal_doi IN (SELECT value FROM json_each(?)) OR v.preprint_url IN (SELECT value FROM json_each(?)))`)
+      .bind(spaceId,dois,preprints).all<ExistingIdentityRow>();
+    for (const row of linked.results) rows.set(row.id,row);
   }
   return Array.from(rows.values());
 }
@@ -425,27 +466,38 @@ function reuseExistingWorkIdentities(candidates: MonitorCandidateInput[], existi
     rowsByTitle.set(titleKey, group);
   }
   return candidates.map((candidate) => {
-    const rows = (rowsByTitle.get(normalizedTitleKey(candidate.title)) || []).filter((row) => compatibleResearchWorkMetadata(candidate, {
-      title: row.title,
-      authors: row.authors,
-      publishedAt: row.published_at,
+    const version = candidateVersion(candidate);
+    const asExisting = (row: ExistingIdentityRow) => {
+      const prior = row.journal_doi || row.preprint_url ? {
+        journalDoi:row.journal_doi,journalVenue:row.journal_venue,journalUrl:row.journal_url,
+        journalPublishedAt:row.journal_published_at,journalPublishedOnline:row.journal_published_online,
+        preprintUrl:row.preprint_url,preprintPublishedAt:row.preprint_published_at,
+      } : candidateVersion({doi:row.doi,venue:row.venue,url:row.url,publishedAt:row.published_at,source:row.source});
+      return preferredPublicationFields({...candidate,canonicalId:row.canonical_id},mergePublicationVersions(prior,version));
+    };
+    const linked = existingRows.filter(row => (!row.journal_doi || !version.journalDoi || row.journal_doi === version.journalDoi) &&
+      ((version.journalDoi && row.journal_doi === version.journalDoi) || (version.preprintUrl && row.preprint_url === version.preprintUrl)));
+    if (linked.length === 1) return asExisting(linked[0]);
+    const rows = (rowsByTitle.get(normalizedTitleKey(candidate.title)) || []).filter(row => versionCompatible(candidate, {
+      ...candidate, doi:row.doi,version:undefined, url:row.url,venue:row.venue,source:row.source,
+      title:row.title,authors:row.authors,publishedAt:row.published_at,
     }));
     const exact = rows.find((row) => row.canonical_id === candidate.canonicalId);
-    if (exact) return candidate;
+    if (exact) return asExisting(exact);
     const candidateDoi = normalizedDoi(candidate.doi);
     const sameDoi = candidateDoi && rows.find((row) => normalizedDoi(row.doi) === candidateDoi);
-    if (sameDoi) return { ...candidate, canonicalId: sameDoi.canonical_id };
-    const noDoiRows = rows.filter((row) => !normalizedDoi(row.doi));
-    const existingDois = new Set(rows.map((row) => normalizedDoi(row.doi)).filter(Boolean));
-    if (candidateDoi) {
+    if (sameDoi) return asExisting(sameDoi);
+    const noDoiRows = rows.filter((row) => !normalizedDoi(row.doi) || preprintDoi(row.doi));
+    const existingDois = new Set(rows.map((row) => normalizedDoi(row.doi)).filter(doi => doi && !preprintDoi(doi)));
+    if (candidateDoi && !preprintDoi(candidateDoi)) {
       // Upgrade a prior provider-only discovery in place without changing its
       // paper ID or losing review/feedback state. A conflicting DOI blocks the
       // title fallback so genuinely distinct DOI works remain separate.
-      if (!existingDois.size && noDoiRows.length === 1) return { ...candidate, canonicalId: noDoiRows[0].canonical_id };
+      if (!existingDois.size && noDoiRows.length === 1) return asExisting(noDoiRows[0]);
       return candidate;
     }
-    if (noDoiRows.length === 1) return { ...candidate, canonicalId: noDoiRows[0].canonical_id };
-    if (existingDois.size === 1 && rows.length === 1) return { ...candidate, canonicalId: rows[0].canonical_id };
+    if (noDoiRows.length === 1) return asExisting(noDoiRows[0]);
+    if (existingDois.size === 1 && rows.length === 1) return asExisting(rows[0]);
     return candidate;
   });
 }
@@ -466,7 +518,8 @@ function uniqueCandidates(candidates: MonitorCandidateInput[]) {
       if (!entry.sourceKey.trim() || !entry.queryKey.trim() || provenance.has(key)) continue;
       provenance.set(key, entry);
     }
-    byCanonicalId.set(canonicalId, {
+    const version = mergePublicationVersions(candidateVersion(current), candidateVersion(candidate));
+    byCanonicalId.set(canonicalId, preferredPublicationFields({
       ...(candidate.abstractText.length > current.abstractText.length ? candidate : current),
       canonicalId,
       doi: current.doi || candidate.doi,
@@ -475,9 +528,23 @@ function uniqueCandidates(candidates: MonitorCandidateInput[]) {
       qualityScore: Math.max(current.qualityScore, candidate.qualityScore),
       priorityVenue: current.priorityVenue || candidate.priorityVenue,
       provenance: Array.from(provenance.values()),
-    });
+    }, version));
   }
   return Array.from(byCanonicalId.values());
+}
+
+export async function coalesceDiscoveredPublications<T extends MonitorCandidateInput>(inputs: T[]): Promise<T[]> {
+  const normalized = await Promise.all(inputs.map(async candidate => ({
+    ...candidate, version:candidateVersion(candidate), canonicalId:await sharedCanonicalId(candidate),
+  })));
+  // Input subtypes carry discovery-channel data through the selected representative.
+  return uniqueCandidates(coalesceBatchWorkIdentities(normalized)).map(candidate =>
+    preferredPublicationFields(candidate,candidateVersion(candidate))) as T[];
+}
+
+export async function resolvePublicationIdentities<T extends MonitorCandidateInput>(db: D1Database, spaceId: string, inputs: T[]): Promise<T[]> {
+  const rows = await existingRowsForTitles(db,spaceId,inputs);
+  return uniqueCandidates(reuseExistingWorkIdentities(inputs,rows)) as T[];
 }
 
 async function existingCanonicalIds(database: D1Database, spaceId: string, canonicalIds: string[]) {
@@ -503,13 +570,9 @@ export async function enqueueMonitorCandidates(
   inputs: MonitorCandidateInput[],
   options: QueueOptions = {},
 ): Promise<MonitorCandidateQueueResult> {
-  const normalizedInputs = await Promise.all(inputs.map(async (candidate) => ({
-    ...candidate,
-    canonicalId: await sharedCanonicalId(candidate),
-  })));
-  const batchCoalesced = uniqueCandidates(coalesceBatchWorkIdentities(normalizedInputs));
-  const existingIdentityRows = await existingRowsForTitles(database, spaceId, batchCoalesced);
-  const candidates = uniqueCandidates(reuseExistingWorkIdentities(batchCoalesced, existingIdentityRows));
+  if (inputs.length) await ensurePublicationVersions(database);
+  const batchCoalesced = await coalesceDiscoveredPublications(inputs);
+  const candidates = await resolvePublicationIdentities(database,spaceId,batchCoalesced);
   if (!candidates.length) return {
     candidateCount: 0,
     newCandidateCount: 0,
@@ -528,7 +591,7 @@ export async function enqueueMonitorCandidates(
 
   for (let start = 0; start < candidates.length; start += MAX_BATCH_SIZE) {
     const chunk = candidates.slice(start, start + MAX_BATCH_SIZE);
-    await database.batch(chunk.map((candidate) => database.prepare(
+    await database.batch(chunk.flatMap((candidate) => [database.prepare(
       `INSERT INTO monitored_papers
        (id, space_id, canonical_id, doi, title, authors, venue, url, published_at, source, horizon, citation_count, relevance_score)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -542,7 +605,7 @@ export async function enqueueMonitorCandidates(
       crypto.randomUUID(), spaceId, candidate.canonicalId, candidate.doi, candidate.title, candidate.authors,
       candidate.venue, candidate.url, candidate.publishedAt, candidate.source, candidate.horizon,
       Math.max(0, Math.round(candidate.citationCount || 0)), boundedScore(candidate.relevanceScore),
-    )));
+    ), ...publicationVersionStatements(database,spaceId,candidate.canonicalId,candidateVersion(candidate),true)]));
     const rows = await database.prepare(
       `SELECT id, canonical_id FROM monitored_papers WHERE space_id = ? AND canonical_id IN (${chunk.map(() => "?").join(", ")})`,
     ).bind(spaceId, ...chunk.map((candidate) => candidate.canonicalId)).all<PersistedPaperRow>();

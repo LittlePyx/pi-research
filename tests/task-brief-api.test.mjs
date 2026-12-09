@@ -109,6 +109,22 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
   const failed=await call('/capture',{...zero,summary:{...zero.summary,overviewEn:'Must roll back'},before:[{sql:"INSERT INTO research_spaces(id,owner_user_id,name,member_name) VALUES('s','duplicate','duplicate','duplicate')"}]});assert.equal(failed.status,500);assert.equal((await get('jobId=new')).summary.overviewEn,'No recommendation this run');
   assert.equal((await call('/api/task-brief?spaceId=other')).status,404);assert.equal((await call('/api/task-brief?spaceId=s',null,'other-owner-000000000000')).status,404);
   assert.equal((await get('')).records[0].abstractText,'','overview endpoint does not load full evidence by default');
+  const realDoi='10.1234/verified-article',preprint='https://arxiv.org/abs/2611.12345';
+  const journalWork={DOI:realDoi,type:'journal-article',title:[candidate.title],'container-title':['Journal of Coding'],
+    'published-online':{'date-parts':[[2026,12,9]]},published:{'date-parts':[[2025]]}};
+  await sql([{sql:"UPDATE monitored_papers SET venue='arXiv',url=?,doi=?,published_at='2026-11-13' WHERE id='p'",values:[preprint,realDoi]},
+    {sql:'CREATE TABLE IF NOT EXISTS public_crossref_journal_pages(issn TEXT,page_offset INTEGER,window_end TEXT,observed_ms INTEGER,page_json TEXT,PRIMARY KEY(issn,page_offset))'},
+    insert('public_crossref_journal_pages',{issn:'0000-1234',page_offset:0,window_end:'2026-12-09',observed_ms:9,page_json:JSON.stringify({items:[journalWork]})})]);
+  const repair={spaceId:'s',paperIds:['p']};
+  assert.equal((await call('/api/publication-versions',repair,'other-owner-000000000000')).status,404);
+  const repaired=await (await call('/api/publication-versions',repair)).json();
+  assert.equal(repaired.results[0].status,'repaired');assert.equal(repaired.results[0].preprintUrl,preprint);
+  assert.equal((await (await call('/api/publication-versions',repair)).json()).results[0].status,'current');
+  const projected=(await archive(original.snapshotId)).brief;
+  assert.equal(projected.records[0].publishedAt,'2026-12-09');assert.equal(projected.records[0].venue,'Journal of Coding');
+  assert.equal(projected.records[0].preprintPublishedAt,'2026-11-13');assert.equal(projected.snapshotId,original.snapshotId);
+  assert.deepEqual(projected.records[0].review,original.records[0].review);
+  assert.deepEqual((await get('jobId=old&snapshotId='+original.snapshotId+'&evidence=1')).records,original.records);
   assert.equal((await sql([{sql:"SELECT note,status FROM paper_reading_progress WHERE paper_id='p'"}]))[0].results[0].note,'User note stays untouched');
  }finally{await mf.dispose()}
 });

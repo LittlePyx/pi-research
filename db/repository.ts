@@ -1,3 +1,4 @@
+import { publicationVersionsDdl } from "../lib/publication-versions";
 import { ensureFigureStorage } from "./paper-figure-schema";
 import { reviewRefreshSchema } from "../lib/paper-review-refresh";
 import { readingCalendarBootstrapSql } from "../lib/reading-calendar";
@@ -291,6 +292,7 @@ async function bootstrapSchema(database: D1Database) {
     database.prepare("CREATE TABLE IF NOT EXISTS monitored_papers (id TEXT PRIMARY KEY NOT NULL, space_id TEXT NOT NULL REFERENCES research_spaces(id) ON DELETE CASCADE, canonical_id TEXT NOT NULL, doi TEXT, title TEXT NOT NULL, authors TEXT NOT NULL DEFAULT '', venue TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', published_at TEXT, source TEXT NOT NULL DEFAULT 'crossref', horizon TEXT NOT NULL, citation_count INTEGER NOT NULL DEFAULT 0, relevance_score INTEGER NOT NULL DEFAULT 0, discovered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_monitored_papers_space_canonical ON monitored_papers(space_id, canonical_id)"),
     database.prepare("CREATE INDEX IF NOT EXISTS idx_monitored_papers_space_discovered ON monitored_papers(space_id, discovered_at)"),
+    ...publicationVersionsDdl.map(ddl => database.prepare(ddl)),
     database.prepare("CREATE TABLE IF NOT EXISTS paper_delivery_state (id TEXT PRIMARY KEY NOT NULL, space_id TEXT NOT NULL REFERENCES research_spaces(id) ON DELETE CASCADE, paper_id TEXT NOT NULL REFERENCES monitored_papers(id) ON DELETE CASCADE, show_count INTEGER NOT NULL DEFAULT 0, first_shown_at TEXT, last_shown_at TEXT, opened_at TEXT, snoozed_until TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_paper_delivery_space_paper ON paper_delivery_state(space_id, paper_id)"),
     database.prepare("CREATE INDEX IF NOT EXISTS idx_paper_delivery_space_last_shown ON paper_delivery_state(space_id, last_shown_at)"),

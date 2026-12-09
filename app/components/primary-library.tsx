@@ -13,7 +13,7 @@ import {useLibraryThumbnails} from './use-library-thumbnails';
 
 type Locale = "zh" | "en";
 type LibraryFilter = "inbox" | "accepted" | "all" | "dismissed";
-type LibrarySort = "priority" | "newest" | "quality";
+type LibrarySort = "priority" | "newest" | "published" | "quality";
 type LibraryTag = "all" | "saved" | "notes";
 type ReadingStatus = "unread" | "queued" | "reading" | "read" | "mastered" | "cited";
 
@@ -181,7 +181,7 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
           {props.search&&<button className="pi-clear-search" type="button" onClick={()=>{props.onSearch("","push");searchInput.current?.focus({preventScroll:true});}}>{zh?"清除搜索":"Clear search"}</button>}
         </div>
         <div className="pi-library-filters">
-          <select value={props.sort} onChange={event=>props.onSort(event.target.value as LibrarySort)} aria-label={zh?"历史记录排序":"Sort history"}><option value="priority">{labels.sortPriority}</option><option value="newest">{labels.sortNewest}</option><option value="quality">{labels.sortQuality}</option></select>
+          <select value={props.sort} onChange={event=>props.onSort(event.target.value as LibrarySort)} aria-label={zh?"历史记录排序":"Sort history"}><option value="priority">{labels.sortPriority}</option><option value="published">{zh?"最新发表":"Recently published"}</option><option value="newest">{labels.sortNewest}</option><option value="quality">{labels.sortQuality}</option></select>
           <select value={props.tag} onChange={event=>props.onTag(event.target.value as LibraryTag)} aria-label={zh?"资料筛选":"Filter records"}><option value="all">{zh?"所有资料":"All records"}</option><option value="saved">{zh?"仅收藏":"Saved"}</option><option value="notes">{zh?"有笔记":"With notes"}</option></select>
         </div>
       </div>

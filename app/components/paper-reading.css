@@ -5,6 +5,7 @@
 .v2-app .v2-paper-detail .v2-paper-head > p { font-size: 15px; line-height: 1.7; margin: 8px 0; }
 .v2-app .v2-paper-detail .v2-paper-head > small { font-size: 13px; line-height: 1.7; }
 .v2-app .v2-paper-detail .v2-paper-top { font-size: 12px; gap: 12px; }
+.v2-paper-primary-actions .pi-preprint-link { color: inherit; font-size: .875rem; text-underline-offset: .18em; }
 .v2-app .v2-paper-detail .v2-paper-primary-actions { margin-top: 20px; }
 .v2-app .v2-paper-detail .v2-paper-detail-grid { display: block; border-top: 1px solid #dfe3df; }
 .v2-app .v2-paper-detail .v2-paper-detail-grid > div { max-width: 860px; }

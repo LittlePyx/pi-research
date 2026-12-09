@@ -412,6 +412,17 @@ export const monitoredPapers = sqliteTable(
   ],
 );
 
+export const paperPublicationVersions = sqliteTable("paper_publication_versions", {
+  paperId: text("paper_id").primaryKey().references(() => monitoredPapers.id, { onDelete: "cascade" }),
+  spaceId: text("space_id").notNull().references(() => researchSpaces.id, { onDelete: "cascade" }),
+  journalDoi: text("journal_doi"), journalVenue: text("journal_venue"), journalUrl: text("journal_url"),
+  journalPublishedOnline: text("journal_published_online"), journalPublishedAt: text("journal_published_at"),
+  preprintUrl: text("preprint_url"), preprintPublishedAt: text("preprint_published_at"),
+}, table => [
+  index("idx_publication_versions_doi").on(table.spaceId, table.journalDoi),
+  index("idx_publication_versions_preprint").on(table.spaceId, table.preprintUrl),
+]);
+
 export const paperDeliveryState = sqliteTable(
   "paper_delivery_state",
   {

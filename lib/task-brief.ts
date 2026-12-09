@@ -1,7 +1,7 @@
 type Candidate={canonicalId:string;title:string;authors:string;venue:string;doi:string|null;url:string;publishedAt:string|null;abstractText:string;source:string;horizon:string;provenance?:{channel:string;queryText?:string;sourceKey:string}[]};
 type Review={canonicalId:string;recommended:boolean;isPaper:boolean;verificationStatus:string;verificationRetryable?:boolean;verificationCoverageScore:number;screeningReason:string;researchProblemId:string;summaryZh:string;summaryEn:string;contributionZh:string;contributionEn:string;whyReadZh:string;whyReadEn:string;readingFocusZh:string;readingFocusEn:string;limitationsZh:string;limitationsEn:string};
 export type TaskBriefSummary={briefDate:string;status:string;headlineZh:string;headlineEn:string;overviewZh:string;overviewEn:string;signalsZh:string[];signalsEn:string[];readingPlanZh:string[];readingPlanEn:string[];metrics:Record<string,number>;model:string;error?:string|null};
-export type TaskBriefRecord={paperId:string|null;canonicalId:string;title:string;authors:string;venue:string;doi:string|null;url:string;publishedAt:string|null;discoveredAt:string|null;source:string;horizon:string;queries:{channel:string;query:string}[];abstractText:string;abstractHash:string|null;abstractTruncated:boolean;selected:boolean;signalZh:string;signalEn:string;actionZh:string;actionEn:string;review:Review|null};
+export type TaskBriefRecord={paperId:string|null;canonicalId:string;title:string;authors:string;venue:string;doi:string|null;url:string;publishedAt:string|null;journalDoi?:string;journalPublishedOnline?:string;preprintUrl?:string;preprintPublishedAt?:string;discoveredAt:string|null;source:string;horizon:string;queries:{channel:string;query:string}[];abstractText:string;abstractHash:string|null;abstractTruncated:boolean;selected:boolean;signalZh:string;signalEn:string;actionZh:string;actionEn:string;review:Review|null};
 export type TaskBriefPayload={version:1;job:{id:string;startedAt:string;trigger:string;resumeOfJobId:string|null};scope:{description:string;problemId:string|null};plan:{days:string[];months:string[];years:string[]}|null;summary:TaskBriefSummary;records:TaskBriefRecord[];coverage:{candidateCount:number;reviewCount:number;capturedCount:number;bounded:boolean}};
 export type TaskBriefView=TaskBriefPayload & {snapshotId:string;capturedAt:string;covers?:Record<string,import('./paper-figure').PaperFigure>;currentStates:{paperId:string;readingStatus:string;feedback:string|null;saved:boolean;recommended:boolean;snoozed:boolean}[]};
 export type TodayEdition={id:string;date:string;publishedAt:string;trigger:string};
@@ -56,6 +56,25 @@ const strings=(value:string):string[]=>{
  try{const items=JSON.parse(value);return Array.isArray(items)?items.filter(item=>typeof item==='string'):[]}catch{return []}
 };
 
+/** Read current bibliographic versions into the display copy. Audit reads and capture use frozen records. */
+export async function projectBriefPublicationVersions(db:D1Database,spaceId:string,issue:TaskBriefView|null) {
+ if(!issue)return null;
+ const ids=[...new Set(issue.records.flatMap(r=>r.paperId?[r.paperId]:[]))];
+ if(!ids.length||!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_publication_versions'").first())return issue;
+ const versions=await db.prepare(`SELECT paper_id AS id,journal_doi AS journalDoi,journal_venue AS venue,journal_url AS url,
+   journal_published_online AS journalPublishedOnline,preprint_url AS preprintUrl,preprint_published_at AS preprintPublishedAt
+   FROM paper_publication_versions WHERE space_id=? AND journal_doi<>'' AND journal_published_online<>''
+   AND paper_id IN (${ids.map(()=>'?').join(',')})`).bind(spaceId,...ids)
+   .all<{id:string;journalDoi:string;venue:string;url:string;journalPublishedOnline:string;preprintUrl:string;preprintPublishedAt:string}>();
+ if(!versions.results.length)return issue;
+ const byPaper=new Map(versions.results.map(v=>[v.id,v]));
+ return {...issue,records:issue.records.map(record=>{
+   const v=record.paperId&&byPaper.get(record.paperId);
+   return v?{...record,journalDoi:v.journalDoi,doi:v.journalDoi,venue:v.venue||record.venue,url:v.url||record.url,
+     publishedAt:v.journalPublishedOnline,journalPublishedOnline:v.journalPublishedOnline,preprintUrl:v.preprintUrl,preprintPublishedAt:v.preprintPublishedAt}:record;
+ })};
+}
+
 async function readLegacyEdition(db:D1Database,spaceId:string,id:string):Promise<TaskBriefView|null>{
  const row=await db.prepare(`SELECT id,brief_date,updated_at,headline_zh,headline_en,overview_zh,overview_en,
   signals_zh,signals_en,reading_plan_zh,reading_plan_en,paper_ids,metrics_json,model,status
@@ -89,7 +108,7 @@ export async function prepareLegacyEditionPreservation(db:D1Database,spaceId:str
   VALUES(?,?,?,?,?)`).bind(issue.snapshotId,spaceId,jobId,JSON.stringify({...issue,job:{...issue.job,id:jobId}}),issue.capturedAt);
 }
 
-export async function readTodayArchive(db:D1Database,spaceId:string,editionId:string):Promise<TodayArchive>{
+export async function readTodayArchive(db:D1Database,spaceId:string,editionId:string,display=true):Promise<TodayArchive>{
  const snapshotStorage=await storageAvailable(db);
  // Pin the first saved edition of a completed scan. Later enrichment may add evidence snapshots for the same job.
  const snapshots=snapshotStorage?(await db.prepare(`SELECT b.id, json_extract(b.payload_json,'$.summary.briefDate') AS date,
@@ -124,7 +143,7 @@ export async function readTodayArchive(db:D1Database,spaceId:string,editionId:st
  const prev=issue&&editions[selectedIndex+1]?await read(editions[selectedIndex+1].id):null;
  const keys=(brief:TaskBriefView)=>new Set(brief.records.filter(r=>r.selected).map(r=>r.paperId||r.canonicalId));
  const before=prev?keys(prev):null,after=issue?keys(issue):null;
- return {editions,currentId:editions[0]?.id||null,issue,changes:before&&after?{
+ return {editions,currentId:editions[0]?.id||null,issue:display?await projectBriefPublicationVersions(db,spaceId,issue):issue,changes:before&&after?{
   added:[...after].filter(id=>!before.has(id)).length,removed:[...before].filter(id=>!after.has(id)).length,
  }:null};
 }

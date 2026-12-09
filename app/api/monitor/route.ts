@@ -90,7 +90,8 @@ import {
   shanghaiDateKey,
   sourceScanCoversToday,
 } from "../../../lib/monitor-automation.mjs";
-import { enqueueMonitorCandidates } from "../../../lib/monitor-candidate-queue";
+import { type PublicationVersion, arxivPublicationUrl, preprintDoi } from "../../../lib/publication-versions";
+import { coalesceDiscoveredPublications, enqueueMonitorCandidates } from "../../../lib/monitor-candidate-queue";
 import { buildReliabilityProgram } from "../../../lib/monitor-reliability.mjs";
 import { buildMonitorBudgetDecision } from "../../../lib/monitor-budget-policy.mjs";
 import {
@@ -342,6 +343,10 @@ type CoverageRow = {
   last_error: string | null;
 };
 type PaperRow = {
+  journal_doi?: string | null;
+  journal_published_online?: string | null;
+  preprint_url?: string | null;
+  preprint_published_at?: string | null;
   ever_recommended?: number;
   id: string;
   canonical_id: string;
@@ -418,6 +423,7 @@ type PaperRow = {
   quality_stage: "queued" | "discovered" | "reviewed" | "reviewing" | "recommended";
 };
 type Candidate = {
+  version?: PublicationVersion;
   canonicalId: string;
   doi: string | null;
   title: string;
@@ -985,14 +991,23 @@ async function normalizeItem(item: CrossrefItem, horizon: Horizon): Promise<Omit
     return cleanText(author.name || [author.given, author.family].filter(Boolean).join(" "));
   }).filter(Boolean).join(", ");
   const venue = cleanText(item["container-title"]?.[0] || "");
+  const publishedAt = publicationDate(item);
+  const online = item["published-online"];
+  const journal = item.type === "journal-article" && doi && !preprintDoi(doi);
+  const version = journal ? {
+    journalDoi:doi, journalVenue:venue || null, journalUrl:"https://doi.org/" + doi,
+    journalPublishedOnline:online?.["date-parts"]?.[0]?.length === 3 ? crossrefPublicationDate({"published-online":online}) : null,
+    journalPublishedAt:publishedAt,
+  } : item.type === "posted-content" ? {preprintUrl:arxivPublicationUrl(doi) || item.URL || (doi ? "https://doi.org/"+doi : null), preprintPublishedAt:publishedAt} : {};
   return {
+    version,
     canonicalId: doi ? "doi:" + doi : await titleFingerprint(title),
     doi,
     title,
     authors,
     venue,
     url: item.URL || (doi ? "https://doi.org/" + doi : ""),
-    publishedAt: publicationDate(item),
+    publishedAt: version?.journalPublishedOnline || publishedAt,
     abstractText: cleanText(item.abstract || "").slice(0, 12000),
     horizon,
     citationCount: Math.max(0, Math.round(item["is-referenced-by-count"] || 0)),
@@ -1008,7 +1023,16 @@ async function normalizeSemanticScholarItem(item: SemanticScholarPaper, horizon:
   if (!title || !isResearchPaper(title)) return null;
   const doi = item.externalIds?.DOI?.trim().toLocaleLowerCase() || null;
   const publishedAt = item.publicationDate || (item.year ? `${item.year}-01-01` : null);
+  const archiveUrl = item.externalIds?.ArXiv ? arxivPublicationUrl("https://arxiv.org/abs/" + item.externalIds.ArXiv) : null;
+  const journalVenue = cleanText(item.venue || "");
+  const journalDoi = doi && !preprintDoi(doi) ? doi : null;
   return {
+    version: archiveUrl ? {
+      preprintUrl:archiveUrl, journalDoi, journalUrl:journalDoi ? "https://doi.org/"+journalDoi : null,
+      journalVenue:journalDoi && !/^arxiv\b/i.test(journalVenue) ? journalVenue || null : null,
+      // An aggregator date attached to both editions does not identify which was released.
+      preprintPublishedAt:journalDoi ? null : publishedAt,
+    } : undefined,
     canonicalId: doi ? "doi:" + doi : await titleFingerprint(title),
     doi,
     title,
@@ -1862,39 +1886,18 @@ async function fetchHorizon(
   await earlyQueue?.settle();
   const citationFrontier = completed(frontierResult);
   const normalized = [...onlineJournals, ...normalizedCrossref, ...semantic, ...openAlex, ...dataCite, ...arxiv, ...citationFrontier];
-  const unique = new Map<string, Candidate>();
-  for (const item of normalized
-    .filter((item): item is Omit<Candidate, "qualityScore" | "priorityVenue"> => Boolean(item))
-    .map(score)) {
-    const workKey = normalizeWorkTitle(item.title) || item.canonicalId;
-    const previous = unique.get(workKey);
-    if (!previous) {
-      unique.set(workKey, item);
-      continue;
-    }
-    const preferred = item.qualityScore > previous.qualityScore ? item : previous;
-    const doiPreferred = item.doi ? item : previous.doi ? previous : preferred;
-    unique.set(workKey, {
-      ...preferred,
-      canonicalId: doiPreferred.canonicalId,
-      doi: doiPreferred.doi,
-      url: doiPreferred.url || preferred.url,
-      abstractText: item.abstractText.length > previous.abstractText.length ? item.abstractText : previous.abstractText,
-      citationCount: Math.max(item.citationCount, previous.citationCount),
-      relevanceScore: Math.max(item.relevanceScore, previous.relevanceScore),
-      source: item.source !== "crossref" && item.abstractText ? item.source : previous.source,
-      provenance: Array.from(new Map([...previous.provenance, ...item.provenance].map((entry) => [`${entry.sourceKey}|${entry.queryKey}`, entry])).values()),
-    });
-  }
-  const ranked = Array.from(unique.values()).sort((left, right) => right.qualityScore - left.qualityScore);
+  const merged = await coalesceDiscoveredPublications(normalized
+    .filter((item): item is Omit<Candidate, "qualityScore" | "priorityVenue"> => Boolean(item)).map(score));
+  const ranked = merged.sort((left, right) => right.qualityScore - left.qualityScore);
   // A strong abstract match gets a place in triage, never a promotion to a recommendation.
   const journalMatches = onlineJournals.length ? shortlistByQueryEvidence(
     ranked.filter(candidate => candidate.provenance.some(source => source.sourceKey.startsWith("crossref:online-directory:"))),
     journalQueries, 6,
   ) : [];
   const candidates = [...new Set([...journalMatches, ...ranked])].slice(0, HORIZON_POOL_LIMITS[horizon.key]);
-  for (const key of earlyQueue?.selected.keys() || []) {
-    const first = unique.get(key);
+  for (const selected of earlyQueue?.selected.values() || []) {
+    const first = ranked.find(item => item.canonicalId === selected.canonicalId) ||
+      ranked.find(item => normalizeWorkTitle(item.title) === normalizeWorkTitle(selected.title) && (!item.doi || !selected.doi || item.doi === selected.doi));
     if (first && !candidates.includes(first)) candidates.push(first);
   }
   return {
@@ -5061,7 +5064,11 @@ function toPaper(paper: PaperRow, now: number) {
     authors: paper.authors,
     venue: paper.venue,
     url: paper.url,
-    publishedAt: paper.published_at,
+    publishedAt: paper.journal_published_online ?? paper.published_at,
+    journalDoi: paper.journal_doi ?? null,
+    journalPublishedOnline: paper.journal_published_online ?? null,
+    preprintUrl: paper.preprint_url ?? null,
+    preprintPublishedAt: paper.preprint_published_at ?? null,
     horizon: paper.horizon,
     citationCount: paper.citation_count,
     relevanceScore: paper.llm_relevance_score,
@@ -5139,7 +5146,7 @@ function toPaper(paper: PaperRow, now: number) {
   };
 }
 
-const LIBRARY_PAPER_SELECT = `SELECT p.id, p.canonical_id, p.doi, p.title, p.authors, p.venue, p.url, p.published_at, p.horizon,
+const LIBRARY_PAPER_SELECT = `SELECT v.journal_doi, v.journal_published_online, v.preprint_url, v.preprint_published_at, p.id, p.canonical_id, p.doi, p.title, p.authors, p.venue, p.url, p.published_at, p.horizon,
        p.source AS discovery_provider,
        COALESCE((SELECT group_concat(DISTINCT candidate_source.channel) FROM monitor_candidate_sources candidate_source
         WHERE candidate_source.space_id = p.space_id AND candidate_source.paper_id = p.id), '') AS discovery_channels,
@@ -5265,7 +5272,9 @@ const LIBRARY_PAPER_SELECT = `SELECT p.id, p.canonical_id, p.doi, p.title, p.aut
        COALESCE(d.show_count, 0) AS show_count, d.first_shown_at, d.last_shown_at, d.opened_at, d.snoozed_until,
        COALESCE(f.saved, 0) AS saved, f.feedback, f.reason_code AS feedback_reason_code, COALESCE(f.note,'') AS feedback_note, r.started_at AS reading_started_at,r.completed_at AS reading_completed_at,r.updated_at AS reading_updated_at, COALESCE(r.status, 'unread') AS reading_status,
        COALESCE(r.note, '') AS reading_note
-       FROM monitored_papers p LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id=p.space_id
+       FROM monitored_papers p
+       LEFT JOIN paper_publication_versions v ON v.paper_id=p.id AND v.space_id=p.space_id
+       LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id=p.space_id
        LEFT JOIN paper_delivery_state d ON d.paper_id = p.id AND d.space_id = p.space_id
        LEFT JOIN paper_feedback f ON f.paper_id = p.id AND f.space_id = p.space_id
        LEFT JOIN paper_reading_progress r ON r.paper_id = p.id AND r.space_id = p.space_id
@@ -6900,12 +6909,7 @@ async function runLegacyMonitor(request: Request) {
         await updateRunPhase(database, space.id, jobId, lockToken, `discovering_${horizon.key}`, discoveredCount);
       }
       await updateRunPhase(database, space.id, jobId, lockToken, "deduplicating", discoveredCount);
-      const candidates = new Map<string, Candidate>();
-      for (const candidate of batches.flatMap((batch) => batch.candidates)) {
-        const existing = candidates.get(candidate.canonicalId);
-        if (!existing || candidate.qualityScore > existing.qualityScore) candidates.set(candidate.canonicalId, candidate);
-      }
-      const candidateList = Array.from(candidates.values());
+      const candidateList = await coalesceDiscoveredPublications(batches.flatMap(batch => batch.candidates));
       const scannedCount = candidateList.length;
       const rawCandidateCount = batches.reduce((sum, batch) => sum + batch.rawCount, 0);
       const { newCandidateCount } = await persistCandidatePool(database, space.id, candidateList);
