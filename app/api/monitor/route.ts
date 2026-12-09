@@ -1677,76 +1677,88 @@ async function fetchHorizon(
     .filter((entry) => entry.eligible).map((entry) => entry.plan);
   const eligiblePlans = await prioritizeDiscoveryPlans(database, space.id, runnablePlans, queryPlan?.explorationMode || "balanced");
   const journalQueries = queryPlan?.problemQueries?.days ? [queryPlan.problemQueries.days] : queryPlan?.queries.days || [space.description];
-  const onlineJournals = horizon.key === "days" ? await fetchOnlineJournalCandidates(database, space.id, journalQueries, now) : [];
-  const requestOptions: RequestInit = {
-    headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
-    signal: AbortSignal.timeout(20_000),
-  };
-  await setScanSource(database, jobId, horizon.key, "Crossref · priority journals", horizon.key === "days" ? 8 : horizon.key === "months" ? 24 : 40, discoveredBefore);
-  const normalizedCrossref = (await Promise.all(eligiblePlans.map(async (plan) => {
-    const planRows = Math.min(rows, Math.max(1, Math.floor(plan.resultLimit || rows)));
-    const offset = await discoveryOffset(database, space.id, horizon.key, plan);
-    const endpoint = new URL(plan.channel === "journal" && plan.issn
-      ? `https://api.crossref.org/journals/${encodeURIComponent(plan.issn)}/works`
-      : "https://api.crossref.org/works");
-    if (plan.channel === "journal" && plan.venue && !plan.issn) endpoint.searchParams.set("query.container-title", plan.venue);
-    if (plan.channel === "author" && plan.author) endpoint.searchParams.set("query.author", plan.author);
-    if (!(plan.channel === "journal" && horizon.key === "days") && plan.channel !== "author") endpoint.searchParams.set("query.bibliographic", plan.query);
-    endpoint.searchParams.set("filter", plan.foundational ? `until-pub-date:${isoDate(now)}` : `from-pub-date:${isoDate(dateBefore(now, horizon.daysFrom))},until-pub-date:${isoDate(dateBefore(now, horizon.daysUntil))}`);
-    endpoint.searchParams.set("rows", String(planRows));
-    endpoint.searchParams.set("offset", String(offset));
-    endpoint.searchParams.set("sort", plan.sort);
-    endpoint.searchParams.set("order", "desc");
-    endpoint.searchParams.set("mailto", "pi-research@qiudao-pika.chatgpt.site");
-    try {
-      let response = await fetch(endpoint, requestOptions);
-      if (response.status === 429) {
-        await new Promise((resolve) => setTimeout(resolve, 900));
-        response = await fetch(endpoint, requestOptions);
+  await setScanSource(database, jobId, horizon.key, "Crossref · Semantic Scholar · OpenAlex · arXiv · DataCite", horizon.key === "days" ? 8 : horizon.key === "months" ? 24 : 40, discoveredBefore);
+  const fetchCrossref = async () => {
+    const onlineJournals = horizon.key === "days" ? await fetchOnlineJournalCandidates(database, space.id, journalQueries, now) : [];
+    const requestOptions: RequestInit = {
+      headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
+      signal: AbortSignal.timeout(20_000),
+    };
+    const normalizedCrossref = (await Promise.all(eligiblePlans.map(async (plan) => {
+      const planRows = Math.min(rows, Math.max(1, Math.floor(plan.resultLimit || rows)));
+      const offset = await discoveryOffset(database, space.id, horizon.key, plan);
+      const endpoint = new URL(plan.channel === "journal" && plan.issn
+        ? `https://api.crossref.org/journals/${encodeURIComponent(plan.issn)}/works`
+        : "https://api.crossref.org/works");
+      if (plan.channel === "journal" && plan.venue && !plan.issn) endpoint.searchParams.set("query.container-title", plan.venue);
+      if (plan.channel === "author" && plan.author) endpoint.searchParams.set("query.author", plan.author);
+      if (!(plan.channel === "journal" && horizon.key === "days") && plan.channel !== "author") endpoint.searchParams.set("query.bibliographic", plan.query);
+      endpoint.searchParams.set("filter", plan.foundational ? `until-pub-date:${isoDate(now)}` : `from-pub-date:${isoDate(dateBefore(now, horizon.daysFrom))},until-pub-date:${isoDate(dateBefore(now, horizon.daysUntil))}`);
+      endpoint.searchParams.set("rows", String(planRows));
+      endpoint.searchParams.set("offset", String(offset));
+      endpoint.searchParams.set("sort", plan.sort);
+      endpoint.searchParams.set("order", "desc");
+      endpoint.searchParams.set("mailto", "pi-research@qiudao-pika.chatgpt.site");
+      try {
+        let response = await fetch(endpoint, requestOptions);
+        if (response.status === 429) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          response = await fetch(endpoint, requestOptions);
+        }
+        if (!response.ok) throw new Error(`Crossref returned ${response.status}`);
+        const data = await response.json() as CrossrefResponse;
+        const queryKey = await discoveryQueryKey(plan);
+        const normalizedItems = await Promise.all((data.message?.items || []).map(async (item) => {
+          const candidate = await normalizeItem(item, horizon.key);
+          if (!candidate) return null;
+          if (plan.channel === "journal" && !plan.issn && plan.venue && normalizeSourceTitle(candidate.venue) !== normalizeSourceTitle(plan.venue)) return null;
+          if (plan.routeTitleEn && !researchTrackTitleTopicalFit(plan.routeTitleEn, {
+            title: candidate.title,
+            abstractText: candidate.abstractText,
+            venue: candidate.venue,
+          }).accepted) return null;
+          return {
+            ...candidate,
+            discoveryChannel: plan.channel,
+            provenance: [{
+              sourceKey: plan.sourceKey,
+              channel: plan.channel,
+              queryKey,
+              queryText: cleanText(plan.query).slice(0, 500),
+              routeId: plan.routeId,
+              routeRevisionId: plan.routeRevisionId,
+              routeVersion: plan.routeVersion,
+              experimentArm: plan.experimentArm,
+            }],
+          };
+        }));
+        const normalized = normalizedItems.filter((candidate): candidate is Exclude<(typeof normalizedItems)[number], null> => candidate !== null);
+        const nextOffset = await advanceDiscoveryOffset(database, space.id, horizon.key, plan, offset, planRows);
+        await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized);
+        return normalized;
+      } catch (error) {
+        await recordDiscoveryCoverage(database, space.id, horizon.key, plan, offset, [], error instanceof Error ? error.message.slice(0, 180) : "Crossref request failed");
+        return [] as Array<Omit<Candidate, "qualityScore" | "priorityVenue">>;
       }
-      if (!response.ok) throw new Error(`Crossref returned ${response.status}`);
-      const data = await response.json() as CrossrefResponse;
-      const queryKey = await discoveryQueryKey(plan);
-      const normalizedItems = await Promise.all((data.message?.items || []).map(async (item) => {
-        const candidate = await normalizeItem(item, horizon.key);
-        if (!candidate) return null;
-        if (plan.channel === "journal" && !plan.issn && plan.venue && normalizeSourceTitle(candidate.venue) !== normalizeSourceTitle(plan.venue)) return null;
-        if (plan.routeTitleEn && !researchTrackTitleTopicalFit(plan.routeTitleEn, {
-          title: candidate.title,
-          abstractText: candidate.abstractText,
-          venue: candidate.venue,
-        }).accepted) return null;
-        return {
-          ...candidate,
-          discoveryChannel: plan.channel,
-          provenance: [{
-            sourceKey: plan.sourceKey,
-            channel: plan.channel,
-            queryKey,
-            queryText: cleanText(plan.query).slice(0, 500),
-            routeId: plan.routeId,
-            routeRevisionId: plan.routeRevisionId,
-            routeVersion: plan.routeVersion,
-            experimentArm: plan.experimentArm,
-          }],
-        };
-      }));
-      const normalized = normalizedItems.filter((candidate): candidate is Exclude<(typeof normalizedItems)[number], null> => candidate !== null);
-      const nextOffset = await advanceDiscoveryOffset(database, space.id, horizon.key, plan, offset, planRows);
-      await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized);
-      return normalized;
-    } catch (error) {
-      await recordDiscoveryCoverage(database, space.id, horizon.key, plan, offset, [], error instanceof Error ? error.message.slice(0, 180) : "Crossref request failed");
-      return [] as Array<Omit<Candidate, "qualityScore" | "priorityVenue">>;
-    }
-  }))).flat();
-  await setScanSource(database, jobId, horizon.key, "Semantic Scholar · OpenAlex · arXiv · DataCite 并行检索", horizon.key === "days" ? 12 : horizon.key === "months" ? 28 : 44, discoveredBefore + normalizedCrossref.length);
-  const [semantic, openAlex, arxiv, dataCite] = await Promise.all([
+    }))).flat();
+    return {onlineJournals, normalizedCrossref};
+  };
+  // Keep directory and search requests to Crossref sequential. Other providers
+  // can run independently. Drain every branch before releasing the stage lock.
+  const [crossrefResult, semanticResult, openAlexResult, arxivResult, dataCiteResult] = await Promise.allSettled([
+    fetchCrossref(),
     fetchSemanticScholarHorizon(database, space, horizon, now, round, queryPlan),
     fetchOpenAlexHorizon(database, space, horizon, now, round, queryPlan),
     fetchArxivHorizon(database, space, horizon, now, round, queryPlan),
     fetchDataCiteArxivHorizon(database, space, horizon, now, round, queryPlan),
   ]);
+  function completed<T>(result:PromiseSettledResult<T>):T {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  }
+  const {onlineJournals, normalizedCrossref} = completed(crossrefResult);
+  const semantic = completed(semanticResult), openAlex = completed(openAlexResult);
+  const arxiv = completed(arxivResult), dataCite = completed(dataCiteResult);
   const citationFrontier = await fetchCitationFrontier(
     database, space, horizon, now, round, jobId,
     discoveredBefore + normalizedCrossref.length + semantic.length + openAlex.length + arxiv.length + dataCite.length,
@@ -2728,30 +2740,32 @@ async function recommendationVerificationEvidence(
   spaceId: string,
   candidate: Candidate,
 ): Promise<RecommendationVerificationEvidence> {
-  try {
-    const stored = await database.prepare(
-      `SELECT claim.id, claim.evidence_quote, document.evidence_level
-       FROM monitored_papers paper
-       JOIN paper_evidence_documents document ON document.paper_id = paper.id AND document.space_id = paper.space_id
-       JOIN paper_evidence_claims claim ON claim.document_id = document.id
-        AND claim.paper_id = paper.id AND claim.space_id = paper.space_id
-       WHERE paper.space_id = ? AND paper.canonical_id = ? AND claim.grounded = 1
-        AND document.status IN ('ready', 'partial') AND length(trim(claim.evidence_quote)) >= 24
-       ORDER BY document.updated_at DESC, claim.position
-       LIMIT 10`,
-    ).bind(spaceId, candidate.canonicalId).all<{ id: string; evidence_quote: string; evidence_level: string }>();
-    const units = stored.results.flatMap((row) => {
-      const text = cleanText(row.evidence_quote).slice(0, 700);
-      return row.id && text ? [{ id: row.id, text }] : [];
-    });
-    if (units.length && !candidate.abstractText.trim()) {
-      return {
-        source: "stored_claims",
-        units,
-      };
+  if (!candidate.abstractText.trim()) {
+    try {
+      const stored = await database.prepare(
+        `SELECT claim.id, claim.evidence_quote, document.evidence_level
+         FROM monitored_papers paper
+         JOIN paper_evidence_documents document ON document.paper_id = paper.id AND document.space_id = paper.space_id
+         JOIN paper_evidence_claims claim ON claim.document_id = document.id
+          AND claim.paper_id = paper.id AND claim.space_id = paper.space_id
+         WHERE paper.space_id = ? AND paper.canonical_id = ? AND claim.grounded = 1
+          AND document.status IN ('ready', 'partial') AND length(trim(claim.evidence_quote)) >= 24
+         ORDER BY document.updated_at DESC, claim.position
+         LIMIT 10`,
+      ).bind(spaceId, candidate.canonicalId).all<{ id: string; evidence_quote: string; evidence_level: string }>();
+      const units = stored.results.flatMap((row) => {
+        const text = cleanText(row.evidence_quote).slice(0, 700);
+        return row.id && text ? [{ id: row.id, text }] : [];
+      });
+      if (units.length) {
+        return {
+          source: "stored_claims",
+          units,
+        };
+      }
+    } catch {
+      // Existing stored evidence is an optimization. Abstract sentence evidence remains a safe fallback.
     }
-  } catch {
-    // Existing stored evidence is an optimization. Abstract sentence evidence remains a safe fallback.
   }
   return {
     source: "abstract",
@@ -7449,15 +7463,25 @@ export async function POST(request: Request) {
     const readOwnedState = async (extra: Record<string, unknown> = {}) => {
       await leaseHeartbeat?.assertOwned();
       const progressOnly = new URL(request.url).searchParams.get("progress") === "1" &&
-        (job.checkpoint === "fresh_deduplicating" || job.checkpoint.startsWith("discovering_"));
+        (job.checkpoint === "planning" || job.checkpoint === "fresh_deduplicating" || job.checkpoint.startsWith("discovering_") ||
+         (work.freshLaneActive && !firstRecommendationAt));
       const readProgress = progressOnly ? readMonitorPipelineState : readRunState;
-      return readProgress(database, space, {
+      const state = await readProgress(database, space, {
         ...extra,
         progressOnly,
         leaseOwner: true,
         leaseToken: lockToken,
         leaseGeneration,
       });
+      if (progressOnly && state.monitor.scanJob) Object.assign(state.monitor.scanJob, {
+        candidateCount: work.candidateIds.length,
+        deepCandidateCount: work.deepIds.length,
+        deepCompletedCount: work.deepCompletedIds.length,
+        verificationTargetCount: work.verificationIds.length,
+        verificationCompletedCount: work.verificationCompletedIds.length,
+        verificationPendingCount: Math.max(0,work.verificationIds.length-work.verificationCompletedIds.length),
+      });
+      return state;
     };
     const stageStartedAt = Date.now();
     let firstRecommendationAt = job.first_recommendation_at;
@@ -8179,9 +8203,17 @@ export async function POST(request: Request) {
           await setStage("screening", "screening", 74, "临界论文复审完成，正在确定深度解读队列");
         }
       } else if (job.checkpoint === "enriching_abstracts") {
-        const candidates = await pendingCandidateQueue(database, space.id, work.deepIds);
-        const enrichment = await enrichDeepReviewAbstracts(database, space.id, candidates);
-        const refreshedCandidates = await pendingCandidateQueue(database, space.id, work.candidateIds);
+        const candidates = await pendingCandidateQueue(database, space.id, work.candidateIds);
+        const byId = new Map(candidates.map(candidate => [candidate.canonicalId, candidate]));
+        // Resumed jobs can have deep-review IDs outside the current screening queue.
+        const missingIds = work.deepIds.filter(id => !byId.has(id));
+        if (missingIds.length) {
+          const carryovers = await pendingCandidateQueue(database, space.id, missingIds);
+          for (const candidate of carryovers) byId.set(candidate.canonicalId, candidate);
+        }
+        const deepCandidates = work.deepIds.map(id => byId.get(id)).filter((candidate): candidate is Candidate => Boolean(candidate));
+        const enrichment = await enrichDeepReviewAbstracts(database, space.id, deepCandidates);
+        const refreshedCandidates = enrichment.enriched ? await pendingCandidateQueue(database, space.id, work.candidateIds) : candidates;
         const refreshedById = new Map(refreshedCandidates.map((candidate) => [candidate.canonicalId, candidate]));
         work.guardedFallbackIds = work.guardedFallbackIds.filter((id) => {
           const candidate = refreshedById.get(id);
@@ -8404,8 +8436,10 @@ export async function POST(request: Request) {
         const handled = new Set([...work.verificationCompletedIds, ...work.verificationDeferredIds]);
         const canonicalId = work.verificationIds.find((id) => !handled.has(id));
         if (canonicalId) {
-          const candidates = await pendingCandidateQueue(database, space.id, [canonicalId]);
-          const drafts = await loadPersistedReviews(database, space.id, [canonicalId]);
+          const [candidates, drafts] = await Promise.all([
+            pendingCandidateQueue(database, space.id, [canonicalId]),
+            loadPersistedReviews(database, space.id, [canonicalId]),
+          ]);
           const draft = drafts.find((review) => review.verificationRetryable);
           if (draft && !hasCompleteRecommendationDraft(draft) && candidates.length) {
             const regenerationAttempts = work.draftRegenerationAttempts[canonicalId] || 0;

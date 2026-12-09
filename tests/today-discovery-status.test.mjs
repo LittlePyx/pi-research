@@ -40,3 +40,10 @@ test('quality review, retries and fresh searches use distinct trigger labels',()
  assert.equal(label('full','manual'),'手动扫描');
  assert.equal(discoveryTriggerLabel(null,'zh'),'');
 });
+
+test('a paused space identifies the previous balance failure without implying a new scan',()=>{
+ const failed=render({state:'error',autoSearchOff:true,balanceFailure:true});
+ assert.match(failed,/上次扫描因模型余额不足中断/);
+ assert.match(failed,/自动搜索已关闭/);
+ assert.doesNotMatch(failed,/自动接续|正在核对/);
+});

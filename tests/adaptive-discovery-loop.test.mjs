@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import ts from "typescript";
 
 test("explicit feedback changes the next source and query budget", async () => {
   const [monitor, planning, memory] = await Promise.all([
@@ -226,9 +227,26 @@ test("today and its daily brief are capped at six and reranked across directions
 test("discovery and evidence expansion run independent upstream calls concurrently", async () => {
   const monitor = await readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
 
-  assert.match(monitor, /Semantic Scholar · OpenAlex · arXiv · DataCite 并行检索/);
-  assert.match(monitor, /const \[semantic, openAlex, arxiv, dataCite\] = await Promise\.all/);
-  assert.match(monitor, /fetchDataCiteArxivHorizon/);
+  const ast=ts.createSourceFile('monitor.ts',monitor,ts.ScriptTarget.Latest,true);
+  const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='fetchHorizon');
+  const body=ts.transpileModule(fn.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const events=[];
+  const directory=Promise.withResolvers();
+  const providers=['fetchSemanticScholarHorizon','fetchOpenAlexHorizon','fetchArxivHorizon','fetchDataCiteArxivHorizon'];
+  const finished=new Error('Reached citation frontier');
+  const deps={
+    routeDiscoveryQueries:async()=>[],discoveryQueries:()=>[],prioritizeDiscoveryPlans:async()=>[],setScanSource:async()=>{},
+    fetchOnlineJournalCandidates:()=>{events.push('directory');return directory.promise},
+    ...Object.fromEntries(providers.map(name=>[name,async()=>{events.push(name);return [{}]}])),
+    fetchCitationFrontier:async(_db,_space,_horizon,_now,_round,_job,count)=>{assert.equal(count,4);throw finished},
+  };
+  const fetchHorizon=new Function(...Object.keys(deps),body+';return fetchHorizon')(...Object.values(deps));
+  const started=fetchHorizon({}, {id:'space',description:'research'}, {key:'days'}, new Date(), [], [], 'general', 0, 'job', 0);
+  await new Promise(resolve=>setImmediate(resolve));
+  const eventsBeforeRelease=[...events];
+  directory.resolve([]);
+  await assert.rejects(started,err=>err===finished);
+  assert.deepEqual(eventsBeforeRelease, ['directory',...providers]);
   assert.match(monitor, /candidateWithinHorizon\(candidate, horizon, now\)/);
   assert.match(monitor, /const relationResults = await Promise\.all/);
 });

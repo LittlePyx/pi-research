@@ -74,10 +74,14 @@ test('legacy recovery is bounded, preserves review and notes, and retains longer
 test('verification uses the full current abstract even when old claim snippets exist',async()=>{
  const full='A source coding abstract. '.repeat(110)+'Tail scope: sources with memory.';
  const evidence=await loadFunction('app/api/monitor/route.ts','recommendationVerificationEvidence',{cleanText:s=>s.trim(),abstractEvidenceUnits});
- const database={prepare:()=>({bind:()=>({all:async()=>({results:[{id:'old',evidence_quote:'An earlier narrow excerpt without the closing scope statement.'}]})})})};
+ let claimReads=0;
+ const database={prepare:()=>{claimReads++;return {bind:()=>({all:async()=>({results:[{id:'old',evidence_quote:'An earlier narrow excerpt without the closing scope statement.'}]})})}}};
  const result=await evidence(database,'s',{canonicalId:'a',abstractText:full});
  assert.equal(result.source,'abstract');
  assert.equal(result.units.map(x=>x.text).join(' '),full);
+ assert.equal(claimReads,0);
+ const fallback=await evidence(database,'s',{canonicalId:'a',abstractText:''});
+ assert.equal(claimReads,1); assert.equal(fallback.source,'stored_claims');
 });
 
 test('legacy no-abstract descriptions remain placeholders regardless of their length',()=>{

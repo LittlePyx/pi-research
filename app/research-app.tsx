@@ -5855,7 +5855,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
               </nav>
               {todaySurface==="home"&&(showTodayDiscoveryStatus||showTodayScanNotice)&&
                 <div className={showTodayScanNotice?"pi-today-scan-status":"v2-sr-only"} id="today-scan-status">
-                  {showTodayDiscoveryStatus?<TodayDiscoveryStatus state={todayDiscoveryState} phase={baseScanPhase} trigger={scanTrigger} locale={locale}/>
+                  {showTodayDiscoveryStatus?<TodayDiscoveryStatus balanceFailure={modelConnectionFailureState(failedScanError)==="balance"} autoSearchOff={monitor?.automation?.userEnabled===false} state={todayDiscoveryState} phase={baseScanPhase} trigger={scanTrigger} locale={locale}/>
                     :todayScanAvailable&&todayScanRestriction&&<span title={todayScanRestriction}>{todayScanRestriction}</span>}
                 </div>}
             </section>
@@ -5926,7 +5926,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   </summary>
                   <div>
                     <p>{monitorFailureMessage(failedScanError, locale)}</p>
-                    {failedScanJob?.nextRetryAt && <small>{locale === "zh"
+                    {failedScanJob?.nextRetryAt && monitor?.automation?.userEnabled !== false && !monitor?.automation?.paused && !isModelCredentialFailure(failedScanError) && <small>{locale === "zh"
                       ? `Pi 会在 ${formatMonitorDate(failedScanJob.nextRetryAt, locale)} 后自动重试；也可以稍后手动从断点继续。`
                       : `Pi will retry automatically after ${formatMonitorDate(failedScanJob.nextRetryAt, locale)}; you can also resume the checkpoint later.`}</small>}
                     {isModelCredentialFailure(failedScanError) && <button className="secondary" type="button" onClick={() => { setModelSettingsError(monitorFailureMessage(failedScanError, locale)); setModelSettingsOpen(true); }}>{locale === "zh" ? "检查 Key" : "Check key"}</button>}

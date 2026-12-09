@@ -531,6 +531,7 @@ test('Today keeps the tools in place while discovery waits, runs, or needs recov
   const response=await route.fetch(),body=await response.json();
   const error=scanState==='error';
   const monitor={...body.monitor,status:scanState,lastRunAt:new Date().toISOString(),
+   ...(error?{error:'deepseek_insufficient_balance',automation:{...body.monitor.automation,userEnabled:false,paused:true,pauseReason:'user_paused'}}:{}),
    leaseExpiresAt:new Date(Date.now()+120_000).toISOString(),
    scanJob:scanState==='ready'?null:{id:'quality-follow-up',status:scanState,checkpoint:error?'retry_pending':'verifying_recommendations',
     scanMode:'quality_queue',triggerSource:'visit',discoveredCount:218,reviewedCount:56,candidateCount:56,
@@ -568,7 +569,7 @@ test('Today keeps the tools in place while discovery waits, runs, or needs recov
  expect((await toolbar.boundingBox()).width).toBeLessThanOrEqual(viewport.width);
  scanState='error';
  await page.reload();
- await expect(progress).toHaveText('文献处理暂时中断');
+ await expect(progress).toHaveText('上次扫描因模型余额不足中断 · 自动搜索已关闭');
  await expect(toolbar.locator('.pi-today-scan-status')).toBeVisible();
  await expect(scan).toHaveAccessibleName('从断点继续');
  await expect(discovery).toHaveAttribute('href',/focus=recovery/);
