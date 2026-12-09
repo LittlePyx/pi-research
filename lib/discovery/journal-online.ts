@@ -6,7 +6,9 @@ type JournalWork = {
   DOI?: string; ISSN?: string[]; "container-title"?: string[]; title?: string[]; abstract?: string;
   "published-online"?: DateParts; "published-print"?: DateParts; published?: DateParts;
 };
-type ReadPage = (url: URL) => Promise<{ items: JournalWork[]; "total-results": number; partial?: string }>;
+type Page = { items: JournalWork[]; "total-results": number; partial?: string };
+type ReadPage = (url: URL) => Promise<Page>;
+type PublicPageWriter = (url: URL, page: Page, observed?: number) => Promise<void>;
 type Feed = { issn: string; venue: string; works: JournalWork[]; todayReviewed: number; todayMatched: number; recoveredPages: number; error?: string };
 const pageSize = 80;
 function dayBefore(day: string, days: number) {
@@ -38,8 +40,42 @@ function selectJournals(samples: JournalWork[], score: (text: string) => number)
     .sort((a, b) => b.weight - a.weight).slice(0, 5);
 }
 
+const directorySelect = "DOI,URL,title,type,abstract,author,container-title,published,published-online,published-print,is-referenced-by-count";
+function directoryUrl(issn: string, from: string, day: string, offset: number) {
+  return url(`/journals/${issn}/works`, {filter: `type:journal-article,from-online-pub-date:${from},until-online-pub-date:${day}`,
+    sort: "published-online", order: "desc", rows: String(pageSize), offset: String(offset), select: directorySelect});
+}
+
+// Only a complete, attributable live result may replace the individual directories.
+// If the query is too broad, a page moved during pagination or the provider is busy,
+// the caller runs the regular paginated reads with their existing partial-page recovery.
+async function combinedDirectories(ids: string[], from: string, day: string, read: ReadPage) {
+  const buckets = new Map(ids.map(id => [id, [] as JournalWork[]]));
+  const seen = new Set<string>();
+  const rows = 3 * pageSize;
+  let total: number | undefined;
+  for (let offset = 0; offset < 2 * rows; offset += rows) {
+    const response = await read(url("/works", {
+      filter: [...ids.map(id => "issn:" + id), "type:journal-article", "from-online-pub-date:" + from, "until-online-pub-date:" + day].join(","),
+      sort: "published-online", order: "desc", rows: String(rows), offset: String(offset), select: "ISSN," + directorySelect,
+    }));
+    const count = response["total-results"];
+    if (!Number.isSafeInteger(count) || count < 0 || count > 2 * rows || (total !== undefined && total !== count)
+        || response.partial || response.items.length !== Math.min(rows, count - offset)) return;
+    total = count;
+    for (const work of response.items) {
+      const doi = work.DOI?.toLowerCase();
+      const matched = (work.ISSN || []).filter(id => buckets.has(id));
+      if (!doi || seen.has(doi) || !matched.length) return;
+      seen.add(doi);
+      for (const id of new Set(matched)) buckets.get(id)!.push(work);
+    }
+    if (seen.size === count) return buckets;
+  }
+}
+
 // Historic works select serials only. All candidates come from a separate online-date directory.
-export async function discoverOnlineJournalWorks(queries: string[], day: string, read: ReadPage) {
+export async function discoverOnlineJournalWorks(queries: string[], day: string, read: ReadPage, remember?: PublicPageWriter) {
   const topics = [...new Set(queries.map(q => q.trim()).filter(Boolean))].slice(0, 2);
   const from = dayBefore(day, 2);
   const samples: JournalWork[] = [], seedErrors: string[] = [];
@@ -54,6 +90,9 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
   }
   const score = queryEvidenceScorer(topics);
   const journals = selectJournals(samples, score);
+  const observed = Date.now();
+  const combined = remember && journals.length > 1
+    ? await combinedDirectories(journals.map(j => j.issn), from, day, read).catch(() => undefined) : undefined;
   const feeds: Feed[] = [];
   let nextJournal = 0;
   async function readJournals() {
@@ -65,11 +104,10 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
       try {
         for (let page = 0; page < 3; page++) {
           const offset = page * pageSize;
-          const result = await read(url(`/journals/${issn}/works`, {
-            filter: `type:journal-article,from-online-pub-date:${from},until-online-pub-date:${day}`,
-            sort: "published-online", order: "desc", rows: String(pageSize), offset: String(offset),
-            select: "DOI,URL,title,type,abstract,author,container-title,published,published-online,published-print,is-referenced-by-count",
-          }));
+          const endpoint = directoryUrl(issn, from, day, offset);
+          const group = combined?.get(issn);
+          const result: Page = group ? {items: group.slice(offset, offset + pageSize), "total-results": group.length} : await read(endpoint);
+          if (group && remember) await remember(endpoint, result, observed);
           if (result.partial) { feed.error = result.partial; feed.recoveredPages++; }
           for (const work of result.items) {
             const title = work.title?.[0], firstPublication = crossrefPublicationDate(work);

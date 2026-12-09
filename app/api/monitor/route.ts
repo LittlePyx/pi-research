@@ -26,6 +26,7 @@ import { shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence"
 import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
+import { publicVenueHeads } from "../../../lib/discovery/venue-heads";
 import { journalPageReader } from "../../../lib/discovery/journal-page-store";
 import { createCrossrefReader } from "../../../lib/discovery/crossref-reader";
 import { discoverOnlineJournalWorks } from "../../../lib/discovery/journal-online";
@@ -156,6 +157,7 @@ type Horizon = "days" | "months" | "years";
 type ScanTrigger = "manual" | "scheduled" | "visit";
 type CrossrefDate = { "date-parts"?: number[][] };
 type CrossrefItem = {
+  ISSN?: string[];
   DOI?: string;
   URL?: string;
   title?: string[];
@@ -209,6 +211,7 @@ type SpaceRow = {
   description: string;
   ownerUserId: string;
   memoryContext?: string;
+  discoveryMemoryContext?: string;
   positiveExamples?: string;
   negativeExamples?: string;
 };
@@ -784,6 +787,7 @@ function startMonitorLeaseHeartbeat(database: D1Database, input: {
   };
 }
 const PRIORITY_JOURNAL_ISSNS = new Map<string, string>([
+  ["nature", "0028-0836"], ["science", "0036-8075"], ["proceedings of the national academy of sciences", "0027-8424"],
   ["ieee transactions on information theory", "0018-9448"],
   ["journal of machine learning research", "1532-4435"],
   ["communications on pure and applied mathematics", "0010-3640"],
@@ -1106,7 +1110,7 @@ function discoveryQueries(space: SpaceRow, horizon: typeof HORIZONS[number], pro
   const profile = getDomainProfile(profileKey);
   const description = cleanText(`${space.name} ${space.description}`).slice(0, 320);
   const profileTerms = profile.keywords.filter(asciiOnly);
-  const memoryTerms = `${space.memoryContext || ""}; ${space.positiveExamples || ""}`.split(";").map(cleanText).filter((term) => term.length >= 4 && asciiOnly(term));
+  const memoryTerms = `${space.discoveryMemoryContext ?? space.memoryContext ?? ""}; ${space.positiveExamples || ""}`.split(";").map(cleanText).filter((term) => term.length >= 4 && asciiOnly(term));
   const profileWindow = rotatedSlice(profileTerms, round, 3);
   const memoryWindow = rotatedSlice(memoryTerms, round, 3);
   const venueWindow = priorityJournalWindow(priorityVenues, round, horizon.key === "days" ? 4 : horizon.key === "months" ? 3 : 2);
@@ -1640,8 +1644,13 @@ async function setScanSource(database: D1Database, jobId: string, horizon: Horiz
 async function fetchOnlineJournalCandidates(database: D1Database, spaceId: string, queries: string[], now: Date, reader: ReturnType<typeof createCrossrefReader<CrossrefPage>>, timing: Record<string, number>) {
   const deadline = Date.now() + 24_000;
   const day = shanghaiDateKey(now);
-  const read = journalPageReader<CrossrefItem>(database, day, endpoint => reader.read(endpoint, "directory", deadline));
-  const { feeds, seedErrors } = await discoverOnlineJournalWorks(queries, day, read);
+  const read = journalPageReader<CrossrefItem>(database, day, endpoint => {
+    const batch = endpoint.pathname === "/works" && endpoint.searchParams.get("filter")?.startsWith("issn:");
+    const label = batch ? "online:combined:" + endpoint.searchParams.get("offset")
+      : endpoint.pathname === "/works" ? "online:historical-seed:" + (1 + queries.findIndex(q => q.trim() === endpoint.searchParams.get("query.bibliographic"))) : "online:" + endpoint.pathname.split("/")[2] + ":" + endpoint.searchParams.get("offset");
+    return reader.read(endpoint, "directory", deadline, label, batch ? 1 : 2);
+  });
+  const { feeds, seedErrors } = await discoverOnlineJournalWorks(queries, day, read, (url, page, observed) => read.remember(url, page, observed));
   timing.recoveredJournalPages = feeds.reduce((total, feed) => total + feed.recoveredPages, 0);
   timing.journalFeeds = feeds.length;
   timing.partialJournalFeeds = feeds.filter(feed => feed.error).length;
@@ -1693,6 +1702,9 @@ async function fetchHorizon(
         .filter((entry) => entry.eligible).map((entry) => entry.plan);
       return prioritizeDiscoveryPlans(database, space.id, runnablePlans, queryPlan?.explorationMode || "balanced");
     });
+    const venueIds = horizon.key === "days" ? eligiblePlans.filter(p => p.channel === "journal" && p.issn).map(p => p.issn!) : [];
+    const readSearch = publicVenueHeads<CrossrefItem>(database, venueIds,
+      (url, label, attempts) => reader.read(url, "search", Date.now() + 20_000, label, attempts), timing);
     async function searchPlan(plan: DiscoveryQuery) {
       const planRows = Math.min(rows, Math.max(1, Math.floor(plan.resultLimit || rows)));
       const offset = await discoveryOffset(database, space.id, horizon.key, plan);
@@ -1709,7 +1721,7 @@ async function fetchHorizon(
       endpoint.searchParams.set("order", "desc");
       endpoint.searchParams.set("mailto", "pi-research@qiudao-pika.chatgpt.site");
       try {
-        const data = await reader.read(endpoint, "search", Date.now() + 20_000);
+        const data = await readSearch(endpoint, plan.sourceKey);
         const queryKey = await discoveryQueryKey(plan);
         const normalizedItems = await Promise.all((data?.items || []).map(async (item) => {
           const candidate = await normalizeItem(item, horizon.key);
@@ -1820,7 +1832,7 @@ async function fetchHorizon(
   return {
     candidates: [...new Set([...journalMatches, ...ranked])].slice(0, HORIZON_POOL_LIMITS[horizon.key]),
     rawCount: normalized.length,
-    sourceTiming: { ...timing, ...reader.metrics },
+    sourceTiming: { ...timing, ...reader.metrics, ...reader.trace },
   };
 }
 
@@ -2621,9 +2633,11 @@ async function enrichSpaceWithImportedMemory(database: D1Database, space: SpaceR
   const feedbackContext = feedbackExampleContext(feedbackRows.results);
   const positive = feedbackContext.interest.map(cleanText);
   const negative = feedbackContext.scope.map(cleanText);
+  const discoveryMemoryContext = context.map(cleanText).filter(Boolean).join("; ").slice(0, 2600);
   context.unshift("Feedback constraints describe evidence quality, depth, format or mastery; they do not exclude a research topic. Saved papers are tentative interest, not proof of relevance or mastery.", ...feedbackContext.constraints.slice(0, 4).map((constraint) => constraint.slice(0, 180)));
   return {
     ...space,
+    discoveryMemoryContext,
     memoryContext: Array.from(new Set(context.map((item) => cleanText(item)).filter(Boolean))).join("; ").slice(0, 2600),
     positiveExamples: Array.from(new Set(positive)).slice(0, 12).join("; ").slice(0, 1800),
     negativeExamples: Array.from(new Set(negative)).slice(0, 12).join("; ").slice(0, 1800),

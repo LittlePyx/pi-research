@@ -36,9 +36,9 @@ test("search and directory share start spacing, concurrency, and long Retry-Afte
   const deadline = Date.now() + 9000;
   const settled = await Promise.allSettled(["a","b","c","last"].map((id,i) =>
     reader.read(new URL("https://example.org/" + id), i % 2 ? "search" : "directory", deadline)));
-  assert.equal(max, 3);
+  assert.equal(max, 2);
   assert.deepEqual(settled.map(r => r.status), ["fulfilled","fulfilled","fulfilled","rejected"]);
-  assert.ok(starts.slice(1).every((time,i) => time - starts[i] >= 310));
+  assert.ok(starts.slice(1).every((time,i) => time - starts[i] >= 470));
   await assert.rejects(reader.read(new URL("https://example.org/new"), "directory", deadline), /rate limiting/);
   assert.equal(starts.length,4);
 });

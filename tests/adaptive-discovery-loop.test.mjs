@@ -235,7 +235,7 @@ test("discovery and evidence expansion run independent upstream calls concurrent
   const providers=['fetchSemanticScholarHorizon','fetchOpenAlexHorizon','fetchArxivHorizon','fetchDataCiteArxivHorizon'];
   const finished=new Error('Reached citation frontier');
   const deps={
-    createCrossrefReader:()=>({metrics:{}}),
+    createCrossrefReader:()=>({metrics:{}}), publicVenueHeads:()=>()=>{},
     routeDiscoveryQueries:async()=>{events.push('search');return []},discoveryQueries:()=>[],prioritizeDiscoveryPlans:async()=>[],setScanSource:async()=>{},
     fetchOnlineJournalCandidates:()=>{events.push('directory');return directory.promise},
     ...Object.fromEntries(providers.map(name=>[name,async()=>{events.push(name);return [{}]}])),

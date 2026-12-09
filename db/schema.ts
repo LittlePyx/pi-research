@@ -1692,3 +1692,10 @@ export const publicCrossrefJournalPages = sqliteTable("public_crossref_journal_p
   observedMs: integer("observed_ms").notNull(),
   pageJson: text("page_json").notNull(),
 }, page => [primaryKey({columns: [page.issn, page.pageOffset]})]);
+
+export const publicCrossrefVenueHeads = sqliteTable("public_crossref_venue_heads", {
+  issn: text("issn").primaryKey().notNull(),
+  endpoint: text("endpoint").notNull(),
+  observedMs: integer("observed_ms").notNull(),
+  pageJson: text("page_json").notNull(),
+});
