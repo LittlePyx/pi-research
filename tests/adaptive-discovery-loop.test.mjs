@@ -235,7 +235,8 @@ test("discovery and evidence expansion run independent upstream calls concurrent
   const providers=['fetchSemanticScholarHorizon','fetchOpenAlexHorizon','fetchArxivHorizon','fetchDataCiteArxivHorizon'];
   const finished=new Error('Reached citation frontier');
   const deps={
-    routeDiscoveryQueries:async()=>[],discoveryQueries:()=>[],prioritizeDiscoveryPlans:async()=>[],setScanSource:async()=>{},
+    createCrossrefReader:()=>({metrics:{}}),
+    routeDiscoveryQueries:async()=>{events.push('search');return []},discoveryQueries:()=>[],prioritizeDiscoveryPlans:async()=>[],setScanSource:async()=>{},
     fetchOnlineJournalCandidates:()=>{events.push('directory');return directory.promise},
     ...Object.fromEntries(providers.map(name=>[name,async()=>{events.push(name);return [{}]}])),
     fetchCitationFrontier:async(_db,_space,_horizon,_now,_round,_job,count)=>{assert.equal(count,4);throw finished},
@@ -246,7 +247,7 @@ test("discovery and evidence expansion run independent upstream calls concurrent
   const eventsBeforeRelease=[...events];
   directory.resolve([]);
   await assert.rejects(started,err=>err===finished);
-  assert.deepEqual(eventsBeforeRelease, ['directory',...providers]);
+  assert.deepEqual(eventsBeforeRelease, ['directory','search',...providers]);
   assert.match(monitor, /candidateWithinHorizon\(candidate, horizon, now\)/);
   assert.match(monitor, /const relationResults = await Promise\.all/);
 });

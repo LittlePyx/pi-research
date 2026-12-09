@@ -44,7 +44,7 @@ test("builds rotating arXiv date-window queries and stable work identities", () 
 
 test("a scan checkpoints the stored paper identity across repeated provider discoveries", async () => {
   const route=readFileSync(new URL("../app/api/monitor/route.ts",import.meta.url),"utf8");
-  const phase=route.slice(route.indexOf("const stored = await persistCandidatePool"),route.indexOf("work.horizonStats[horizonKey] = {",route.indexOf("const stored = await persistCandidatePool")));
+  const phase=route.slice(route.indexOf("const persistStart = Date.now();"),route.indexOf("work.horizonStats[horizonKey] = {",route.indexOf("const stored = await persistCandidatePool")));
   assert.ok(phase.length > 0);
   const run=new Function("persistCandidatePool","work","batch","CANDIDATE_WORK_QUEUE_LIMIT","database","space","return (async()=>{"+phase+"})()");
   const work={discoveredCandidateIds:[],candidateIds:[],currentCandidateIds:[],rawCandidateCount:0};

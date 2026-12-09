@@ -26,6 +26,7 @@ import { shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence"
 import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
+import { createCrossrefReader } from "../../../lib/discovery/crossref-reader";
 import { discoverOnlineJournalWorks } from "../../../lib/discovery/journal-online";
 import { crossrefPublicationDate } from "../../../lib/discovery/crossref";
 import {
@@ -167,7 +168,7 @@ type CrossrefItem = {
   score?: number;
   type?: string;
 };
-type CrossrefResponse = { message?: { items?: CrossrefItem[] } };
+type CrossrefPage = { items: CrossrefItem[]; "total-results": number };
 type SemanticScholarPaper = {
   paperId?: string;
   externalIds?: { DOI?: string; ArXiv?: string } | null;
@@ -575,6 +576,7 @@ type QuickScreen = {
   horizon?: Horizon;
 };
 type HorizonScanStats = {
+  sourceTiming?: Record<string, number>;
   rawCandidates: number;
   candidates: number;
   newCandidates: number;
@@ -1632,17 +1634,14 @@ async function setScanSource(database: D1Database, jobId: string, horizon: Horiz
   ).bind(horizon, source, progress, discoveredCount, jobId).run();
 }
 
-async function fetchOnlineJournalCandidates(database: D1Database, spaceId: string, queries: string[], now: Date) {
-  const deadline = AbortSignal.timeout(24_000);
-  const { feeds, seedErrors } = await discoverOnlineJournalWorks(queries, shanghaiDateKey(now), async endpoint => {
-    const response = await fetch(endpoint, {
-      headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
-      signal: AbortSignal.any([deadline, AbortSignal.timeout(8_000)]),
-    });
-    if (!response.ok) throw new Error(`Crossref returned ${response.status}`);
-    const payload = await response.json() as { message: { items: CrossrefItem[]; "total-results": number } };
-    return payload.message;
-  });
+async function fetchOnlineJournalCandidates(database: D1Database, spaceId: string, queries: string[], now: Date, reader: ReturnType<typeof createCrossrefReader<CrossrefPage>>, timing: Record<string, number>) {
+  const deadline = Date.now() + 24_000;
+  const { feeds, seedErrors } = await discoverOnlineJournalWorks(queries, shanghaiDateKey(now), endpoint => reader.read(endpoint, "directory", deadline));
+  timing.journalFeeds = feeds.length;
+  timing.partialJournalFeeds = feeds.filter(feed => feed.error).length;
+  timing.journalSeedErrors = seedErrors.length;
+  timing.journalTodayReviewed = feeds.reduce((total, feed) => total + feed.todayReviewed, 0);
+  timing.journalTodayMatched = feeds.reduce((total, feed) => total + feed.todayMatched, 0);
   const base = { key: "online-directory", query: queries.join(" | "), sort: "published" as const, rotating: false, channel: "journal" as const };
   if (seedErrors.length) await recordDiscoveryCoverage(database, spaceId, "days", { ...base, sourceKey: "crossref:online-directory:venue-discovery" }, 0, [], seedErrors.join("; "));
   const batches = await Promise.all(feeds.map(async feed => {
@@ -1671,20 +1670,24 @@ async function fetchHorizon(
   queryPlan?: QueryPlan,
 ) {
   const rows = horizon.key === "years" ? 36 : 30;
-  const routePlans = await routeDiscoveryQueries(database, space.id, horizon, round, queryPlan?.explorationMode || "balanced");
-  const plans = [...discoveryQueries(space, horizon, profileKey, round, priorityVenues, trackedAuthors, queryPlan), ...routePlans];
-  const runnablePlans = (await Promise.all(plans.map(async (plan) => ({ plan, eligible: await shouldRunDiscoveryQuery(database, space.id, horizon.key, plan) }))))
-    .filter((entry) => entry.eligible).map((entry) => entry.plan);
-  const eligiblePlans = await prioritizeDiscoveryPlans(database, space.id, runnablePlans, queryPlan?.explorationMode || "balanced");
+  const reader = createCrossrefReader<CrossrefPage>();
+  const timing: Record<string, number> = {};
+  async function timed<T>(name: string, run: () => Promise<T>) {
+    const start = Date.now();
+    try { return await run(); }
+    finally { timing[name] = Date.now() - start; }
+  }
   const journalQueries = queryPlan?.problemQueries?.days ? [queryPlan.problemQueries.days] : queryPlan?.queries.days || [space.description];
   await setScanSource(database, jobId, horizon.key, "Crossref · Semantic Scholar · OpenAlex · arXiv · DataCite", horizon.key === "days" ? 8 : horizon.key === "months" ? 24 : 40, discoveredBefore);
   const fetchCrossref = async () => {
-    const onlineJournals = horizon.key === "days" ? await fetchOnlineJournalCandidates(database, space.id, journalQueries, now) : [];
-    const requestOptions: RequestInit = {
-      headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
-      signal: AbortSignal.timeout(20_000),
-    };
-    const normalizedCrossref = (await Promise.all(eligiblePlans.map(async (plan) => {
+    const eligiblePlans = await timed("searchPreparationMs", async () => {
+      const routePlans = await routeDiscoveryQueries(database, space.id, horizon, round, queryPlan?.explorationMode || "balanced");
+      const plans = [...discoveryQueries(space, horizon, profileKey, round, priorityVenues, trackedAuthors, queryPlan), ...routePlans];
+      const runnablePlans = (await Promise.all(plans.map(async (plan) => ({ plan, eligible: await shouldRunDiscoveryQuery(database, space.id, horizon.key, plan) }))))
+        .filter((entry) => entry.eligible).map((entry) => entry.plan);
+      return prioritizeDiscoveryPlans(database, space.id, runnablePlans, queryPlan?.explorationMode || "balanced");
+    });
+    async function searchPlan(plan: DiscoveryQuery) {
       const planRows = Math.min(rows, Math.max(1, Math.floor(plan.resultLimit || rows)));
       const offset = await discoveryOffset(database, space.id, horizon.key, plan);
       const endpoint = new URL(plan.channel === "journal" && plan.issn
@@ -1700,15 +1703,9 @@ async function fetchHorizon(
       endpoint.searchParams.set("order", "desc");
       endpoint.searchParams.set("mailto", "pi-research@qiudao-pika.chatgpt.site");
       try {
-        let response = await fetch(endpoint, requestOptions);
-        if (response.status === 429) {
-          await new Promise((resolve) => setTimeout(resolve, 900));
-          response = await fetch(endpoint, requestOptions);
-        }
-        if (!response.ok) throw new Error(`Crossref returned ${response.status}`);
-        const data = await response.json() as CrossrefResponse;
+        const data = await reader.read(endpoint, "search", Date.now() + 20_000);
         const queryKey = await discoveryQueryKey(plan);
-        const normalizedItems = await Promise.all((data.message?.items || []).map(async (item) => {
+        const normalizedItems = await Promise.all((data?.items || []).map(async (item) => {
           const candidate = await normalizeItem(item, horizon.key);
           if (!candidate) return null;
           if (plan.channel === "journal" && !plan.issn && plan.venue && normalizeSourceTitle(candidate.venue) !== normalizeSourceTitle(plan.venue)) return null;
@@ -1740,30 +1737,40 @@ async function fetchHorizon(
         await recordDiscoveryCoverage(database, space.id, horizon.key, plan, offset, [], error instanceof Error ? error.message.slice(0, 180) : "Crossref request failed");
         return [] as Array<Omit<Candidate, "qualityScore" | "priorityVenue">>;
       }
-    }))).flat();
-    return {onlineJournals, normalizedCrossref};
+    }
+    // Keep room for directory seeds and pagination, and preserve query order in the merged list.
+    let next = 0;
+    const batches: Awaited<ReturnType<typeof searchPlan>>[] = [];
+    async function worker() {
+      while (next < eligiblePlans.length) {
+        const index = next++;
+        batches[index] = await searchPlan(eligiblePlans[index]);
+      }
+    }
+    const workers = await Promise.allSettled([worker(), worker()]);
+    workers.forEach(completed);
+    return batches.flat();
   };
-  // Keep directory and search requests to Crossref sequential. Other providers
-  // can run independently. Drain every branch before releasing the stage lock.
-  const [crossrefResult, semanticResult, openAlexResult, arxivResult, dataCiteResult] = await Promise.allSettled([
-    fetchCrossref(),
-    fetchSemanticScholarHorizon(database, space, horizon, now, round, queryPlan),
-    fetchOpenAlexHorizon(database, space, horizon, now, round, queryPlan),
-    fetchArxivHorizon(database, space, horizon, now, round, queryPlan),
-    fetchDataCiteArxivHorizon(database, space, horizon, now, round, queryPlan),
+  const [journalResult, crossrefResult, semanticResult, openAlexResult, arxivResult, dataCiteResult] = await Promise.allSettled([
+    timed("journalDirectoryMs", () => horizon.key === "days" ? fetchOnlineJournalCandidates(database, space.id, journalQueries, now, reader, timing) : Promise.resolve([])),
+    timed("crossrefSearchMs", fetchCrossref),
+    timed("semanticScholarMs", () => fetchSemanticScholarHorizon(database, space, horizon, now, round, queryPlan)),
+    timed("openAlexMs", () => fetchOpenAlexHorizon(database, space, horizon, now, round, queryPlan)),
+    timed("arxivMs", () => fetchArxivHorizon(database, space, horizon, now, round, queryPlan)),
+    timed("dataCiteMs", () => fetchDataCiteArxivHorizon(database, space, horizon, now, round, queryPlan)),
   ]);
   function completed<T>(result:PromiseSettledResult<T>):T {
     if (result.status === "rejected") throw result.reason;
     return result.value;
   }
-  const {onlineJournals, normalizedCrossref} = completed(crossrefResult);
+  const onlineJournals = completed(journalResult), normalizedCrossref = completed(crossrefResult);
   const semantic = completed(semanticResult), openAlex = completed(openAlexResult);
   const arxiv = completed(arxivResult), dataCite = completed(dataCiteResult);
-  const citationFrontier = await fetchCitationFrontier(
+  const citationFrontier = await timed("citationFrontierMs", () => fetchCitationFrontier(
     database, space, horizon, now, round, jobId,
     discoveredBefore + normalizedCrossref.length + semantic.length + openAlex.length + arxiv.length + dataCite.length,
     horizon.key === "years" ? ["references"] : ["citations"],
-  );
+  ));
   const normalized = [...onlineJournals, ...normalizedCrossref, ...semantic, ...openAlex, ...dataCite, ...arxiv, ...citationFrontier];
   const unique = new Map<string, Candidate>();
   for (const item of normalized
@@ -1807,6 +1814,7 @@ async function fetchHorizon(
   return {
     candidates: [...new Set([...journalMatches, ...ranked])].slice(0, HORIZON_POOL_LIMITS[horizon.key]),
     rawCount: normalized.length,
+    sourceTiming: { ...timing, ...reader.metrics },
   };
 }
 
@@ -5663,6 +5671,7 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
       horizon,
       status,
       candidates: hasMeasuredCounts ? stored?.candidates || 0 : null,
+      sourceTiming: stored?.sourceTiming,
       rawCandidates: hasMeasuredCounts ? stored?.rawCandidates || 0 : null,
       newCandidates: hasMeasuredCounts ? stored?.newCandidates || 0 : null,
       queued: hasMeasuredCounts ? stored?.queued || 0 : null,
@@ -6085,6 +6094,7 @@ function parseScanWorkQueue(value: string | null | undefined): ScanWorkQueue {
         candidates: Math.max(0, Number(stored.candidates) || 0),
         newCandidates: Math.max(0, Number(stored.newCandidates) || 0),
         queued: Math.max(0, Number(stored.queued) || 0),
+        sourceTiming: stored.sourceTiming && typeof stored.sourceTiming === "object" ? Object.fromEntries(Object.entries(stored.sourceTiming).filter(([, value]) => Number.isFinite(value) && value >= 0)) : undefined,
         completed: stored.completed === true,
       };
     }
@@ -7913,19 +7923,23 @@ export async function POST(request: Request) {
     try {
       if (job.checkpoint === "planning" || job.checkpoint === "queued") {
         await setStage("planning", "scanning", 5, "DeepSeek 正在规划本轮检索");
-        work.frozenQueryPlan = await ensureDailyQueryPlan(database, await getSpaceWithMemory(), user.userId, await getPreference(), apiKey);
+        const [memory, preference] = await Promise.all([getSpaceWithMemory(), getPreference()]);
+        work.frozenQueryPlan = await ensureDailyQueryPlan(database, memory, user.userId, preference, apiKey);
         await saveScanWorkQueue(database, job.id, work);
         await setStage("discovering_days", "discovering_days", 10, "正在检索近 14 天", "days");
       } else if (["discovering_days", "discovering_months", "discovering_years"].includes(job.checkpoint)) {
         const horizonKey = job.checkpoint.replace("discovering_", "") as Horizon;
         const horizon = HORIZONS.find((item) => item.key === horizonKey)!;
-        const queryPlan = work.frozenQueryPlan || await ensureDailyQueryPlan(database, await getSpaceWithMemory(), user.userId, await getPreference(), apiKey);
+        const [memory, preference] = await Promise.all([getSpaceWithMemory(), getPreference()]);
+        const queryPlan = work.frozenQueryPlan || await ensureDailyQueryPlan(database, memory, user.userId, preference, apiKey);
         if (!work.frozenQueryPlan) {
           work.frozenQueryPlan = queryPlan;
           await saveScanWorkQueue(database, job.id, work);
         }
-        const batch = await fetchHorizon(database, await getSpaceWithMemory(), horizon, new Date(), (await getPreference()).priorityVenues, (await getPreference()).trackedAuthors, (await getPreference()).profileKey, Math.max(0, run?.discovery_round || 0), job.id, job.discovered_count, queryPlan);
+        const batch = await fetchHorizon(database, memory, horizon, new Date(), preference.priorityVenues, preference.trackedAuthors, preference.profileKey, Math.max(0, run?.discovery_round || 0), job.id, job.discovered_count, queryPlan);
+        const persistStart = Date.now();
         const stored = await persistCandidatePool(database, space.id, batch.candidates);
+        const persistPoolMs = Date.now() - persistStart;
         const newlyDiscoveredIds = stored.newCanonicalIds;
         const newCandidates = stored.newCandidateCount;
         work.discoveredCandidateIds = Array.from(new Set([
@@ -7937,6 +7951,7 @@ export async function POST(request: Request) {
         work.rawCandidateCount += batch.rawCount;
         work.newCandidateCount = work.currentCandidateIds.length;
         work.horizonStats[horizonKey] = {
+          sourceTiming: { ...batch.sourceTiming, persistPoolMs },
           rawCandidates: batch.rawCount,
           candidates: batch.candidates.length,
           newCandidates,
