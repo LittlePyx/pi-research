@@ -14,6 +14,7 @@ export type PublicationDisplay = {
 type VersionCandidate = {
   id?: string;
   paperId?: string | null;
+  preprintPublishedAt?: string | null;
   preprintUrl?: string | null;
   doi?: string | null;
   url?: string;
@@ -30,11 +31,13 @@ export function usePublicationVersions(
   const attempted = useRef(new Map<string, number>());
   // Verify ambiguous repository-only metadata when the reader opens that paper.
   const ids = [...new Set(candidates.filter(p => {
-    if (p.journalPublishedOnline) return false;
+    const focused = Boolean(focusedId && (p.paperId || p.id) === focusedId);
+    if (p.journalPublishedOnline) return focused && (!p.preprintUrl || !p.preprintPublishedAt);
+    if (focused && p.doi && /^10\.\d{4,9}\//i.test(p.doi)) return true;
     const repository = Boolean(p.preprintUrl) || /^https?:\/\/(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf|html)\//i.test(p.url || "") ||
       /^arxiv\b/i.test(p.venue || "") || /^10\.48550\/arxiv\./i.test(p.doi || "");
     const hasPublisherDoi = Boolean(p.doi && !/^10\.48550\/arxiv\./i.test(p.doi));
-    return repository && (hasPublisherDoi || Boolean(focusedId && (p.paperId || p.id) === focusedId));
+    return repository && (hasPublisherDoi || focused);
   })
     .map(p => p.paperId || p.id).filter((id): id is string => Boolean(id)))].sort().join("|");
 

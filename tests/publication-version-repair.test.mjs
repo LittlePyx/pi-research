@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {repairPublicationVersions} from '../lib/publication-version-repair.ts';
+import {findJournalPreprint,repairPublicationVersions,repairVerifiedPublicationLinks} from '../lib/publication-version-repair.ts';
+import {ensurePublicationVersions,publicationVersionStatements} from '../lib/publication-versions.ts';
 import {projectBriefPublicationVersions} from '../lib/task-brief.ts';
 
 function fixture() {
@@ -88,5 +89,98 @@ test('two open tabs share one repair lease, with no repeated provider calls afte
     assert.equal((await first)[0].status,'deferred');
     assert.equal((await repairPublicationVersions(db,'s',[paper()],read))[0].status,'deferred');
     assert.equal(calls,1);assert.equal(paper().doi,'10.48550/arxiv.2611.12345');
+  }finally{sql.close()}
+});
+
+const preprint='https://arxiv.org/abs/2611.12345',title='A measurement using photometry';
+const openWork={doi:'https://doi.org/'+doi,display_name:title,locations:[
+  {landing_page_url:'https://doi.org/'+doi},{landing_page_url:preprint,pdf_url:'https://arxiv.org/pdf/2611.12345v2.pdf'}]};
+const atom=(name=title,journalDoi=doi,published='2026-11-13T10:00:00Z')=>
+  '<feed><entry><id>'+preprint+'v2</id><title>'+name+'</title><arxiv:doi>'+journalDoi+'</arxiv:doi><published>'+published+'</published><updated>2026-12-02T10:00:00Z</updated></entry></feed>';
+test('journal-only records preserve the journal primary and use only a verified repository submission date',async()=>{
+  for (const [xml,dates,expected] of [
+    [atom(),[], '2026-11-13'],
+    [null,[{dateType:'Updated',date:'2026-12-02'},{dateType:'Submitted',date:'2026-11-12'}],'2026-11-12'],
+    [atom(title,doi,'2026-11'),[{dateType:'Issued',date:'2026-12-09'}],null],
+    [null,[],null],
+  ]) {
+    const {db,sql,paper}=fixture(),calls=[];
+    const read=async u=>{
+      const endpoint=new URL(u);calls.push(endpoint.hostname);
+      if(endpoint.hostname==='api.openalex.org'){
+        assert.equal(endpoint.searchParams.get('select'),'doi,display_name,locations');
+        assert.equal(decodeURIComponent(endpoint.pathname),'/works/https://doi.org/'+doi);
+        return openWork;
+      }
+      if(endpoint.hostname==='export.arxiv.org')return xml;
+      return {data:{id:'10.48550/arxiv.2611.12345',attributes:{titles:[{title}],dates}}};
+    };
+    try{
+      sql.prepare("UPDATE monitored_papers SET doi=?,canonical_id=?,url=?,venue='Journal',published_at='2026-12-09' WHERE id='p'").run(doi,'doi:'+doi,'https://doi.org/'+doi);
+      await ensurePublicationVersions(db);
+      await db.batch(publicationVersionStatements(db,'s','p',{journalDoi:doi,journalVenue:'Journal',journalUrl:'https://doi.org/'+doi,journalPublishedOnline:'2026-12-09'}));
+      const [found]=await repairPublicationVersions(db,'s',[paper()],read);
+      assert.equal(found.status,'repaired');assert.equal(found.preprintUrl,preprint);assert.equal(found.preprintPublishedAt,expected);
+      assert.equal(paper().published_at,'2026-12-09');assert.equal(paper().url,'https://doi.org/'+doi);
+      const count=calls.length;
+      await repairPublicationVersions(db,'s',[paper()],read);
+      assert.equal(calls.length,count);
+    }finally{sql.close()}
+  }
+});
+test('mismatched identities, contradictory repository records and multiple distinct arXiv locations cannot create a mapping',async()=>{
+  const extra={landing_page_url:'https://arxiv.org/abs/2611.99999'};
+  for(const [work,xml] of [
+    [{...openWork,doi:'10.1234/wrong'},atom()],
+    [{...openWork,display_name:'Another work'},atom()],
+    [{...openWork,locations:[...openWork.locations,extra]},atom()],
+    [{...openWork,locations:[{landing_page_url:'https://arxiv.org.invalid/abs/2611.12345'}]},atom()],
+    [openWork,atom('Another paper')], [openWork,atom(title,'10.1234/wrong')],
+  ]){
+    const read=async u=>u.includes('openalex.org')?work:xml;
+    assert.equal(await findJournalPreprint(doi,title,read),null);
+  }
+  assert.deepEqual(await findJournalPreprint(doi,title,async u=>{
+    if(u.includes('openalex.org'))return openWork;
+    throw Error('repository unavailable');
+  }),{preprintUrl:preprint,preprintPublishedAt:null});
+});
+
+test('a legacy journal row without a version table verifies Crossref before reverse lookup; a known link missing only the date bypasses OpenAlex',async()=>{
+  const {db,sql,paper}=fixture(),calls=[];
+  const read=async u=>{
+    const host=new URL(u).hostname;calls.push(host);
+    if(host==='api.crossref.org')return publication();
+    if(host==='api.openalex.org')return openWork;
+    return atom();
+  };
+  try{
+    sql.prepare("UPDATE monitored_papers SET canonical_id=?,url=?,venue='Signals',doi=?,published_at='2026-12-01' WHERE id='p'")
+      .run('doi:'+doi,'https://doi.org/'+doi,doi);
+    const first=await repairPublicationVersions(db,'s',[paper()],read);
+    assert.deepEqual(calls,['api.crossref.org','api.openalex.org','export.arxiv.org']);
+    assert.equal(first[0].preprintPublishedAt,'2026-11-13');assert.equal(first[0].journalPublishedOnline,'2026-12-09');
+    sql.exec("UPDATE paper_publication_versions SET preprint_published_at=NULL WHERE paper_id='p'");
+    calls.length=0;
+    assert.equal((await repairPublicationVersions(db,'s',[paper()],read))[0].preprintPublishedAt,'2026-11-13');
+    assert.deepEqual(calls,['export.arxiv.org']);
+  }finally{sql.close()}
+});
+
+test('scan-tail enrichment touches only the first two requested, verified papers in this space',async()=>{
+  const {db,sql}=fixture();
+  try{
+    sql.exec(`CREATE TABLE paper_insights(paper_id TEXT,space_id TEXT,llm_recommended INTEGER,verification_status TEXT);
+      INSERT INTO paper_insights VALUES('p','s',1,'verified');
+      INSERT INTO monitored_papers SELECT 'q',space_id,'second',title,venue,url,doi,published_at FROM monitored_papers WHERE id='p';
+      INSERT INTO paper_insights VALUES('q','s',1,'pending');
+      INSERT INTO monitored_papers SELECT 'r',space_id,'third',title,venue,url,doi,published_at FROM monitored_papers WHERE id='p';
+      INSERT INTO paper_insights VALUES('r','s',1,'revised')`);
+    await ensurePublicationVersions(db);
+    const complete={journalDoi:doi,journalVenue:'Signals',journalUrl:'https://doi.org/'+doi,journalPublishedOnline:'2026-12-09',preprintUrl:preprint,preprintPublishedAt:'2026-11-13'};
+    for(const id of ['p','q','r'])await db.batch(publicationVersionStatements(db,'s',id,complete));
+    assert.deepEqual((await repairVerifiedPublicationLinks(db,'s',['arxiv:2611.12345','second','third'])).map(x=>x.paperId),['p']);
+    assert.deepEqual((await repairVerifiedPublicationLinks(db,'s',['third','arxiv:2611.12345'])).map(x=>x.paperId),['r','p']);
+    assert.deepEqual(await repairVerifiedPublicationLinks(db,'another',['arxiv:2611.12345']),[]);
   }finally{sql.close()}
 });

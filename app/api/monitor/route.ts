@@ -1,3 +1,4 @@
+import { repairVerifiedPublicationLinks } from "../../../lib/publication-version-repair";
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { applyInitialSearchPauses, AUTOMATIC_CLAIM_GUARD, SET_SPACE_SEARCH_SQL } from "../../../lib/monitor-search-setting.mjs";
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
@@ -7588,6 +7589,16 @@ export async function POST(request: Request) {
         deferred: work.deepDeferredIds.length,
         recommended: recommendedCount,
       });
+      // Enrich alternate reading links after the first verified papers are already visible.
+      // Network or bibliographic service failures must not interrupt the edition.
+      const verifiedIds = new Set(reviews.filter(isPublishedRecommendation).map(review => review.canonicalId));
+      const byDate = candidates.filter(candidate => verifiedIds.has(candidate.canonicalId))
+        .sort((a,b) => (b.publishedAt || "").localeCompare(a.publishedAt || ""));
+      try {
+        await repairVerifiedPublicationLinks(database, space.id, byDate.map(candidate => candidate.canonicalId));
+      } catch (error) {
+        console.warn("Could not enrich alternate publication links", error);
+      }
       await generateDailyBrief(database, await getSpaceWithMemory(), user.userId, job.id, candidates, reviews, {
         scanned: job.discovered_count,
         newCandidates: job.new_candidate_count,
