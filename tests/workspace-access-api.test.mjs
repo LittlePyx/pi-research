@@ -49,6 +49,24 @@ test('onboarding and account recovery preserve all original records and isolate 
   assert.equal((await call('/api/workspace-session',{action:'browser',legacyWorkspaceId:old},browser(other),'bob')).status,401,'a return action cannot bypass another account connection');
   assert.equal((await call('/api/workspace-session',{action:'restore'},browser(other),'bob')).status,404);
   const secure=await mf.dispatchFetch('https://localhost/api/workspace-session',{method:'POST',headers:{cookie:accountCookies,'Content-Type':'application/json',origin:'https://localhost','oai-authenticated-user-id':'alice','oai-authenticated-user-email':'alice@example.test'},body:JSON.stringify({action:'initialize'})});assert.match(secure.headers.get('set-cookie'),/Secure/);
+  const navigate=(action,cookie,account,origin='http://localhost')=>mf.dispatchFetch('http://localhost/api/workspace-session?action='+action,{method:'POST',redirect:'manual',headers:{origin,cookie,'Content-Type':'application/x-www-form-urlencoded',...(account?{'oai-authenticated-user-id':account,'oai-authenticated-user-email':account+'@example.test'}:{})},body:''});
+  const guestExit=await navigate('logout',browser(other),'');
+  assert.equal(guestExit.status,303);assert.equal(guestExit.headers.get('location'),'/signed-out');
+  assert.match(guestExit.headers.get('set-cookie'),/pi_deepseek_api_key=; Path=\/api/);
+  const left=await navigate('logout',accountCookies,'alice');
+  assert.equal(left.status,303);assert.match(left.headers.get('location'),/^\/signout-with-chatgpt\?return_to=%2Fsigned-out$/);
+  const leftCookies=cookies(left);
+  const late=await call('/api/workspace-session',{action:'initialize',legacyWorkspaceId:old},leftCookies,'alice');
+  assert.equal((await late.json()).signedOut,true);assert.equal(late.headers.get('set-cookie'),null);
+  assert.equal((await navigate('guest',leftCookies,'','https://elsewhere.example')).status,403);
+  const restarted=await navigate('guest',leftCookies,'');assert.equal(restarted.status,303);
+  assert.ok(!cookies(restarted).includes(old));assert.ok(!cookies(restarted).includes(other));
+  const clean=await call('/api/spaces',null,cookies(restarted));assert.deepEqual((await clean.json()).spaces,[]);
+  const bobSession=await navigate('switch-account',accountCookies,'bob');
+  assert.equal(bobSession.status,303);const bobCookies=cookies(bobSession);
+  assert.match(bobCookies,/pi_workspace_account=bob/);assert.ok(!bobCookies.includes(old));
+  assert.deepEqual((await (await call('/api/spaces',null,bobCookies,'bob')).json()).spaces,[]);
+  const again=await navigate('switch-account',accountCookies,'bob');assert.equal(cookies(again).split(';')[0],bobCookies.split(';')[0]);assert.match(cookies(again),/pi_workspace_view=/);
   const after=(await sql([{sql:'SELECT * FROM research_spaces ORDER BY id'},{sql:'SELECT * FROM paper_reading_progress'},{sql:'SELECT * FROM monitored_papers'},{sql:'SELECT * FROM paper_feedback'},{sql:'SELECT * FROM research_tracks'}])).map(x=>x.results);assert.deepEqual(after,unchanged,'all original IDs, owners, documents, notes, feedback and tracks remain unchanged');
  }finally{await mf.dispose()}
 });

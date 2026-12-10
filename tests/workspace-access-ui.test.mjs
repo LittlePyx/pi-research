@@ -47,3 +47,14 @@ test('an empty workspace can restore its last deleted space without recreating i
  const list=h.nodes().find(n=>typeof n.type==='function'&&n.props.removed);assert.deepEqual(list.props.spaces,[deleted]);list.props.onChanged(deleted,false);
  assert.equal(restored[0].id,'original-last-space');assert.equal(h.requests.length,0);
 });
+
+test('browser and account sessions offer a deliberate top-level sign out and explain recovery',()=>{
+ for(const signedIn of [false,true]){
+  const h=harness('WorkspaceAccess',{session:{...session,signedIn,mode:signedIn?'account':'browser'},locale:'zh'});
+  h.click(signedIn?'退出账号':'退出此浏览器');
+  const form=h.nodes().find(n=>n.type==='form' && n.props.action?.includes('action=logout'));
+  assert.equal(form?.props.target,'_top');assert.equal(form?.props.method,'post');
+  assert.match(h.text(),signedIn?/登录原账号可恢复/:/将失去本机访问入口/);
+  h.click('取消');assert.equal(h.requests.length,0);
+ }
+});

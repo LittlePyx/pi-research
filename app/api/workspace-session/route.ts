@@ -1,8 +1,10 @@
 import {ensureSchema, getDatabase, getApiUser} from '../../../db/repository';
-import {anonymousWorkspaceId, accountCookie, platformUser, workspaceCookies} from '../../../lib/workspace-identity';
+import {anonymousWorkspaceId, accountCookie, platformUser, workspaceCookies, workspaceSignedOut} from '../../../lib/workspace-identity';
 import type {WorkspaceSession} from '../../../lib/workspace-identity';
 
 import {workspaceLocked} from '../../../lib/workspace-binding';
+
+import {clearModelKeyCookie} from '../../../lib/model-credentials';
 
 const privateHeaders = {'Cache-Control': 'private, no-store'};
 async function context(request: Request) {
@@ -18,7 +20,66 @@ async function state(request: Request, ctx: Awaited<ReturnType<typeof context>>,
   const count = !locked && owner ? await ctx.db.prepare('SELECT COUNT(*) AS n FROM research_spaces WHERE owner_user_id=?').bind(owner).first<{n:number}>() : null;
   return {mode: locked ? 'locked' : ctx.linked?.owner_user_id === owner ? 'account' : 'browser', signedIn: Boolean(ctx.account), accountLabel: ctx.account?.label || null, linked: Boolean(ctx.linked), differentWorkspace: Boolean(!locked && ctx.linked && ctx.linked.owner_user_id !== owner), spaceCount: count?.n || 0, accountAvailable: ctx.available};
 }
+const signedOutState: WorkspaceSession = {mode:'locked',signedOut:true,signedIn:false,accountLabel:null,linked:false,differentWorkspace:false,spaceCount:0,accountAvailable:false};
+
+function rotateBrowserView(headers:Headers,request:Request) {
+  // This non-secret generation lets other tabs discard the old rendered identity.
+  const secure=new URL(request.url).protocol==='https:'?'; Secure':'';
+  headers.append('Set-Cookie','pi_workspace_view='+crypto.randomUUID()+'; Path=/; SameSite=Lax; Max-Age=31536000'+secure);
+}
+
+function navigateSession(request:Request, action:string) {
+  const url = new URL(request.url);
+  if (request.headers.get('origin') !== url.origin || request.headers.get('sec-fetch-site') === 'cross-site')
+    return Response.json({error:'Same-origin navigation required'},{status:403,headers:privateHeaders});
+  const secure = url.protocol === 'https:' ? '; Secure' : '';
+  const attrs = '; Path=/; SameSite=Strict'+secure;
+  const headers = new Headers(privateHeaders);
+  const logout = action === 'logout';
+  const lang = url.searchParams.get('lang') === 'en' ? '?lang=en' : '';
+  const landing = '/signed-out'+lang;
+  if (!logout && !workspaceSignedOut(request)) return Response.redirect(url.origin+'/',303);
+  headers.append('Set-Cookie','pi_workspace_signed_out='+(logout?'1':'')+'; Path=/; SameSite=Lax'+secure+'; Max-Age='+(logout?'31536000':'0'));
+  headers.append('Set-Cookie','pi_anonymous_workspace='+(logout?'':crypto.randomUUID())+attrs+'; HttpOnly; Max-Age='+(logout?'0':'31536000'));
+  headers.append('Set-Cookie','pi_workspace_account='+attrs+'; HttpOnly; Max-Age=0');
+  rotateBrowserView(headers,request);
+  if (logout) {
+    headers.append('Set-Cookie',clearModelKeyCookie(request));
+    headers.set('Clear-Site-Data','"cache", "storage"');
+  }
+  const signout = '/signout-with-chatgpt?return_to='+encodeURIComponent(logout ? landing : '/');
+  const destination = logout ? (platformUser(request) ? signout : landing)
+    : action === 'signin' ? '/signin-with-chatgpt?return_to='+encodeURIComponent('/?workspace-access=1')
+    : platformUser(request) ? signout : '/';
+  headers.set('Location',destination);
+  return new Response(null,{status:303,headers});
+}
+
+async function switchLockedAccount(request:Request) {
+  if(request.headers.get('origin')!==new URL(request.url).origin || request.headers.get('sec-fetch-site')==='cross-site')
+    return Response.json({error:'Same-origin navigation required'},{status:403,headers:privateHeaders});
+  const ctx=await context(request);
+  if(!ctx.account || workspaceSignedOut(request))return Response.json({error:'Sign in first'},{status:401,headers:privateHeaders});
+  if(!ctx.available)return Response.json({error:'Account connection unavailable'},{status:503,headers:privateHeaders});
+  if(!await workspaceLocked(request,ctx.db,anonymousWorkspaceId(request)))return Response.json({error:'Workspace already available'},{status:409,headers:privateHeaders});
+  // Start from the authenticated account binding only. Never bind it to the previous owner's browser ID.
+  let owner=ctx.linked?.owner_user_id;
+  if(!owner){
+    await ctx.db.prepare('INSERT INTO workspace_accounts(account_id,owner_user_id) VALUES(?,?) ON CONFLICT DO NOTHING')
+      .bind(ctx.account.id,'anonymous:'+crypto.randomUUID()).run();
+    owner=(await ctx.db.prepare('SELECT owner_user_id FROM workspace_accounts WHERE account_id=?').bind(ctx.account.id).first<{owner_user_id:string}>())?.owner_user_id;
+  }
+  if(!owner?.startsWith('anonymous:'))return Response.json({error:'Account workspace unavailable'},{status:503,headers:privateHeaders});
+  const headers=workspaceCookies(request,owner.slice('anonymous:'.length),ctx.account.id);
+  rotateBrowserView(headers,request);
+  headers.append('Set-Cookie',clearModelKeyCookie(request));
+  headers.set('Clear-Site-Data','"cache", "storage"');
+  headers.set('Location','/');
+  return new Response(null,{status:303,headers});
+}
+
 export async function GET(request: Request) {
+  if(workspaceSignedOut(request))return Response.json(signedOutState,{headers:privateHeaders});
   try { const ctx = await context(request); return Response.json(await state(request,ctx,anonymousWorkspaceId(request)),{headers:privateHeaders}); }
   catch { return Response.json({error:'Workspace access unavailable'},{status:503,headers:privateHeaders}); }
 }
@@ -30,12 +91,16 @@ async function browserAccess(ctx:Awaited<ReturnType<typeof context>>,legacy:stri
   return {...next,canReturnToBrowser:Boolean(exists&&(!row||row.account_id===ctx.account?.id))};
 }
 export async function POST(request: Request) {
+  const navigation=new URL(request.url).searchParams.get('action');
+  if(navigation==='switch-account')return switchLockedAccount(request);
+  if(navigation && ['logout','signin','guest'].includes(navigation))return navigateSession(request,navigation);
   // JSON + same-origin prevents a third-party form from linking or switching an identity.
   const origin = request.headers.get('origin');
   if (request.headers.get('sec-fetch-site') === 'cross-site' || origin && origin !== new URL(request.url).origin || !request.headers.get('content-type')?.startsWith('application/json')) return Response.json({error:'Same-origin JSON required'},{status:403,headers:privateHeaders});
   try {
     const body = await request.json() as {action?:string;legacyWorkspaceId?:string};
     if (!['initialize','connect','restore','browser'].includes(body.action || '')) return Response.json({error:'Unknown action'},{status:400,headers:privateHeaders});
+    if(workspaceSignedOut(request))return Response.json(signedOutState,{status:body.action==='initialize'?200:401,headers:privateHeaders});
     const ctx = await context(request), current = anonymousWorkspaceId(request);
     const legacy = typeof body.legacyWorkspaceId === 'string' && /^[a-zA-Z0-9-]{20,64}$/.test(body.legacyWorkspaceId) ? body.legacyWorkspaceId : null;
     if (body.action === 'initialize') {

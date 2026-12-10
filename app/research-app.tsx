@@ -3173,7 +3173,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     }, 0);
 
     initializeWorkspaceSession(demo,AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]))
-      .then(session=>{if(cancelled)return null;setWorkspaceSession(session);if(session?.mode==='locked'){setSpaces([]);setWorkspaceEmpty(true);setWorkspaceReady(true);return null}return fetch("/api/spaces", { signal: AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]) })})
+      .then(session=>{if(cancelled)return null;if(session?.signedOut){window.location.replace("/signed-out");return null}setWorkspaceSession(session);if(session?.mode==='locked'){setSpaces([]);setWorkspaceEmpty(true);setWorkspaceReady(true);return null}return fetch("/api/spaces", { signal: AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]) })})
       .then(async (response) => {
         if(!response)return null;
         if (!response.ok) throw new Error("spaces unavailable");
@@ -5786,6 +5786,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         </nav>
 
         <div className="v2-sidebar-bottom">
+          {!demo&&<button type="button" className="v2-demo-entry" onClick={()=>{setMobileNav(false);setSpaceSection("identity");setSpaceDialog(true)}}><InterfaceIcon name="workspace"/><strong>{locale==="zh"?"账号与退出":"Account & sign out"}</strong><b>›</b></button>}
           {demo ? <button type="button" className="v2-demo-entry" onClick={() => window.location.assign("/")}><InterfaceIcon name="workspace" /><strong>返回正式工作区</strong><b>↗</b></button> : <a className="v2-demo-entry" href="/demo"><InterfaceIcon name="demo" /><strong>{locale === "zh" ? "演示空间" : "Demo workspace"}</strong><b>↗</b></a>}
           <button className={`v2-openai-state ${modelConnectionState}`} type="button" onClick={() => { setMobileNav(false); setModelSettingsOpen(true); }} aria-label={locale === "zh" ? "打开 AI 模型设置" : "Open AI model settings"}><i /><span><strong>{demo ? (locale === "zh" ? "演示模式" : "Demo mode") : modelConnectionState === "connected" ? modelConnectionCopy.detail : modelConnectionCopy.title}</strong><small>{demo ? (locale === "zh" ? "查看模型设置" : "View model settings") : modelConnectionState === "connected" ? (locale === "zh" ? "模型设置 · 已连接" : "Model settings · Connected") : modelConnectionCopy.detail}</small></span><b>›</b></button>
         </div>
