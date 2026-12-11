@@ -1,4 +1,5 @@
-import { discoveryAdmission, parseTopicRules, positiveResearchScope, type TopicRule } from "../../../lib/discovery/admission";
+import { checkScopeEvidence, requiredScopeClauses } from "../../../lib/recommendation-scope";
+import { discoveryAdmission, promisingTitle, parseTopicRules, positiveResearchScope, type TopicRule } from "../../../lib/discovery/admission";
 import { crossrefJournalIdentity } from "../../../lib/registry-identities";
 import { repairVerifiedPublicationLinks } from "../../../lib/publication-version-repair";
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
@@ -751,6 +752,7 @@ type MonitorLeaseHeartbeat = {
 };
 
 type MonitorLeaseRun = {
+  auto_search_enabled?: number | null;
   status: string;
   discovery_round: number;
   last_run_at: string | null;
@@ -1905,6 +1907,14 @@ async function fetchHorizon(
   const normalized = [...onlineJournals, ...normalizedCrossref, ...semantic, ...openAlex, ...dataCite, ...arxiv, ...citationFrontier];
   const merged = await coalesceDiscoveredPublications(normalized
     .filter((item): item is Omit<Candidate, "qualityScore" | "priorityVenue"> => Boolean(item)).map(score));
+  const missingAbstract = merged.filter(item=>item.doi && !item.abstractText.trim() && !admitted(item)
+    && promisingTitle(item.title, [...journalQueries,...(queryPlan?.queries[horizon.key] || [])], queryPlan?.topicRules || []))
+    .sort((a,b)=>b.qualityScore-a.qualityScore).slice(0,4);
+  if (missingAbstract.length) {
+    const abstracts=await fetchOpenAlexAbstracts(database,missingAbstract,2000);
+    for (const item of missingAbstract) item.abstractText=abstracts.get(item.canonicalId) || "";
+    timing.admissionAbstractsRecovered=abstracts.size;
+  }
   const ranked = merged.filter(admitted).sort((left, right) => right.qualityScore - left.qualityScore);
   timing.admissionExamined = merged.length;
   timing.admissionOutOfScope = merged.length - ranked.length;
@@ -2837,6 +2847,7 @@ function pendingRecommendationReview(review: PaperReview, reason = "Waiting for 
 
 function degradedRecommendationReview(review: PaperReview, report: ReturnType<typeof evidenceVerificationReport> & {
   preflight?: ReturnType<typeof recommendationEvidencePreflight>; evidenceSource?: RecommendationVerificationEvidence['source'];
+  scopeEvidence?:ReturnType<typeof checkScopeEvidence>;
 }): PaperReview {
   return {
     ...review,
@@ -2992,6 +3003,7 @@ async function verifyRecommendationBatch(input: {
           correctionMode ? "Assess the complete merged draft (original fields plus your changes), not only the changed fields. Keep each change concise, preserve every required bilingual field and at least two research questions per language, and never erase a required field. Preserve empty researchProblemImpact and researchDecision fields as empty; never invent user-specific context. If the corrected draft cannot pass, return insufficient; there will be no further rewrite loop." : "Keep reasons and claim excerpts concise. Do not rewrite the draft in this audit pass.",
           SCOPE_EVIDENCE_RULE,
           "Research scope: " + input.researchScope,
+          "For each numbered inclusion criterion below, return scopeChecks on the verification object (also inside verification for corrections). Each entry: {criterion:1-based number, verdict:\"supported|unknown|contradicted\", evidenceId, quote}. quote must be a verbatim excerpt of the numbered evidence. Check every mandatory part, preserve OR alternatives, and use the paper\u0027s own result to evaluate exclusions. Separate reconstruction duration from calibration dates and background chronology. Never substitute publication age for study duration. If any required part is not demonstrated, use unknown or contradicted. Criteria: " + JSON.stringify(requiredScopeClauses(input.researchScope).map((criterion,i)=>({criterion:i+1,text:criterion}))),
           "Return verdict insufficient if the evidence does not establish an explicitly required inclusion criterion. Wording changes cannot repair a missing measurement or population.",
           "Drafts and evidence: " + JSON.stringify(auditable.map((review) => {
             const candidate = candidateById.get(review.canonicalId);
@@ -3083,6 +3095,8 @@ async function verifyRecommendationBatch(input: {
         verificationInputTokens: review.verificationInputTokens + allocatedTokenShare(totalInputTokens, denominator, index),
         verificationOutputTokens: review.verificationOutputTokens + allocatedTokenShare(totalOutputTokens, denominator, index),
       };
+      const scopeEvidence = checkScopeEvidence(input.researchScope,rawCorrectionVerification?.scopeChecks,evidence?.units || [],candidateById.get(review.canonicalId)?.title);
+      if (!scopeEvidence.passed) return { ...degradedRecommendationReview(correctedReview,{...report,status:"degraded",scopeEvidence,reason:"Required scope conditions lack evidence: "+scopeEvidence.failures.join("; ")}), ...usage };
       if (!revised.clean) {
         return { ...degradedRecommendationReview(correctedReview, {
           ...report,
@@ -3093,7 +3107,7 @@ async function verifyRecommendationBatch(input: {
         ...correctedReview,
         verificationStatus: "revised" as const,
         verificationCoverageScore: revised.coverageScore,
-        verificationReport: { ...report, evidenceSource: evidence?.source || "abstract", correctionCompleted: true },
+        verificationReport: { ...report, scopeEvidence, evidenceSource: evidence?.source || "abstract", correctionCompleted: true },
         verificationRetryable: false,
         ...usage,
       };
@@ -3131,12 +3145,14 @@ async function verifyRecommendationBatch(input: {
       verificationInputTokens: review.verificationInputTokens + allocatedTokenShare(totalInputTokens, denominator, auditable.indexOf(review)),
       verificationOutputTokens: review.verificationOutputTokens + allocatedTokenShare(totalOutputTokens, denominator, auditable.indexOf(review)),
     };
+    const scopeEvidence = checkScopeEvidence(input.researchScope,initialById.get(review.canonicalId)?.scopeChecks,evidenceByReview.get(review.canonicalId)?.units || [],candidateById.get(review.canonicalId)?.title);
+    if (!scopeEvidence.passed) return {...degradedRecommendationReview(review,{...report,status:"degraded",scopeEvidence,reason:"Required scope conditions lack evidence: "+scopeEvidence.failures.join("; ")}),...usage};
     if (initial.clean) {
       return {
         ...review,
         verificationStatus: "verified" as const,
         verificationCoverageScore: report.coverageScore,
-        verificationReport: report,
+        verificationReport: {...report, scopeEvidence},
         verificationRetryable: false,
         ...usage,
       };
@@ -4907,7 +4923,7 @@ async function fetchSemanticScholarAbstracts(database: D1Database, spaceId: stri
   return abstracts;
 }
 
-async function fetchOpenAlexAbstracts(database: D1Database, candidates: Candidate[]) {
+async function fetchOpenAlexAbstracts(database: D1Database, candidates: Candidate[], timeoutMs=15_000) {
   const byDoi = new Map(candidates.filter((candidate) => candidate.doi).map((candidate) => [candidate.doi!.toLocaleLowerCase(), candidate]));
   const abstracts = new Map<string, string>();
   const dois = Array.from(byDoi.keys());
@@ -4922,7 +4938,7 @@ async function fetchOpenAlexAbstracts(database: D1Database, candidates: Candidat
       endpoint.searchParams.set("mailto", "pi-research@qiudao-pika.chatgpt.site");
       const response = await fetchExternalSource(endpoint, {
         headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(timeoutMs),
       }, { database, sourceKey: "openalex" });
       if (!response.ok) return;
       const data = await response.json() as OpenAlexResponse;
@@ -5915,6 +5931,7 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
       cadenceHours: 24,
       automation: {
         userEnabled: run?.auto_search_enabled !== 0,
+        dailySearchEnabled: run?.auto_search_enabled === 1,
         enabled: run?.auto_search_enabled !== 0 && !run?.automation_paused_at,
         paused: run?.auto_search_enabled === 0 || Boolean(run?.automation_paused_at),
         pauseReason: automationPauseReason || null,
@@ -7045,7 +7062,7 @@ async function readMonitorPipelineState(database:D1Database, space:SpaceRow, ext
     leaseActive:Boolean(row?.lease_active),
     leaseExpiresAt:row?.lock_expires_at || null,
     advanceInFlight:Boolean(row?.advancing),
-    automation:{userEnabled:row?.auto_search_enabled !== 0,pauseReason:row?.auto_search_enabled === 0 ? "user_paused" : row?.automation_pause_reason || null,paused:row?.auto_search_enabled === 0 || Boolean(row?.automation_paused_at)},
+    automation:{userEnabled:row?.auto_search_enabled !== 0,dailySearchEnabled:row?.auto_search_enabled === 1,pauseReason:row?.auto_search_enabled === 0 ? "user_paused" : row?.automation_pause_reason || null,paused:row?.auto_search_enabled === 0 || Boolean(row?.automation_paused_at)},
     scanJob:row?.id?{id:row.id,status:row.job_status,checkpoint:row.checkpoint,scanMode:row.scan_mode,
       currentHorizon:row.current_horizon,currentSource:row.current_source,progress:row.progress,
       newCandidateCount:row.new_candidate_count,duplicateCount:row.duplicate_count,
@@ -7228,8 +7245,8 @@ export async function POST(request: Request) {
       }
       await ensurePreference(database, space);
       const previous = await database.prepare(
-        "SELECT status, last_run_at, next_run_at, new_count, scanned_count, updated_at, discovery_round, lock_token, lock_expires_at, active_job_id, lease_generation, last_user_activity_at, scheduled_runs_since_activity FROM monitor_runs WHERE space_id = ? LIMIT 1",
-      ).bind(space.id).first<{ status: string; last_run_at: string | null; next_run_at: string | null; new_count: number; scanned_count: number; updated_at: string; discovery_round: number; lock_token: string | null; lock_expires_at: string | null; active_job_id: string | null; lease_generation: number; last_user_activity_at: string | null; scheduled_runs_since_activity: number }>();
+        "SELECT status, last_run_at, next_run_at, new_count, scanned_count, updated_at, discovery_round, lock_token, lock_expires_at, active_job_id, lease_generation, auto_search_enabled, last_user_activity_at, scheduled_runs_since_activity FROM monitor_runs WHERE space_id = ? LIMIT 1",
+      ).bind(space.id).first<{ status: string; last_run_at: string | null; next_run_at: string | null; new_count: number; scanned_count: number; updated_at: string; discovery_round: number; lock_token: string | null; lock_expires_at: string | null; active_job_id: string | null; lease_generation: number; auto_search_enabled: number | null; last_user_activity_at: string | null; scheduled_runs_since_activity: number }>();
       const activeJob = await database.prepare(
         `SELECT id, status, checkpoint, work_queue_json, retry_count, current_source
          FROM monitor_scan_jobs WHERE space_id = ? AND status NOT IN ('ready', 'error')
@@ -7279,6 +7296,7 @@ export async function POST(request: Request) {
         const counters = await readAutomationCounters(database, space.id);
         const pauseReason = monitorAutomationPauseReason({
           ...counters,
+          explicitlyEnabled: previous?.auto_search_enabled === 1,
           lastUserActivityAt: previous?.last_user_activity_at || null,
           scheduledRunsSinceActivity: previous?.scheduled_runs_since_activity || 0,
           now: now.getTime(),
@@ -7303,7 +7321,7 @@ export async function POST(request: Request) {
          ORDER BY CASE WHEN id = (SELECT active_job_id FROM monitor_runs WHERE space_id = ?) THEN 0 ELSE 1 END,
           datetime(started_at) DESC, rowid DESC LIMIT 1`,
       ).bind(space.id, space.id).first<StagedJobRow>();
-      if (trigger !== "manual" && previousJob?.status === "error" && isNonRetryableDeepSeekError(previousJob.error)) {
+      if (trigger !== "manual" && previous?.status !== "idle" && previousJob?.status === "error" && isNonRetryableDeepSeekError(previousJob.error)) {
         if (trigger === "scheduled") await pauseMonitorAutomation(database, space.id, "model_unavailable");
         return Response.json(await readRunState(database, space, { cached: true, credentialActionRequired: true }));
       }
@@ -7323,12 +7341,14 @@ export async function POST(request: Request) {
       const qualityCarryover = verificationCarryover || incompleteDraftCarryover;
       const previousTime = previous?.last_run_at ? Date.parse(previous.last_run_at) : 0;
       const dailyKey = `monitor:${space.id}:visit:day:${shanghaiDateKey(now)}`;
-      const dailyAttempt = dailyVisit && !sourceScanCoversToday(previous?.last_run_at, now)
+      // Keep the existing daily key so open tabs and pre-release jobs share the same claim.
+      const dailyDiscovery = dailyVisit || (trigger === "scheduled" && previous?.auto_search_enabled === 1 && !payload.idempotencyKey && !payload.jobId);
+      const dailyAttempt = dailyDiscovery && !sourceScanCoversToday(previous?.last_run_at, now)
         ? await database.prepare("SELECT id FROM monitor_scan_jobs WHERE space_id=? AND request_key=?").bind(space.id, dailyKey).first<{id:string}>()
         : null;
-      const freshDailyScan = dailyVisit && !sourceScanCoversToday(previous?.last_run_at, now) && !dailyAttempt;
+      const freshDailyScan = dailyDiscovery && !sourceScanCoversToday(previous?.last_run_at, now) && !dailyAttempt;
       const retryAt = Date.parse(previousJob?.next_retry_at || "");
-      if (dailyVisit && previousJob?.status === "error" && retryAt > now.getTime()) {
+      if (dailyDiscovery && previousJob?.status === "error" && retryAt > now.getTime()) {
         return Response.json(await readRunState(database, space, { cached: true }));
       }
       const queueDue = !previous?.next_run_at || Date.parse(previous.next_run_at) <= now.getTime();
@@ -7386,13 +7406,18 @@ export async function POST(request: Request) {
         ? inferResumeCheckpoint(previousJob, previousWork)
         : incompleteDraftCarryover ? "deep_reviewing"
           : verificationCarryover ? "verifying_recommendations" : "planning";
-      const resumePlanning = dailyVisit && previousJob?.status === "error" && Number.isFinite(retryAt) && !freshDailyScan;
+      const resumePlanning = dailyDiscovery && previousJob?.status === "error" && !freshDailyScan
+        && (Number.isFinite(retryAt) || (previous?.status === "idle" && isNonRetryableDeepSeekError(previousJob.error)));
       const resumable = Boolean(!explicitQualityQueue && !qualityQueueContinuation && !pipelineOutdated
         && (resumeCheckpoint !== "planning" || resumePlanning)
         && (previousJob?.status === "error" || (qualityCarryover && trigger !== "manual")));
-      // Unattended work drains saved queues. A fresh automatic scan needs a Today visit.
-      if(trigger!=="manual"&&!freshDailyScan&&!resumable&&!qualityQueueContinuation)
+      // Scheduled source discovery requires explicit opt-in. Other unattended work can drain saved queues.
+      if(trigger!=="manual"&&!freshDailyScan&&!resumable&&!qualityQueueContinuation) {
+        if (trigger==="scheduled" && previous?.auto_search_enabled===1 && queueDue && previousJob?.status==="ready")
+          await database.prepare("UPDATE monitor_runs SET next_run_at=datetime('now','+8 hours','start of day','+1 day','-8 hours') WHERE space_id=? AND auto_search_enabled=1 AND status='ready' AND active_job_id IS NULL AND lease_generation=? AND next_run_at IS ?")
+            .bind(space.id,previous.lease_generation,previous.next_run_at).run();
         return Response.json(await readRunState(database,space,{cached:true,manualScanRequired:true}));
+      }
       const retryLineageJobId = previousJob?.status === "error" && !pipelineOutdated
         ? previousJob.id : resumable ? previousJob?.id || "" : "";
       const nextAttempt = retryLineageJobId ? Math.max(2, (previousJob?.attempt || 1) + 1) : 1;
@@ -7589,7 +7614,7 @@ export async function POST(request: Request) {
     let validatedRun: MonitorLeaseRun | null = null;
     if (action === "advance") {
       validatedRun = await database.prepare(
-        "SELECT status, discovery_round, last_run_at, lock_token, lock_expires_at, active_job_id, lease_generation FROM monitor_runs WHERE space_id = ? LIMIT 1",
+        "SELECT status, discovery_round, last_run_at, lock_token, lock_expires_at, active_job_id, lease_generation, auto_search_enabled FROM monitor_runs WHERE space_id = ? LIMIT 1",
       ).bind(space.id).first<MonitorLeaseRun>();
       if (!monitorLeaseCredentialsMatch(validatedRun, requestedLease)) {
         return Response.json(await readRunState(database, space, {
@@ -7930,6 +7955,10 @@ export async function POST(request: Request) {
         cadenceMs: CADENCE_MS,
         continuationMs: freshQueueWork ? 1 : BACKGROUND_VERIFICATION_RETRY_MS,
       });
+      if (validatedRun?.auto_search_enabled===1) {
+        const midnight=Date.parse(shanghaiDateKey(completedAt)+"T00:00:00+08:00")+86_400_000;
+        nextRunAt=new Date(Math.min(Date.parse(nextRunAt),midnight)).toISOString();
+      }
       const dailyProgress = await readDailyReviewProgress(database, space.id, completedAt.getTime());
       if (work.scanMode !== "fresh_only" && needsDailyReviewTopup(dailyProgress)) {
         nextRunAt = new Date(Math.min(Date.parse(nextRunAt), completedAt.getTime() + DAILY_TOPUP_INTERVAL_MS)).toISOString();

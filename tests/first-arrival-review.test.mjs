@@ -1,4 +1,4 @@
-import {discoveryAdmission} from "../lib/discovery/admission.ts";
+import {discoveryAdmission,promisingTitle} from "../lib/discovery/admission.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -28,7 +28,7 @@ test("an eligible first arrival starts while the directory is still pending and 
   const ineligible = {...candidate("no abstract"), abstractText: ""};
   const deps = {
     coalesceDiscoveredPublications: async items => [...new Map(items.map(item=>[item.canonicalId,item])).values()],
-    discoveryAdmission, createFirstArrivalQueue, firstArrivalPriority, createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
+    discoveryAdmission, promisingTitle, createFirstArrivalQueue, firstArrivalPriority, createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
     setScanSource: async () => {}, routeDiscoveryQueries: async () => [], discoveryQueries: () => [],
     prioritizeDiscoveryPlans: async () => [], fetchOnlineJournalCandidates: () => directory.promise,
     fetchSemanticScholarHorizon: async () => [ineligible], fetchOpenAlexHorizon: () => openAlex.promise,

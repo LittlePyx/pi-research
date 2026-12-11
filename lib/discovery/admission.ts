@@ -1,3 +1,5 @@
+import { principalScopeMatch } from "./scope-concepts.ts";
+
 // Admission is distinct from provider ranking and from scientific review. Only the
 // title and abstract say what a result is about; a venue, query or citation does not.
 export type TopicRule = {subject: string[]; focus: string[]; context?: string[]};
@@ -46,9 +48,16 @@ function phrase(alias:string) {
     if (word.endsWith("y")) return word.slice(0, -1) + "(?:y|ies)";
     if (word.endsWith("s") && !word.endsWith("ss")) return word.slice(0, -1) + "s?";
     return word + "s?";
-  }).join(" ");
+  }).join("(?: (?:of|the|for|in|of the))? ");
   const regex=new RegExp("(?:^| )"+pattern+"(?= |$)","u");
   return (text:string)=>regex.test(text);
+}
+
+// Select a bounded set for abstract lookup. A title alone never bypasses admission.
+export function promisingTitle(title:string, queries:string[], rules:TopicRule[]) {
+  const text=normalized(title);
+  if (rules.some(rule=>[...rule.subject,...rule.focus].some(alias=>terms(alias).length>=2 && phrase(alias)(text)))) return true;
+  return queries.some(q=>terms(q).filter(word=>phrase(word)(text)).length>=2);
 }
 
 // In an expanded instrument name, a word describes the name, not necessarily
@@ -141,18 +150,21 @@ export function discoveryAdmission(name:string,scope:string,coreQueries:string[]
         (!/\bTESS\b|transiting exoplanet survey satellite/iu.test(raw) ||
          !hasPlanetMassResult(candidate.title || "",scientificText))) return false;
     const studied=normalized(scientificText);
+    const principal = principalScopeMatch(positiveScope,candidate.title,candidate.abstractText);
+    if (principal === false) return false;
     if (compiled.length) {
       const inContext = compiled.filter(rule=>!rule.context.length || rule.context.some(hit=>hit(text)));
       if (!inContext.length) return false;
       if (inContext.some(rule=>rule.subject.some(hit=>hit(studied)) && (!rule.focus.length || rule.focus.some(hit=>hit(text)) || (confirmedScope && rule.acceptsMeasuredPlanet)))) return true;
       // A nearly literal hit on a specific core query may use terminology absent
       // from the planned aliases. A single generic keyword is never this fallback.
+      if (principal === true) return true;
       const fallbackText = inContext.some(rule=>rule.subject.some(hit=>hit(studied))) ? studied : title;
       return coreGroups.some(group=>group.filter(hit=>hit(fallbackText)).length>=Math.max(3,Math.ceil(0.8*group.length)));
     }
     // Existing or offline plans have no bilingual concept groups. Match a specific
     // query in the paper itself, with support for CJK and one-concept spaces.
-    return groups.some(group=>{
+    return principal === true || groups.some(group=>{
       const required=group.length===1?1:Math.max(2,Math.ceil(group.length*0.45));
       return group.filter(hit => hit(studied)).length >= required;
     });

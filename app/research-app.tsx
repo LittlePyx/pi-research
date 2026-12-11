@@ -511,6 +511,7 @@ type MonitorState = {
   lastTrigger?: string;
   automation?: {
     userEnabled?: boolean;
+    dailySearchEnabled?: boolean;
     enabled: boolean;
     paused?: boolean;
     pauseReason?: "user_paused" | "unattended_runs" | "inactive" | "daily_budget" | "model_unavailable" | "space_deleted" | null;
@@ -857,7 +858,7 @@ const copy = {
     daysFocus: "主打最新：快速捕捉刚出现的问题、结果和方法。",
     monthsFocus: "新且高质量：兼顾时效、相关性、来源质量与早期引用信号。",
     yearsFocus: "高质量且有用：优先可复用、能指导方法或研究路线的工作。",
-    autoVisit: "按北京时间，每个空间当天尚未检索时，打开「今日」会自动检索一次。当天再次检索需手动发起。已有候选到期后会自动继续评审。",
+    autoVisit: "开启本空间自动搜索后，后台按北京时间每日检索一次。打开「今日」可接手当天任务，刷新不会重复检索。",
     lastScan: "上次扫描",
     nextScan: "下次可扫描",
     neverScanned: "尚未扫描",
@@ -1073,7 +1074,7 @@ const copy = {
     daysFocus: "Newest first: catch problems, results, and methods that just appeared.",
     monthsFocus: "New and high quality: balance recency, relevance, venue quality, and early citation signals.",
     yearsFocus: "High quality and useful: prioritize reusable work that guides methods or research direction.",
-    autoVisit: "Opening Today starts one search per workspace if none has run that day (China Standard Time). Start additional searches manually. Saved candidates resume review automatically when due.",
+    autoVisit: "Enable automatic search for a daily background search on Shanghai time. Today shares the same daily run, including after refresh.",
     lastScan: "Last scan",
     nextScan: "Next eligible scan",
     neverScanned: "Not scanned yet",
@@ -5914,9 +5915,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
             {todaySurface==="discovery"&&<QualityReviewStatus monitor={monitor} locale={locale} phase={scanPhase} failureMessage={monitorFailureMessage(failedScanError, locale)} formatTime={formatMonitorDate} onOpenPaper={id => void openRoutePaper(id, "today")} onContinueReview={() => void runManualMonitor(true)} reviewDisabled={demo || !monitor || scanIsActive || monitoring || analysisBudgetBlocked} />}
             {todaySurface === "settings" && !demo && !workspaceLoadFailed && <section className="v2-monitor-panel">
-              <label><input type="checkbox" role="switch" checked={monitor?.automation?.userEnabled === true}
-                disabled={!monitor?.automation || savingPreferences || monitorSpaceRef.current !== activeSpace.id || (!monitor.automation.userEnabled && workspaceSession?.mode!=="account")}
+              <label><input type="checkbox" role="switch" checked={(monitor?.automation?.dailySearchEnabled ?? monitor?.automation?.userEnabled) === true}
+                disabled={!monitor?.automation || savingPreferences || monitorSpaceRef.current !== activeSpace.id || (!(monitor.automation.dailySearchEnabled ?? monitor.automation.userEnabled) && workspaceSession?.mode!=="account")}
                 onChange={event => void setAutomaticSearch(event.target.checked)} /> {locale === "zh" ? "本空间自动搜索" : "Automatic search for this space"}</label>
+              {monitor?.automation?.dailySearchEnabled&&<small>{locale==="zh"?"按北京时间每日检索一次，关闭页面后继续。":"Searches daily on Shanghai time, even with this page closed."}</small>}
               {workspaceSession?.mode!=="account"&&<button onClick={()=>{setSpaceSection("identity");setSpaceDialog(true)}}>{locale==="zh"?"连接账号以开启后台搜索":"Connect an account for background search"}</button>}
             </section>}
             {todaySurface==="settings" && !workspaceLoadFailed && activeSpaceSupportsLearning && <ResearchMaintenance key={`maintenance:${activeSpace.id}`} spaceId={activeSpace.id} locale={locale} />}

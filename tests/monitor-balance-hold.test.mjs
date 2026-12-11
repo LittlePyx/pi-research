@@ -89,5 +89,18 @@ test("Worker holds a real HTTP 402, skips future automatic requests and preserve
     assert.deepEqual((await db.prepare(SCHEDULED_MONITOR_SPACE_SQL).bind(10).all()).results.map(r=>r.id).sort(),["healthy","legacy"]);
     assert.equal((await row("disabled")).auto_search_enabled,0);
     assert.equal((await row("low")).automation_pause_reason,"model_unavailable");
+    const scheduled=await call("/api/monitor?pipeline=1",{spaceId:"legacy",trigger:"scheduled",action:"start"});
+    const started=(await scheduled.json()).monitor;
+    assert.equal(started.leaseOwner,true,"a funded space must actually acquire its scheduled job");
+    assert.equal(started.scanJob.scanMode,"full");
+    const refreshed=await call("/api/monitor?pipeline=1",{spaceId:"legacy",trigger:"visit",action:"start",dailyVisit:true});
+    assert.equal((await refreshed.json()).monitor.scanJob.id,started.scanJob.id);
+    // A failed daily claim still owns its date. Recovery may resume its lineage only.
+    await db.prepare("UPDATE monitor_scan_jobs SET request_key='monitor:low:visit:day:' || date('now','+8 hours') WHERE space_id='low'").run();
+    const failedJob=await db.prepare("SELECT id FROM monitor_scan_jobs WHERE space_id='low'").first();
+    assert.equal((await call("/api/monitor",{spaceId:"low",autoSearchEnabled:true},"PATCH")).status,200);
+    const retried=(await (await call("/api/monitor?pipeline=1",{spaceId:"low",trigger:"scheduled",action:"start"})).json()).monitor;
+    assert.equal(retried.leaseOwner,true);
+    assert.equal((await db.prepare("SELECT resume_of_job_id FROM monitor_scan_jobs WHERE id=?").bind(retried.scanJob.id).first()).resume_of_job_id,failedJob.id);
   } finally {await runtime.dispose();}
 });

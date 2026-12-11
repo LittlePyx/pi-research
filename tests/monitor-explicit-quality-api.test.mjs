@@ -57,7 +57,8 @@ test('explicit candidate review resumes a restored backlog without discovery or 
   assert.equal((await sql([{sql:"SELECT automation_pause_reason FROM monitor_runs WHERE space_id='restored'"}]))[0].results[0].automation_pause_reason,'');
 
   const dailyVisit={spaceId:'empty',action:'start',trigger:'visit',dailyVisit:true};
-  const visits=await Promise.all([call('/api/monitor',dailyVisit),call('/api/monitor',dailyVisit)]);
+  await sql([{sql:"UPDATE monitor_runs SET auto_search_enabled=1 WHERE space_id='empty'"}]);
+  const visits=await Promise.all([call('/api/monitor',{spaceId:'empty',action:'start',trigger:'scheduled'}),call('/api/monitor',dailyVisit)]);
   const replies=await Promise.all(visits.map(r=>r.json()));
   assert.equal(replies.filter(r=>r.monitor?.leaseOwner===true).length,1,'concurrent tabs share one daily scan');
   const fresh=replies.find(r=>r.monitor?.leaseOwner===true).monitor.scanJob;

@@ -1,3 +1,4 @@
+import {checkScopeEvidence,requiredScopeClauses} from "../lib/recommendation-scope.ts";
 import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -16,7 +17,7 @@ const helpers = ['cleanText', 'recommendationVerificationPayload', 'recommendati
 function load(name, dependencies) {
   const scopeRule = ast.statements.filter(ts.isVariableStatement)
     .flatMap(statement => [...statement.declarationList.declarations]).find(item => item.name.getText(ast) === 'SCOPE_EVIDENCE_RULE');
-  dependencies={deepSeekFetch,SCOPE_EVIDENCE_RULE:scopeRule.initializer.text,...dependencies};
+  dependencies={checkScopeEvidence,requiredScopeClauses,deepSeekFetch,SCOPE_EVIDENCE_RULE:scopeRule.initializer.text,...dependencies};
   const nodes = [...helpers, name].map(key => {
     const node = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === key);
     assert.ok(node, key);
