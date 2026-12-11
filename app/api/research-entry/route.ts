@@ -1,3 +1,4 @@
+import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import { readRouteChoice } from "../../../lib/route-design";
 import { ensureSchema, getApiUser, getDatabase } from '../../../db/repository';
 import { researchStartDigest, START_ELIGIBLE } from '../../../lib/research-start';
@@ -32,17 +33,23 @@ async function read(db: D1Database, spaceId: string, goalId = '') {
 }
 
 export async function GET(request: Request) {
-  const spaceId = new URL(request.url).searchParams.get('spaceId') || '';
-  const db = await owned(request, spaceId);
-  if (!db) return Response.json({error:'Space not found'}, {status:404});
-  const goalId = new URL(request.url).searchParams.get('goalId') || '';
-  const result = await read(db, spaceId, goalId);
-  if (goalId && !result.goal) {
-    const removed = await db.prepare('SELECT 1 FROM research_entry_removals WHERE space_id=? AND problem_id=?').bind(spaceId,goalId).first();
-    if (removed) return Response.json({removedGoalId:goalId}, {status:410,headers:{'Cache-Control':'private, no-store'}});
-    return Response.json({error:'Saved question could not be found in this space'}, {status:404,headers:{'Cache-Control':'private, no-store'}});
+  try {
+    const spaceId = new URL(request.url).searchParams.get('spaceId') || '';
+    const db = await owned(request, spaceId);
+    if (!db) return Response.json({error:'Space not found'}, {status:404});
+    const goalId = new URL(request.url).searchParams.get('goalId') || '';
+    const result = await read(db, spaceId, goalId);
+    if (goalId && !result.goal) {
+      const removed = await db.prepare('SELECT 1 FROM research_entry_removals WHERE space_id=? AND problem_id=?').bind(spaceId,goalId).first();
+      if (removed) return Response.json({removedGoalId:goalId}, {status:410,headers:{'Cache-Control':'private, no-store'}});
+      return Response.json({error:'Saved question could not be found in this space'}, {status:404,headers:{'Cache-Control':'private, no-store'}});
+    }
+    return Response.json(result, {headers:{'Cache-Control':'private, no-store'}});
+  } catch (error) {
+    const busy = workspaceOverloadResponse(error);
+    if (busy) return busy;
+    throw error;
   }
-  return Response.json(result, {headers:{'Cache-Control':'private, no-store'}});
 }
 
 export async function POST(request: Request) {

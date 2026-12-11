@@ -25,15 +25,19 @@ test("Worker holds a real HTTP 402, skips future automatic requests and preserve
   const root = fileURLToPath(new URL("../dist/server/",import.meta.url));
   const modules = [];
   for await (const path of glob("**/*.js",{cwd:root})) modules.push({type:"ESModule",path:root+path});
-  let providerCalls = 0;
+  let providerCalls = 0, funded = false;
   const runtime = new Miniflare({ cf:false, d1Databases:["DB"], compatibilityDate:"2026-05-15",
     compatibilityFlags:["nodejs_compat"], modulesRoot:root,
     modules:[{type:"ESModule",path:root+"balance-fixture.js",contents:"export {default} from './index.js'"},...modules],
     bindings:{DEEPSEEK_API_KEY:"sk-isolated-fixture-balance-key", PI_DEVELOPMENT_UNBOUNDED:"1"},
-    outboundService: async () => { providerCalls++; return new Response("payment rejected",{status:402}); },
+    outboundService: async request => {
+      providerCalls++;
+      if (!funded) return new Response("payment rejected",{status:402});
+      return Response.json(new URL(request.url).pathname.endsWith("/models") ? {data:[{id:"deepseek-flash"}]} : {choices:[{message:{content:"OK"}}]});
+    },
   });
   const db = await runtime.getD1Database("DB");
-  const call = (path,body) => runtime.dispatchFetch("http://localhost"+path,{method:body?"POST":"GET",
+  const call = (path,body,method=body?"POST":"GET") => runtime.dispatchFetch("http://localhost"+path,{method,
     headers:{cookie:"pi_anonymous_workspace=balance-test-browser-owner; pi_workspace_account=balance-account","Content-Type":"application/json","oai-authenticated-user-id":"balance-account","oai-authenticated-user-email":"balance@example.test"},
     ...(body?{body:JSON.stringify(body)}:{})});
   try {
@@ -70,5 +74,20 @@ test("Worker holds a real HTTP 402, skips future automatic requests and preserve
     assert.equal(providerCalls,1);
     assert.equal((await row("disabled")).auto_search_enabled,0);
     assert.deepEqual((await db.prepare(SCHEDULED_MONITOR_SPACE_SQL).bind(10).all()).results.map(r=>r.id),["healthy"]);
+    const resume = () => call("/api/monitor",{spaceId:"legacy",autoSearchEnabled:true},"PATCH");
+    const rejected = await resume();
+    assert.equal(rejected.status,402);
+    assert.equal((await row("legacy")).automation_pause_reason,"model_unavailable");
+    funded=true;
+    const restored=await resume();
+    assert.equal(restored.status,200);
+    const state=(await restored.json()).monitor;
+    assert.equal(state.automation.userEnabled,true);
+    assert.equal(state.automation.paused,false);
+    assert.equal(state.status,"idle");
+    await holdSavedBalanceFailures(db);
+    assert.deepEqual((await db.prepare(SCHEDULED_MONITOR_SPACE_SQL).bind(10).all()).results.map(r=>r.id).sort(),["healthy","legacy"]);
+    assert.equal((await row("disabled")).auto_search_enabled,0);
+    assert.equal((await row("low")).automation_pause_reason,"model_unavailable");
   } finally {await runtime.dispose();}
 });

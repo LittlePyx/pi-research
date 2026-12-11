@@ -2,7 +2,7 @@ import { discoveryAdmission, parseTopicRules, positiveResearchScope, type TopicR
 import { crossrefJournalIdentity } from "../../../lib/registry-identities";
 import { repairVerifiedPublicationLinks } from "../../../lib/publication-version-repair";
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
-import { applyInitialSearchPauses, AUTOMATIC_CLAIM_GUARD, SET_SPACE_SEARCH_SQL } from "../../../lib/monitor-search-setting.mjs";
+import { applyInitialSearchPauses, AUTOMATIC_CLAIM_GUARD, RESUME_VERIFIED_SEARCH_SQL, SET_SPACE_SEARCH_SQL } from "../../../lib/monitor-search-setting.mjs";
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import {comparisonEligibility} from '../../../lib/comparison-eligibility';
 import {prepareLegacyEditionPreservation,prepareTaskBriefCapture} from '../../../lib/task-brief';
@@ -6157,6 +6157,25 @@ export async function PATCH(request: Request) {
     if ("autoSearchEnabled" in payload) {
       if (typeof payload.autoSearchEnabled !== "boolean") return Response.json({ error: "Boolean setting required" }, { status: 400 });
       if(payload.autoSearchEnabled && request.headers.get("X-Pi-Hosted-Model")==="connect")return Response.json({error:"Connect your account before enabling hosted background search",code:"connect_required"},{status:403});
+      if (payload.autoSearchEnabled) {
+        const run = await database.prepare(
+          "SELECT status, error, automation_pause_reason, auto_search_enabled, lease_generation, updated_at FROM monitor_runs WHERE space_id = ?"
+        ).bind(space.id).first<{status:string; error:string|null; automation_pause_reason:string; auto_search_enabled:number|null; lease_generation:number; updated_at:string}>();
+        if (run && (run.automation_pause_reason === "model_unavailable" || (run.status === "error" && modelFailureCode(run.error || "") === "insufficient_balance"))) {
+          const schedulerKey = getRuntimeEnv().DEEPSEEK_API_KEY?.trim();
+          if (!schedulerKey) return Response.json({code:"background_model_unavailable"}, {status:503});
+          try {
+            await verifyDeepSeekCredential(schedulerKey);
+          } catch (error) {
+            const code = normalizedDeepSeekProbeError(error);
+            return Response.json({code}, {status:modelFailureCode(code) === "insufficient_balance" ? 402 : 503});
+          }
+          const saved = await database.prepare(RESUME_VERIFIED_SEARCH_SQL)
+            .bind(space.id, run.lease_generation, run.status, run.automation_pause_reason, run.error, run.auto_search_enabled, run.updated_at).run();
+          if (!saved.meta.changes) return Response.json({code:"scan_state_changed"}, {status:409});
+          return Response.json(await readState(database, space));
+        }
+      }
       await database.prepare(SET_SPACE_SEARCH_SQL).bind(crypto.randomUUID(), space.id, Number(payload.autoSearchEnabled)).run();
       return Response.json(await readState(database, space));
     }

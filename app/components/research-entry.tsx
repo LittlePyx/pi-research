@@ -1,4 +1,5 @@
 'use client';
+import {readSavedJson,SavedReadError} from '../../lib/saved-read';
 import {lazy,Suspense,useEffect,useRef,useState,type ReactNode} from 'react';
 import { workspaceFetch as fetch } from '../../lib/workspace-request';
 import {recentInEdition} from '../../lib/bulletin-freshness';
@@ -80,15 +81,11 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  useEffect(()=>{
   if(submitting.current)return;
   const abort=new AbortController(), request=++generation.current,pinned=chosen.current;
-  fetch('/api/research-entry?'+new URLSearchParams({spaceId,goalId:pinned}),{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(20000)])})
-   .then(async r=>{
-    if(r.status===410&&pinned){
-     const receipt=await r.json() as {removedGoalId?:string};
-     if(receipt.removedGoalId===pinned)return null;
-    }
-    if(!r.ok)throw Error();
-    return checkedResult(await r.json(),Boolean(pinned));
-   })
+  const url='/api/research-entry?'+new URLSearchParams({spaceId,goalId:pinned});
+  const load=()=>readSavedJson<Result|null>(url,value=>checkedResult(value,Boolean(pinned)),abort.signal,true,receipt=>{
+    if(pinned&&receipt&&typeof receipt==='object'&&'removedGoalId' in receipt&&receipt.removedGoalId===pinned)return null;
+    throw new SavedReadError('missing');
+  })
    .then(data=>{
     if(abort.signal.aborted||submitting.current||request!==generation.current)return;
     if(data===null){clearQuestion();return;}
@@ -97,7 +94,10 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
     if(data.goal)setRemoved(false);
    })
    .catch(()=>{if(!abort.signal.aborted&&request===generation.current)setReadError(true)});
-  return()=>abort.abort();
+  void load();
+  const reconnect=()=>setRetry(n=>n+1);
+  globalThis.addEventListener?.('online',reconnect);
+  return()=>{abort.abort();globalThis.removeEventListener?.('online',reconnect)};
  },[spaceId,refreshKey,retry]);
  const submit=async(event:React.FormEvent)=>{
   event.preventDefault();if(submitting.current)return;submitting.current=true;generation.current++;setBusy(true);setError('');
@@ -285,7 +285,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       </section>}
       {unreadRecommendations}
     </section>}
-    {!archived&&!editing&&!removing&&(!fieldEdition||removed)&&questionControls}
+    {!archived&&!editing&&!removing&&(!published||!!result||readError&&!briefLoading)&&(!fieldEdition||removed)&&questionControls}
    {!archived&&resume&&<button className="pi-field-resume" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续上次阅读：':'Continue reading: '}<MathText inline>{resume.title}</MathText>{resume.readingNote&&<small><MathText inline>{resume.readingNote}</MathText></small>}<span className="pi-resume-action">{zh?'继续阅读与笔记':'Continue reading & notes'} →</span></button>}
    {!published&&showNextAction&&<section className="pi-home-next-action" aria-label={zh?'下一步':'Next step'}><div><h3>{viewProgress?(zh?'先查看当前任务与恢复进度':'Check the current task and recovery'):goal?(zh?'围绕当前问题查找可读材料':'Find reading for your research question'):(zh?'从论文库开始浏览':'Explore papers in the library')}</h3></div><button type="button" disabled={busy} onClick={()=>{if(viewProgress)onProgress();else if(goal)onDiscover();else (onLibrary||onProgress)()}}>{viewProgress?(zh?'查看进度与恢复':'View progress & recovery'):goal?(zh?'查找相关文献':'Find related papers'):(zh?'浏览论文库':'Browse paper library')} →</button></section>}
    {inactive&&<p className="pi-question-status">{zh?'此问题已暂停或结束':'This problem is paused or resolved'}</p>}

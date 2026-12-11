@@ -617,3 +617,52 @@ test('discovery resumes the same released checkpoint after an interrupted advanc
  await expect(page.locator('.v2-scan-progress')).toHaveCount(0);
  await page.unrouteAll({behavior:'wait'});
 });
+
+
+test('Today retries the question independently and recovers after a connection returns',async({page})=>{
+ let mode='transient',reads=0;
+ await page.route('**/api/research-entry?*',route=>{
+  reads++;
+  if(mode==='offline')return route.abort('internetdisconnected');
+  if(mode==='transient'&&reads===1)return route.fulfill({status:503,body:'Busy'});
+  return route.fulfill({json:{goal:{id:'saved-goal',trackId:'test-track',question:'已保存的验收问题',status:'active',monitoringStatus:'active'},papers:[]}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#today?space=acceptance-library');
+ const question=page.getByText('已保存的验收问题',{exact:true});
+ const warning=page.getByText(/研究问题暂未载入/);
+ await expect(question).toBeVisible();await expect(warning).toHaveCount(0);
+ mode='offline';
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(warning).toBeVisible();await expect(question).toBeVisible();
+ mode='healthy';await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await expect(warning).toHaveCount(0);await expect(question).toBeVisible();
+});
+
+test('Today offers direct recovery for a model hold and only enables it after success',async({page})=>{
+ let writes=0, restored=false;
+ await page.route('**/api/workspace-session*',async route=>{
+  const response=await route.fetch(),data=await response.json();
+  return route.fulfill({response,json:{...data,mode:'account',linked:true,signedIn:true}});
+ });
+ await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
+  if(route.request().method()==='PATCH'){
+   expect(route.request().postDataJSON()).toEqual({spaceId:'acceptance-library',autoSearchEnabled:true});
+   if(++writes===1)return route.fulfill({status:402,json:{code:'deepseek_insufficient_balance'}});
+   restored=true;
+  }
+  if(!['PATCH','GET'].includes(route.request().method()))return route.abort();
+  const response=await route.fetch({method:'GET',url:'http://127.0.0.1:'+(process.env.PI_BROWSER_TEST_PORT||8146)+'/api/monitor?spaceId=acceptance-library'}),data=await response.json();
+  const monitor={...data.monitor,status:restored?'idle':'error',error:restored?null:'deepseek_insufficient_balance',scanJob:null,
+   automation:{...data.monitor.automation,userEnabled:true,paused:!restored,pauseReason:restored?null:'model_unavailable'}};
+  return route.fulfill({json:{monitor}});
+ });
+ try {
+ await page.goto('/__acceptance/start');await page.goto('/#today?space=acceptance-library');
+ const resume=page.getByRole('button',{name:'恢复自动搜索',exact:true});
+ await expect(resume).toBeVisible();expect(writes).toBe(0);await resume.click();
+ await expect(page.getByText(/后台模型余额仍不足/)).toBeVisible();await expect(resume).toBeEnabled();
+ await resume.click();await expect(resume).toHaveCount(0);expect(writes).toBe(2);
+ await page.reload();await expect(page.getByRole('button',{name:'扫描新文献',exact:true})).toBeVisible();await expect(resume).toHaveCount(0);
+ } finally { await page.unrouteAll({behavior:'wait'}); }
+});

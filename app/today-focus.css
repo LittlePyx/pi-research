@@ -288,6 +288,8 @@
   grid-area:status; min-width:0; min-height:24px; line-height:24px;
   color:var(--pi-text-secondary,#4c5d70); font-size:13px;
 }
+.pi-today-scan-status:has(.pi-resume-search) { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; }
+.pi-today-scan-status .pi-resume-search { padding:3px 10px; border:1px solid currentColor; border-radius:5px; color:#295080; background:transparent; font-weight:600; }
 .pi-today-scan-status > span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .pi-today-discovery-status {font-weight:550;color:#324b63}
 .pi-today-discovery-trigger {font-weight:400;color:var(--pi-text-secondary,#4c5d70)}

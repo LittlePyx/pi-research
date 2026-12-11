@@ -11,7 +11,7 @@ function retryDelay(response:Response) {
   return Number.isFinite(ms)?Math.max(0,ms):undefined;
 }
 
-async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal):Promise<T>{
+async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,decodeGone?:(value:unknown)=>T):Promise<T>{
   if(signal.aborted)throw new SavedReadError('cancelled');
   const controller=new AbortController();let timer:ReturnType<typeof setTimeout> | undefined;
   let cancel=()=>{};
@@ -27,6 +27,7 @@ async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortS
       catch{throw new SavedReadError('unavailable')}
       if(!response.ok){
         const status=response.status;
+        if(status===410&&decodeGone)return decodeGone(await response.json());
         if(status===408||status===429||status>=500)throw new SavedReadError('unavailable',retryDelay(response));
         throw new SavedReadError([401,403].includes(status)?'access':[404,410].includes(status)?'missing':'invalid');
       }
@@ -37,10 +38,10 @@ async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortS
   }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
 }
 /** Saved GETs have a deadline even when fetch ignores cancellation. */
-export async function readSavedJson<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,retryTransient=false):Promise<T>{
+export async function readSavedJson<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,retryTransient=false,decodeGone?:(value:unknown)=>T):Promise<T>{
   const delays=retryTransient?[500,1500]:[];
   for(let attempt=0;;attempt++){
-    try{return await readAttempt(url,decode,signal)}
+    try{return await readAttempt(url,decode,signal,decodeGone)}
     catch(error){
       if(signal.aborted||attempt>=delays.length||!(error instanceof SavedReadError)
         ||(error.kind!=='unavailable'&&error.kind!=='timeout')||(error.kind==='timeout'&&attempt>0))throw error;
