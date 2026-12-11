@@ -620,7 +620,9 @@ test('discovery resumes the same released checkpoint after an interrupted advanc
 
 
 test('Today retries the question independently and recovers after a connection returns',async({page})=>{
- let mode='transient',reads=0;
+ let mode='transient',reads=0,initializations=0,spacesReads=0;
+ await page.route('**/api/workspace-session',route=>++initializations===1?route.fulfill({status:503,body:'Busy'}):route.continue());
+ await page.route('**/api/spaces',route=>++spacesReads===1?route.fulfill({status:503,body:'Busy'}):route.continue());
  await page.route('**/api/research-entry?*',route=>{
   reads++;
   if(mode==='offline')return route.abort('internetdisconnected');
@@ -631,7 +633,7 @@ test('Today retries the question independently and recovers after a connection r
  await page.goto('/#today?space=acceptance-library');
  const question=page.getByText('已保存的验收问题',{exact:true});
  const warning=page.getByText(/研究问题暂未载入/);
- await expect(question).toBeVisible();await expect(warning).toHaveCount(0);
+ await expect(question).toBeVisible();await expect(warning).toHaveCount(0);expect(initializations).toBeGreaterThan(1);expect(spacesReads).toBeGreaterThan(1);
  mode='offline';
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
  await expect(warning).toBeVisible();await expect(question).toBeVisible();

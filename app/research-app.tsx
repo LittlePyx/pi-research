@@ -3173,18 +3173,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       if (savedLocale === "en" || savedLocale === "zh") setLocale(savedLocale);
     }, 0);
 
-    initializeWorkspaceSession(demo,AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]))
-      .then(session=>{if(cancelled)return null;if(session?.signedOut){window.location.replace("/signed-out");return null}setWorkspaceSession(session);if(session?.mode==='locked'){setSpaces([]);setWorkspaceEmpty(true);setWorkspaceReady(true);return null}return fetch("/api/spaces", { signal: AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]) })})
-      .then(async (response) => {
-        if(!response)return null;
-        if (!response.ok) throw new Error("spaces unavailable");
-        return response.json() as Promise<{
-          spaces?: Space[];
-          deletedSpaces?:Space[];deletionAvailable?:boolean;
-          modelConfigured?: boolean;
-          model?: string | null;
-          modelCredentialSource?: "browser" | "server" | null;
-        }>;
+    initializeWorkspaceSession(demo,abort.signal)
+      .then(session=>{if(cancelled)return null;if(session?.signedOut){window.location.replace("/signed-out");return null}setWorkspaceSession(session);if(session?.mode==='locked'){setSpaces([]);setWorkspaceEmpty(true);setWorkspaceReady(true);return null}return readSavedJson("/api/spaces", value=>{
+          const data=value as {spaces?:Space[];deletedSpaces?:Space[];deletionAvailable?:boolean;modelConfigured?:boolean;model?:string|null;modelCredentialSource?:"browser"|"server"|null}|null;
+          if(!data||!Array.isArray(data.spaces))throw new SavedReadError("invalid");
+          return data;
+        },abort.signal,true);
       })
       .then((data) => {
         if(!data||cancelled)return;

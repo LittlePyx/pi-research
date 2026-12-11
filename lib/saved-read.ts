@@ -11,7 +11,7 @@ function retryDelay(response:Response) {
   return Number.isFinite(ms)?Math.max(0,ms):undefined;
 }
 
-async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,decodeGone?:(value:unknown)=>T):Promise<T>{
+async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,init:RequestInit,decodeGone?:(value:unknown)=>T):Promise<T>{
   if(signal.aborted)throw new SavedReadError('cancelled');
   const controller=new AbortController();let timer:ReturnType<typeof setTimeout> | undefined;
   let cancel=()=>{};
@@ -23,7 +23,7 @@ async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortS
   try{
     const work=(async()=>{
       let response:Response;
-      try{response=await workspaceFetch(url,{method:'GET',cache:'no-store',signal:controller.signal})}
+      try{response=await workspaceFetch(url,{...init,cache:'no-store',signal:controller.signal})}
       catch{throw new SavedReadError('unavailable')}
       if(!response.ok){
         const status=response.status;
@@ -38,10 +38,10 @@ async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortS
   }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
 }
 /** Saved GETs have a deadline even when fetch ignores cancellation. */
-export async function readSavedJson<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,retryTransient=false,decodeGone?:(value:unknown)=>T):Promise<T>{
+async function readWithRetry<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,retryTransient:boolean,init:RequestInit,decodeGone?:(value:unknown)=>T):Promise<T>{
   const delays=retryTransient?[500,1500]:[];
   for(let attempt=0;;attempt++){
-    try{return await readAttempt(url,decode,signal,decodeGone)}
+    try{return await readAttempt(url,decode,signal,init,decodeGone)}
     catch(error){
       if(signal.aborted||attempt>=delays.length||!(error instanceof SavedReadError)
         ||(error.kind!=='unavailable'&&error.kind!=='timeout')||(error.kind==='timeout'&&attempt>0))throw error;
@@ -54,5 +54,15 @@ export async function readSavedJson<T>(url:string,decode:(value:unknown)=>T,sign
       });
     }
   }
+}
+export function readSavedJson<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,retryTransient=false,decodeGone?:(value:unknown)=>T){
+  return readWithRetry(url,decode,signal,retryTransient,{method:'GET'},decodeGone);
+}
+
+// Initializing reads the current binding. Explicit login, logout and account changes use separate requests.
+export function readWorkspaceInitialization<T>(legacyWorkspaceId:string|undefined,decode:(value:unknown)=>T,signal:AbortSignal){
+  return readWithRetry('/api/workspace-session',decode,signal,true,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'initialize',legacyWorkspaceId}),
+  });
 }
 export function savedReadFailure(error:unknown):SavedReadFailure{return error instanceof SavedReadError?error.kind:'unavailable'}
