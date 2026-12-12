@@ -40,8 +40,8 @@ test('the library retries a temporary failure and replaces a dead image with an 
  expect(stored.sourceUrl).toBe(paper.url);
  expect(['unchecked','temporary_failure','unresolved']).toContain(stored.outcome);
  await page.route(url=>url.pathname==='/api/library/search',async route=>{
-  if(!useSavedPreview)return route.continue();
-  const response=await route.fetch(),body=await response.json();
+  if(!useSavedPreview||route.request().method()!=='GET')return route.continue();
+  const response=await route.fetch({maxRetries:1}),body=await response.json();
   const thumbnail={...figure('1','Stored publisher image'),url:images+'missing.svg'};
   return route.fulfill({response,json:{...body,papers:body.papers.map(item=>item.id===paper.id?{...item,thumbnail}:item)}});
  });
@@ -156,6 +156,10 @@ test('Today and the paper reader display the same mathematical figure caption on
  await expect(display).toHaveCSS('overflow-x','auto');
  expect(await display.evaluate(node=>{node.scrollLeft=node.scrollWidth;return node.scrollLeft})).toBeGreaterThan(0);
  expect(await dialog.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+ await expect(dialog).toHaveAttribute('closedby','any');
+ await page.mouse.click(1,1);
+ await expect(dialog).toBeHidden();
+ await expect(reader.getByRole('button',{name:'放大原文图 1'})).toBeFocused();
 });
 
 test('Today displays the lead original while the cover index and thumbnail are stalled',async({page})=>{
@@ -489,6 +493,19 @@ test('an uncurated paper recovers its cover and keeps gallery position when swit
   await next.click();
   await expect(position).toHaveText('3 / 3');
   await expect(next).toBeDisabled();
+  const third=index.getByRole('button').nth(2);
+  await third.focus();
+  await page.keyboard.press('Home');
+  await expect(selected).toBeFocused();
+  await expect(position).toHaveText('1 / 3');
+  await expect(selected).toHaveAttribute('aria-current','true');
+  await page.keyboard.press('ArrowRight');
+  await expect(index.getByRole('button').nth(1)).toBeFocused();
+  await expect(position).toHaveText('2 / 3');
+  await page.keyboard.press('End');
+  await expect(third).toBeFocused();
+  await expect(third).toHaveAttribute('aria-current','true');
+  await expect(position).toHaveText('3 / 3');
   expect(lookups).toEqual(['cover','detail']);
 });
 

@@ -23,7 +23,7 @@ test('new visitors can verify their model, choose when to scan, and read the res
     if(req.method()!=='POST'||body.action!=='start'){otherWrites.push(req.method());return route.abort()}
     starts.push({id:body.spaceId,trigger:body.trigger});
     const endpoint=new URL(req.url());endpoint.search='?spaceId='+body.spaceId;
-    const r=await route.fetch({method:'GET',url:endpoint.href,maxRetries:1});
+    const r=await page.request.get(endpoint.href,{maxRetries:1});
     const {monitor}=await r.json();
     expect(monitor.automation.userEnabled).toBe(false);
     await route.fulfill({json:{monitor:{...monitor,status:'ready',lastRunAt:new Date().toISOString(),

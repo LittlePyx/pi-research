@@ -15,6 +15,7 @@ function harness(extra={}){
  const cells=[],effects=[],requests=[],versions=[],views=[];let index=0,tree;
  const hooks={useState(initial){const i=index++;cells[i]??={value:typeof initial==='function'?initial():initial};return[cells[i].value,v=>{cells[i].value=typeof v==='function'?v(cells[i].value):v}]},
   useRef(initial){const i=index++;cells[i]??={current:initial};return cells[i]},
+  useEffectEvent(fn){const i=index++;cells[i]=fn;return (...args)=>cells[i](...args)},
   useEffect(fn,deps){const i=index++,old=cells[i];if(!old||!deps||deps.some((v,n)=>v!==old.deps?.[n]))effects.push(()=>{old?.cleanup?.();cells[i]={deps,cleanup:fn()}})}};
  const mod={exports:{}};
  new Function('require','exports',code)(name=>name==='react'?hooks:name.includes('workspace-request')?{workspaceFetch:(url,init)=>new Promise(resolve=>requests.push({url,init,resolve:(data,ok=true,status=ok?200:422)=>resolve({ok,status,json:async()=>data})}))}:name.endsWith('.css')?{}:name==='./math-text'?{MathText:({children})=>children}:name==='./draft-recovery'?{DraftRecovery:()=>null}:name==='./workbook-followup'?{WorkbookFollowup:()=>null}:name==='./workbook-evidence-links'?{WorkbookEvidenceLinks:()=>null}:name==='./workbook-task-panel'?{WorkbookTaskPanel:()=>null}:name==='./workbook-comparison'?comparison:name==='./workbook-evidence-context'?{WorkbookEvidenceContext:()=>null}:name==='./workbook-linked-results'?{WorkbookLinkedResults:()=>null}:name==='./workbook-overview'?{WorkbookOverview:()=>null}:name==='./workbook-evidence-navigation'?{WorkbookEvidenceNavigation:()=>null}:name.startsWith('../../lib/')?require('../lib/'+name.split('/').at(-1)+'.ts'):require(name),mod.exports);
@@ -167,7 +168,9 @@ test('a rejected comparison can narrow its question without losing the original 
 test('changing spaces clears an old comparison question even if the new record cannot load',async()=>{
  const h=harness(),data=ready('old');data.workbook.focusQuestion='Old-space question';h.requests.shift().resolve(data);await settle();h.render();
  h.nodes().find(n=>n.type==='textarea'&&n.props.maxLength===1000).props.onChange({target:{value:'Unsubmitted old-space question'}});h.render();
- h.props.spaceId='another-space';h.render();h.render();h.requests.shift().resolve({error:'Unavailable'},false);await settle();h.render();
+ h.props.spaceId='another-space';h.props.refreshKey=1;h.render();h.render();
+ assert.equal(h.requests.length,1);assert.match(h.requests[0].url,/spaceId=another-space/);assert.doesNotMatch(h.requests[0].url,/workbookId=old/);
+ h.requests.shift().resolve({error:'Unavailable'},false);await settle();h.render();
  assert.equal(h.nodes().find(n=>n.type==='textarea'&&n.props.maxLength===1000).props.value,'');
 });
 

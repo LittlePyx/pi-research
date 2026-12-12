@@ -37,7 +37,7 @@ function reviewedAssessment(paper:LibraryPaper):GraphRelevance|null{
   }catch{return null;}
 }
 
-function MaterialActionsMenu({zh,title,children}:{zh:boolean;title:string;children:ReactNode}){
+function MaterialActionsMenu({zh,title,children}:{zh:boolean;title:string;children:(close:()=>void)=>ReactNode}){
   const disclosure=useActionDisclosure();
   return <details className="pi-material-menu" {...disclosure.details} onToggle={event=>{
     disclosure.details.onToggle();
@@ -48,9 +48,7 @@ function MaterialActionsMenu({zh,title,children}:{zh:boolean;title:string;childr
     details.toggleAttribute('data-open-up',anchor.bottom+height+4>window.innerHeight&&anchor.top>height+4);
   }}>
     <summary aria-label={(zh?'更多操作：':'More actions: ')+title}><InterfaceIcon name="more" /></summary>
-    <div className="pi-action-list" onClick={event=>{
-      if(event.target instanceof Element && event.target.closest('button'))disclosure.close(true);
-    }} onChange={()=>disclosure.close(true)}>{children}</div>
+    <div className="pi-action-list">{children(()=>disclosure.close(true))}</div>
   </details>;
 }
 
@@ -202,23 +200,23 @@ export function RouteMaterials({spaceId,track,locale,selection,location,active,o
           </div>
           <div className="pi-material-actions">
             {(paper.comparisonEligibility==='eligible'||selected)&&<GraphPaperChoice paper={paper} locale={locale} selection={selection} compact/>}
-            {(relationshipId||canManage)&&<MaterialActionsMenu zh={zh} title={paper.title}>
-              {relationshipId&&<button type="button" onClick={()=>{onLocation({materialPaper:paper.id},'replace');onRelations(relationshipId);}}>
+            {(relationshipId||canManage)&&<MaterialActionsMenu zh={zh} title={paper.title}>{close=><>
+              {relationshipId&&<button type="button" onClick={()=>{close();onLocation({materialPaper:paper.id},'replace');onRelations(relationshipId);}}>
                 {zh?'查看论文关系':'View paper relations'}</button>}
               {canManage&&(group==='pending'?<>
-                <button type="button" disabled={Boolean(saving)} onClick={()=>void save(paper,{decision:'backbone'})}>{zh?'纳入主干':'Add to route'}</button>
-                <button type="button" disabled={Boolean(saving)} onClick={()=>void save(paper,{decision:'supplement'})}>{zh?'收为补充':'Save as supplementary'}</button>
-                <button type="button" disabled={Boolean(saving)} onClick={()=>void save(paper,{decision:'exclude'})}>{zh?'不纳入本路线':'Exclude from this route'}</button>
-              </>:routePaper?<button type="button" disabled={curationBusy} onClick={()=>onDeactivate(routePaper)}>{zh?'从本路线移除':'Remove from this route'}</button>:<>
-                <select aria-label={zh?'归类并加入文献集合':'Classify and add to collection'} disabled={Boolean(saving)} value={paper.membership==='included'?paper.category||'related':''} onChange={event=>{if(event.target.value)void save(paper,{status:'included',category:event.target.value});}}>
+                <button type="button" disabled={Boolean(saving)} onClick={()=>{close();void save(paper,{decision:'backbone'})}}>{zh?'纳入主干':'Add to route'}</button>
+                <button type="button" disabled={Boolean(saving)} onClick={()=>{close();void save(paper,{decision:'supplement'})}}>{zh?'收为补充':'Save as supplementary'}</button>
+                <button type="button" disabled={Boolean(saving)} onClick={()=>{close();void save(paper,{decision:'exclude'})}}>{zh?'不纳入本路线':'Exclude from this route'}</button>
+              </>:routePaper?<button type="button" disabled={curationBusy} onClick={()=>{close();onDeactivate(routePaper)}}>{zh?'从本路线移除':'Remove from this route'}</button>:<>
+                <select aria-label={zh?'归类并加入文献集合':'Classify and add to collection'} disabled={Boolean(saving)} value={paper.membership==='included'?paper.category||'related':''} onChange={event=>{close();if(event.target.value)void save(paper,{status:'included',category:event.target.value});}}>
                   <option value="">{zh?'收为补充材料…':'Save as supplementary…'}</option>
                   <option value="related">{zh?'相关研究':'Related work'}</option><option value="method">{zh?'方法':'Method'}</option>
                   <option value="background">{zh?'背景':'Background'}</option><option value="evidence">{zh?'待核对证据':'Evidence to examine'}</option>
                 </select>
-                <button type="button" disabled={Boolean(saving)||paper.membership==='excluded'} onClick={()=>void save(paper,{status:'excluded',category:paper.category||'related'})}>{zh?'从集合排除':'Exclude from collection'}</button>
+                <button type="button" disabled={Boolean(saving)||paper.membership==='excluded'} onClick={()=>{close();void save(paper,{status:'excluded',category:paper.category||'related'})}}>{zh?'从集合排除':'Exclude from collection'}</button>
               </>)}
               {paper.comparisonEligibility!=='eligible'&&<small>{comparisonEligibilityText(paper.comparisonEligibility,zh)}</small>}
-            </MaterialActionsMenu>}
+            </>}</MaterialActionsMenu>}
           </div>
         </li></Fragment>;
       })}</ul>

@@ -26,6 +26,17 @@ test('first empty result distinguishes a source delay and opens progress',async(
  await result.getByRole('button',{name:/发现进度/}).click();
  await expect(page).toHaveURL(/panel=discovery/);
 });
+test('a partially completed search explains coverage and gives direct access to retained candidates',async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:740});
+ const result=await openEmpty(page,{screened:41,deepReviewed:0,checked:0,delayedPassages:2,checkedQueries:35,failedQueries:30});
+ await expect(result).toContainText('35 条来源查询中有 30 条未完成');
+ await expect(result).not.toContainText('证据不足');
+ await expect(result).toContainText('初筛 41 篇 · 深评 0 篇 · 核验 0 篇');
+ expect(await result.evaluate(x=>x.scrollWidth<=x.clientWidth+1)).toBe(true);
+ await result.getByRole('button',{name:/查看论文库/}).click();
+ await expect(page).toHaveURL(/#library/);
+});
+
 test('a completed first screen with no full review links to candidates',async({page})=>{
  const result=await openEmpty(page,{screened:2,deepReviewed:0,reviewed:2,checked:0});
  await expect(result).toContainText('初筛 2 篇 · 深评 0 篇 · 核验 0 篇');

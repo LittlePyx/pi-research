@@ -16,7 +16,8 @@ test('a browser-only owner sees the legacy automatic setting and can turn it off
     }else if(method!=='GET'){starts++;return route.abort()}
     const endpoint=new URL(route.request().url());
     endpoint.search='?spaceId=acceptance-library';
-    const r=await route.fetch({method:'GET',url:endpoint.href}),{monitor}=await r.json();
+    // Read with the same browser cookies without forwarding the PATCH body into a GET.
+    const r=await page.request.get(endpoint.href,{maxRetries:1}),{monitor}=await r.json();
     await route.fulfill({json:{monitor:{...monitor,status:'idle',lastRunAt:null,scanJob:null,
       automation:{...monitor.automation,dailySearchEnabled:false,userEnabled:!off,paused:off,pauseReason:off?'user_paused':null}}}});
   });
@@ -43,7 +44,7 @@ test('an interrupted start releases the manual action and never silently switche
       starts.push(route.request().postDataJSON().trigger);
       return route.abort('internetdisconnected');
     }
-    const response=await route.fetch(),{monitor}=await response.json();
+    const response=await route.fetch({maxRetries:1}),{monitor}=await response.json();
     await route.fulfill({response,json:{monitor:{...monitor,status:'idle',lastRunAt:null,scanJob:null,
       automation:{...monitor.automation,dailySearchEnabled:false,userEnabled:false,paused:true,pauseReason:'user_paused'}}}});
   });

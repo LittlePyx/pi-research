@@ -16,7 +16,7 @@ export type ScopeSource = {
 };
 
 export const MAX_SCOPE_SOURCES = 2;
-const htmlUrl = /^https:\/\/arxiv\.org\/html\/(?:\d{4}\.\d{4,5}|[a-z][a-z.\-]*\/\d{7})$/;
+const htmlUrl = /^https:\/\/arxiv\.org\/html\/(?:\d{4}\.\d{4,5}|[a-z][a-z.-]*\/\d{7})$/;
 const pmcUrl = /^https:\/\/pmc\.ncbi\.nlm\.nih\.gov\/articles\/PMC[1-9]\d{1,11}\/$/;
 const anchor = /^[a-z0-9][a-z0-9_.:-]{0,90}$/i;
 export function journalSourceDoi(value?:string|null) {

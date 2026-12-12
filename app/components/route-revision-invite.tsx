@@ -15,11 +15,11 @@ export function RevisionInvitation({spaceId,locale,onReview}:{spaceId:string;loc
       if(!Array.isArray(pending)||req.signal.aborted)return;
       const key="pi-route-notices:"+spaceId;
       let seen:string[]=[];
-      try {const v=JSON.parse(localStorage.getItem(key)||"[]");if(Array.isArray(v))seen=v}catch{}
+      try {const v=JSON.parse(localStorage.getItem(key)||"[]");if(Array.isArray(v))seen=v}catch{/* A missing or unreadable list is the same as a first visit. */}
       const next=pending.find((p:Pending)=>p?.id && !seen.includes(p.id));
       if(!next)return;
       setNotice(next);
-      try{localStorage.setItem(key,JSON.stringify([...seen.slice(-99),next.id]))}catch{}
+      try{localStorage.setItem(key,JSON.stringify([...seen.slice(-99),next.id]))}catch{/* Keep the notice visible even if preferences cannot be saved. */}
     }
     void load().catch(()=>{});return ()=>req.abort();
   },[spaceId]);

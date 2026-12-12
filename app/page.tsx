@@ -1,10 +1,5 @@
-import ResearchApp from "./research-app";
+import {WorkspaceEntry} from "./components/workspace-entry";
 
 export default function Home() {
-  return <ResearchApp user={{
-    userId: "anonymous-browser",
-    displayName: "Researcher",
-    email: "",
-    fullName: null,
-  }} />;
+  return <WorkspaceEntry/>;
 }

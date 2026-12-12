@@ -12,7 +12,14 @@ export function modelConnectionFailureState(error: unknown): "invalid" | "balanc
   return "unavailable";
 }
 
-export function modelConnectionProblemCopy(state: string, locale: "zh" | "en") {
+export function modelConnectionProblemCopy(state: string, locale: "zh" | "en", issuer?: "bailian-cn" | "deepseek") {
+  if (state === "invalid") {
+    const zh = locale === "zh";
+    const detail = issuer === "bailian-cn"
+      ? (zh ? "请核对签发平台，使用阿里云百炼北京地域的有效 Key。" : "Check the issuer and use an active Alibaba Cloud Model Studio key for Beijing.")
+      : (zh ? "请核对签发平台和 Key。使用百炼密钥时请选择阿里云百炼（北京）。" : "Check the key and issuer. For a Bailian key, select Alibaba Cloud Model Studio (Beijing).");
+    return {title: zh ? "AI 模型认证失败" : "AI model authentication failed", detail, modal: zh ? "认证失败" : "Authentication failed"};
+  }
   const copy = {
     balance: { zh: ["模型账户余额不足", "充值后重新检测", "余额不足"], en: ["Model account balance insufficient", "Top up, then check again", "Insufficient balance"] },
     rate_limited: { zh: ["模型请求暂被限流", "稍后重新检测", "请求受限"], en: ["Model requests rate-limited", "Try checking again later", "Rate-limited"] },

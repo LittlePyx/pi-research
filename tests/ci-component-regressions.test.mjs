@@ -72,7 +72,14 @@ test('first-figure modal keeps native dialog semantics, focuses close on opening
  h.requests.shift().resolve({figure:{url:'https://example.test/figure.png',caption:'Figure 1: Test only',sourceUrl:'https://example.test/paper'}});await settle();h.render();
  const dialog=h.nodes().find(n=>n.type==='dialog'),buttons=h.nodes().filter(n=>n.type==='button'),element=dialog.props.ref.current;
  assert.equal(dialog.props['aria-label'],'First figure');assert.equal(buttons[1].props.autoFocus,undefined);
+ const attrs=new Map();element.setAttribute=(name,value)=>attrs.set(name,value);
  buttons[0].props.onClick();assert.equal(element.open,true);assert.equal(buttons[1].props.ref.current.focusCount,1);
- dialog.props.onClick({target:{},currentTarget:element});assert.equal(element.open,true);dialog.props.onClick({target:element,currentTarget:element});assert.equal(element.open,false);
+ assert.equal(attrs.get('closedby'),'any');
+ element.getBoundingClientRect=()=>({top:10,left:10,right:200,bottom:200});
+ const outside={target:element,currentTarget:element,clientX:4,clientY:7,pointerId:1,button:0};
+ const inside={...outside,clientX:12,clientY:12};
+ dialog.props.onPointerDown(inside);dialog.props.onPointerUp(outside);assert.equal(element.open,true);
+ dialog.props.onPointerDown(outside);dialog.props.onPointerCancel();dialog.props.onPointerUp(outside);assert.equal(element.open,true);
+ dialog.props.onPointerDown(outside);dialog.props.onPointerUp(outside);assert.equal(element.open,false);
  buttons[0].props.onClick();buttons[1].props.onClick();assert.equal(element.open,false);h.unmount();assert.equal(element.listeners.size,0);
 });

@@ -80,7 +80,7 @@ for (const [status, code] of [[401, "deepseek_credential_invalid"], [402, "deeps
     const failure = () => new Response(`provider echoed ${key}`, { status });
     const h = harness(phase === "chat" ? [models, failure] : [failure]);
     const response = await h.route.POST(h.request());
-    assert.equal(response.status, status === 429 ? 429 : 502);
+    assert.equal(response.status, ({401:422, 402:402, 403:422, 429:429})[status] || 502);
     assert.deepEqual(await response.json(), { error: code, phase });
     assert.equal(response.headers.get("set-cookie"), null);
     assert.equal(response.headers.get("cache-control"), "private, no-store");

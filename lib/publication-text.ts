@@ -20,11 +20,13 @@ const mathMarkup = /<(?:[\w-]+:)?math\b|<tex-math\b|<script\b[^>]*\btype=["']mat
 /** Read the source representation of each formula once, before flattening publisher markup. */
 export function publicationText(value: string) {
   const formulas: string[] = [];
+  // Reserve a delimiter that cannot be introduced by decoded publisher entities.
+  const delimiter = "\0";
   const hold = (formula: string) => {
     if (!formula) return "";
-    return "\u0000" + (formulas.push(formula) - 1) + "\u0000";
+    return delimiter + (formulas.push(formula) - 1) + delimiter;
   };
-  const withMath = value
+  const withMath = value.replaceAll(delimiter, " ")
     .replace(/<alternatives\b[^>]*>([\s\S]*?)<\/alternatives>/gi, (all, body: string) => {
       const tex = body.match(/<tex-math\b[^>]*>([\s\S]*?)<\/tex-math>/i)?.[1];
       return tex ? hold(sourceFormula(tex)) : all;
@@ -41,7 +43,8 @@ export function publicationText(value: string) {
     .replace(/\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\$[^\r\n$]+\$/g,
       formula => /<\/?[a-z][\w:-]*(?=\s|>)/i.test(formula) ? formula : hold(decodePublicationEntities(formula)));
   return decodePublicationEntities(withMath.replace(/<\/?(?:p|div|li|list|tr|td|sec|br|title)\b[^>]*>/gi, " ").replace(/<[^>]*>/g, ""))
-    .replace(/\s+/g, " ").trim().replace(/\u0000(\d+)\u0000/g, (_all, index: string) => formulas[Number(index)] ?? "");
+    .replace(/\s+/g, " ").trim().split(delimiter)
+    .map((part, position) => position % 2 ? formulas[Number(part)] ?? "" : part).join("");
 }
 
 export function hasPublicationMath(value: string) {

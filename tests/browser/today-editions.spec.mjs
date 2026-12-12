@@ -693,7 +693,7 @@ test('Today offers direct recovery for a model hold and only enables it after su
    restored=true;
   }
   if(!['PATCH','GET'].includes(route.request().method()))return route.abort();
-  const response=await route.fetch({method:'GET',url:'http://127.0.0.1:'+(process.env.PI_BROWSER_TEST_PORT||8146)+'/api/monitor?spaceId=acceptance-library'}),data=await response.json();
+  const response=await page.request.get('/api/monitor?spaceId=acceptance-library',{maxRetries:1}),data=await response.json();
   const monitor={...data.monitor,status:restored?'idle':'error',error:restored?null:'deepseek_insufficient_balance',scanJob:null,
    automation:{...data.monitor.automation,userEnabled:true,paused:!restored,pauseReason:restored?null:'model_unavailable'}};
   return route.fulfill({json:{monitor}});

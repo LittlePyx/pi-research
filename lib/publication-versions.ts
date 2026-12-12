@@ -54,7 +54,7 @@ export function arxivPublicationUrl(value?: string | null) {
     } catch { return null; }
   }
   const clean = id?.replace(/\.pdf$/i, "").replace(/v\d+$/i, "").toLowerCase();
-  return clean && /^(?:\d{4}\.\d{4,5}|[a-z][a-z.\-]*\/\d{7})$/.test(clean) ? "https://arxiv.org/abs/" + clean : null;
+  return clean && /^(?:\d{4}\.\d{4,5}|[a-z][a-z.-]*\/\d{7})$/.test(clean) ? "https://arxiv.org/abs/" + clean : null;
 }
 
 export function candidateVersion(paper: RecordMetadata): PublicationVersion {

@@ -2,7 +2,7 @@
 import { workspaceFetch as fetch } from "../../lib/workspace-request";
 
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { WorkbookArtifact, WorkbookSource, WorkbookState } from "../../lib/research-workbook";
 import { workbookPaperLabel } from '../../lib/research-workbook';
 import { graphSelection, type GraphTaskContext } from "../../lib/graph-task";
@@ -83,7 +83,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
   };
   const dirty = JSON.stringify(artifact) !== JSON.stringify(state?.artifact?.value || emptyArtifact());
   const questionDirty = comparisonQuestion !== (state?.focusQuestion || '');
-  const refreshed = useRef(refreshKey);
+  const refreshed = useRef({userId,spaceId,trackId,initialWorkbookId,taskContext,refreshKey});
 
   if(restoredView.spaceId!==spaceId||restoredView.trackId!==trackId||restoredView.panel!==initialPanel||restoredView.focus!==initialFocus){
     setRestoredView({spaceId,trackId,panel:initialPanel,focus:initialFocus});
@@ -91,20 +91,29 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     setFocus(initialFocus);
   }
 
+  // Edits and selection updates must not trigger a fresh GET or replace a draft.
+  const readTarget = useEffectEvent((refreshOnly:boolean) => {
+    if (refreshOnly && (dirty || questionDirty)) return null;
+    return refreshOnly && state?.id ? state.id : initialWorkbookId;
+  });
+  const loaded = useEffectEvent((id:string)=>onWorkbookChange?.(id));
   useEffect(() => {
-    const refreshOnly = refreshed.current !== refreshKey; refreshed.current = refreshKey;
-    if(refreshOnly&&(dirty || questionDirty))return;
-    const readId = refreshOnly && state?.id ? state.id : initialWorkbookId;
+    const previous = refreshed.current;
+    const refreshOnly = previous.refreshKey !== refreshKey && previous.userId === userId && previous.spaceId === spaceId &&
+      previous.trackId === trackId && previous.initialWorkbookId === initialWorkbookId && previous.taskContext === taskContext;
+    refreshed.current = {userId,spaceId,trackId,initialWorkbookId,taskContext,refreshKey};
+    const readId = readTarget(refreshOnly);
+    if (readId === null) return;
     const abort = new AbortController(); const epoch = ++generation.current;
     setBusy("load"); setError(""); setSaveConflict(false); setDraftStored(true); setState(null); setArtifact(emptyArtifact()); setArtifactEditing(false); setMissing([]);
     if (!refreshOnly) setComparisonQuestion(taskContext?.question || '');
     fetch(`/api/research-workbook?spaceId=${encodeURIComponent(spaceId)}&trackId=${encodeURIComponent(trackId)}&workbookId=${encodeURIComponent(readId)}&selection=${taskContext ? "1" : "0"}&canonicalIds=${encodeURIComponent(taskContext?.papers.map(p=>p.canonicalId).join(",") || "")}&focus=${encodeURIComponent(taskContext?.question || "")}`, { signal: AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]) })
       .then(async r => { const data = await r.json() as WorkbookResponse; if (!r.ok) throw new Error(data.error || "Unable to load workbook"); return data; })
-      .then(data => { if (generation.current !== epoch) return; setState(data.workbook); migrateComparisonQuestionDraft(userId,spaceId,trackId,data.workbook.id||initialWorkbookId,data.workbook.focusQuestion||''); setComparisonQuestion(data.workbook.id ? data.workbook.focusQuestion || '' : taskContext?.question || ''); setVersions(data.versions); setArtifact(data.workbook.artifact?.value || emptyArtifact()); if (data.workbook.id) onWorkbookChange?.(data.workbook.id); const input=readComparisonInput(comparisonInputKey(userId,spaceId,trackId,data.workbook.id||initialWorkbookId),spaceId); if(input){const selection=graphSelection(data.workbook.candidates,input.papers.map(p=>p.canonicalId));setSelected(selection.selected);setMissing(selection.missing);if(!data.workbook.id)setComparisonQuestion(input.question);} else if (taskContext?.papers.length && !data.workbook.id) { const selection = graphSelection(data.workbook.candidates, taskContext.papers.map(p=>p.canonicalId)); setSelected(selection.selected); setMissing(selection.missing); } else setSelected(data.workbook.sources.length ? data.workbook.sources.map((s: WorkbookSource) => s.id) : data.workbook.candidates.filter((s: WorkbookSource) => s.routeMember).slice(0, 3).map((s: WorkbookSource) => s.id)); })
+      .then(data => { if (generation.current !== epoch) return; setState(data.workbook); migrateComparisonQuestionDraft(userId,spaceId,trackId,data.workbook.id||initialWorkbookId,data.workbook.focusQuestion||''); setComparisonQuestion(data.workbook.id ? data.workbook.focusQuestion || '' : taskContext?.question || ''); setVersions(data.versions); setArtifact(data.workbook.artifact?.value || emptyArtifact()); if (data.workbook.id) loaded(data.workbook.id); const input=readComparisonInput(comparisonInputKey(userId,spaceId,trackId,data.workbook.id||initialWorkbookId),spaceId); if(input){const selection=graphSelection(data.workbook.candidates,input.papers.map(p=>p.canonicalId));setSelected(selection.selected);setMissing(selection.missing);if(!data.workbook.id)setComparisonQuestion(input.question);} else if (taskContext?.papers.length && !data.workbook.id) { const selection = graphSelection(data.workbook.candidates, taskContext.papers.map(p=>p.canonicalId)); setSelected(selection.selected); setMissing(selection.missing); } else setSelected(data.workbook.sources.length ? data.workbook.sources.map((s: WorkbookSource) => s.id) : data.workbook.candidates.filter((s: WorkbookSource) => s.routeMember).slice(0, 3).map((s: WorkbookSource) => s.id)); })
       .catch(e => { if (!abort.signal.aborted && generation.current === epoch) setError(e.message); })
       .finally(() => { if (generation.current === epoch) setBusy(""); });
     return () => { abort.abort(); generation.current = epoch + 1; };
-  }, [spaceId, trackId, taskContext, initialWorkbookId, refreshKey, loadRetry]);
+  }, [userId, spaceId, trackId, taskContext, initialWorkbookId, refreshKey, loadRetry]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize the external clock after the server changes a retry deadline.

@@ -6,11 +6,16 @@ export function emptyReviewSummary(metrics:Record<string,number|undefined>={},lo
   const deep=metrics.deepReviewed===undefined?n("reviewed"):n("deepReviewed");
   const screened=metrics.screened===undefined?deep:n("screened");
   const pending=n("verificationPending"), waiting=n("awaitingAbstract"), failed=n("verificationFailed");
-  const missed=n("failedQueries"), total=n("checkedQueries"), deferred=n("deepDeferred");
-  const incomplete=missed>0 && total>0;
+  const total=n("checkedQueries"), missed=Math.min(total,n("failedQueries")), deferred=n("deepDeferred");
+  const incomplete=missed>0 && total>0 && !n("qualityContinuation");
   const progress=zh?"初筛 "+screened+" 篇 · 深评 "+deep+" 篇":"Screened "+screened+" · Reviewed "+deep;
   const counts=progress+(metrics.checked!==undefined?(zh?" · 核验 "+n("checked")+" 篇":" · Checked "+n("checked")):"");
-  const result=(headline:string,detail:string,code:string)=>({headline,detail,counts,code});
+  const coverage=zh?"检索覆盖有限，"+total+" 条来源查询中有 "+missed+" 条未完成。":
+    "Coverage was limited. "+missed+" of "+total+" source queries did not complete.";
+  const result=(headline:string,detail:string,code:string)=>({
+    headline,counts,code,
+    detail:incomplete&&code!=="source"&&code!=="library"?detail+(zh?"":" ")+coverage:detail,
+  });
   if (n("recommended")) return result(zh?"入选论文暂未显示":"Selected papers are not visible",
     zh?"可在论文库查看已入选的论文。":"Check the library for selected papers.","library");
   if (pending) return result(zh?pending+" 篇正在等待证据核验":pending+" awaiting verification",
@@ -26,8 +31,8 @@ export function emptyReviewSummary(metrics:Record<string,number|undefined>={},lo
   const delayedPassages=n("delayedPassages");
   if(delayedPassages && !n("publicationHeld") && (n("scopeFailed") || screened && !deep))
     return result(zh?"本轮暂无入选论文":"No papers selected this round",
-      zh?"现有证据不足。"+delayedPassages+" 篇暂未取得补充正文，可在论文库打开原文核对。":
-        "The available evidence was insufficient. Full-text checks were delayed for "+delayedPassages+" papers. Open the sources in the library.",
+      zh?(deep?"现有证据不足。":"初筛后暂无论文进入深评。")+delayedPassages+" 篇暂未取得补充正文，可在论文库核对原文。":
+        (deep?"Evidence was insufficient. ":"No paper proceeded to full review. ")+"Additional text was unavailable for "+delayedPassages+" papers. Check the originals in the library.",
       deep?"evidence":"screened");
   if (failed) {
     const held=n("publicationHeld");
@@ -40,7 +45,7 @@ export function emptyReviewSummary(metrics:Record<string,number|undefined>={},lo
         (zh?failed+" 篇未通过证据核验。可到论文库查看评审记录。":failed+" failed verification. Review records are available in the library."),"evidence");
   }
   if (!screened && incomplete) return result(missed>=total?(zh?"本轮检索未完成":"Search did not complete"):(zh?"部分检索未完成":"Search coverage was incomplete"),
-    zh?total+" 次来源请求中有 "+missed+" 次未成功，暂未取得可初筛的新论文。":missed+" of "+total+" source queries failed. No new paper reached screening.","source");
+    zh?total+" 条来源查询中有 "+missed+" 条未完成，暂未取得可初筛的新论文。":missed+" of "+total+" source queries did not complete. No new paper reached screening.","source");
   if (screened && !deep) return result(zh?"本轮暂无入选论文":"No papers selected this round",
     zh?"初筛后暂无论文进入深评。可查看候选记录，核对研究范围。":"No paper proceeded to full review. Check candidates against the research scope.","screened");
   if (deep) return result(zh?"本轮暂无入选论文":"No papers selected this round",

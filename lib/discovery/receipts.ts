@@ -19,9 +19,9 @@ export type HorizonReceipts={total:number;truncated:boolean;rows:Receipt[];faile
 export type Receipts=Partial<Record<Horizon,HorizonReceipts>>;
 export type FinalDisposition={key:string;status:"recommended"|"checking"|"evidence_failed"|"scope_failed"|"publication_hold"|"reviewed"};
 const outcomes=["recommended","checking","evidence_failed","scope_failed","publication_hold","reviewed"];
-const validKey=(id:unknown):id is string=>typeof id==="string" && id.length<=256 && !/[\s\x00-\x1f]/.test(id);
-const validDoi=(doi:string)=>!doi || /^10\.\d{4,9}\/[^\s\x00-\x1f]{1,186}$/i.test(doi);
-const validArxiv=(id:string)=>!id || /^(?:\d{4}\.\d{4,5}|[a-z][a-z.\-]*\/\d{7})$/.test(id);
+const validKey=(id:unknown):id is string=>typeof id==="string" && id.length<=256 && !/[\s\p{Cc}]/u.test(id);
+const validDoi=(doi:string)=>!doi || /^10\.\d{4,9}\/[^\s\p{Cc}]{1,186}$/iu.test(doi);
+const validArxiv=(id:string)=>!id || /^(?:\d{4}\.\d{4,5}|[a-z][a-z.-]*\/\d{7})$/.test(id);
 const count=(n:unknown)=>typeof n==="number" && Number.isSafeInteger(n) && n>=0 ? n : 0;
 const horizons=["days","months","years"] as const;
 const receiptLimit=450;

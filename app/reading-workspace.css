@@ -26,6 +26,7 @@
 .v2-app.pi-workspace .pi-editorial-today .pi-unread-heading { align-items:baseline; margin-bottom:12px; }
 .v2-app.pi-workspace .pi-editorial-today .pi-unread-heading h2 { margin:0; font-size:16px; font-weight:650; color:#202124; }
 .pi-unread-heading > span { flex-shrink:0; color:#62666d; font-size:13px; white-space:nowrap; }
+.pi-unread-recommendations .pi-curated-note { margin:0 0 12px; color:#565f66; font-size:14px; line-height:1.6; }
 .pi-recommendation-row:has(> .pi-figure-thumbnail) { display:grid; grid-template-columns:minmax(0,1fr) clamp(78px,14vw,124px); column-gap:clamp(10px,2vw,20px); align-items:start; }
 .pi-recommendation-row > div { min-width:0; overflow-wrap:anywhere; }
 .pi-recommendation-row > footer { grid-column:1/-1; min-width:0; }

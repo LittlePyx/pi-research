@@ -1,3 +1,4 @@
+import Link from "next/link";
 export const metadata = {title: "数据与隐私 · Pi Research"};
 const sections = [
   ["空间与设备", "Spaces and devices", "研究空间、文献记录、已保存的笔记和路线保存在站点云端。正式空间按所有者访问。浏览器保存访问身份、偏好及部分未提交的草稿。仅通过浏览器访问时，清除站点数据会影响找回资料。请在原浏览器连接 ChatGPT，以便跨设备恢复。", "Spaces, paper records, saved notes and routes are stored on the site server and scoped to their owner. Browser storage holds access information, preferences and some unsaved drafts. Connect ChatGPT in the original browser before clearing site data to enable recovery on another device."],
@@ -9,7 +10,7 @@ const sections = [
 export default async function Privacy({searchParams}:{searchParams:Promise<{lang?:string}>}) {
   const en=(await searchParams).lang==="en";
   return <main style={{maxWidth:"46rem",margin:"3rem auto",padding:"0 1.25rem",lineHeight:1.7}} lang={en?"en":"zh-CN"}>
-    <nav><a href="/">{en?"Back to Pi Research":"返回 Pi Research"}</a> · <a href={en?"/privacy":"/privacy?lang=en"}>{en?"中文":"English"}</a></nav>
+    <nav><Link href="/" prefetch={false}>{en?"Back to Pi Research":"返回 Pi Research"}</Link> · <a href={en?"/privacy":"/privacy?lang=en"}>{en?"中文":"English"}</a></nav>
     <h1>{en?"Data & privacy":"数据与隐私"}</h1>
     {sections.map(([zhTitle,enTitle,zhCopy,enCopy])=><section key={enTitle}><h2>{en?enTitle:zhTitle}</h2><p>{en?enCopy:zhCopy}</p></section>)}
     <h2>{en?"Support and data requests":"联系与数据请求"}</h2><p>{en?"For recovery, privacy or deletion assistance, email ":"找回资料、隐私咨询或清除请求，请联系 "}<a href="mailto:627875273@qq.com">627875273@qq.com</a>。</p>

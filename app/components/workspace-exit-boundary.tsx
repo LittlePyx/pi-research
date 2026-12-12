@@ -16,7 +16,7 @@ export function WorkspaceExitBoundary() {
     const view=()=>document.cookie.split(";").map(c=>c.trim()).find(c=>c.startsWith("pi_workspace_view=")) || "";
     const initial=view();
     let channel:BroadcastChannel|undefined;
-    try{channel=new BroadcastChannel("pi-workspace-view")}catch{}
+    try{channel=new BroadcastChannel("pi-workspace-view")}catch{/* Focus, storage and visibility checks remain active. */}
     const check=()=>{
       if(landing)return;
       const signedOut=exited();
@@ -26,13 +26,18 @@ export function WorkspaceExitBoundary() {
       location.replace(signedOut?"/signed-out":"/");
     };
     if(initial){
+      let clearImages=false;
       try{
         if(localStorage.getItem(signalKey)!==initial){
-          removePrivateItems(localStorage);removePrivateItems(sessionStorage);
+          clearImages=true;
+          removePrivateItems(localStorage);
+          removePrivateItems(sessionStorage);
           localStorage.setItem(signalKey,initial);
-          if("caches" in window)void caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("pi-")).map(k=>caches.delete(k)))).catch(()=>{});
         }
-      }catch{}
+      }catch{/* If the owner cannot be checked, also discard local paper images. */
+        clearImages=true;
+      }
+      if(clearImages&&"caches" in window)void caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("pi-")).map(k=>caches.delete(k)))).catch(()=>{});
       channel?.postMessage(initial);
     }
     if(channel)channel.onmessage=check;

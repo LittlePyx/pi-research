@@ -100,7 +100,7 @@ test('reader gets only approved current evidence, with a link supplied by the so
  assert.equal(audit.passed,true,JSON.stringify(audit.failures));
  const record={...item,verificationStatus:'verified',verificationJson:JSON.stringify({scopeEvidence:audit,internal:'secret'})};
  const refs=readingCriteria(record);
- assert.deepEqual(refs[0].citations.map(({context,...v})=>v),[{quote:primary.quote},{quote:'We prove an upper bound',sourceUrl:documentUrl+'#S2.T3'}]);
+ assert.deepEqual(refs[0].citations.map(({quote,sourceUrl})=>sourceUrl?{quote,sourceUrl}:{quote}),[{quote:primary.quote},{quote:'We prove an upper bound',sourceUrl:documentUrl+'#S2.T3'}]);
  assert.ok(item.abstractText.includes(refs[0].citations[0].context));
  assert.match(refs[0].citations[1].context,/singular value gap/);
  assert.deepEqual(readingCriteria({...record,verificationStatus:'degraded'}),[]);

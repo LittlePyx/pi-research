@@ -1,7 +1,7 @@
 import {MathText} from "./math-text";
 import {InterfaceIcon} from "./interface-icon";
 import {plainMathText} from "../../lib/math-text";
-import {useEffect,useState} from 'react';
+import {useEffect,useEffectEvent,useState} from 'react';
 import { workspaceFetch as fetch } from '../../lib/workspace-request';
 import type {RouteSelection} from './use-route-selection';
 
@@ -20,7 +20,8 @@ export function LibraryComparisonControls({spaceId,trackId,locale,selection,onTr
   },[spaceId,retry]);
   const loaded=remote.spaceId===spaceId&&!remote.failed;
   const route=loaded?remote.routes.find(route=>route.id===trackId):undefined;
-  useEffect(()=>{if(route?.question)selection.seedQuestion(route.question,true);},[spaceId,trackId,route?.question]);
+  const seed = useEffectEvent((question:string)=>selection.seedQuestion(question,true));
+  useEffect(()=>{if(route?.question)seed(route.question);},[spaceId,trackId,route?.question]);
   return <section className="pi-library-comparison" aria-label={graph?(zh?'从图谱开始比较':'Compare from the graph'):(zh?'从论文库开始比较':'Compare from the library')}>
     <div className="pi-library-task-heading">
       <span className="pi-library-compare-mark"><InterfaceIcon name="synthesis"/></span>

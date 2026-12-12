@@ -30,8 +30,15 @@ function probeFailure(error: unknown) {
   const phase = error instanceof DeepSeekProbeError ? error.phase : undefined;
   const upstreamStatus = error instanceof DeepSeekProbeError ? error.upstreamStatus : undefined;
   console.warn("model_connection_probe_failed", { code, phase, upstreamStatus });
+  // Reserve 401 and 403 for workspace access. A rejected model credential
+  // can be corrected in this dialog and does not signal a gateway outage.
+  const status = code === "deepseek_timeout" ? 504
+    : code === "deepseek_rate_limited" ? 429
+    : code === "deepseek_insufficient_balance" ? 402
+    : code === "deepseek_credential_invalid" || code === "deepseek_access_denied" ? 422
+    : 502;
   return Response.json({ error: code, phase }, {
-    status: code === "deepseek_timeout" ? 504 : code === "deepseek_rate_limited" ? 429 : 502,
+    status,
     headers: { "Cache-Control": "private, no-store" },
   });
 }

@@ -1,6 +1,6 @@
 // Equivalences describe methods and targets, independent of journal, title and identifier.
 const krylov=/\bkrylov\b|克雷洛夫/iu;
-const lowRank=/low[- ]rank|rank[\s$\-]*(?:k|r)\b.{0,25}approximat|truncated.{0,18}(?:svd|singular)|低秩|截断.{0,8}奇异值/iu;
+const lowRank=/low[- ]rank|rank[\s$-]*(?:k|r)\b.{0,25}approximat|truncated.{0,18}(?:svd|singular)|低秩|截断.{0,8}奇异值/iu;
 const temperature=/temperatures?|气温|温度/iu;
 const trees=/tree[-‐– ]rings?|latewood density|wood density|ring widths?|\bMXD\b|树轮|木材密度/iu;
 const cache=/\bcach(?:e|es|ing|ed)\b|缓存/iu;

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { workspaceFetch } from "../../lib/workspace-request";
 import { readDesignReview, readRouteChoice, type DesignReview, type RouteChoice } from "../../lib/route-design";
 import "./route-designer.css";
@@ -18,14 +18,15 @@ export function RouteDesigner({spaceId,userId,name,description,first,locale,onCr
   spaceId:string;userId:string;name:string;description:string;first:boolean;draftScope?:string;locale:"zh"|"en";onCreated:(id:string)=>void;
 }){
   const zh=locale==="zh", key="pi-route-design-v1:"+userId+":"+spaceId+(draftScope?":"+draftScope:"");
-  const [draft,setDraft]=useState<Draft|null>(null);
+  // Parents key this editor by workspace (and route for a reading branch).
+  // Revalidating the route list must not replace a draft being edited.
+  const [draft,setDraft]=useState<Draft>(()=>restore(key,{
+    mode:first?"open":"quiet",description:description||name,notes:[],review:null,detail:"",routes:[],choice:0
+  }));
+  const groupId=useId();
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[storageError,setStorageError]=useState(false);
   const controller=useRef<AbortController|null>(null);
-  useEffect(()=>{
-    setDraft(restore(key,{mode:first?"open":"quiet",description:description||name,notes:[],review:null,detail:"",routes:[],choice:0}));
-    return ()=>controller.current?.abort();
-  },[key]); // A refreshed route list must not reset an active design.
-  if(!draft)return null;
+  useEffect(()=>()=>controller.current?.abort(),[]);
   const d=draft, review=d.review, route=d.routes[d.choice];
   function save(patch:Partial<Draft>){
     const value={...d,...patch};setDraft(value);
@@ -73,7 +74,7 @@ export function RouteDesigner({spaceId,userId,name,description,first,locale,onCr
       <button className="pi-design-primary" disabled={!d.description.trim()} onClick={()=>void generate(false)}>{zh?"帮我梳理方向":"Explore my direction"}</button></>}
     {review&&!d.routes.length&&<>
       <label>{zh?"你想做的事 · 可修改":"Your goal · editable"}<textarea rows={2} maxLength={700} value={review.understanding} onChange={e=>save({review:{...review,understanding:e.target.value}})}/></label>
-      {review.suggestion&&<p><strong>{zh?"Pi 建议":"Pi suggests"}</strong>　{review.suggestion}</p>}
+      {review.suggestion&&<p><strong>{zh?"Pi 建议":"Pi suggests"}</strong> {review.suggestion}</p>}
       {review.question&&<div className="pi-design-options"><h3>{review.question}</h3>
       {review.options.length>5?<label>{zh?"搜索或选择，也可以直接输入":"Search, choose or type"}<input list="pi-design-options" maxLength={600} value={d.detail} onChange={e=>save({detail:e.target.value})}/><datalist id="pi-design-options">{review.options.map(x=><option key={x} value={x}/>)}</datalist></label>:
         review.options.map(x=><button key={x} aria-pressed={d.detail===x} onClick={()=>save({detail:x})}>{x}</button>)}</div>}
@@ -81,9 +82,9 @@ export function RouteDesigner({spaceId,userId,name,description,first,locale,onCr
       {d.detail.trim()?<button className="pi-design-primary" onClick={()=>void generate(false,d.detail)}>{zh?"按补充重新整理":"Update my focus"}</button>:
         <button className="pi-design-primary" disabled={!review.understanding.trim()} onClick={()=>void generate(true)}>{zh?"按这个理解推荐路线":"Recommend routes for this goal"}</button>}
       <button onClick={()=>save({review:null,notes:[],detail:""})}>{zh?"修改最初描述":"Edit original description"}</button></>}
-    {d.routes.length>0&&<><p>{review?.understanding}</p><div className="pi-design-routes">{d.routes.map((item,i)=><label className="pi-design-choice" key={i}>
-      <input type="radio" name="pi-design-route" checked={d.choice===i} onChange={()=>save({choice:i})}/><span>
-      <small>{i===0?(zh?"建议先走":"Recommended first"):(zh?"备选":"Alternative")}</small><strong>{item.title}</strong><span>{item.question}</span><span>{item.reason}</span><span><b>{zh?"第一步":"First step"}</b>　{item.firstStep}</span></span></label>)}</div>
+    {d.routes.length>0&&<><p>{review?.understanding}</p><div className="pi-design-routes">{d.routes.map((item,i)=><label aria-label={item.title} htmlFor={groupId+"-"+i} className="pi-design-choice" key={i}>
+      <input id={groupId+"-"+i} type="radio" name={groupId} checked={d.choice===i} onChange={()=>save({choice:i})}/><span>
+      <small>{i===0?(zh?"建议先走":"Recommended first"):(zh?"备选":"Alternative")}</small><strong>{item.title}</strong><span>{item.question}</span><span>{item.reason}</span><span><b>{zh?"第一步":"First step"}</b> {item.firstStep}</span></span></label>)}</div>
       <button className="pi-design-primary" disabled={!route} onClick={()=>void confirm()}>{zh?"采用这条路线":"Create selected route"}</button>
       <button onClick={()=>save({routes:[]})}>{zh?"调整我的需求":"Refine my goal"}</button></>}
     </fieldset>
@@ -95,13 +96,18 @@ export function RouteDesigner({spaceId,userId,name,description,first,locale,onCr
 export function ReadingBranch({spaceId,userId,trackId,name,papers,locale,onCreated}:{
   spaceId:string;userId:string;trackId:string;name:string;papers:{id:string;title:string}[];locale:"zh"|"en";onCreated:(id:string)=>void
 }){
-  const zh=locale==="zh", [open,setOpen]=useState(false), [hidden,setHidden]=useState(false);
+  const zh=locale==="zh", [open,setOpen]=useState(false);
   const recent=papers.slice(0,3);
   const signature=recent.map(p=>p.id).sort().join("|");
   const key="pi-design-reading:"+userId+":"+spaceId+":"+trackId;
-  useEffect(()=>{try{setHidden(localStorage.getItem(key)===signature)}catch{}},[key,signature]);
-  if(recent.length<2||hidden)return null;
-  function dismiss(){setHidden(true);try{localStorage.setItem(key,signature)}catch{}}
+  const [hidden,setHidden]=useState(()=>{
+    try{return localStorage.getItem(key)}catch{return null}
+  });
+  if(recent.length<2||hidden===signature)return null;
+  function dismiss(){
+    setHidden(signature);
+    try{localStorage.setItem(key,signature)}catch{/* Still dismiss for this tab. */}
+  }
   return <section className="pi-designer"><header><h2>{zh?"从已读论文里细分方向":"Narrow your focus from your reading"}</h2>
     <button onClick={dismiss}>{zh?"稍后":"Later"}</button></header>
     <p>{zh?"你在这条路线上读过这些论文。想从中挑一个问题单独跟踪吗？":"Would you like to follow one question from these papers separately?"}</p>

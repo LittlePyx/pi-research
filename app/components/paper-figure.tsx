@@ -14,6 +14,18 @@ const storedThumbnail=(url:string)=>url.startsWith('/api/library-thumbnail?');
 const asset=(url:unknown)=>https(url)||(typeof url==='string'&&(inlineFigure(url)||storedThumbnail(url)||/^\/brief-demo\/[\w.-]+\.(?:png|jpe?g|webp|svg)$/.test(url)));
 const figureKey=(figure:Figure)=>[figure.sourceUrl,figure.label,figure.version,inlineFigure(figure.url)?'inline':figure.url].join(':');
 
+function whenVisible(element:Element,rootMargin:string,show:()=>void){
+ if(typeof IntersectionObserver==='undefined'){
+  const timer=setTimeout(show,0);
+  return ()=>clearTimeout(timer);
+ }
+ const observer=new IntersectionObserver(entries=>{
+  if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();show()}
+ },{rootMargin});
+ observer.observe(element);
+ return ()=>observer.disconnect();
+}
+
 function validPdf(pdf?:PaperFigurePdf):pdf is PaperFigurePdf {
  return Boolean(pdf&&https(pdf.url)&&(pdf.sourceUrl===undefined||https(pdf.sourceUrl))&&typeof pdf.credit==='string'&&
    ['published','preprint','accepted'].includes(pdf.version)&&Array.isArray(pdf.figures)&&pdf.figures.length<=4&&
@@ -55,6 +67,12 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  const [decodedOriginal,setDecodedOriginal]=useState<string>();
  const [failedOriginal,setFailedOriginal]=useState<string>();
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
+ const backdropPointer=useRef<number|null>(null);
+ const isBackdrop=(event:React.PointerEvent<HTMLDialogElement>)=>{
+  if(event.target!==event.currentTarget||'closedBy' in event.currentTarget)return false;
+  const box=event.currentTarget.getBoundingClientRect();
+  return event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom;
+ };
  const title=figure.label==='GA'?(zh?'图文摘要':'Graphical abstract'):figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
  const caption=(!zh&&figure.captionEn)||figure.caption;
  const optica=figure.license==='optica-vor-oa';
@@ -74,12 +92,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  // Only the lead starts eagerly. Other large previews upgrade near the viewport.
  useEffect(()=>{
   if(!progressive||!lazy||!fullSizePreview||nearViewport||!artwork.current)return;
-  if(typeof IntersectionObserver==='undefined'){setNearViewport(true);return}
-  const observer=new IntersectionObserver(entries=>{
-   if(entries.some(entry=>entry.isIntersecting)){setNearViewport(true);observer.disconnect()}
-  },{rootMargin:'160px 0px'});
-  observer.observe(artwork.current);
-  return()=>observer.disconnect();
+  return whenVisible(artwork.current,'160px 0px',()=>setNearViewport(true));
  },[progressive,lazy,fullSizePreview,nearViewport]);
  useEffect(()=>{
   if(!progressive||!fullSizePreview||previewFailed||(lazy&&!nearViewport))return;
@@ -115,7 +128,12 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
   {figure.sourceUrl&&<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图':'View original figure'}</a>}
  </div>;
  return <figure ref={artwork} className={thumbnail?'pi-poster-figure pi-figure-thumbnail':'pi-poster-figure'}>
-  <button type="button" onClick={()=>{setEnlarged(true);dialog.current?.showModal();closeButton.current?.focus()}} aria-label={zh?'放大'+title:figure.label?'Enlarge figure '+figure.label:'Enlarge first figure'}>
+  <button type="button" onClick={()=>{
+   setEnlarged(true);
+   dialog.current?.setAttribute('closedby','any');
+   dialog.current?.showModal();
+   closeButton.current?.focus();
+  }} aria-label={zh?'放大'+title:figure.label?'Enlarge figure '+figure.label:'Enlarge first figure'}>
    {imagePanels(false)}
    {!thumbnail&&<span>{title} · {zh?'点击放大':'Enlarge'}</span>}
   </button>
@@ -131,7 +149,14 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
   </small>
    {links?.map(item=><small key={item.sourceUrl}><FigureSourceLink item={item} zh={zh}/></small>)}
   </figcaption>}
-  <dialog ref={dialog} className="pi-figure-dialog" aria-label={title} onClose={()=>setEnlarged(false)} onClick={event=>{if(event.target===event.currentTarget)event.currentTarget.close()}}>
+  <dialog ref={dialog} className="pi-figure-dialog" aria-label={title}
+   onPointerDown={event=>{backdropPointer.current=event.button===0&&isBackdrop(event)?event.pointerId:null}}
+   onPointerCancel={()=>{backdropPointer.current=null}}
+   onPointerUp={event=>{
+    if(backdropPointer.current===event.pointerId&&isBackdrop(event))event.currentTarget.close();
+    backdropPointer.current=null;
+   }}
+   onClose={()=>{backdropPointer.current=null;setEnlarged(false)}}>
    <button ref={closeButton} className="pi-figure-close" type="button" onClick={()=>dialog.current?.close()} aria-label={zh?'关闭图片':'Close figure'}>×</button>
    {enlarged&&imagePanels(true)}
    <p><MathText>{caption}</MathText></p>
@@ -180,12 +205,7 @@ export function RoutePaperFigure({spaceId,paperId,reference,locale,readingCue}:{
  useEffect(()=>{
   const element=anchor.current;
   if(!element)return;
-  if(typeof IntersectionObserver==='undefined'){setNear(true);return}
-  const observer=new IntersectionObserver(entries=>{
-   if(entries.some(entry=>entry.isIntersecting)){setNear(true);observer.disconnect()}
-  },{rootMargin:'240px'});
-  observer.observe(element);
-  return ()=>observer.disconnect();
+  return whenVisible(element,'240px',()=>setNear(true));
  },[]);
  const identity=figureSourceIdentity(reference.sourceUrl);
  const matches=(item:{label?:string;sourceUrl:string})=>item.label?.toUpperCase()===reference.label&&
@@ -255,12 +275,22 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
   rail.current.scrollTo({left:slide.offsetLeft,
    behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
  };
+ const navigate=(event:React.KeyboardEvent<HTMLButtonElement>,index:number)=>{
+  if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+  const destination=event.key==='Home'?0:event.key==='End'?figures.length-1:
+   event.key==='ArrowLeft'?index-1:event.key==='ArrowRight'?index+1:undefined;
+  if(destination===undefined||destination<0||destination>=figures.length)return;
+  event.preventDefault();
+  const target=event.currentTarget.parentElement?.children[destination];
+  if(target instanceof HTMLButtonElement)target.focus();
+  jump(destination);
+ };
  return <section className="pi-figure-gallery" aria-label={zh?'论文原图':'Original figures'}>
   <header><h2>{zh?'论文原图':'Original figures'}</h2>
    <span className="pi-figure-gallery-position" aria-live="polite">{active+1} / {figures.length}</span>
   </header>
   <div className="pi-figure-carousel">
-   <div className="pi-figure-rail" ref={rail} role="group" aria-label={zh?'滑动或用方向键切换图片':'Swipe or use arrow keys to change figures'} tabIndex={0}
+   <div className="pi-figure-rail" ref={rail} role="group" aria-label={zh?'滑动切换图片':'Swipe to change figures'}
    onTouchStart={event=>{
     const point=event.touches.length===1?event.touches[0]:null;
     touch.current=point?{x:point.clientX,y:point.clientY}:null;
@@ -275,11 +305,6 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
     if(Math.abs(horizontal)>=44&&Math.abs(horizontal)>1.5*Math.abs(vertical))jump(direction.current+(horizontal<0?1:-1));
    }}
    onTouchCancel={()=>{touch.current=null}}
-   onKeyDown={event=>{
-    if(event.target!==event.currentTarget||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-    event.preventDefault();
-    jump(event.key==='Home'?0:event.key==='End'?figures.length-1:direction.current+(event.key==='ArrowRight'?1:-1));
-   }}
    onScroll={event=>{
     const viewport=event.currentTarget;
     const width=viewport.clientWidth;
@@ -300,7 +325,7 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
    </button>
   </div>
   <div className="pi-figure-gallery-index" role="group" aria-label={zh?'选择图号':'Choose a figure'}>
-   {figures.map((figure,index)=><button type="button" key={figureKey(figure)} onClick={()=>jump(index)} aria-current={index===active?'true':undefined}>
+   {figures.map((figure,index)=><button type="button" key={figureKey(figure)} aria-keyshortcuts="ArrowLeft ArrowRight Home End" onKeyDown={event=>navigate(event,index)} onClick={()=>jump(index)} aria-current={index===active?'true':undefined}>
     {figure.label==='GA'?(zh?'图文摘要':'Graphical abstract'):(zh?'图 ':'Fig. ')+(figure.label||index+1)}
    </button>)}
   </div>
@@ -315,7 +340,6 @@ function PdfRecoveredFigure({pdf,alternates,endpoint,locale,detail,thumbnail,tod
  useEffect(()=>{
   const abort=new AbortController();
   let retryTimer:ReturnType<typeof setTimeout>|undefined;
-  setSaveFailed(false);
   const recover=(allowRetry:boolean)=>{
    const run=()=>{
     return import('../../lib/paper-pdf-crop').then(async module=>{
@@ -353,7 +377,7 @@ function PdfRecoveredFigure({pdf,alternates,endpoint,locale,detail,thumbnail,tod
   return()=>{abort.abort();clearTimeout(retryTimer)};
  },[endpoint,pdf,alternates,detail,attempt,today]);
  if(recovered)return <><OriginalFigure figure={recovered} locale={locale} detail={detail} thumbnail={thumbnail}/>
-  {detail&&saveFailed&&<button type="button" onClick={()=>setAttempt(value=>value+1)}>{locale==='zh'?'重试保存配图':'Retry saving figure'}</button>}</>;
+  {detail&&saveFailed&&<button type="button" onClick={()=>{setSaveFailed(false);setAttempt(value=>value+1)}}>{locale==='zh'?'重试保存配图':'Retry saving figure'}</button>}</>;
  if(thumbnail)return null;
  const zh=locale==='zh';
  return <div className="pi-paper-figure-state" role="status">
@@ -439,12 +463,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  const complete=Boolean(initial?.figure);
  useEffect(()=>{
   if(lookupReady||demo||known||!placeholder.current)return;
-  if(typeof IntersectionObserver==='undefined'){setVisible(true);return}
-  const observer=new IntersectionObserver(entries=>{
-   if(entries.some(entry=>entry.isIntersecting)){setVisible(true);observer.disconnect()}
-  },{rootMargin:today?'160px 0px':'800px'});
-  observer.observe(placeholder.current);
-  return()=>observer.disconnect();
+  return whenVisible(placeholder.current,today?'160px 0px':'800px',()=>setVisible(true));
  },[lookupReady,demo,known,today]);
  useEffect(()=>{
   if(demo||known||!lookupReady||!coversReady)return;

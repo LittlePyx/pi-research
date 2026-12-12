@@ -50,7 +50,7 @@ export function TodayEditionPicker({ editions, value, locale, compact = false, d
     setOpen(false);
   }
 
-  function handleKeys(event: KeyboardEvent<HTMLDivElement>) {
+  function handleKeys(event: KeyboardEvent<HTMLButtonElement>) {
     if (open && event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -68,17 +68,17 @@ export function TodayEditionPicker({ editions, value, locale, compact = false, d
     buttons[Math.max(0, Math.min(buttons.length - 1, current + step))]?.focus();
   }
 
-  return <div className="pi-edition-picker" ref={root} onKeyDown={handleKeys} onBlur={event => {
+  return <div className="pi-edition-picker" ref={root} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
-    <button ref={trigger} type="button" className="pi-edition-trigger" aria-label={disabled ? label : label + " · " + selectedLabel}
+    <button ref={trigger} onKeyDown={handleKeys} type="button" className="pi-edition-trigger" aria-label={disabled ? label : label + " · " + selectedLabel}
       disabled={disabled} title={disabled ? label : selectedLabel}
       aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => open ? close() : setOpen(true)}>
       <span className="pi-edition-label">{visibleLabel}</span><span className="pi-edition-chevron" aria-hidden="true" />
     </button>
     {open && <ul className="pi-edition-list pi-action-list" id={panelId} ref={panel} aria-label={label}>
       {choices.map(choice => <li key={choice.id}>
-        <button type="button" aria-current={choice.id === value ? "true" : undefined}
+        <button type="button" onKeyDown={handleKeys} aria-current={choice.id === value ? "true" : undefined}
           data-edition-id={choice.id} onClick={() => { close(); onChange(choice.id); }}>
           <span>{choice.date}{choice.source && <small>{choice.source}</small>}</span>
           {choice.id === value && <span className="pi-edition-check" aria-hidden="true">✓</span>}

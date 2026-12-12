@@ -53,6 +53,7 @@ test('arXiv MathML and its TeX annotation represent one formula each', () => {
 test('publisher XML alternatives, angle brackets and display environments retain their math source', () => {
   assert.equal(publicationText('<p>Assume <inline-formula><alternatives><tex-math><![CDATA[$x<2$]]></tex-math><mml:math><mml:mi>duplicate</mml:mi></mml:math></alternatives></inline-formula>.</p>'), 'Assume $x<2$.');
   assert.equal(publicationText('<p>Assume $x<2$ and $y>3$.</p>'), 'Assume $x<2$ and $y>3$.');
+  assert.equal(publicationText('<p>Input \u00000\u0000 before <tex-math>x</tex-math></p>'), 'Input 0 before \\(x\\)');
   const display = renderMathText(String.raw`Proof: \begin{equation}f_1=x^2\end{equation}`).find(part => part.html);
   assert.equal(display?.display, true);
   assert.match(display?.html || '', /katex-display/);

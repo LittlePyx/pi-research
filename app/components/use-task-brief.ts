@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {readSavedJson,SavedReadError,savedReadFailure} from '../../lib/saved-read';
 import type {TaskBriefView,TodayArchive} from '../../lib/task-brief';
 
@@ -25,15 +25,14 @@ export function useTaskBrief(spaceId:string,enabled:boolean,refresh:string,editi
  const [saved,setSaved]=useState<(BriefResponse&{spaceId:string;edition?:string})|null>(null);
  const [failedKey,setFailedKey]=useState<string|null>(null),[revision,setRevision]=useState(0);
  const version=useRef(0),key=JSON.stringify([spaceId,edition,revision]);
+ const requestedLatest=enabled&&edition==='';
+ const cached=useMemo(()=>requestedLatest?cachedEdition(spaceId):null,[requestedLatest,spaceId]);
+ const [accessLost,setAccessLost]=useState<string|null>(null);
  useEffect(()=>{
   version.current++;
   if(!enabled)return;
   const abort=new AbortController();
   let checking=false;
-  if(edition===''){
-   const cached=cachedEdition(spaceId);
-   if(cached?.brief)setSaved(current=>current?.spaceId===spaceId&&current.edition===edition?current:{...cached,spaceId,edition});
-  }
   const load=()=>{
    if(checking)return;
    checking=true;
@@ -43,7 +42,7 @@ export function useTaskBrief(spaceId:string,enabled:boolean,refresh:string,editi
     decodeTaskBrief,abort.signal,true)
     .then(data=>{
      if(!current())return;
-     setSaved({spaceId,edition,...data});setFailedKey(null);
+     setSaved({spaceId,edition,...data});setFailedKey(null);setAccessLost(null);
      if(edition==='')try{
       if(data.brief)sessionStorage.setItem(cacheKey,JSON.stringify({spaceId,time:Date.now(),data}));
       else if(cachedEdition(spaceId))sessionStorage.removeItem(cacheKey);
@@ -53,7 +52,7 @@ export function useTaskBrief(spaceId:string,enabled:boolean,refresh:string,editi
      if(!current())return;
      const kind=savedReadFailure(error);
      if(kind==='access'||kind==='missing'){
-      setSaved(current=>current?.spaceId===spaceId?null:current);
+      setSaved(current=>current?.spaceId===spaceId?null:current);setAccessLost(spaceId);
       try{if(cachedEdition(spaceId))sessionStorage.removeItem(cacheKey)}catch{/* Browser storage is optional. */}
      }
      setFailedKey(key);
@@ -75,8 +74,10 @@ export function useTaskBrief(spaceId:string,enabled:boolean,refresh:string,editi
   };
  },[spaceId,enabled,refresh,edition,key]);
  const matching=saved?.spaceId===spaceId&&saved?.edition===edition,error=enabled&&failedKey===key;
- return {brief:matching?saved.brief:null,archive:saved?.spaceId===spaceId?saved.archive:undefined,
-  loading:enabled&&!matching&&!error,error,reload:()=>setRevision(value=>value+1),patchPaper:(paperId:string,changes:Partial<TaskBriefView['currentStates'][number]>)=>{
+ const fallback=accessLost!==spaceId&&cached?.brief?cached:null;
+ const current=matching?saved:fallback;
+ return {brief:current?.brief??null,archive:current?.archive??(saved?.spaceId===spaceId?saved.archive:undefined),
+  loading:enabled&&!current&&!error,error,reload:()=>setRevision(value=>value+1),patchPaper:(paperId:string,changes:Partial<TaskBriefView['currentStates'][number]>)=>{
   if(edition!==undefined)return;
   version.current++;
   setSaved(current=>current?.spaceId===spaceId&&current.brief?{...current,brief:{...current.brief,currentStates:current.brief.currentStates.map(s=>s.paperId===paperId?{...s,...changes}:s)}}:current);

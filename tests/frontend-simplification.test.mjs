@@ -24,7 +24,7 @@ test("primary pages use progressive disclosure instead of repeating internal pro
 });
 
 test("route workspace keeps one decision surface and moves supporting context behind calm navigation", async () => {
-  const [app, css] = await Promise.all([readFile(appUrl, "utf8"), readFile(cssUrl, "utf8")]);
+  const app = await readFile(appUrl, "utf8");
   const workspace = app.slice(app.indexOf('{(view === "thread-detail"'), app.indexOf('{(view === "learn"'));
 
   assert.doesNotMatch(workspace, /ResearchLeadDecisionPanel|v2-route-agenda-panel/);

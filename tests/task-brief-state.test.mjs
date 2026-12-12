@@ -8,7 +8,7 @@ const savedReadCode=ts.transpileModule(readFileSync(new URL('../lib/saved-read.t
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 function harness(){
  const cells=[],effects=[],requests=[];let index=0,state;
- const hooks={useState(initial){const i=index++;cells[i]??={value:initial};return[cells[i].value,v=>{cells[i].value=typeof v==='function'?v(cells[i].value):v}]},useRef(initial){const i=index++;cells[i]??={current:initial};return cells[i]},useEffect(fn,deps){const i=index++,old=cells[i];if(!old||deps.some((v,n)=>v!==old.deps[n]))effects.push(()=>{old?.cleanup?.();cells[i]={deps,cleanup:fn()}})}};
+ const hooks={useMemo(fn,deps){const i=index++,old=cells[i];if(!old||deps.some((v,n)=>v!==old.deps[n]))cells[i]={deps,value:fn()};return cells[i].value},useState(initial){const i=index++;cells[i]??={value:initial};return[cells[i].value,v=>{cells[i].value=typeof v==='function'?v(cells[i].value):v}]},useRef(initial){const i=index++;cells[i]??={current:initial};return cells[i]},useEffect(fn,deps){const i=index++,old=cells[i];if(!old||deps.some((v,n)=>v!==old.deps[n]))effects.push(()=>{old?.cleanup?.();cells[i]={deps,cleanup:fn()}})}};
  const mod={exports:{}};
  // Run the real saved-read decoder and cancellation logic against deferred HTTP responses.
  const savedRead={exports:{}};

@@ -3,7 +3,7 @@ import { routeScopeRevisionPrefix } from "../lib/research-route-evolution";
 import {plainMathText} from "../lib/math-text";
 import './workspace-access.css';
 import {WorkspaceWelcome} from './components/workspace-welcome';
-import {workspaceBootstrap} from '../lib/workspace-bootstrap';
+import {WorkspaceLoading} from './components/workspace-loading';
 import {WorkspacePanelBoundary} from "./components/workspace-panel-boundary";
 import {WorkspaceAccess} from './components/workspace-access';
 import {SpaceManagementList,type ManagedSpace} from './components/space-management-list';
@@ -12,7 +12,7 @@ import {PaperPanelNavigation} from './components/paper-panel-navigation';
 import {paperOverview} from '../lib/paper-overview';
 import {editorialPaperFigure,isMetropolitanFibrePaper} from '../lib/editorial-paper-figure';
 import type {PaperPanel} from '../lib/workspace-navigation';
-import {initializeWorkspaceSession} from '../lib/workspace-initialization';
+import {readWorkspaceStartup, type WorkspaceSpace as Space, type WorkspaceStartup} from '../lib/workspace-startup';
 import type {WorkspaceSession} from '../lib/workspace-identity';
 import "./today-focus.css";
 import {useLiveRecommendations} from "./components/use-live-recommendations";
@@ -92,7 +92,7 @@ import { shouldReclaimMonitorLease } from "../lib/monitor-follower-control.mjs";
 import { shouldBlockManualMonitorStart } from "../lib/monitor-runtime-control.mjs";
 import { shanghaiDateKey, todayMonitorWakeAt } from "../lib/monitor-automation.mjs";
 import { modelConnectionFailureState, modelConnectionProblemCopy } from "../lib/model-connection-state";
-import { modelSettingsRequest } from "../lib/model-settings-request";
+import { ModelSettingsRejection, modelSettingsRequest } from "../lib/model-settings-request";
 import { activateModalFocus } from "../lib/modal-focus";
 import { briefPaperEntries, remainingBriefEntries, coverageIdentity, scanDisplayProgress, scanFunnel, isReadReference, resumeReading, readingQueueExclusions, nextReadingPaperId } from "../lib/today-presentation.mjs";
 import { TodayContinuation } from './components/today-continuation';
@@ -159,16 +159,6 @@ type LibrarySort = "priority" | "newest" | "published" | "quality";
 type ResearchMapMode = "directions" | "papers";
 type PaperNetworkBuildPhase = "verified" | "pi" | null;
 const SHOW_INTERNAL_QUALITY_UI = false;
-type Space = {
-  id: string;
-  name: string;
-  memberName: string;
-  description: string;
-  accent: string;
-  preferredLocale?: string;
-  createdAt?: string;
-  deletedAt?:string;
-};
 type User = { userId: string; displayName: string; email: string; fullName: string | null };
 type Localized = { zh: string; en: string };
 type RouteDiscoveryKind = "route_foundation" | "route_milestone" | "route_frontier" | "route_gap" | "route_synthesis" | "route_network" | "route_version_shadow" | "route_learning" | "route_classic" | "route_search";
@@ -1274,6 +1264,8 @@ function RouteImpactNote({ paper, locale, detail = false }: { paper: MonitorPape
 }
 
 function recommendationVerificationLabel(paper: MonitorPaper, locale: Locale) {
+  // Older template rows use "verified" to keep selected reading in the library.
+  if (paper.analysisSource === "manual_editorial") return "";
   return paper.verificationStatus === "verified"
     ? (locale === "zh" ? "推荐内容已核验" : "Recommendation verified")
     : paper.verificationStatus === "revised"
@@ -1300,17 +1292,22 @@ function RecommendationSources({ paper, locale, children }: { paper: MonitorPape
   const channels = labels(false);
   const citations = labels(true);
   const verification = recommendationVerificationLabel(paper, locale);
-  const hasDetails = discovery || channels.length > 0 || citations.length > 0 || verification;
+  const editorial = paper.analysisSource === "manual_editorial";
+  const hasDetails = editorial || discovery || channels.length > 0 || citations.length > 0 || verification;
   return <details className="pi-recommendation-sources">
     <summary>
       <span className="pi-recommendation-sources-arrow" aria-hidden="true" />
-      <span>{hasDetails ? (zh ? "来源与评审" : "Sources & review") : (zh ? "推荐相关信息" : "Recommendation context")}</span>
+      <span>{editorial ? (zh ? "人工选编" : "Editorial selection") :
+        hasDetails ? (zh ? "来源与评审" : "Sources & review") : (zh ? "推荐相关信息" : "Recommendation context")}</span>
       {verification && <span className="pi-recommendation-sources-status"><InterfaceIcon name="check" />
         {paper.verificationStatus === "revised" ? (zh ? "已核验修订" : "Verified and revised") : (zh ? "已核验" : "Verified")}
       </span>}
     </summary>
     <div className="pi-recommendation-sources-body">
       {hasDetails && <dl>
+        {editorial && <div><dt>{zh ? "材料来源" : "Origin"}</dt><dd>{zh
+          ? "随示例空间提供的阅读材料。研究条件和结论请对照原文核实。"
+          : "Included with the sample workspace. Check the original paper for study conditions and conclusions."}</dd></div>}
         {(discovery || channels.length > 0) && <div><dt>{zh ? "发现来源" : "Discovery"}</dt>
           <dd>
             {discovery && <div className="pi-recommendation-origin"><strong>{discovery.kind}</strong><span><MathText inline>{discovery.title}</MathText></span></div>}
@@ -1544,13 +1541,13 @@ function monitorFailureMessage(error: unknown, locale: Locale) {
   const message = monitorErrorText(error);
   if (/deepseek_insufficient_balance|insufficient\s+balance|余额不足/i.test(message)) {
     return locale === "zh"
-      ? "DeepSeek 账户余额不足。候选论文和已完成的筛选进度都已保存；充值或更换可用 Key 后可以从断点继续。"
-      : "The DeepSeek account has insufficient balance. Candidates and completed screening progress are saved; top up or use another key to resume.";
+      ? "模型账户余额不足。候选论文和已完成的筛选进度都已保存。充值或更换可用 Key 后可以从断点继续。"
+      : "The model account has insufficient balance. Your candidates and progress are saved. Top up or use another key to resume.";
   }
   if (modelConnectionFailureState(error) === "invalid") {
     return locale === "zh"
-      ? "当前 DeepSeek API Key 已失效。更换可用 Key 后可以从已保存的断点继续。"
-      : "The current DeepSeek API key is no longer valid. Replace it to resume from the saved checkpoint.";
+      ? "AI 模型认证失败。请检查签发平台和 Key，验证后可以从已保存的断点继续。"
+      : "Model authentication failed. Check the issuer and API key, then verify the connection to resume.";
   }
   if (/monitor_analysis_budget_insufficient|budget reached/i.test(message)) {
     return locale === "zh"
@@ -2278,8 +2275,10 @@ function ResearchProblemWorkbench({
   </section>;
 }
 
-export default function ResearchApp({ user, demo = false }: { user: User; demo?: boolean }) {
-  const [locale, applyLocale] = useState<Locale>("zh");
+export default function ResearchApp({ user, demo = false, startup, initialLocale = "zh" }: {
+  user: User; demo?: boolean; startup?: WorkspaceStartup; initialLocale?: Locale;
+}) {
+  const [locale, applyLocale] = useState<Locale>(initialLocale);
   // Only a user's choice should overwrite the preference. The initial server
   // language is rendered before the browser can restore a saved selection.
   const setLocale=(next:Locale)=>{
@@ -2313,7 +2312,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [spaceDialog, setSpaceDialog] = useState(false);
   const [creatingSpace, setCreatingSpace] = useState(false);
   const [spaceCreateError, setSpaceCreateError] = useState("");
-  const [designInvitation,setDesignInvitation]=useState("");
+  const [designInvitation,setDesignInvitation]=useState(startup?.invitation || "");
   const [newSpace, setNewSpace] = useState({ name: "", memberName: "", description: "" });
   const [selectedMonitorPaper, setSelectedMonitorPaper] = useState<MonitorPaper | null>(null);
   const updateOpenedPaperReviewStage = useCallback((paperId: string, qualityStage: "queued") => {
@@ -2442,9 +2441,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [connectedModel, setConnectedModel] = useState<string | null>(null);
   const [modelCredentialSource, setModelCredentialSource] = useState<"browser" | "server" | null>(null);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
-  const [checkingModel, setCheckingModel] = useState(false);
+  const [changingModel, setCheckingModel] = useState(false);
   const [pendingModelProbe, setPendingModelProbe] = useState(false);
+  const checkingModel = changingModel || (pendingModelProbe && !spaceLinkBlocked);
   const [modelKeyProvider,setModelKeyProvider]=useState<"deepseek"|"bailian-cn">("deepseek");
+  const [savedProvider,setSavedProvider]=useState<"deepseek"|"bailian-cn">("deepseek");
   const [modelApiKey, setModelApiKey] = useState("");
   const [modelSettingsError, setModelSettingsError] = useState("");
   const [askOpen, setAskOpen] = useState(false);
@@ -2585,9 +2586,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       });
     });
     return()=>{cancelAnimationFrame(frame);cancelAnimationFrame(scrollFrame);};
-  },[view,researchRouteTab,routeFocus,navigationRevision,selectedThread,researchProblemState,researchProblemError,researchProblemLoading,researchSynthesis,researchSynthesisError,activeSpace.id]);
-  const setResearchProblemState=(value:ResearchProblemState|null)=>{researchProblemTrackRef.current=researchRouteScope;setScopedProblem({scope:researchRouteScope,value});};
-  const setResearchSynthesis=(value:ResearchSynthesis|null)=>setScopedSynthesis({scope:researchRouteScope,value});
+  },[view,researchRouteTab,routeFocus,navigationRevision,selectedThread,researchProblemState,researchProblemError,researchProblemLoading,researchSynthesis,researchSynthesisError,activeSpace.id,navigationScroll]);
+  const setResearchProblemState=useCallback((value:ResearchProblemState|null)=>{researchProblemTrackRef.current=researchRouteScope;setScopedProblem({scope:researchRouteScope,value});},[researchRouteScope]);
+  const setResearchSynthesis=useCallback((value:ResearchSynthesis|null)=>setScopedSynthesis({scope:researchRouteScope,value}),[researchRouteScope]);
   useEffect(()=>()=>{savedMonitorReadRef.current?.controller.abort()},[activeSpace.id]);
   const graphCompareTrack=graphSurface==="routes"?routeBrowseTrack?.id||"":paperNetworkNavigation.compareTrack;
   const graphComparisonSelection=selectionForRoute(graphCompareTrack);
@@ -3213,16 +3214,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       if (savedLocale === "en" || savedLocale === "zh") applyLocale(savedLocale);
     }, 0);
 
-    initializeWorkspaceSession(demo,abort.signal)
-      .then(session=>{if(cancelled)return null;if(session?.signedOut){window.location.replace("/signed-out");return null}setWorkspaceSession(session);if(session?.mode==='locked'){setSpaces([]);setWorkspaceEmpty(true);setWorkspaceReady(true);return null}return readSavedJson("/api/spaces", value=>{
-          const data=value as {spaces?:Space[];deletedSpaces?:Space[];deletionAvailable?:boolean;modelConfigured?:boolean;model?:string|null;provider?:"deepseek"|"bailian-cn"|null;modelCredentialSource?:"browser"|"server"|null}|null;
-          if(!data||!Array.isArray(data.spaces))throw new SavedReadError("invalid");
-          return data;
-        },abort.signal,true);
-      })
-      .then((data) => {
-        if(!data||cancelled)return;
-        if(!Array.isArray(data.spaces))throw Error('Invalid spaces response');
+    (startup ? Promise.resolve(startup) : readWorkspaceStartup(demo, abort.signal))
+      .then(({session, data}) => {
+        if(cancelled)return;
+        if(session?.signedOut){window.location.replace("/signed-out");return}
+        setWorkspaceSession(session);
         setSpaces(data.spaces);setDeletedSpaces(data.deletedSpaces||[]);setSpaceDeletionEnabled(Boolean(data.deletionAvailable));setWorkspaceEmpty(!data.spaces.length);setWorkspaceReady(true);
         if (data.spaces?.length) {
           let savedSpace:string|null=null;
@@ -3245,7 +3241,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         setModelConnectionState(credentialPresent ? "checking" : "unconfigured");
         setConnectedModel(data.model || null);
         setModelCredentialSource(data.modelCredentialSource || null);
-        if (credentialPresent&&data.provider)setModelKeyProvider(data.provider);
+        if (credentialPresent&&data.provider){setModelKeyProvider(data.provider);setSavedProvider(data.provider)}
         setPendingModelProbe(credentialPresent&&data.spaces.length>0);
       })
       .catch(() => {
@@ -3256,25 +3252,24 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       });
 
     return () => {cancelled=true;abort.abort();window.clearTimeout(hydrationTimer)};
-  }, [demo]);
+  }, [demo,startup]);
 
   useEffect(() => {
     if(!pendingModelProbe || spaceLinkBlocked)return;
     const abort=new AbortController();
-    setCheckingModel(true);
     void modelSettingsRequest("/api/model-settings?verify=1&reuse=1",{signal:abort.signal})
       .then(({ response, data: status }) => {
         if (abort.signal.aborted)return;
         if (!response.ok) throw new Error(status.error || "model status unavailable");
         setModelConnectionState(status.configured?"connected":"unconfigured");
-        if (status.provider)setModelKeyProvider(status.provider);
+        if (status.provider){setModelKeyProvider(status.provider);setSavedProvider(status.provider)}
         setConnectedModel(status.model || null);
         setModelCredentialSource(status.source || null);
       })
       .catch((error) => {
         if (!abort.signal.aborted)setModelConnectionState(modelConnectionFailureState(error));
       })
-      .finally(() => {if(!abort.signal.aborted){setCheckingModel(false);setPendingModelProbe(false)}});
+      .finally(() => {if(!abort.signal.aborted)setPendingModelProbe(false)});
     return () => abort.abort();
   }, [pendingModelProbe, spaceLinkBlocked]);
 
@@ -3413,7 +3408,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     let cleanup: (() => void) | undefined;
     const frame = requestAnimationFrame(() => { cleanup = restore(); });
     return () => { cancelAnimationFrame(frame); cleanup?.(); };
-  }, [activeSpace.id, researchMap.tracks, mapLoading, mapReadSpaceId, navigationRevision, locale, selectedMonitorPaper?.id, view, navigationScroll, inspectorReturnHash, restoredLocationRef, restorePaperNetworkNavigation, restoreLibraryLocation, restoreMemoryView, setSelectedNetworkPaperId, restoreRouteListFilter, routeMaterialsKey]);
+  }, [activeSpace.id, researchMap.tracks, mapLoading, mapReadSpaceId, navigationRevision, locale, selectedMonitorPaper?.id, view, navigationScroll, inspectorReturnHash, restoredLocationRef, restorePaperNetworkNavigation, restoreLibraryLocation, restoreMemoryView, setSelectedNetworkPaperId, restoreRouteListFilter, routeMaterialsKey, user.userId, loadedWorkbookRef, setWorkbookReturnView, setWorkbookTask, setWorkbookTrackId, setWorkbookVersionId, setWorkbookViewState]);
 
   useEffect(() => {
     if (!recoveryFocusRequested || view !== "today" || todaySurface !== "discovery" || monitor?.status !== "error") return;
@@ -3598,7 +3593,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     };
     void load();
     return () => { cancelled = true; };
-  }, [activeSpace.id, researchRouteTab, selectedResearchRouteId, view, synthesisReadRevision]);
+  }, [activeSpace.id, researchRouteTab, selectedResearchRouteId, view, synthesisReadRevision, setResearchSynthesis]);
 
   useEffect(() => {
     if (view !== "thread-detail" || !selectedThread
@@ -3638,7 +3633,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     };
     void run();
     return () => { cancelled = true; };
-  }, [activeSpace.id, locale, researchRouteTab, routeFocus, selectedThread, view]);
+  }, [activeSpace.id, locale, researchRouteTab, routeFocus, selectedThread, view, setResearchProblemState]);
 
   useEffect(()=>{
     if(view!=="learn"||comparisonPractice||!learningTargetTrackId)return;
@@ -5508,8 +5503,14 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const todayPaperFigure = (paper:MonitorPaper) =>
     <Suspense fallback={null}><PaperFigure key={activeSpace.id+":"+paper.id} spaceId={activeSpace.id} paperId={paper.id} demo={demo} locale={locale} defer thumbnail today
       coversReady={todayCovers.readyFor(paper.id)} savedCover={todayCovers.covers?.[paper.id]||monitor?.todayCovers?.[paper.id]} initial={editorialPaperFigure(paper.doi,paper.url)} originalUrl={/^https?:\/\//i.test(paper.url)?paper.url:undefined}/></Suspense>;
+  const curatedReading = additionalTodayPapers.every(paper => paper.analysisSource === "manual_editorial");
   const unreadRecommendations = todaySurface==="home"&&!todayEdition&&additionalTodayPapers.length>0 ? <section id="today-unread-reading" className="v2-today-more pi-unread-recommendations" aria-labelledby="today-unread-reading-title">
-    <header className="pi-unread-heading"><h2 id="today-unread-reading-title">{locale === "zh" ? "其他未读推荐" : "Other unread recommendations"}</h2><span>{additionalTodayPapers.length} {locale === "zh" ? "篇" : "papers"}</span></header>
+    <header className="pi-unread-heading"><h2 id="today-unread-reading-title">{curatedReading
+      ? (locale === "zh" ? "选编阅读" : "Curated reading")
+      : (locale === "zh" ? "其他未读推荐" : "Other unread recommendations")}</h2><span>{additionalTodayPapers.length} {locale === "zh" ? "篇" : "papers"}</span></header>
+    {curatedReading && <p className="pi-curated-note">{locale === "zh"
+      ? "这些论文随示例空间提供，扫描前也可以阅读并做笔记。"
+      : "These papers came with the sample workspace. Read and annotate them even before your first scan."}</p>}
     <div className="pi-reading-list">{additionalTodayPapers.map((paper) => {
       const reason = locale === "zh" ? paper.whyReadZh : paper.whyReadEn;
       return <article key={paper.id} className="pi-recommendation-row" data-paper-impression={paper.id}>
@@ -5553,7 +5554,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   ];
   const activeNav = view === "workbook" || (view === "paper-detail" && ["workbook", "thread-detail"].includes(paperReturnView)) ? "threads" : view === "paper-detail" ? paperReturnView : view === "thread-detail" ? "threads" : view;
   const refreshModelStatus = async () => {
-    if (checkingModel) return;
+    if (checkingModel || modelApiKey.trim()) return;
     setCheckingModel(true);
     setModelConnectionState("checking");
     setModelSettingsError("");
@@ -5563,12 +5564,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       setModelConnectionState(data.configured ? "connected" : "unconfigured");
       setConnectedModel(data.model || null);
       setModelCredentialSource(data.source || null);
-      if(data.provider)setModelKeyProvider(data.provider);
+      if(data.provider){setModelKeyProvider(data.provider);setSavedProvider(data.provider)}
       setToast(data.configured
         ? (locale === "zh" ? "模型连接已验证" : "Model connection verified")
         : (locale === "zh" ? "当前浏览器还没有可用的 API Key" : "This browser does not have a usable API key yet"));
     } catch (error) {
-      const problem = modelConnectionProblemCopy(modelConnectionFailureState(error), locale);
+      const problem = modelConnectionProblemCopy(modelConnectionFailureState(error), locale, savedProvider);
       const message = problem ? `${problem.title}。${problem.detail}` : (locale === "zh" ? "模型认证失败，请重新检测或更换 Key。" : "Model authentication failed. Check again or replace the key.");
       setModelConnectionState(modelConnectionFailureState(error));
       setModelSettingsError(message);
@@ -5581,7 +5582,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     const apiKey = modelApiKey.trim();
     if (!apiKey || checkingModel) return;
     setCheckingModel(true);
-    setModelConnectionState("checking");
+    if (!modelCredentialSource) setModelConnectionState("checking");
     setModelSettingsError("");
     try {
       const { response, data } = await modelSettingsRequest("/api/model-settings", {
@@ -5593,12 +5594,19 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       setModelConnectionState("connected");
       setConnectedModel(data.model || "deepseek-flash");
       setModelCredentialSource("browser");
+      setModelKeyProvider(modelKeyProvider);
+      setSavedProvider(modelKeyProvider);
       setModelApiKey("");
-        setToast(locale === "zh" ? "API Key 已验证并保存到当前浏览器" : "The API key was verified and saved in this browser");
+      setToast(locale === "zh" ? "API Key 已验证并保存到当前浏览器" : "The API key was verified and saved in this browser");
     } catch (error) {
-      setModelConnectionState(modelConnectionFailureState(error));
-      const problem = modelConnectionProblemCopy(modelConnectionFailureState(error), locale);
-      setModelSettingsError(problem ? `${problem.title}。${problem.detail}` : (locale === "zh" ? "模型认证失败，请检查输入的 Key。" : "Model authentication failed. Check the entered key."));
+      const failure = modelConnectionFailureState(error);
+      const kept = Boolean(modelCredentialSource) && error instanceof ModelSettingsRejection;
+      if (!kept) setModelConnectionState(failure);
+      const problem = modelConnectionProblemCopy(failure, locale, modelKeyProvider);
+      const zh = locale === "zh";
+      const message = problem ? problem.title + (zh ? "。" : ". ") + problem.detail :
+        (zh ? "未能验证新 Key。" : "The new key could not be verified.");
+      setModelSettingsError(kept ? (zh ? "新 Key 未保存，原连接设置已保留。" : "New key not saved. Previous settings retained. ") + message : message);
     } finally {
       setCheckingModel(false);
     }
@@ -5621,7 +5629,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       setModelConnectionState(status.configured ? "connected" : "unconfigured");
       setConnectedModel(status.model || null);
       setModelCredentialSource(status.source || null);
-      if(status.provider)setModelKeyProvider(status.provider);
+      if(status.provider){setModelKeyProvider(status.provider);setSavedProvider(status.provider)}
     } catch (error) {
       setModelConnectionState(modelConnectionFailureState(error));
       const problem = modelConnectionProblemCopy(modelConnectionFailureState(error), locale);
@@ -5631,16 +5639,15 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     }
   };
 
-  const modelConnectionCopy = modelConnectionProblemCopy(modelConnectionState, locale) || (modelConnectionState === "connected"
+  const modelConnectionCopy = modelConnectionProblemCopy(modelConnectionState, locale, modelCredentialSource?savedProvider:modelKeyProvider) || (modelConnectionState === "connected"
     ? { title: t.connected, detail: modelDisplayName(connectedModel), modal: locale === "zh" ? "已验证" : "Verified" }
     : modelConnectionState === "checking"
       ? { title: locale === "zh" ? "AI 模型待检测" : "AI model check pending", detail: checkingModel ? (locale === "zh" ? "正在验证当前 Key" : "Verifying the current key") : (locale === "zh" ? "正在确认连接可用性" : "Confirming availability"), modal: checkingModel ? (locale === "zh" ? "检测中" : "Checking") : (locale === "zh" ? "待检测" : "Check pending") }
-      : modelConnectionState === "invalid"
-        ? { title: locale === "zh" ? "AI 模型认证失败" : "AI model authentication failed", detail: locale === "zh" ? "打开重新检测或更换 Key" : "Open to check or replace key", modal: locale === "zh" ? "认证失败" : "Authentication failed" }
         : { title: t.setupRequired, detail: locale === "zh" ? "打开配置" : "Open setup", modal: locale === "zh" ? "尚未连接" : "Not connected" });
   const credentialFailureRecovered = Boolean(modelConnectionState === "connected" && monitor?.status === "error" && isModelCredentialFailure(failedScanError));
   const closeModelSettings = () => {
     setModelSettingsOpen(false);
+    if(modelCredentialSource)setModelKeyProvider(savedProvider);
     setModelApiKey("");
     setModelSettingsError("");
   };
@@ -5688,31 +5695,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     return restoreFocus;
   }, [activeDialogKind]);
 
-  if(!workspaceReady){
-    const zh=locale==="zh";
-    return <main className="pi-workspace-welcome">
-      <header><div className="pi-welcome-brand"><span className="pi-welcome-mark" aria-hidden="true"/><strong>Pi Research</strong></div></header>
-      <section className="pi-welcome-layout" role={workspaceLoadFailed?"alert":"status"}>
-        <div className="pi-welcome-heading">
-          <h1>{workspaceLoadFailed?(zh?"研究空间暂时未能载入":"Workspace could not be loaded"):(zh?"正在读取你的工作区":"Loading your workspace")}</h1>
-          <p>{workspaceLoadFailed?(zh?"请检查网络连接后重试。当前链接会保留。":"Check your connection and try again. You’ll keep your current link."):(zh?"先核对访问身份与已有空间。":"Checking workspace access and saved spaces.")}</p>
-          {workspaceLoadFailed
-            ?<button type="button" className="pi-workspace-reload" onClick={()=>window.location.reload()}>{zh?"重新载入":"Retry loading"}</button>
-            :<>
-              <div className="pi-workspace-slow">
-                <p>{zh?"等候时间较长，请检查网络连接或刷新页面。":"Taking longer than usual. Check your connection or reload the page."}</p>
-                <button id="pi-bootstrap-retry" type="button" className="pi-workspace-reload"
-                  ref={button=>{if(button)button.dataset.ready="true"}} onClick={()=>window.location.reload()}>
-                  {zh?"刷新页面":"Reload page"}
-                </button>
-                <script dangerouslySetInnerHTML={{__html:workspaceBootstrap}}/>
-              </div>
-              <noscript>请在浏览器中启用 JavaScript，然后刷新页面。 Enable JavaScript and reload this page.</noscript>
-            </>}
-        </div>
-      </section>
-    </main>;
-  }
+  if(!workspaceReady)return <WorkspaceLoading locale={locale} failed={workspaceLoadFailed}/>;
   const link=typeof window==="undefined"?null:readWorkspaceLocation(window.location.hash);
   const recoveryHash=!demo&&link?.view==="today"&&link.space?workspaceHash(link):"";
   if(workspaceReady&&workspaceEmpty)return <WorkspaceWelcome locale={locale} onLocale={setLocale} session={workspaceSession} demo={demo} returnHash={recoveryHash} deletedSpaces={deletedSpaces} onRestored={space=>changeSpaceList(space,false)} onCreated={(space,seeded)=>{setSpaces(current=>[...current,space]);setWorkspaceEmpty(false);switchSpace(space);if(!seeded)setDesignInvitation(space.id)}}/>;
@@ -5754,7 +5737,6 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       }}
       onTasks={()=>setResearchRouteTab("problem","tasks")}
       onCompare={context=>openWorkbook(thread.id,context)}
-      // eslint-disable-next-line react-hooks/refs -- The callback runs after the user clicks.
       onResume={(id,check)=>resumeRouteComparison(thread.id,id,check)}/>
   </DeferredWorkspacePanel>;
   const currentRouteNotice = routeNotice?.spaceId === activeSpace.id && routeNotice.trackId === selectedThread?.id ? routeNotice : null;
@@ -5810,14 +5792,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         <ResearchSynthesisWorkbench
           synthesis={researchSynthesis} stage={researchSynthesisStage} error={researchSynthesisError} locale={locale} figureSpaceId={demo ? undefined : activeSpace.id}
           savedQuestion={researchProblemState?.problem?.status === "active" ? researchProblemState.problem.question : undefined}
-          // eslint-disable-next-line react-hooks/refs -- The callback runs after the user clicks.
           onAsk={() => askAboutResearchRoute(thread, "follow-up")} onEditQuestion={() => open("question")}
           reviewStages={Object.fromEntries(historyPapers.map(paper => [paper.id, paper.qualityStage]))}
           onMaterials={() => setResearchRouteTab("evidence")} onPaper={id => void openRoutePaper(id)}
           onRefresh={() => void refreshResearchSynthesis(thread)} onRetryRead={() => setSynthesisReadRevision(value => value + 1)}
           onScanGap={() => void scanResearchRouteGap(thread)} />
         {saved?.decision && <RouteSavedJudgment saved={saved} locale={locale}
-          // eslint-disable-next-line react-hooks/refs -- The callback runs after the user clicks.
           onOpen={() => openWorkbook(thread.id, undefined, undefined, saved.id, { workbookPanel: "evidence" })} />}
       </div>;
     } else if (page === "tasks" || page === "question") {
@@ -6682,10 +6662,10 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                   <summary>{locale==="zh"?"来源与书目信息":"Discovery and bibliographic details"}</summary>
                   <dl>
                     <div><dt>{locale==="zh"?"评审状态":"Review state"}</dt><dd>
-                      {selectedMonitorPaper.qualityStage==="recommended" ? (locale==="zh"?"已入选推荐":"Selected for recommendation")
+                      {selectedMonitorPaper.analysisSource==="manual_editorial" ? (locale==="zh"?"人工选编":"Editorial selection")
+                        : selectedMonitorPaper.qualityStage==="recommended" ? (locale==="zh"?"已入选推荐":"Selected for recommendation")
                         : selectedMonitorPaper.qualityStage==="reviewing" ? (locale==="zh"?"评审进行中":"Review in progress")
                           : archiveQualityStagePresentation(selectedMonitorPaper.qualityStage,locale).label}
-                      {selectedMonitorPaper.analysisSource==="manual_editorial"&&(locale==="zh"?" · 人工选编":" · Editorial selection")}
                       {selectedMonitorPaper.verificationCoverageScore>0&&<RecommendationVerificationBadge paper={selectedMonitorPaper} locale={locale}/>}
                     </dd></div>
                     {paperDiscoveryLabels.length>0&&<div><dt>{locale==="zh"?"发现渠道":"Discovery channel"}</dt><dd>{paperDiscoveryLabels.join(locale==="zh"?"、":", ")}</dd></div>}

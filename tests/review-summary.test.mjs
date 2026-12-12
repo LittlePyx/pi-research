@@ -3,6 +3,20 @@ import test from 'node:test';
 import { discoveryReceipts,parseReceipts,parseDispositions,reviewEvidenceCounts,projectDiscoveryAudit } from '../lib/discovery/receipts.ts';
 import { emptyReviewSummary } from '../lib/discovery/review-summary.ts';
 
+test('partial discovery stays visible after screening without blaming evidence that was never reviewed',()=>{
+ const sample={screened:41,deepReviewed:0,checked:0,delayedPassages:2,checkedQueries:35,failedQueries:30};
+ const partial=emptyReviewSummary(sample);
+ assert.equal(partial.code,'screened');
+ assert.match(partial.detail,/初筛后暂无论文进入深评.*补充正文.*35 条来源查询中有 30 条未完成/);
+ assert.doesNotMatch(partial.detail,/证据不足|未通过核验/);
+ assert.match(emptyReviewSummary(sample,'en').detail,/30 of 35/);
+ assert.match(emptyReviewSummary({...sample,verificationPending:2}).detail,/核验.*检索覆盖有限/);
+ assert.match(emptyReviewSummary({...sample,delayedPassages:0,deepReviewed:3,scopeFailed:1,verificationFailed:1}).detail,/直接证据.*检索覆盖有限/);
+ assert.doesNotMatch(emptyReviewSummary({...sample,failedQueries:0}).detail,/检索覆盖有限/);
+ assert.doesNotMatch(emptyReviewSummary({...sample,qualityContinuation:1}).detail,/来源查询/);
+ assert.doesNotMatch(emptyReviewSummary({...sample,checkedQueries:undefined}).detail,/来源查询/);
+});
+
 test('captured summaries keep explicit zero and distinguish missing evidence from a content decision',()=>{
  const metrics={reviewed:7,deepReviewed:0,screened:3,checked:0,scanned:20};
  assert.equal(emptyReviewSummary(metrics).code,'screened');

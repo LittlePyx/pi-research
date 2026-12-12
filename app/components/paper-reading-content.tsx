@@ -30,7 +30,6 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
   const [failed,setFailed]=useState(false);
   useEffect(()=>{
     const controller=new AbortController();
-    setFailed(false);setSummary(undefined);setCriteria([]);setGap(undefined);
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]);
     fetch("/api/paper-reading?"+new URLSearchParams({spaceId,paperId}),{signal})
       .then(async response=>{
@@ -51,7 +50,7 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
     {excerpt?<blockquote cite={excerpt.sourceUrl} lang={excerpt.quoteLanguage||"en"}><MathText>{zh?excerpt.zh:excerpt.en}</MathText></blockquote>:
       <p role={summary===undefined?"status":undefined}>{summary===undefined?(zh?"正在读取已保存的出处…":"Loading saved evidence…"):
         failed?(zh?"暂时无法读取已保存的出处。":"Saved evidence is temporarily unavailable."):(zh?"当前记录暂无可定位的原文节选。":"No located source excerpt is saved for this paper.")}</p>}
-    {failed&&<button type="button" onClick={()=>setAttempt(n=>n+1)}>{zh?"重新读取出处":"Retry loading evidence"}</button>}
+    {failed&&<button type="button" onClick={()=>{setFailed(false);setSummary(undefined);setAttempt(n=>n+1)}}>{zh?"重新读取出处":"Retry loading evidence"}</button>}
     {criteria.length>0&&<details className="pi-scope-citations">
       <summary>{zh?"核对推荐条件":"Check selection criteria"}</summary>
       <dl>{criteria.map(({label,citations},i)=><div key={i}>

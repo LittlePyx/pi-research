@@ -73,7 +73,7 @@ export function mergeSourceTitles(current: string[], added: string[]) {
 }
 
 export function priorityJournalWindow(venues: string[], round: number, size: number) {
-  const titles = mergeSourceTitles([], venues).filter(title => /^[\x00-\x7f]+$/.test(title));
+  const titles = mergeSourceTitles([], venues).filter(title => /^\p{ASCII}+$/u.test(title));
   if (!titles.length) return [];
   const start = round % titles.length;
   return titles.slice(start).concat(titles.slice(0, start)).slice(0, size);

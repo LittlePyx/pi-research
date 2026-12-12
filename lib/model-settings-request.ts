@@ -1,5 +1,8 @@
 import { workspaceFetch } from "./workspace-request";
 
+/** A negative reply from the settings endpoint, distinct from a lost response. */
+export class ModelSettingsRejection extends Error {}
+
 type ModelSettings = { configured?: boolean; source?: "browser" | "server" | null; provider?: "deepseek"|"bailian-cn"|null; model?: string | null; error?: string };
 
 /** Bound both response headers and body, so a stalled request cannot lock the dialog. */
@@ -18,7 +21,10 @@ export async function modelSettingsRequest(url: string, init?: RequestInit) {
       const fallback = response.status === 504 ? "deepseek_timeout" : response.status === 429 ? "deepseek_rate_limited" : "deepseek_unavailable";
       const data = await response.json().catch(() => { throw new Error(response.ok ? "deepseek_invalid_response" : fallback); }) as ModelSettings | null;
       if (!data || typeof data !== "object" || response.ok && typeof data.configured !== "boolean") throw new Error("deepseek_invalid_response");
-      if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : fallback);
+      if (!response.ok) {
+        if (typeof data.error === "string" && data.error.startsWith("deepseek_")) throw new ModelSettingsRejection(data.error);
+        throw new Error(fallback);
+      }
       return { response, data };
     })(), deadline]);
   } finally { clearTimeout(timer); }
