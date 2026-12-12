@@ -1,4 +1,5 @@
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
+import { shanghaiDateKey } from "../../../lib/monitor-automation.mjs";
 import { savedSynthesisFindings } from "../../../lib/saved-synthesis-findings";
 import { sourceClaims } from "../../../lib/route-research-evidence";
 import { currentReadingMemories } from "../../../lib/current-reading-memories";
@@ -143,7 +144,7 @@ export async function POST(request: Request) {
         .join("\n").slice(0, 5000);
       const routeMemory = trackRows.results.map((row) => `${row.title_en} [${row.user_role}, depth ${row.depth_score + row.interaction_score}]: ${row.summary_en}`)
         .join("\n").slice(0, 4000);
-      const usageDate = new Date().toISOString().slice(0, 10);
+      const usageDate = shanghaiDateKey(new Date());
       const workspaceScope = "workspace:" + user.userId.slice("anonymous:".length);
       const [globalCount, workspaceCount] = await Promise.all([
         usageCount(database, "global", usageDate),

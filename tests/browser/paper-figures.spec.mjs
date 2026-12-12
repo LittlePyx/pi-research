@@ -31,6 +31,14 @@ test('a checked theory paper displays the verified no-figure state even when fig
 test('the library retries a temporary failure and replaces a dead image with an open figure',async({page,request})=>{
  const calls=[];
  let useSavedPreview=false;
+ const auditUrl='/api/library?format=figure-audit&spaceId=acceptance-library';
+ // Only the page receives the simulated previews. Snapshot the actual
+ // publication record first, including any prior definitive source miss.
+ await page.request.get('/__acceptance/start',{maxRedirects:0});
+ const before=await (await page.request.get(auditUrl)).json();
+ const stored=before.papers.find(item=>item.paperId===paper.id);
+ expect(stored.sourceUrl).toBe(paper.url);
+ expect(['unchecked','temporary_failure','unresolved']).toContain(stored.outcome);
  await page.route(url=>url.pathname==='/api/library/search',async route=>{
   if(!useSavedPreview)return route.continue();
   const response=await route.fetch(),body=await response.json();
@@ -63,7 +71,6 @@ test('the library retries a temporary failure and replaces a dead image with an 
  await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBe(480);
  expect(calls).toEqual(['alternate']);
 
- const auditUrl='/api/library?format=figure-audit&spaceId=acceptance-library';
  expect((await request.get(auditUrl)).status()).toBe(404);
  const response=await page.request.get(auditUrl);
  expect(response.ok()).toBeTruthy();
@@ -72,7 +79,8 @@ test('the library retries a temporary failure and replaces a dead image with an 
  expect(audit.total).toBeGreaterThan(0);
  expect(Object.values(audit.outcomes).reduce((sum,count)=>sum+count,0)).toBe(audit.total);
  const rowResult=audit.papers.find(item=>item.paperId===paper.id);
- expect(['unchecked','temporary_failure']).toContain(rowResult.outcome);
+ expect(rowResult).toEqual(stored);
+ expect(JSON.stringify(rowResult)).not.toContain(images);
  expect(rowResult).not.toHaveProperty('readingNote');
 });
 
@@ -240,7 +248,8 @@ for(const [title,cases] of originalFigureCases)test(title+' show the lead figure
  }
  await page.route(url=>url.pathname==='/api/monitor',async route=>{
   if(route.request().method()!=='GET')return route.abort();
-  const response=await route.fetch(),body=await response.json();
+  // Only retry an ECONNRESET from the loopback fixture on this idempotent read.
+  const response=await route.fetch({maxRetries:1}),body=await response.json();
   const replace=item=>{const source=sources.find(p=>p.id===item.id);return source?{...item,title:source.title,doi:source.doi,url:source.url}:item};
   return route.fulfill({response,json:{...body,monitor:{...body.monitor,status:'ready',lastRunAt:new Date().toISOString(),qualityQueue:null,scanJob:null,
    papers:body.monitor.papers?.map(replace),historyPapers:body.monitor.historyPapers?.map(replace)}}});

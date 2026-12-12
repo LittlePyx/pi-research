@@ -164,6 +164,14 @@
 .pi-digest-process { color:#697e8e; font-size:13px; }
 .pi-digest-opening { white-space:pre-line; }
 .pi-task-brief-evidence { scroll-margin-top:90px; }
+.pi-edition-windows { max-width:54rem; min-width:0; overflow-wrap:anywhere; }
+.pi-edition-windows dl { margin:.8rem 0; }
+.pi-edition-windows dl>div { padding:.7rem 0; border-top:1px solid #e2e7ed; }
+.pi-edition-windows dt { font-size:14px; font-weight:600; color:#173f67; }
+.pi-edition-windows dd { margin:.2rem 0 0; }
+.pi-edition-windows ul { margin:.2rem 0 0; padding-inline-start:1.25rem; color:#355979; }
+.pi-edition-windows dd>span { display:block; color:#894006; }
+.pi-edition-windows small { display:block; font-size:13px; line-height:1.7; color:#4a6179; }
 .pi-task-brief-evidence:focus-visible { outline:2px solid #587d99; outline-offset:5px; }
 .pi-task-brief-evidence summary { overflow-wrap:anywhere; }
 .v2-app.pi-workspace .pi-task-brief-evidence article>button,.pi-task-brief-evidence article>a { display:inline-block; min-height:44px; padding:10px 12px; margin:8px 12px 0 0; border:1px solid #c7d3df; border-radius:4px; background:none; color:#315d80; font-size:14px; text-decoration:none; cursor:pointer; }
@@ -173,6 +181,14 @@
 .pi-research-digest .pi-poster-figure>button img { max-height:160px; }
 .v2-app.pi-workspace .pi-research-digest .pi-digest-caption { font-size:13px !important; line-height:1.7; color:#748493; margin:0 0 12px; }
 .v2-app.pi-workspace .pi-research-digest .pi-digest-empty { font-size:15px !important; line-height:1.8; color:#63798b; margin:4px 0 20px; }
+.pi-review-result { padding: 12px 0; max-width: 48em; overflow-wrap:anywhere; }
+.pi-review-result strong { font-size: 19px; font-weight: 600; color: #203f52; }
+.pi-review-result p { margin: 4px 0; }
+.pi-review-result small { display:block; font-variant-numeric:tabular-nums; }
+.pi-review-result button { display:inline-flex; align-items:center; min-height:44px; padding:0; background:transparent; border:0; color:#0e615e; font-weight:600; cursor:pointer; }
+.pi-review-result button:hover { text-decoration: underline; text-underline-offset:4px; }
+.pi-first-return button.pi-first-primary { background:#285079; color:#fff; padding:0 1rem; margin-top:.5rem; border-radius:8px; }
+.pi-first-return button.pi-first-primary:disabled { background:#58728c; cursor:default; }
 .pi-field-resume small { display:block; margin-top:8px; font-size:13px !important; color:#758594; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media(max-width:700px) {
  .pi-home-next-action { flex-direction:column; align-items:stretch; gap:14px; }

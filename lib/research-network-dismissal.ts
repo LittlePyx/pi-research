@@ -87,7 +87,7 @@ export function researchNetworkDismissalStatements(
     ).bind(spaceId, candidateId, spaceId, candidateId, spaceId),
     database.prepare(
       `DELETE FROM monitor_query_plans
-       WHERE space_id = ? AND plan_date = date('now') AND ${dismissedCandidateExists}`,
+       WHERE space_id = ? AND plan_date = date('now','+8 hours') AND ${dismissedCandidateExists}`,
     ).bind(spaceId, candidateId, spaceId),
   ];
 }
@@ -129,7 +129,7 @@ export function researchNetworkDismissalReversalStatements(
     ).bind(spaceId, `${paperId}:${NETWORK_DISMISS_REASON_CODE}`, candidateId, spaceId),
     database.prepare(
       `DELETE FROM monitor_query_plans
-       WHERE space_id = ? AND plan_date = date('now') AND ${acceptedCandidateExists}`,
+       WHERE space_id = ? AND plan_date = date('now','+8 hours') AND ${acceptedCandidateExists}`,
     ).bind(spaceId, candidateId, spaceId),
   ];
 }

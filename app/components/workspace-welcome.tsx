@@ -21,7 +21,17 @@ export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpace
   }
  };
  return <main className="pi-workspace-welcome">
-  <header><div className="pi-welcome-brand"><span className="pi-welcome-mark" aria-hidden="true"/><strong>Pi Research</strong></div><div>{!demo&&session&&intent==='create'&&<button type="button" onClick={()=>setIntent('recover')}>{zh?'账号与退出':'Account & sign out'}</button>}{!demo&&intent==='create'&&!session?.signedIn&&!locked&&<a href={'/signin-with-chatgpt?return_to='+encodeURIComponent('/?workspace-access=1'+returnHash)} target="_top">{zh?'登录 ChatGPT':'Sign in with ChatGPT'}</a>}</div><div aria-label={zh?'语言':'Language'}><button type="button" aria-pressed={zh} onClick={()=>onLocale('zh')}>中文</button><button type="button" aria-pressed={!zh} onClick={()=>onLocale('en')}>EN</button></div></header>
+  <header>
+   <div className="pi-welcome-brand"><span className="pi-welcome-mark" aria-hidden="true"/><strong>Pi Research</strong></div>
+   <div className="pi-welcome-account">
+    {!demo&&session&&intent==='create'&&<button type="button" onClick={()=>setIntent('recover')}>{zh?'账号与退出':'Account & sign out'}</button>}
+    {!demo&&intent==='create'&&!session?.signedIn&&!locked&&<a href={'/signin-with-chatgpt?return_to='+encodeURIComponent('/?workspace-access=1'+returnHash)} target="_top">{zh?'登录 ChatGPT':'Sign in with ChatGPT'}</a>}
+   </div>
+   <div className="pi-welcome-language" role="group" aria-label={zh?'语言':'Language'}>
+    <button type="button" aria-pressed={zh} onClick={()=>onLocale('zh')}>中文</button>
+    <button type="button" aria-pressed={!zh} onClick={()=>onLocale('en')}>EN</button>
+   </div>
+  </header>
   <div className="pi-welcome-layout">
    <div className="pi-welcome-heading"><h1>{demo?(zh?'恢复演示空间':'Restore a demo space'):locked||returnHash?(zh?'回到你的研究':'Return to your research'):(zh?'开始你的研究':'Start your research')}</h1><p>{demo?(zh?'选择一个空间，继续体验。刷新后演示会重置。':'Choose a space to continue. The demo resets on reload.'):locked||returnHash?(zh?'用原账号恢复工作区后，可以继续打开这个链接。':'Recover your workspace with the original account to open this link.'):(zh?'一个研究方向，一个持续积累的空间。':'A space for your research to grow.')}</p></div>
    <div className="pi-welcome-card">
@@ -29,7 +39,9 @@ export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpace
     {!locked&&!demo&&<form hidden={intent!=='create'} onSubmit={e=>void create(e)}>
      <label>{zh?'空间名称':'Space name'}<input required maxLength={80} autoComplete="off" value={name} onChange={e=>setName(e.target.value)} placeholder={zh?'例如：信息论':'e.g. Information theory'}/></label>
      <label>{zh?'研究方向（选填）':'Research direction (optional)'}<textarea maxLength={300} value={description} onChange={e=>setDescription(e.target.value)} placeholder={zh?'你关注什么领域，或想解决什么问题？':'What field or question are you exploring?'}/></label>
-     <p className="pi-welcome-form-note">{zh?'围绕你的研究方向手动搜索。新空间默认关闭自动搜索，首批结果随检索和评审进度出现。':'Start a manual search around this direction. Automatic search starts off; results appear as retrieval and review progress.'}</p>
+     <p className="pi-welcome-form-note">{session?.mode==='account'
+       ?(zh?'进入空间后可手动扫描论文。新空间默认关闭自动搜索。':'Scan for papers after creating your space. Automatic search starts off.')
+       :(zh?'可以先创建空间。扫描论文需连接账号或验证个人模型密钥。自动搜索默认关闭。':'You can create a space now. To scan for papers, connect an account or verify a personal model key. Automatic search starts off.')}</p>
      {error&&<p role="alert">{error}</p>}
      <button type="submit" disabled={busy||!name.trim()}>{busy?(zh?'正在创建…':'Creating…'):(zh?'创建并进入空间':'Create & enter space')}</button>
     </form>}

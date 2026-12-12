@@ -56,15 +56,24 @@ function defaultWait(milliseconds: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 }
 
-function queueSource<T>(key: string, operation: () => Promise<T>) {
+function queueSource<T>(key: string, operation: () => Promise<T>, signal?: AbortSignal | null) {
+  signal?.throwIfAborted();
   const previous = sourceGates.get(key) || Promise.resolve();
-  const result = previous.then(operation, operation);
-  const settled = result.then(() => undefined, () => undefined);
-  sourceGates.set(key, settled);
-  void settled.finally(() => {
-    if (sourceGates.get(key) === settled) sourceGates.delete(key);
+  return new Promise<T>((resolve, reject) => {
+    const cancelled = () => reject(signal?.reason);
+    signal?.addEventListener("abort", cancelled, { once: true });
+    // A queued request that has exhausted its own budget must never acquire
+    // a provider lease or write a phantom network failure for other spaces.
+    const settled = previous.then(async () => {
+      signal?.removeEventListener("abort", cancelled);
+      if (signal?.aborted) return;
+      try { resolve(await operation()); } catch (error) { reject(error); }
+    });
+    sourceGates.set(key, settled);
+    void settled.finally(() => {
+      if (sourceGates.get(key) === settled) sourceGates.delete(key);
+    });
   });
-  return result;
 }
 
 function retryAfterMilliseconds(response: Response, failureCount: number, now: number) {
@@ -96,7 +105,8 @@ async function readThrottle(database: D1Database, key: string) {
 }
 
 async function acquireSourceLease(context: Required<Pick<ExternalSourceThrottleContext,
-  "database" | "maxInlineWaitMs" | "successSpacingMs" | "requestLeaseMs" | "now" | "wait">> & { sourceKey: string }) {
+  "database" | "maxInlineWaitMs" | "successSpacingMs" | "requestLeaseMs" | "now" | "wait">> & { sourceKey: string; signal?: AbortSignal | null }) {
+  context.signal?.throwIfAborted();
   const startedAt = context.now();
   await context.database.prepare(
     `INSERT OR IGNORE INTO external_source_throttles
@@ -105,8 +115,10 @@ async function acquireSourceLease(context: Required<Pick<ExternalSourceThrottleC
   ).bind(context.sourceKey).run();
 
   while (true) {
+    context.signal?.throwIfAborted();
     const now = context.now();
     const row = await readThrottle(context.database, context.sourceKey);
+    context.signal?.throwIfAborted();
     const blockedUntil = Math.max(timestamp(row?.next_allowed_at), timestamp(row?.lease_expires_at));
     const delay = Math.max(0, blockedUntil - now);
     const remaining = Math.max(0, context.maxInlineWaitMs - (now - startedAt));
@@ -162,6 +174,7 @@ export async function fetchExternalSource(
   const resolved = {
     database: context.database,
     sourceKey: key,
+    signal: init.signal,
     maxRetries: Math.max(1, Math.min(3, context.maxRetries ?? DEFAULT_MAX_RETRIES)),
     maxInlineWaitMs: Math.max(0, Math.min(20_000, context.maxInlineWaitMs ?? DEFAULT_MAX_INLINE_WAIT_MS)),
     successSpacingMs: Math.max(100, Math.min(5_000, context.successSpacingMs ?? DEFAULT_SUCCESS_SPACING_MS)),
@@ -173,6 +186,12 @@ export async function fetchExternalSource(
   return queueSource(key, async () => {
     for (let attempt = 0; attempt < resolved.maxRetries; attempt += 1) {
       const lease = await acquireSourceLease(resolved);
+      if (init.signal?.aborted) {
+        await resolved.database.prepare(
+          "UPDATE external_source_throttles SET lease_token=NULL, lease_expires_at=NULL WHERE source_key=? AND lease_token=?",
+        ).bind(key,lease.leaseToken).run();
+        init.signal.throwIfAborted();
+      }
       let response: Response;
       try {
         response = await fetch(url, init);
@@ -201,5 +220,5 @@ export async function fetchExternalSource(
       return response;
     }
     throw new Error(`${key} request failed after bounded retries`);
-  });
+  }, init.signal);
 }

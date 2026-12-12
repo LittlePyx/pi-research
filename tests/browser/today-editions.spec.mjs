@@ -6,6 +6,39 @@ const editionTrigger=page=>page.getByRole('button',{name:/^快报期次 ·/});
 const editionList=page=>page.getByRole('list',{name:'快报期次',exact:true});
 const editionOption=(page,id)=>editionList(page).locator(`button[data-edition-id="${id}"]`);
 
+test('deferred first review explains the saved candidates and keeps an older edition separate',async({page})=>{
+ const paper=sample.sources[0],title='Earlier paper before deferred review';
+ const issue={snapshotId:'earlier',capturedAt:'2026-10-21T08:00:00Z',job:{id:'prior-job',trigger:'manual'},
+  scope:{problemId:null},summary:{briefDate:'2026-10-21'},records:[{paperId:paper.id,title,selected:true,url:paper.url,
+   signalZh:'已保存的论文',queries:[]}],currentStates:[],coverage:{bounded:false,capturedCount:1,candidateCount:1,reviewCount:1}};
+ const archive={currentId:issue.snapshotId,changes:null,editions:[{id:issue.snapshotId,publishedAt:issue.capturedAt,trigger:'manual'}]};
+ let prior=false,writes=0;
+ await page.route('**/api/task-brief*',route=>route.fulfill({json:prior?{brief:issue,archive}:{brief:null,archive:{currentId:'',changes:null,editions:[]}}}));
+ await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
+  if(route.request().method()!=='GET'){writes++;return route.abort()}
+  const response=await route.fetch(),data=await response.json();
+  const monitor={...data.monitor,status:'ready',lastRunAt:'2026-10-22T08:00:00Z',
+   automation:{...data.monitor.automation,userEnabled:false,dailySearchEnabled:false,paused:true,pauseReason:'user_paused'},
+   scanJob:{id:'later-job',status:'ready',progress:100,
+   checkpoint:'complete',scanMode:'full',discoveredCount:1,reviewedCount:1,deepCompletedCount:0,deepDeferredCount:1,recommendedCount:0}};
+  return route.fulfill({json:{monitor}});
+ });
+ try {
+  await page.goto('/__acceptance/start');await page.goto('/#today?space=acceptance-library');
+  const notice=page.locator('.pi-review-deferred');
+  await expect(notice).toContainText('1 篇候选已保存，等待续评');
+  await expect(page.getByText(/开始首次扫描|点击「扫描新文献」开始检索|本轮暂无入选/)).toHaveCount(0);
+  await expect(notice).not.toContainText('上次发布');
+  await notice.getByRole('button',{name:/查看论文库/}).click();
+  await expect(page).toHaveURL(/#library/);
+  await expect(page.locator('[data-library-paper]').first()).toBeVisible();
+  prior=true;await page.reload();await page.goto('/#today?space=acceptance-library');
+  await expect(notice).toContainText('下方显示上次发布的快报');
+  await expect(page.getByText(title,{exact:true}).first()).toBeVisible();
+  expect(writes).toBe(0);
+ } finally {await page.unrouteAll({behavior:'wait'})}
+});
+
 test('Today recovers saved reads and keeps the last edition visible across a failed refresh',async({page})=>{
  const paper=sample.sources[0],title='Saved edition recovery paper';
  const issue={snapshotId:'recovery-edition',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},
@@ -132,7 +165,10 @@ test('Today groups all remaining selections and unread recommendations with orig
  const papers=[first,...Array.from({length:5},(_,index)=>({id:'issue-extra-'+index,title:'入选论文 '+(index+2),url:first.url})),last];
  const secondCover=savedCover.replace(first.id,papers[1].id);
  const secondFigure={...savedFigure,url:secondCover,originalUrl:secondCover+'&variant=pdf',caption:'第二张已保存的主推图'};
- const coverRead=Promise.withResolvers();
+ // A delayed lookup is covered in paper-figures.spec.mjs. Observe the
+ // initial state on the first saved-cover read, then respond immediately.
+ // Holding it through all header assertions can trigger the 750 ms fallback.
+ let beforeCover;
  const fullImage=Promise.withResolvers();
  const issue={snapshotId:'reading-list-issue',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},scope:{problemId:null},
   summary:{briefDate:'2026-10-21'},records:papers.map(paper=>({paperId:paper.id,title:paper.title,selected:true,
@@ -157,7 +193,9 @@ test('Today groups all remaining selections and unread recommendations with orig
  await page.route(url=>url.pathname==='/api/library-thumbnail',async route=>{
   const query=new URL(route.request().url()).searchParams;
   if(query.has('coverId')){
-   await coverRead.promise;
+   if(beforeCover===undefined&&query.getAll('coverId').includes(first.id)){
+    beforeCover=await page.getByRole('img',{name:savedFigure.caption,exact:true}).count();
+   }
    const covers={[first.id]:savedFigure,[papers[1].id]:secondFigure,
     'earlier-unread':{...savedFigure,url:priorCover,originalUrl:priorCover+'&variant=pdf'}};
    return route.fulfill({json:{covers:Object.fromEntries(query.getAll('coverId').flatMap(id=>covers[id]?[[id,covers[id]]]:[]))}});
@@ -181,7 +219,7 @@ test('Today groups all remaining selections and unread recommendations with orig
  });
  await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
   if(route.request().method()!=='GET')return route.continue();
-  const response=await route.fetch(),body=await response.json();
+  const response=await route.fetch({maxRetries:1}),body=await response.json();
   const prior={...body.monitor.historyPapers[0],id:'earlier-unread',title:priorTitle,qualityStage:'recommended',readingStatus:'unread',
    feedback:null,userState:'unseen',doi:null,url:first.url,whyReadZh:'先核对实验的基准设置。',
    discoveryOrigin:{kind:'route_network',trackId:'network-track',trackTitleZh:'量子通信与纠缠分发',trackTitleEn:'Quantum communication and entanglement distribution'},
@@ -198,7 +236,10 @@ test('Today groups all remaining selections and unread recommendations with orig
    notifications:[{id:'alert-one',kind:'must_read',createdAt:'2026-10-21T08:00:00Z',titleZh:'一篇论文值得优先读',
     bodyZh:'这篇论文直接关联当前问题。',actionView:'today',readAt:null}]}}});
  });
- await page.goto('/__acceptance/start');
+ // Set the test workspace without opening and immediately abandoning a
+ // library view and its unrelated network calls.
+ const session=await page.request.get('/__acceptance/start',{maxRedirects:0});
+ expect(session.status()).toBe(302);
  await page.goto('/#today?space=acceptance-library',{waitUntil:'domcontentloaded'});
  const feature=page.getByRole('region',{name:'本期主推',exact:true});
  const recommendations=page.getByRole('region',{name:'更多推荐',exact:true});
@@ -219,11 +260,9 @@ test('Today groups all remaining selections and unread recommendations with orig
  const story=feature.getByRole('article').first();
  const cover=story.getByRole('img',{name:'已保存的快报主图'});
  try{
-  await expect(cover).toHaveCount(0);
-  await expect(story.getByRole('button',{name:first.title,exact:true})).toBeEnabled();
- }finally{coverRead.resolve()}
- try{
   await expect(cover).toHaveAttribute('src',savedCover);
+  expect(beforeCover).toBe(0);
+  await expect(story.getByRole('button',{name:first.title,exact:true})).toBeEnabled();
   await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
   await expect(header.getByRole('link',{name:/更多推荐/})).toBeEnabled();
  }finally{fullImage.resolve()}

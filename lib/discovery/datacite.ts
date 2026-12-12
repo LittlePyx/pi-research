@@ -60,6 +60,16 @@ function cleanMetadataText(value: string) {
   return value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
 
+// Do this while each creator is still a separate record. Splitting an already
+// flattened list on commas cannot distinguish a family name from another author.
+export function creatorName(creator: {name?:string; givenName?:string; familyName?:string}) {
+  const given = creator.givenName?.trim(), family = creator.familyName?.trim();
+  if (given && family) return cleanMetadataText(given + " " + family);
+  const label = cleanMetadataText(creator.name || given || family || "");
+  const parts = label.split(/\s*,\s*/u);
+  return parts.length === 2 && parts.every(Boolean) ? parts[1] + " " + parts[0] : label;
+}
+
 export function buildDataCiteArxivQuery(focus: string, from: Date, until: Date) {
   // Limit recent DOI registrations before the provider ranks and paginates a full year's results.
   // Submission dates from each returned record are still checked by the caller.
@@ -101,8 +111,7 @@ export function parseDataCiteArxivRecords(payload: unknown): DataCiteArxivRecord
     const submitted = attributes.dates?.find((date) => date.dateType?.toLocaleLowerCase() === "submitted")?.date;
     const issued = attributes.dates?.find((date) => date.dateType?.toLocaleLowerCase() === "issued")?.date;
     const available = attributes.dates?.find((date) => date.dateType?.toLocaleLowerCase() === "available")?.date;
-    const abstract = attributes.descriptions?.find((description) => description.descriptionType?.toLocaleLowerCase() === "abstract")?.description
-      || attributes.descriptions?.[0]?.description || "";
+    const abstract = attributes.descriptions?.find((description) => description.descriptionType?.toLocaleLowerCase() === "abstract")?.description || "";
     const category = attributes.subjects?.find((subject) => subject.subjectScheme?.toLocaleLowerCase() === "arxiv")?.subject || "";
     const categoryMatch = category.match(/\(([^()]+)\)\s*$/);
     const versionLinks = new Set((attributes.relatedIdentifiers || []).filter(related =>
@@ -116,9 +125,7 @@ export function parseDataCiteArxivRecords(payload: unknown): DataCiteArxivRecord
       publishedDoi,
       title: cleanMetadataText(attributes.titles?.[0]?.title || ""),
       abstract: cleanMetadataText(abstract),
-      authors: (attributes.creators || []).map((creator) => cleanMetadataText(
-        creator.name || [creator.givenName, creator.familyName].filter(Boolean).join(" "),
-      )).filter(Boolean),
+      authors: (attributes.creators || []).map(creatorName).filter(Boolean),
       publishedAt: isoDay(submitted || attributes.published || issued || available || attributes.publicationYear),
       updatedAt: isoDay(attributes.updated),
       url: url || (arxivId ? `https://arxiv.org/abs/${arxivId}` : dataCiteDoi ? `https://doi.org/${dataCiteDoi}` : ""),

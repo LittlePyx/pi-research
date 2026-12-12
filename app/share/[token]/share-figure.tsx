@@ -19,11 +19,32 @@ export default function SharedFigure({ image, lookupUrl, locale, lead }: {
   useEffect(() => {
     if (!lookupUrl || !needsLookup) return;
     const controller = new AbortController();
-    fetch(lookupUrl, { signal: controller.signal })
-      .then(response => response.ok ? response.json() : null)
-      .then(result => { if (result && !controller.signal.aborted) setResolved(result as ShareFigure); })
-      .catch(() => {});
-    return () => controller.abort();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async (url: string, retries: number) => {
+      let delay = 2500;
+      try {
+        const response = await fetch(url, {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+          cache: "no-store",
+        });
+        if (response.ok) {
+          const result: ShareFigure | null = await response.json();
+          if (result && !controller.signal.aborted) setResolved(result);
+          return;
+        }
+        if (![408, 429, 502, 503, 504].includes(response.status)) return;
+        const seconds = Number(response.headers.get("Retry-After"));
+        if (seconds > 120) return;
+        if (seconds > 0) delay = seconds * 1000 + 150;
+      } catch {
+        // Text and article links remain available during a network outage.
+      }
+      if (retries > 0 && !controller.signal.aborted) {
+        timer = setTimeout(() => void load(url, retries - 1), delay);
+      }
+    };
+    void load(lookupUrl, 2);
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [lookupUrl, needsLookup]);
 
   if (!current) return null;

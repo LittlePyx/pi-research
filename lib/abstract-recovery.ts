@@ -1,13 +1,14 @@
 import { needsAbstractRecovery, isPossiblyTruncatedAbstract, isAbstractPlaceholder } from "./abstract-integrity";
 import { publisherAbstractUrl, parsePublisherAbstract } from "./publisher-abstract";
-import { parseDataCiteArxivRecords } from "./discovery/datacite";
+import { creatorName, parseDataCiteArxivRecords } from "./discovery/datacite";
 import { arxivIdFromUrl, normalizeWorkTitle, parseArxivAtom } from "./discovery/arxiv";
+import { arxivPublicationUrl, ensurePublicationVersions } from "./publication-versions";
 import { ExternalSourceCooldownError, fetchExternalSource } from "./external-source-throttle";
 import { hasPublicationMath, publicationText } from "./publication-text";
 
 export const ABSTRACT_BLOCK_REASON = "Abstract evidence unavailable after bounded enrichment";
 export type AbstractIdentity = { doi: string | null; title: string; authors: string; url: string };
-type Hit = { abstractText: string; sourceUrl: string };
+type Hit = { abstractText: string; sourceUrl: string; preprintUrl?: string };
 type RelatedAbstract = Hit & { doi: string };
 export type AbstractAttempt = { source: string; outcome: string; retryAt?: number };
 export function parseAbstractAttempts(value: string): AbstractAttempt[] {
@@ -17,11 +18,16 @@ export type Recovery = { status: string; source_url: string; retry_at: number; a
 const clean = (text: string) => (hasPublicationMath(text) ? publicationText(text) : text.replace(/<\/?[a-z][\w:-]*(?:\s[^<>]*)?\/?>/gi, " ").replace(/\s+/g, " ").trim()).slice(0, 12000);
 const doiKey = (value: string) => value.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "").trim().toLowerCase();
 
-export function matchesAbstractIdentity(paper: AbstractIdentity, record: { doi?: string | null; title: string; authors: string[] }) {
-  if (paper.doi && record.doi) return doiKey(paper.doi) === doiKey(record.doi);
-  if (normalizeWorkTitle(paper.title) !== normalizeWorkTitle(record.title)) return false;
-  const known = normalizeWorkTitle(paper.authors);
-  return record.authors.some(author => { const name = normalizeWorkTitle(author); return name.length >= 5 && known.includes(name); });
+export function matchesAbstractIdentity(paper: AbstractIdentity, record: { doi?: string | null; title: string; authors: string[]; url?: string }) {
+  const expected = arxivPublicationUrl(paper.url) || arxivPublicationUrl(paper.doi);
+  if (expected && record.url && arxivPublicationUrl(record.url) !== expected) return false;
+  if (paper.doi && record.doi && !arxivPublicationUrl(paper.doi)) return doiKey(paper.doi) === doiKey(record.doi);
+  const title = normalizeWorkTitle(paper.title);
+  if (!title || title !== normalizeWorkTitle(record.title)) return false;
+  const known = new Set(paper.authors.split(/[,;；、]/u).map(normalizeWorkTitle).filter(Boolean));
+  const incoming = new Set(record.authors.map(name => normalizeWorkTitle(creatorName({name}))).filter(Boolean));
+  const matches = [...incoming].filter(name => name.length >= 5 && /\S{2,} \S{2,}/u.test(name) && known.has(name));
+  return matches.length >= (known.size > 1 && incoming.size > 1 ? 2 : 1);
 }
 
 export async function lookupAbstract(paper: AbstractIdentity, request: (url: string, source: string) => Promise<Response>, preprintOnly = false): Promise<{ hit: Hit | null; failed: boolean; attempted: string[]; diagnostics: AbstractAttempt[]; retryMs: number; related: RelatedAbstract | null }> {
@@ -49,12 +55,16 @@ export async function lookupAbstract(paper: AbstractIdentity, request: (url: str
     }
   };
   let shortHit: Hit | null = null;
-  const valid = (abstractText: string, sourceUrl: string): Hit | null => {
-    const candidate = { abstractText: clean(abstractText), sourceUrl };
+  const valid = (abstractText: string, sourceUrl: string, preprintUrl?: string): Hit | null => {
+    const candidate = { abstractText: clean(abstractText), sourceUrl, ...(preprintUrl ? {preprintUrl} : {}) };
     if (isAbstractPlaceholder(candidate.abstractText)) { if(current)current.outcome="placeholder"; return null; }
+    if (isPossiblyTruncatedAbstract(candidate.abstractText)) { if(current)current.outcome="truncated"; return null; }
     if (current && candidate.abstractText.length > 0 && candidate.abstractText.length < 120) current.outcome = "too_short";
     if (candidate.abstractText.length >= 400) return candidate;
-    if (candidate.abstractText.length >= 120 && candidate.abstractText.length > (shortHit?.abstractText.length || 0)) shortHit = candidate;
+    if (candidate.abstractText.length >= 120 && candidate.abstractText.length > (shortHit?.abstractText.length || 0)) {
+      shortHit = candidate;
+      if (current) current.outcome = "short_abstract";
+    }
     return null;
   };
   let hit: Hit | null = null;
@@ -101,22 +111,31 @@ export async function lookupAbstract(paper: AbstractIdentity, request: (url: str
     endpoint.searchParams.set("query", `prefix:10.48550 AND titles.title:"${normalizeWorkTitle(paper.title)}"`);
     endpoint.searchParams.set("page[size]", "3");
     hit = await attempt("datacite", endpoint.href, async response => {
-      const payload = await response.json() as { data?: Array<{ attributes?: { descriptions?: Array<{ description?: string; descriptionType?: string }> } }> };
-      for (const row of payload.data || []) if (row.attributes) row.attributes.descriptions = row.attributes.descriptions?.filter(item => item.descriptionType?.toLowerCase() === "abstract");
-      const rows = parseDataCiteArxivRecords(payload).filter(row => matchesAbstractIdentity(paper, { doi: row.publishedDoi, title: row.title, authors: row.authors }));
-      return rows.length === 1 ? valid(rows[0].abstract, `https://api.datacite.org/dois/${encodeURIComponent(rows[0].dataCiteDoi)}`) : null;
+      const records = parseDataCiteArxivRecords(await response.json());
+      const rows = records.filter(row => matchesAbstractIdentity(paper, { ...row, doi: row.publishedDoi }));
+      if (rows.length !== 1) {
+        if (current && records.length) current.outcome = rows.length ? "ambiguous" : "identity_mismatch";
+        return null;
+      }
+      return valid(rows[0].abstract, "https://api.datacite.org/dois/" + encodeURIComponent(rows[0].dataCiteDoi),
+        arxivPublicationUrl(rows[0].dataCiteDoi) || undefined);
     });
   }
-  if (!hit) {
+  if (!hit && !diagnostics.some(entry => entry.outcome === "ambiguous")) {
     const arxivId = arxivIdFromUrl(paper.url);
     const endpoint = new URL("https://export.arxiv.org/api/query");
     if (arxivId) endpoint.searchParams.set("id_list", arxivId);
     else endpoint.searchParams.set("search_query", `ti:"${normalizeWorkTitle(paper.title)}"`);
     endpoint.searchParams.set("max_results", "3");
     hit = await attempt("arxiv", endpoint.href, async response => {
-      const rows = parseArxivAtom(await response.text()).filter(row => matchesAbstractIdentity(paper, row));
-      if (rows.length !== 1) return null;
-      return valid(rows[0].abstract, rows[0].url.replace(/^http:/, "https:"));
+      const records = parseArxivAtom(await response.text());
+      const rows = records.filter(row => matchesAbstractIdentity(paper, row));
+      if (rows.length !== 1) {
+        if (current && records.length) current.outcome = rows.length ? "ambiguous" : "identity_mismatch";
+        return null;
+      }
+      const url = arxivPublicationUrl(rows[0].url);
+      return url ? valid(rows[0].abstract, url, url) : null;
     });
   }
   return { hit: hit || shortHit, failed, attempted, diagnostics, retryMs, related };
@@ -129,7 +148,7 @@ export async function readAbstractRecovery(db: D1Database, spaceId: string, pape
 }
 
 // A per-paper lease complements the existing shared provider cooldowns.
-export async function recoverPaperAbstract(db: D1Database, spaceId: string, paperId: string, preprintOnly = false, budgetMs = 24000) {
+export async function recoverPaperAbstract(db: D1Database, spaceId: string, paperId: string, preprintOnly = false, budgetMs = 24000, previousAttempts: AbstractAttempt[] = []) {
   const paper = await db.prepare(`SELECT p.doi,p.title,p.authors,p.url,i.abstract_text FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id WHERE p.id=? AND p.space_id=?`).bind(paperId, spaceId).first<AbstractIdentity & { abstract_text: string }>();
   if (!paper || !needsAbstractRecovery(paper.abstract_text)) return readAbstractRecovery(db, spaceId, paperId);
   const existing = await readAbstractRecovery(db, spaceId, paperId);
@@ -139,24 +158,60 @@ export async function recoverPaperAbstract(db: D1Database, spaceId: string, pape
   const lock = await db.prepare(`UPDATE paper_abstract_recovery SET status='searching',lock_token=?,lease_until=?,updated_at=CURRENT_TIMESTAMP WHERE paper_id=? AND space_id=? AND lease_until<=? AND retry_at<=?`).bind(token, now + 90000, paperId, spaceId, now, now).run();
   if (!lock.meta.changes) return readAbstractRecovery(db, spaceId, paperId);
   const deadline = AbortSignal.timeout(budgetMs);
-  const result = await lookupAbstract(paper, (url, sourceKey) => fetchExternalSource(url, { headers: { Accept: sourceKey === "springer" ? "text/html" : sourceKey === "arxiv" ? "application/atom+xml" : "application/json" }, signal: AbortSignal.any([deadline, AbortSignal.timeout(7000)]) }, { database: db, sourceKey, maxRetries: 0, maxInlineWaitMs: 500 }), preprintOnly);
+  const result = await lookupAbstract(paper, (url, sourceKey) => {
+    deadline.throwIfAborted();
+    return fetchExternalSource(url, {
+      headers: { Accept: sourceKey === "springer" ? "text/html" : sourceKey === "arxiv" ? "application/atom+xml" : "application/json" },
+      signal: AbortSignal.any([deadline, AbortSignal.timeout(7000)]),
+    }, { database: db, sourceKey, maxRetries: 1, maxInlineWaitMs: 600, ...(sourceKey === "arxiv" ? {successSpacingMs: 3100} : {}) });
+  }, preprintOnly);
+  let observedPreprint = "";
+  if (result.hit?.preprintUrl) {
+    await ensurePublicationVersions(db);
+    const linked = await db.prepare("SELECT preprint_url FROM paper_publication_versions WHERE paper_id=? AND space_id=?")
+      .bind(paperId, spaceId).first<{preprint_url:string|null}>();
+    if (linked?.preprint_url && arxivPublicationUrl(linked.preprint_url) !== result.hit.preprintUrl) {
+      result.hit = null;
+      result.diagnostics.push({source:"arxiv",outcome:"identity_mismatch"});
+    } else {
+      observedPreprint = linked?.preprint_url || "";
+    }
+  }
+  result.failed ||= previousAttempts.some(a=>["rate_limited","timeout","source_error","cooldown"].includes(a.outcome));
   const improved = result.hit && (result.hit.abstractText.length > paper.abstract_text.trim().length || isAbstractPlaceholder(paper.abstract_text));
-  const retryAt = improved && !needsAbstractRecovery(result.hit!.abstractText) ? 0 : Date.now() + Math.max(result.retryMs, result.related ? 24 * 3600000 : result.failed ? 5 * 60000 : 6 * 3600000);
+  const retryAt = improved && !needsAbstractRecovery(result.hit!.abstractText) ? 0 : Date.now() + Math.max(result.retryMs, result.related ? 24 * 3600000 : result.failed ? (preprintOnly?30:5) * 60000 : 6 * 3600000);
   const status = improved ? "found" : result.related ? "related_version" : result.failed ? "source_error" : "not_found";
   const statements = [];
+  // Discovery can attach a version or correct an identity while an external
+  // request is in flight. Recheck those fields inside the same D1 batch.
+  const versionGuard = result.hit?.preprintUrl
+    ? " AND NOT EXISTS(SELECT 1 FROM paper_publication_versions WHERE paper_id=? AND (space_id<>? OR COALESCE(preprint_url,'') NOT IN ('',?,?)))"
+    : "";
+  const versionArgs = result.hit?.preprintUrl ? [paperId,spaceId,observedPreprint,result.hit.preprintUrl] : [];
+  const identityGuard = " AND EXISTS(SELECT 1 FROM monitored_papers WHERE id=? AND space_id=? AND doi IS ? AND title IS ? AND authors IS ? AND url IS ?)" + versionGuard;
+  const identityArgs = [paperId,spaceId,paper.doi,paper.title,paper.authors,paper.url,...versionArgs];
   if (improved && result.hit) statements.push(db.prepare(`UPDATE paper_insights SET abstract_text=?,
     analysis_model=CASE WHEN analysis_source='deepseek_rejected' AND ever_recommended=0 AND instr(screening_reason, '${ABSTRACT_BLOCK_REASON}')>0 THEN '' ELSE analysis_model END,
-    analysis_source=CASE WHEN analysis_source='deepseek_rejected' AND ever_recommended=0 AND instr(screening_reason, '${ABSTRACT_BLOCK_REASON}')>0 THEN 'deepseek_screened' ELSE analysis_source END,
+    analysis_source=CASE WHEN analysis_source='deepseek_rejected' AND ever_recommended=0 AND instr(screening_reason, '${ABSTRACT_BLOCK_REASON}')>0 THEN CASE WHEN analysis_model='evidence-preflight' THEN 'metadata' ELSE 'deepseek_screened' END ELSE analysis_source END,
+    screening_reason=CASE WHEN analysis_source='deepseek_rejected' AND ever_recommended=0 AND instr(screening_reason, '${ABSTRACT_BLOCK_REASON}')>0 THEN '' ELSE screening_reason END,
     updated_at=CURRENT_TIMESTAMP WHERE paper_id=? AND space_id=? AND abstract_text=?
-    AND EXISTS(SELECT 1 FROM paper_abstract_recovery WHERE paper_id=? AND lock_token=?)`)
-    .bind(result.hit.abstractText, paperId, spaceId, paper.abstract_text, paperId, token));
+    AND EXISTS(SELECT 1 FROM paper_abstract_recovery WHERE paper_id=? AND space_id=? AND lock_token=?)` + identityGuard)
+    .bind(result.hit.abstractText, paperId, spaceId, paper.abstract_text, paperId, spaceId, token,...identityArgs));
   // Only bind a successful recovery's provenance to the exact text committed above.
-  const evidenceCurrent="EXISTS(SELECT 1 FROM paper_insights WHERE paper_id=? AND space_id=? AND abstract_text=?)";
+  const evidenceCurrent="EXISTS(SELECT 1 FROM paper_insights WHERE paper_id=? AND space_id=? AND abstract_text=?)"+identityGuard;
   const provenanceCurrent=improved?evidenceCurrent:"1";
-  const currentArgs=improved?[paperId,spaceId,result.hit!.abstractText]:[];
+  const currentArgs=improved?[paperId,spaceId,result.hit!.abstractText,...identityArgs]:[];
+  if (improved && result.hit?.preprintUrl) {
+    statements.push(db.prepare("INSERT INTO paper_publication_versions (paper_id,space_id,preprint_url) " +
+      "SELECT ?,?,? WHERE " + evidenceCurrent +
+      " AND EXISTS(SELECT 1 FROM paper_abstract_recovery WHERE paper_id=? AND space_id=? AND lock_token=?) " +
+      "ON CONFLICT(paper_id) DO UPDATE SET preprint_url=excluded.preprint_url " +
+      "WHERE paper_publication_versions.space_id=excluded.space_id AND COALESCE(paper_publication_versions.preprint_url,'')=''")
+      .bind(paperId,spaceId,result.hit.preprintUrl,...currentArgs,paperId,spaceId,token));
+  }
   statements.push(db.prepare(`UPDATE paper_abstract_recovery SET status=CASE WHEN ${provenanceCurrent} THEN ? ELSE 'superseded' END,
     source_url=CASE WHEN ${provenanceCurrent} THEN ? ELSE '' END,retry_at=?,attempted_json=?,result_json=?,lock_token=NULL,lease_until=0,updated_at=CURRENT_TIMESTAMP WHERE paper_id=? AND space_id=? AND lock_token=?`)
-    .bind(...currentArgs,status,...currentArgs,improved?result.hit!.sourceUrl:"", retryAt, JSON.stringify([...result.diagnostics, ...(isPossiblyTruncatedAbstract(paper.abstract_text) ? [{source: "saved_abstract", outcome: "legacy_truncated"}] : [])]), result.related ? JSON.stringify(result.related) : "", paperId, spaceId, token));
+    .bind(...currentArgs,status,...currentArgs,improved?result.hit!.sourceUrl:"", retryAt, JSON.stringify([...previousAttempts,...result.diagnostics, ...(isPossiblyTruncatedAbstract(paper.abstract_text) ? [{source: "saved_abstract", outcome: "legacy_truncated"}] : [])]), result.related ? JSON.stringify(result.related) : "", paperId, spaceId, token));
   await db.batch(statements);
   return readAbstractRecovery(db, spaceId, paperId);
 }

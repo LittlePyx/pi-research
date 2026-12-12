@@ -75,8 +75,11 @@ export function abstractEvidenceUnits(
     const units: VerificationEvidenceUnit[] = [];
     let remaining = text;
     while (remaining) {
-      const boundary = remaining.slice(0, 901).lastIndexOf(" ");
-      const cut = remaining.length <= 900 ? remaining.length : boundary >= 450 ? boundary : 900;
+      // Avoid separating a finding from its qualifiers in the next audit chunk.
+      const window = remaining.slice(0, 901);
+      const sentence = [...window.matchAll(/[.!?。！？](?=\s)/gu)].at(-1)?.index ?? -1;
+      const boundary = window.lastIndexOf(" ");
+      const cut = remaining.length <= 900 ? remaining.length : sentence >= 450 ? sentence + 1 : boundary >= 450 ? boundary : 900;
       units.push({ id: `${prefix}:${units.length + 1}`, text: remaining.slice(0, cut) });
       remaining = remaining.slice(cut).trimStart();
     }
@@ -99,6 +102,29 @@ export function abstractEvidenceUnits(
     if (chunks.length >= maxUnits) break;
   }
   return chunks.filter(Boolean).map((unit, index) => ({ id: `${prefix}:${index + 1}`, text: unit }));
+}
+
+// Keep measured values attached to the evidence unit supplied for this claim.
+// Decimal display precision, narrow spaces and common TeX spellings can vary.
+// A relative percent and a difference in percentage points are distinct.
+function measurements(text: string) {
+  const normalized = text.normalize("NFKC").replace(/[−]/gu, "-")
+    .replace(/\$|[{}]/gu, "").replace(/\\sigma\b/gu, "σ").replace(/\\%/gu, "%")
+    .replace(/(\d),(?=\d{3}(?:\D|$))/gu, "$1");
+  const results = new Set<string>();
+  for (const match of normalized.matchAll(/(?<![\d.])([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)\s*-?\s*(percentage[- ]points?\b|个百分点|percent\b|%|sigma\b|σ)/giu)) {
+    const unit = /points?|百分点/iu.test(match[2]) ? "pp" : /sigma|σ/iu.test(match[2]) ? "sigma" : "percent";
+    const value = Number(match[1]);
+    if (Number.isFinite(value)) results.add(unit + "=" + value);
+  }
+  return results;
+}
+
+function supportedMeasurements(claim: string, source: string) {
+  const values = measurements(claim);
+  if (!values.size) return true;
+  const evidence = measurements(source);
+  return [...values].every(v=>evidence.has(v));
 }
 
 export function sanitizeEvidenceVerificationDraft(
@@ -124,7 +150,9 @@ export function sanitizeEvidenceVerificationDraft(
   const contradictionRisks = textList(draft.contradictionRisks, 12);
   const supportedEvidenceIds = allowedList(draft.supportedEvidenceIds, allowedEvidenceIds, 30);
   const normalizedEvidenceTexts = (options.evidenceTexts || []).map((item) => cleanText(item, 12_000).toLowerCase()).filter(Boolean);
-  const claimChecks = (Array.isArray(draft.claimChecks) ? draft.claimChecks : []).slice(0, 40).flatMap((raw) => {
+  const numberedEvidence = options.evidenceById !== undefined || options.allowedEvidenceIds !== undefined;
+  const submitted = Array.isArray(draft.claimChecks) ? draft.claimChecks : [];
+  const claimChecks = submitted.slice(0, 40).flatMap((raw) => {
     if (!raw || typeof raw !== "object") return [];
     const item = raw as Record<string, unknown>;
     const field = cleanText(item.field, 80);
@@ -137,9 +165,12 @@ export function sanitizeEvidenceVerificationDraft(
     const rawIdEvidence = evidenceId && allowedEvidenceIds.has(evidenceId)
       ? cleanText(options.evidenceById?.get(evidenceId) || "", 12_000) : "";
     const idEvidence = rawIdEvidence.toLowerCase();
-    const quoteVerified = idEvidence
-      ? (!normalizedQuote || idEvidence.includes(normalizedQuote))
-      : Boolean(normalizedQuote) && normalizedEvidenceTexts.some((text) => text.includes(normalizedQuote));
+    // A bad/missing id must not silently borrow a matching quote from another
+    // source. Keep quote-only matching for unnumbered historical inputs.
+    const quoteVerified = (numberedEvidence
+      ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
+      : !evidenceId && normalizedQuote.length >= 8 && normalizedEvidenceTexts.some(text => text.includes(normalizedQuote)))
+      && supportedMeasurements(claimExcerpt, rawIdEvidence || evidenceQuote);
     return [{
       field,
       claimExcerpt,
@@ -161,7 +192,10 @@ export function sanitizeEvidenceVerificationDraft(
     ? requiredFields.filter(field => !supportedFields.includes(field) || !groundedFields.has(field))
     : [];
   const allFieldsCovered = uncoveredFields.length === 0;
-  const clean = unsupportedFields.length === 0 && overstatements.length === 0 && contradictionRisks.length === 0
+  // One grounded item never cancels an unsupported or malformed sibling,
+  // even if both checks concern the same field or the list was oversized.
+  const invalidChecks = submitted.length !== claimChecks.length || claimChecks.some(item => !item.grounded);
+  const clean = !invalidChecks && unsupportedFields.length === 0 && overstatements.length === 0 && contradictionRisks.length === 0
     && claimChecks.some((item) => item.grounded) && allFieldsCovered;
   const verdict: EvidenceVerificationVerdict = requestedVerdict === "verified" && (!clean || coverageScore < minimumCoverageScore)
     ? "revise" : requestedVerdict;
@@ -172,6 +206,7 @@ export function sanitizeEvidenceVerificationDraft(
       ...(coverageScore < minimumCoverageScore ? [`coverage ${coverageScore} below ${minimumCoverageScore}`] : []),
       ...(uncoveredFields.length ? ["missing grounded coverage: " + uncoveredFields.join(", ")] : []),
       ...(!groundedFields.size ? ["no grounded claim checks"] : []),
+      ...(invalidChecks ? ["unsupported, unlinked or incomplete claim checks"] : []),
       ...(unsupportedFields.length ? ["unsupported fields: " + unsupportedFields.join(", ")] : []),
       ...(overstatements.length ? ["unresolved overstatement"] : []),
       ...(contradictionRisks.length ? ["unresolved contradiction risk"] : []),

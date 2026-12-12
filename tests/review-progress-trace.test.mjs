@@ -31,7 +31,7 @@ test('review diagnostics separate completion, deferral, verification and actual 
       summaryEn: 'private-raw-content' }, rawOutput: 'private-raw-content' }, emit);
   assert.equal(entries[3].published, false);
   assert.equal(entries[3].abstractCharacters, 8);
-  assert.doesNotMatch(JSON.stringify(entries), /fixture-secret|private-raw-content|abstractText/);
+  assert.doesNotMatch(JSON.stringify(entries), /fixture-secret|private-raw-content|abstractText|doi:|QA title|Awaiting evidence/);
   assert.doesNotThrow(() => traceReviewQueue('job', work, () => { throw new Error('logger unavailable'); }));
 });
 
@@ -53,7 +53,7 @@ test('saved review diagnostics distinguish content correction from transport ret
   assert.equal(entries[1].correctionRequested, true);
   assert.equal(entries[1].correctionCompleted, false);
   assert.equal(entries[1].published, false);
-  assert.equal(entries[1].verificationReason, 'Conservative correction queued');
+  assert.doesNotMatch(JSON.stringify(entries), /Conservative correction queued|doi:known|QA title/);
   assert.doesNotMatch(JSON.stringify(entries), /fixture-secret|raw upstream/);
   assert.doesNotThrow(() => traceReviewEvent({ stage: 'deep_reviewing' }, () => { throw new Error('logger failed'); }));
 });

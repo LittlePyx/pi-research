@@ -24,6 +24,7 @@ function load(name, dependencies) {
     return node.getText(ast);
   });
   const deps = { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
+    publicationHolds:async()=>new Map(),
     MONITOR_MODEL: 'fixture', VERIFICATION_TIMEOUT_MS: 1000, VERIFICATION_CORRECTION_TIMEOUT_MS: 1000,
     recordUsage: async () => {}, traceVerificationResponse: () => {}, ...dependencies };
   const code = ts.transpileModule(nodes.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -58,6 +59,22 @@ async function verify(records, correction = false) {
       spaceScope: 'fixture', apiKey: 'fixture-only', candidates: [{ canonicalId: id, title: 'QA bounded estimate' }], reviews: [inputReview] });
   } finally { assert.deepEqual(inputReview, before); }
 }
+
+test('a matched retraction prevents publication even with a complete draft and sufficient abstract',async()=>{
+  let attempts=0;
+  const hold={source:'openalex',reason:'retraction'};
+  const run=load('verifyRecommendationBatch',{
+    publicationHolds:async()=>new Map([[id,hold]]),
+    recommendationVerificationEvidence:async()=>({source:'abstract',units:[{id:'abstract-1',text:sentence}]}),
+    fetch:async()=>{attempts++;return response({verifications:[{...verdict,canonicalId:id}]})},
+  });
+  const [result]=await run({database:{},spaceId:'fixture',candidates:[{canonicalId:id,title:'Complete abstract'}],reviews:[structuredClone(review)]});
+  assert.equal(attempts,0);
+  assert.deepEqual(result.verificationReport.publicationHold,hold);
+  assert.equal(result.recommended,false);
+  assert.equal(result.verificationRetryable,false);
+  assert.equal(result.summaryEn,'');
+});
 
 // Execute the production checkpoint's try/catch, including persistence and queue
 // updates. A mocked transport result must not become a content rejection here.
@@ -138,6 +155,15 @@ test('actual audit and correction functions preserve literal DOI and still enfor
     const rejected = await verify([{ canonicalId: id, ...insufficient, corrected: review, verification: insufficient }], correction);
     assert.equal(rejected[0].recommended, false);
     assert.equal(rejected[0].verificationStatus, 'degraded');
+  }
+});
+
+test('a correction needs an explicit verified verdict even with high scores and supported fields', async () => {
+  for (const label of [undefined, null, '', 'revise', 'insufficient', 'not_verified', 1]) {
+    const result = (await verify([{canonicalId:id, corrected:review, verification:{...verdict, verdict:label}}], true))[0];
+    assert.equal(result.recommended, false, String(label));
+    assert.equal(result.verificationStatus, 'degraded');
+    assert.equal(result.verificationRetryable, false);
   }
 });
 

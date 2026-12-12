@@ -1,9 +1,21 @@
-import { ensureSchema, getApiUser, getDatabase, getRuntimeEnv } from "../../../db/repository";
+import { getApiUser, getDatabase, getRuntimeEnv } from "../../../db/repository";
 import { readCachedPaperFigureReferences } from "../../../lib/paper-figure-lookup";
 import { preparePaperThumbnail, type ThumbnailPaper } from "../../../lib/prepare-paper-thumbnail";
 import { workspaceFigureKey,directOriginalKey, paperThumbnailKey, pdfCropKey, rasterImageContentType, readSavedPaperCovers, reusableThumbnailUrl } from "../../../lib/paper-thumbnail";
 
 export async function GET(request: Request) {
+  try {
+    return await readThumbnail(request);
+  } catch (error) {
+    // A cache read must never run schema migrations on the reading path.
+    // Expose a retryable status for storage failures without masking bugs.
+    if (!(error instanceof Error) || !/D1_|SQLITE_|no such table|database is locked|storage temporarily unavailable/i.test(error.message)) throw error;
+    return Response.json({error:"thumbnail_cache_unavailable"},{status:503,
+      headers:{"Retry-After":"5","Cache-Control":"private, no-store"}});
+  }
+}
+
+async function readThumbnail(request: Request) {
   const user = getApiUser(request);
   if (!user) return new Response(null, { status: 401 });
   const params = new URL(request.url).searchParams;
@@ -14,7 +26,6 @@ export async function GET(request: Request) {
     if (!spaceId || coverIds.length > 40 || coverIds.some(id => !id || id.length > 256)) {
       return Response.json({ error: "Invalid cover list" }, { status: 400 });
     }
-    await ensureSchema(db);
     const { results } = await db.prepare(`SELECT p.id,p.url,p.doi,p.canonical_id AS canonicalId
       FROM monitored_papers p JOIN research_spaces s ON s.id=p.space_id
       WHERE p.space_id=? AND s.owner_user_id=? AND p.id IN (SELECT value FROM json_each(?))`)
@@ -46,6 +57,6 @@ export async function GET(request: Request) {
   const type=bytes&&rasterImageContentType(bytes);
   if(!type)return new Response(null,{status:404});
   return new Response(bytes, { headers: {
-    "Content-Type": type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600",
+    "Content-Type": type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
   }});
 }

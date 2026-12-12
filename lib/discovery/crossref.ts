@@ -1,5 +1,18 @@
 type CrossrefDate = { "date-parts"?: number[][] };
 
+// Some scholarly societies register individual conference papers as chapters.
+// Require both the proceedings and the meeting, plus an attributable work.
+export function isConferenceChapter(item: {
+  type?: string; DOI?: string; author?: {family?: string; name?: string}[];
+  "container-title"?: string[]; title?: string[];
+}) {
+  const venue = item["container-title"]?.[0] || "";
+  return item.type === "book-chapter" && /^10\.\d{4,9}\/\S+$/i.test(item.DOI?.trim() || "") &&
+    Boolean(item.author?.some(author => (author.family || author.name || "").trim())) &&
+    /\bproceedings\b/iu.test(venue) && /\b(?:conference|symposium|workshop|congress|meeting)\b/iu.test(venue) &&
+    !/^(?:preface|front matter|foreword|index|contents|committees?|acknowledg(?:e)?ments?|invited talks?|proceedings of)\b/iu.test(item.title?.[0]?.trim() || "");
+}
+
 /** First publication, not a later digitization date. Missing precision uses the period's start. */
 export function crossrefPublicationDate(item: {
   published?: CrossrefDate; "published-online"?: CrossrefDate; "published-print"?: CrossrefDate;

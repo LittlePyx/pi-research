@@ -181,7 +181,8 @@ test('real HTTP keep-alive without a model result is diagnosed as body timeout, 
     ], 'fixture-only', 'fast', 'resume-body-stall'), error => /abort|timeout/i.test(error.name + error.message));
     assert.equal(diagnostics.length, 2);
     assert.equal(diagnostics.every(event => event.metadata.httpStatus === 200 && event.metadata.phase === 'body' && event.metadata.completed === 0), true);
-    assert.equal(events.filter(event => event.kind === 'screening_request_input').length, 2);
+    assert.equal(events.filter(event => event.kind === 'screening_record_size').length, 2);
+    assert.doesNotMatch(JSON.stringify(events), /fixture:body-stall|Supplied evidence/);
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));

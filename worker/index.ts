@@ -866,7 +866,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
           leaseOwner?: boolean;
           leaseToken?: string | null;
           leaseGeneration?: number;
-          automation?: { paused?: boolean };
+          automation?: { paused?: boolean; dailySearchEnabled?: boolean };
           scanJob?: { id?: string; checkpoint?: string; scanMode?: string } | null;
         };
       };
@@ -886,9 +886,21 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
       const claimedToken = state.monitor.leaseToken;
       const claimedGeneration = state.monitor.leaseGeneration;
       try {
-        const advanceDeadline=Date.now()+(trigger==="visit_backstop"?18_000:160_000);
-        const qualityPass=state.monitor.scanJob?.scanMode==="quality_queue";
-        for (let step = 0; (step < SCHEDULED_ADVANCE_STEPS || qualityPass && step < 16 && Date.now() < advanceDeadline) && state.monitor && !["ready", "error"].includes(state.monitor.status || ""); step += 1) {
+        const startedAt = Date.now();
+        const advanceDeadline = startedAt + (trigger === "visit_backstop" ? 18_000 : 160_000);
+        const qualityPass = state.monitor.scanJob?.scanMode === "quality_queue";
+        // A daily discovery used to pay a ten-minute wake interval between
+        // planning, each horizon and deduplication, even for an empty result.
+        // Keep visits and legacy spaces on their existing single-step policy.
+        const dailyPass = trigger !== "visit_backstop" && state.monitor.automation?.dailySearchEnabled === true
+          && state.monitor.scanJob?.scanMode === "full" && state.monitor.leaseOwner === true
+          && Boolean(claimedJobId && claimedToken && claimedGeneration !== undefined);
+        const stepLimit = qualityPass ? 16 : dailyPass ? 5 : SCHEDULED_ADVANCE_STEPS;
+        const stepDeadline = dailyPass ? startedAt + 70_000 : advanceDeadline;
+        for (let step = 0; step < stepLimit && state.monitor && !["ready", "error"].includes(state.monitor.status || ""); step += 1) {
+          if (step > 0 && (Date.now() >= stepDeadline || state.monitor.scanJob?.id !== claimedJobId ||
+              state.monitor.leaseToken !== claimedToken || state.monitor.leaseGeneration !== claimedGeneration ||
+              (dailyPass && !state.monitor.automation?.dailySearchEnabled))) break;
           response = await handler.fetch(new Request("https://pi-research.internal/api/monitor?pipeline=1", {
             method: "POST",
             headers,
@@ -902,7 +914,9 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
           }), env, ctx);
           state = await response.json().catch(() => ({})) as typeof state;
           if (!response.ok || !state.monitor) throw new Error(`Scheduled monitor advance returned ${response.status}`);
-          if (state.monitor.automation?.paused) return { paused: true, deferred: false, advanced, completed: false };
+          if (state.monitor.automation?.paused || state.monitor.automationDeferred) {
+            return { paused: Boolean(state.monitor.automation?.paused), deferred: Boolean(state.monitor.automationDeferred), advanced, completed: false };
+          }
           await recordProgress("advance", state.monitor.scanJob);
           if (state.monitor.leaseOwner === false || state.monitor.alreadyAdvancing) {
             return { paused: false, deferred: false, advanced, completed: false, following: true };

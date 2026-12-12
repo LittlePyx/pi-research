@@ -11,7 +11,7 @@ test("route, gap, synthesis, and citation-network discoveries share the daily qu
     readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
   ]);
 
-  assert.match(monitor, /return enqueueMonitorCandidates\(database, spaceId, candidates\)/);
+  assert.match(monitor, /return enqueueMonitorCandidates\(database, spaceId, candidates,\s*\{\s*persistedIds\s*\}\)/);
   assert.match(mapRoute, /sourceKey: `research-route:\$\{sourceKind\}`/);
   assert.match(mapRoute, /synthesisExpanding \? "synthesis"/);
   assert.match(monitor, /sourceKey: "research-route:synthesis"/);

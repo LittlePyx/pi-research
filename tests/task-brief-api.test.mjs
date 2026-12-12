@@ -25,6 +25,16 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
   assert.equal((await call('/capture',input)).status,200);
   await sql([{sql:"INSERT INTO paper_thumbnails(paper_key,state,metadata_json,image) VALUES('doi:10.fixture/p','ready',?,X'01')",
    values:[JSON.stringify({label:'1',caption:'System diagram',sourceUrl:'https://example.test/p#fig1'})]}]);
+  const discoveryPath='/api/monitor?spaceId=s&audit=1&jobId=old';
+  const receipt = await call(discoveryPath);
+  assert.equal(receipt.status,200);
+  assert.match(receipt.headers.get('Cache-Control'),/private, no-store/);
+  const ledger=await receipt.json();
+  assert.equal(ledger.job.id,'old');
+  assert.deepEqual(ledger.records,[]);
+  assert.doesNotMatch(JSON.stringify(ledger),/work_queue_json|problem-frozen|recent coding|User note stays untouched|owner_user_id/);
+  assert.equal((await call(discoveryPath,null,'other-owner-000000000000')).status,404);
+  assert.equal((await call(discoveryPath.replace('jobId=old','jobId=missing'))).status,404);
   const live = async () => {
    const response = await call('/api/task-brief?spaceId=s&live=1');
    assert.equal(response.status,200,await response.clone().text());

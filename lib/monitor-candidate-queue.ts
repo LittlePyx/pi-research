@@ -1,4 +1,5 @@
 import {verifyPublisherGroups} from "./publisher-identity.ts";
+import { reviewableAbstract } from "./discovery/abstract-audit.ts";
 import { journalIdentityMatches, storedJournalIdentities, type StoredJournalIdentity } from "./registry-identities.ts";
 import { candidateVersion, ensurePublicationVersions, mergePublicationVersions, preferredPublicationFields, preprintDoi, publicationVersionStatements, type PublicationVersion } from "./publication-versions.ts";
 export type MonitorCandidateHorizon = "days" | "months" | "years";
@@ -44,6 +45,8 @@ export type MonitorCandidateQueueResult = {
 };
 
 type QueueOptions = {
+  /** Resolve provider IDs to the canonical rows actually used by this scan. */
+  persistedIds?: Map<string,string>;
   /** Route/network discovery records its query scope here so later review keeps track provenance. */
   recordDiscoveryCoverage?: boolean;
 };
@@ -554,14 +557,18 @@ export async function coalesceDiscoveredPublications<T extends MonitorCandidateI
     preferredPublicationFields(candidate,candidateVersion(candidate))) as T[];
 }
 
-export async function resolvePublicationIdentities<T extends MonitorCandidateInput>(db: D1Database, spaceId: string, inputs: T[]): Promise<T[]> {
+export async function resolvePublicationIdentities<T extends MonitorCandidateInput>(db: D1Database, spaceId: string, inputs: T[], persistedIds?:Map<string,string>): Promise<T[]> {
   const [registry,locations]=await Promise.all([
     storedJournalIdentities(db,spaceId,inputs),
     verifyPublisherGroups(db,spaceId,inputs.flatMap(input=>input.version?.registryDois || [])),
   ]);
   const linked=reuseRegistryDois(inputs,[...registry,...locations]);
   const rows=await existingRowsForTitles(db,spaceId,linked);
-  return uniqueCandidates(reuseExistingWorkIdentities(linked,rows)) as T[];
+  const resolved=reuseExistingWorkIdentities(linked,rows);
+  // Both transforms above preserve input order. Capture identities before
+  // uniqueCandidates collapses a journal and preprint to one stored work.
+  if (persistedIds) resolved.forEach((item,i)=>persistedIds.set(inputs[i].canonicalId,item.canonicalId));
+  return uniqueCandidates(resolved) as T[];
 }
 
 async function existingCanonicalIds(database: D1Database, spaceId: string, canonicalIds: string[]) {
@@ -589,7 +596,7 @@ export async function enqueueMonitorCandidates(
 ): Promise<MonitorCandidateQueueResult> {
   if (inputs.length) await ensurePublicationVersions(database);
   const batchCoalesced = await coalesceDiscoveredPublications(inputs);
-  const candidates = await resolvePublicationIdentities(database,spaceId,batchCoalesced);
+  const candidates = await resolvePublicationIdentities(database,spaceId,batchCoalesced,options.persistedIds);
   if (!candidates.length) return {
     candidateCount: 0,
     newCandidateCount: 0,
@@ -646,12 +653,17 @@ export async function enqueueMonitorCandidates(
         updated_at = CURRENT_TIMESTAMP
        WHERE paper_insights.analysis_source IN ('metadata', 'route-gap')`,
     ).bind(paperId, spaceId, candidate.abstractText, boundedScore(candidate.qualityScore), candidate.priorityVenue ? 1 : 0),
-    // Pending reviews still need source evidence. Preserve their decision and
-    // review clock; enrichment alone is neither a new review nor a recommendation.
+    // Keep pending reviews intact. Only an evidence hold can be reopened by
+    // richer metadata, and it must go through screening from the beginning.
     database.prepare(
-      `UPDATE paper_insights SET abstract_text = ?
+      `UPDATE paper_insights SET abstract_text = ?,
+        analysis_model=CASE WHEN analysis_source='deepseek_rejected' THEN '' ELSE analysis_model END,
+        screening_reason=CASE WHEN analysis_source='deepseek_rejected' THEN '' ELSE screening_reason END,
+        analysis_source=CASE WHEN analysis_source='deepseek_rejected' THEN 'metadata' ELSE analysis_source END
        WHERE paper_id = ? AND space_id = ?
-        AND analysis_source IN ('deepseek_screened', 'deepseek_verification_pending')
+        AND (analysis_source IN ('deepseek_screened', 'deepseek_verification_pending')
+          OR (analysis_source='deepseek_rejected' AND ?=1 AND length(trim(COALESCE(abstract_text,'')))<120
+            AND instr(screening_reason,'Abstract evidence unavailable after bounded enrichment')>0))
         AND COALESCE(ever_recommended, 0) = 0
         AND LENGTH(TRIM(?)) > LENGTH(TRIM(COALESCE(abstract_text, '')))
         AND NOT EXISTS (
@@ -659,7 +671,7 @@ export async function enqueueMonitorCandidates(
          WHERE dismissed.space_id = paper_insights.space_id AND dismissed.paper_id = paper_insights.paper_id
           AND dismissed.feedback = 'not_relevant'
         )`,
-    ).bind(candidate.abstractText, paperId, spaceId, candidate.abstractText)];
+    ).bind(candidate.abstractText, paperId, spaceId, reviewableAbstract(candidate.abstractText) ? 1 : 0, candidate.abstractText)];
   });
   for (let start = 0; start < insightStatements.length; start += MAX_BATCH_SIZE) {
     await database.batch(insightStatements.slice(start, start + MAX_BATCH_SIZE));

@@ -10,6 +10,35 @@ test('abstract identities reject conflicting DOI and same title with a different
   assert.equal(matchesAbstractIdentity(paper, { title: paper.title, authors: ['Other Person'] }), false);
   assert.equal(matchesAbstractIdentity(paper, { title: paper.title, authors: ['Ada Lovelace'] }), true);
 });
+test('author evidence is a person, never a substring or the boundary between two authors', () => {
+  const work = {...paper, authors: 'Ada Lovelace, Grace Hopper, Alan Turing'};
+  const match = (...authors) => matchesAbstractIdentity(work, { title: paper.title, authors });
+  assert.equal(match('Lovelace, Ada'), true);
+  assert.equal(match('Grace Hopper'), true);
+  assert.equal(match('Lovelace Grace'), false);
+  assert.equal(match('Ada Love'), false);
+  assert.equal(match('Hopper'), false);
+  assert.equal(match('Alan Turing', 'Unrelated Writer'), false, 'one overlapping author does not resolve a multi-author conflict');
+  assert.equal(match('Hopper, Grace', 'Turing, Alan'), true);
+});
+test('a unique matching preprint supplies an abstract with its own version URL, ambiguous results do not', async () => {
+  const abstract = 'A preprint with sufficient abstract metadata for a test. '.repeat(9);
+  const entry = id => ({id:'10.48550/arxiv.'+id, attributes:{titles:[{title:paper.title}],
+    creators:[{name:'Lovelace, Ada',givenName:'Ada',familyName:'Lovelace'},{name:'Author, Test'}],
+    descriptions:[{description:abstract,descriptionType:'Abstract'}]}});
+  const find = arr => lookupAbstract(paper, async (_,source) => source==='datacite'
+    ? Response.json({data:arr}) : new Response('',{status:404}), true);
+  const first = entry('2504.01010'), second = entry('2504.01011');
+  const single = await find([first]);
+  assert.equal(single.hit?.abstractText, abstract.trim());
+  assert.equal(single.hit?.preprintUrl, 'https://arxiv.org/abs/2504.01010');
+  const both = await find([first,second]);
+  assert.equal(both.hit,null);
+  assert.equal(both.diagnostics[0].outcome,'ambiguous');
+  const conflict = await lookupAbstract({...paper,url:'https://arxiv.org/abs/2504.01011'},async (_,source)=>
+    source==='datacite'?Response.json({data:[first]}):new Response('',{status:404}),true);
+  assert.equal(conflict.hit,null);
+});
 test('lookup skips wrong DOI and finds exact title and author in a preprint', async () => {
   const abstract = 'A verifiable abstract from an isolated fixture, not a scientific finding. '.repeat(4);
   const result = await lookupAbstract(paper, async (_url, source) => {

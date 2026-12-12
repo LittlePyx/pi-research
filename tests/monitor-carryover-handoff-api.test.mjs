@@ -106,5 +106,23 @@ test("built Worker admits aged learning work without deleting old verification d
     }
     assert.equal(continued?.trigger_source,"scheduled","the Worker starts the next batch without a browser refresh");
     assert.equal(JSON.parse(continued.work_queue_json).scanMode,"quality_queue");
+    // A completed source pass may still have deferred verification. The first
+    // automatic claim tomorrow must search even if that review is due again.
+    const yesterday = new Date(Date.now()-86400000).toISOString();
+    await sql([
+      insert("research_spaces", {id:"overnight",owner_user_id:"anonymous:carryover-fixture-0000000001",name:"Overnight",member_name:"Test"}),
+      insert("monitor_runs", {id:"overnight-run",space_id:"overnight",status:"ready",last_run_at:yesterday,
+        auto_search_enabled:1,last_user_activity_at:new Date().toISOString(),discovery_round:1}),
+      insert("monitor_scan_jobs",{id:"deferred",space_id:"overnight",status:"ready",checkpoint:"main_complete",attempt:1,
+        work_queue_json:oldQueue,started_at:yesterday}),
+    ]);
+    const auto = await request("/api/monitor",{spaceId:"overnight",action:"start",trigger:"scheduled"},202);
+    assert.equal(auto.monitor.leaseOwner,true);
+    const today = (await sql([{sql:"SELECT checkpoint, request_key, work_queue_json FROM monitor_scan_jobs WHERE space_id='overnight' AND id!='deferred'"}]))[0].results;
+    assert.equal(today.length,1);
+    assert.equal(today[0].checkpoint,"planning");
+    assert.equal(JSON.parse(today[0].work_queue_json).scanMode,"full");
+    assert.match(today[0].request_key,/^monitor:overnight:visit:day:\d{4}-\d\d-\d\d$/);
+    assert.equal((await sql([{sql:"SELECT work_queue_json FROM monitor_scan_jobs WHERE id='deferred'"}]))[0].results[0].work_queue_json,oldQueue);
   } finally { await mf.dispose(); }
 });

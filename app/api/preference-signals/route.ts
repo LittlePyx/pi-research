@@ -35,6 +35,6 @@ export async function PATCH(request: Request) {
   }
   await database.prepare("UPDATE research_preference_signals SET active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND space_id = ?")
     .bind(payload.active ? 1 : 0, signalId, spaceId).run();
-  await database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = date('now')").bind(spaceId).run();
+  await database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = date('now','+8 hours')").bind(spaceId).run();
   return Response.json({ ok: true });
 }

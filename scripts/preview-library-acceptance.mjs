@@ -47,6 +47,9 @@ return app.fetch(r,e,c)}}`},...modules],outboundService:async request=>{
     if(url.pathname.endsWith('/references'))return Response.json({data:[{citedPaper:work('ref','New external reference')}]});
     if(url.pathname.endsWith('/citations'))return Response.json({data:[{citingPaper:work('cite','New external citing work')}]});
   }
+  // Missing fixture data is a permanent miss. An artificial 503 here poisons
+  // the shared provider cooldown for unrelated papers in later scenarios.
+  if(url.hostname==='arxiv.org')return new Response('No such test article',{status:404});
   if(!url.hostname.endsWith('deepseek.com'))return new Response('External services disabled in isolated browser acceptance',{status:503});
   if(url.pathname.endsWith('/models'))return Response.json({data:[{id:'deepseek-chat'},{id:'deepseek-reasoner'},{id:'deepseek-v4.1-flash'}]});
   const body=await request.json();
@@ -81,7 +84,7 @@ return app.fetch(r,e,c)}}`},...modules],outboundService:async request=>{
 const call=path=>mf.dispatchFetch('http://localhost'+path,{headers:{cookie:'pi_anonymous_workspace='+owner}});
 await call('/api/spaces');const db=await mf.getD1Database('DB');
 for(const file of ['0063_fair_kulan_gath.sql','0064_watery_veda.sql']){
-  const statements=(await readFile(new URL('../drizzle/'+file,import.meta.url),'utf8')).split('--> statement-breakpoint').filter(sql=>sql.trim()&&(file.startsWith('0064')||sql.includes('library_graph')||sql.includes('research_route_library')));
+  const statements=(await readFile(new URL('../drizzle/'+file,import.meta.url),'utf8')).split('--> statement-breakpoint').filter(sql=>sql.trim()&&(file.startsWith('0064')||sql.includes('library_graph')||sql.includes('research_route_library')||sql.includes('email_subscriptions')||sql.includes('email_deliveries')));
   await db.batch(statements.map(sql=>db.prepare(sql)));
 }
 const insert=(table,value)=>db.prepare(`INSERT INTO ${table} (${Object.keys(value).join(',')}) VALUES (${Object.keys(value).map(()=>'?').join(',')})`).bind(...Object.values(value));
@@ -135,6 +138,7 @@ const shareSpace='acceptance-share', sharePapers=Array.from({length:8},(_,index)
 const shareImage=await readFile(new URL('../public/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',import.meta.url));
 await db.batch([
   insert('research_spaces',{id:shareSpace,owner_user_id:'anonymous:'+owner,name:'分享验收空间',member_name:'Regression'}),
+  insert('monitor_runs',{id:'share-run',space_id:shareSpace,auto_search_enabled:0}),
   ...sharePapers.map(({id,canonicalId,title,authors,venue,doi,url})=>insert('monitored_papers',{
     id,space_id:shareSpace,canonical_id:canonicalId,title,authors,venue,doi,url,horizon:'days',
   })),
@@ -168,7 +172,9 @@ for(const [index,edition] of ['old','new'].entries()){
 // The fixture has an explicit control plane outside the deployed application.
 const {createServer}=await import('node:http');
 // Separate local-only port keeps test controls out of application requests.
-const controls=createServer(async(req,res)=>{const url=new URL(req.url,`http://127.0.0.1:${controlPort}`);if(url.pathname==='/scenario'){mode=url.searchParams.get('mode')||'';failed=false;corrected=false;counts={draft:0,review:0,repair:0};res.end('ok');}else if(url.pathname==='/counts'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(counts));}else{res.statusCode=404;res.end();}});
+// A test can spend several seconds in the browser between setting the scenario
+// and reading its counters. Do not reuse a socket across the idle timeout.
+const controls=createServer(async(req,res)=>{res.setHeader('Connection','close');const url=new URL(req.url,`http://127.0.0.1:${controlPort}`);if(url.pathname==='/scenario'){mode=url.searchParams.get('mode')||'';failed=false;corrected=false;counts={draft:0,review:0,repair:0};res.end('ok');}else if(url.pathname==='/counts'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(counts));}else{res.statusCode=404;res.end();}});
 await new Promise(resolve=>controls.listen(controlPort,'127.0.0.1',resolve));
 await mf.ready;console.log(`Isolated browser acceptance: http://127.0.0.1:${acceptancePort}/__acceptance/start`);
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,async()=>{controls.close();await mf.dispose();process.exit(0);});

@@ -2210,7 +2210,7 @@ async function decideResearchRouteEvolution(
        intelligence_lock_expires_at = NULL, intelligence_refresh_requested_at = CURRENT_TIMESTAMP,
        updated_at = CURRENT_TIMESTAMP WHERE id = ? AND space_id = ?`,
     ).bind(revision.title_zh, revision.title_en, revision.summary_zh, revision.summary_en, revision.search_queries_json, revision.track_id, spaceId),
-    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date >= date('now')").bind(spaceId),
+    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date >= date('now','+8 hours')").bind(spaceId),
     database.prepare(
       `INSERT INTO research_paper_network_states (space_id, status, built_paper_count, model, sources_json, error, updated_at)
        VALUES (?, 'idle', 0, '', '[]', NULL, CURRENT_TIMESTAMP)

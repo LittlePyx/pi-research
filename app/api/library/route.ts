@@ -1,4 +1,5 @@
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
+import { shanghaiDateKey } from "../../../lib/monitor-automation.mjs";
 import {libraryExportRows} from '../monitor/route';
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
@@ -106,7 +107,7 @@ async function analyzeReadingNote(database: D1Database, space: { id: string; nam
   if (!started.meta.changes) return { status: "stale", cached: false };
 
   if (!apiKey) return { status: "pending", cached: false };
-  const usageDate = new Date().toISOString().slice(0, 10);
+  const usageDate = shanghaiDateKey(new Date());
   const workspaceScope = "reading-memory-workspace:" + userId.replace(/^anonymous:/, "");
   const [workspaceUsage, globalUsage] = await Promise.all([
     usageCount(database, workspaceScope, usageDate),
@@ -195,7 +196,7 @@ async function analyzeReadingNote(database: D1Database, space: { id: string; nam
         `UPDATE research_tracks SET interaction_score = MIN(35, interaction_score + 2), depth_score = MIN(100, depth_score + ?), updated_at = CURRENT_TIMESTAMP WHERE id = ? AND space_id = ? AND ${guard.sql}`,
       ).bind(["read", "mastered", "cited"].includes(readingStatus) ? 2 : 1, memory.trackId, space.id, ...guard.values));
     }
-    statements.push(database.prepare(`DELETE FROM monitor_query_plans WHERE space_id=? AND plan_date>=date('now') AND ${guard.sql}`)
+    statements.push(database.prepare(`DELETE FROM monitor_query_plans WHERE space_id=? AND plan_date>=date('now','+8 hours') AND ${guard.sql}`)
       .bind(space.id, ...guard.values));
     const committed = await database.batch(statements);
     await Promise.all([

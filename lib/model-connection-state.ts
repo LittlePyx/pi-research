@@ -19,7 +19,7 @@ export function modelConnectionProblemCopy(state: string, locale: "zh" | "en") {
     timeout: { zh: ["模型连接检测超时", "未能在等待时间内完成验证，请稍后重试；超时不代表 Key 无效。", "检测超时"], en: ["Model connection check timed out", "Verification took too long. Retry later; a timeout does not mean the key is invalid.", "Timed out"] },
     network: { zh: ["模型服务网络连接失败", "请检查网络后重试；无需先更换 Key。", "网络异常"], en: ["Could not reach the model service", "Check the network and retry; no key replacement needed.", "Network error"] },
     workspace: { zh: ["工作区会话不可用", "请刷新页面重新进入工作区，再检测连接。", "会话不可用"], en: ["Workspace session unavailable", "Refresh and reopen your workspace, then check again.", "Session unavailable"] },
-    access_denied: { zh: ["模型服务拒绝访问", "请检查 DeepSeek 账户权限和访问限制后重试。", "访问受限"], en: ["Model service denied access", "Check your DeepSeek account permissions and access restrictions, then retry.", "Access denied"] },
+    access_denied: { zh: ["模型服务拒绝访问", "请检查所选平台的账户权限和访问限制后重试。", "访问受限"], en: ["Model service denied access", "Check your provider's account permissions and access restrictions, then retry.", "Access denied"] },
     invalid_response: { zh: ["模型服务返回异常响应", "未确认模型可用，请稍后重新检测。", "响应异常"], en: ["Unexpected model service response", "Model availability is unconfirmed. Check again later.", "Unexpected response"] },
     unavailable: { zh: ["暂时无法确认模型连接", "稍后重试，无需先更换 Key", "连接未确认"], en: ["Model connection unconfirmed", "Retry later; no key replacement needed", "Connection unconfirmed"] },
   };

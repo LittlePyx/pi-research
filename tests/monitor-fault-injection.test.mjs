@@ -57,7 +57,11 @@ test("monitor uses the tested fault policy and preserves truthful degraded copy"
   assert.match(route, /shouldOpenDeepReviewCircuit/);
   assert.match(route, /kind: "llm_circuit_opened"/);
   assert.match(route, /kind: "zero_recommendation_audit"/);
-  assert.match(route, /候选已保存，AI 解读暂未完成/);
-  assert.match(route, /这不是“没有论文达标”的质量结论/);
+  const { emptyReviewSummary } = await import("../lib/discovery/review-summary.ts");
+  const pending = emptyReviewSummary({screened:8,deepReviewed:0,analysisUnavailable:1},"zh");
+  assert.match(route, /emptyReviewSummary\(metrics,"zh"\)/);
+  assert.match(pending.headline, /评审尚未完成/);
+  assert.match(pending.detail, /候选已保存/);
+  assert.doesNotMatch(pending.detail, /未达标|未入选/);
   assert.match(route, /completionState: completion\.state/);
 });

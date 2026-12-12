@@ -3,6 +3,7 @@ import { routeScopeRevisionPrefix } from "../lib/research-route-evolution";
 import {plainMathText} from "../lib/math-text";
 import './workspace-access.css';
 import {WorkspaceWelcome} from './components/workspace-welcome';
+import {workspaceBootstrap} from '../lib/workspace-bootstrap';
 import {WorkspacePanelBoundary} from "./components/workspace-panel-boundary";
 import {WorkspaceAccess} from './components/workspace-access';
 import {SpaceManagementList,type ManagedSpace} from './components/space-management-list';
@@ -2278,7 +2279,13 @@ function ResearchProblemWorkbench({
 }
 
 export default function ResearchApp({ user, demo = false }: { user: User; demo?: boolean }) {
-  const [locale, setLocale] = useState<Locale>("zh");
+  const [locale, applyLocale] = useState<Locale>("zh");
+  // Only a user's choice should overwrite the preference. The initial server
+  // language is rendered before the browser can restore a saved selection.
+  const setLocale=(next:Locale)=>{
+    applyLocale(next);
+    try{window.localStorage.setItem(demo ? "pi-demo-locale" : "pi-locale", next)}catch{/* Storage can be disabled. */}
+  };
   const [view, setView] = useState<View>("today");
   const [todaySurface,setTodaySurface]=useState<"home"|"discovery"|"settings"|"records">("home");
   const [todayEdition,setTodayEdition]=useState('');
@@ -2361,6 +2368,8 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [libraryViewState,setLibraryViewState]=useState<{query:string;scope:'related'|'all';page:number;focusId:string;secondId?:string;neighbor?:string;display?:'list'}>({query:"",scope:"related",page:1,focusId:""});
   const { workbookScrollRef, navigationScroll, inspectorReturnHash, restoredLocation: restoredLocationRef, navigationRevision, requestLocationRestore, updateWorkspaceHash, rememberCurrentLocation } = useWorkspaceNavigation(activeSpaceId, user.userId);
   const [navigationIssue, setNavigationIssue] = useState<"space" | "missing" | "paper" | null>(null);
+  const spaceLinkBlocked = navigationIssue === "space";
+  const [linkRecoveryOpen, setLinkRecoveryOpen] = useState(false);
   const [requestedLocation, setRequestedLocation] = useState<WorkspaceLocation | null>(null);
   useEffect(() => {
     if (!navigationIssue) return;
@@ -2434,6 +2443,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const [modelCredentialSource, setModelCredentialSource] = useState<"browser" | "server" | null>(null);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const [checkingModel, setCheckingModel] = useState(false);
+  const [pendingModelProbe, setPendingModelProbe] = useState(false);
   const [modelKeyProvider,setModelKeyProvider]=useState<"deepseek"|"bailian-cn">("deepseek");
   const [modelApiKey, setModelApiKey] = useState("");
   const [modelSettingsError, setModelSettingsError] = useState("");
@@ -2723,12 +2733,17 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const scanTrigger = discoveryTriggerLabel(activeScanJob, locale);
   const showTodayScanAction = !scanIsActive || canResumeActiveScan;
   const automaticSearchPaused = monitor?.automation?.userEnabled === false || monitor?.automation?.pauseReason === "model_unavailable";
+  // The daily cadence is an explicit opt-in. Older spaces can still start
+  // scans on visits, so they must be able to see and turn off that choice.
+  const automaticSearchSelected = (monitor?.automation?.userEnabled ?? monitor?.automation?.dailySearchEnabled) === true;
+  const legacySearch = automaticSearchSelected && monitor?.automation?.dailySearchEnabled === false;
+  const modelHold = monitor?.automation?.pauseReason === "model_unavailable";
   const showTodayDiscoveryStatus = todaySurface === "home" && !demo && !todayEdition && !workspaceLoadFailed && todayDiscoveryState !== "idle";
   const todayScanRestriction = manualCooldownBlocked
     ? (locale === "zh" ? `约 ${monitor?.retryAfterMinutes} 分钟后可再扫描` : `Scan again in about ${monitor?.retryAfterMinutes} min`)
     : analysisBudgetBlocked ? (locale === "zh" ? "今日扫描额度已用完" : "Today's scan allowance is used")
       : modelConnectionState !== "connected" && modelConnectionState !== "checking"
-        ? (locale === "zh" ? "连接模型后启用每日扫描" : "Connect a model to enable daily scans") : "";
+        ? (locale === "zh" ? "连接模型后可手动扫描" : "Connect a model to scan manually") : "";
   const reloadSavedMonitor = useCallback(async () => {
     const spaceId = activeSpace.id;
     if(savedMonitorReadRef.current?.spaceId===spaceId&&!savedMonitorReadRef.current.controller.signal.aborted)return;
@@ -2758,9 +2773,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     if(!monitor || monitorLoadFailed) void reloadSavedMonitor();
     if(taskBriefState.error) taskBriefState.reload();
   };
-  const monitorReadNotice = workspaceLoadFailed
-    ? <section className="pi-content-loading" role="alert"><strong>{locale === "zh" ? "研究空间暂时未能载入" : "Workspace could not be loaded"}</strong><button type="button" onClick={() => window.location.reload()}>{locale === "zh" ? "重新载入" : "Retry loading"}</button></section>
-    : monitorLoadFailed
+  const monitorReadNotice = monitorLoadFailed
       ? <section className="pi-content-loading" role={todayBriefVisible||monitor||reloadingMonitor?"status":"alert"}>
         <strong>{locale === "zh"
           ? reloadingMonitor?"正在重新载入…":todayBriefVisible||monitor?"论文列表暂未更新":"论文暂时未能载入"
@@ -2818,6 +2831,32 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   const todayDiscoveryHref=workspaceHash({view:"today",space:activeSpace.id,panel:"discovery",todayEdition:todayEdition||undefined,
     focus:!todayEdition&&todayDiscoveryState==="error"?"recovery":undefined});
   const todayScanAvailable=!todayEdition&&!demo&&!workspaceLoadFailed;
+  const needsFirstModel=modelConnectionState!=="connected";
+  const awaitingFirstScan=todaySurface==="home"&&todayScanAvailable
+    &&!scanIsActive&&!monitor?.scanJob&&!monitor?.lastRunAt&&!hasPublishedTodayBrief&&!showingLivePapers;
+  const showCreatedSpace=awaitingFirstScan&&designInvitation===activeSpace.id;
+  // A scan with no completed deep reviews can finish without publishing an
+  // edition. Keep its status separate from any older, immutable issue.
+  const lastScan=monitor?.scanJob;
+  const pendingFullReviews=todayScanAvailable&&todaySurface==="home"&&todayDiscoveryState==="idle"
+    &&!monitorLoadFailed&&!showingLivePapers&&!taskBriefState.loading&&!taskBriefState.error
+    &&lastScan?.status==="ready"&&lastScan.id!==taskBriefState.brief?.job.id
+    &&lastScan.deepCompletedCount===0&&lastScan.recommendedCount===0
+    ?lastScan.deepDeferredCount||0:0;
+  const firstScanDescription=needsFirstModel
+    ?(locale==="zh"?"连接账号使用站点额度，或验证个人密钥。确认后再手动扫描。":"Connect your account for hosted access or verify your own key. Start the scan when ready.")
+    :(locale==="zh"?"扫描会用模型筛选论文。首篇通过核验后会自动显示。":"Scanning uses your model to review papers. The first verified result will appear here.");
+  const firstScanButton=<button type="button" className="pi-first-primary"
+    disabled={modelConnectionState==="checking"||(!needsFirstModel&&(!monitor||monitorLoadFailed||monitoring||analysisBudgetBlocked||manualCooldownBlocked))}
+    onClick={()=>{if(needsFirstModel){setMobileNav(false);setModelSettingsOpen(true)}else void runManualMonitor()}}>
+    {modelConnectionState==="checking"?(locale==="zh"?"正在检查模型":"Checking model"):
+      needsFirstModel?(locale==="zh"?"设置扫描模型":"Set up a model"):(locale==="zh"?"开始首次扫描":"Start first scan")}</button>;
+  const firstScanPrompt=showCreatedSpace?null:
+    awaitingFirstScan&&monitor&&!monitorLoadFailed&&!automaticSearchSelected&&todayDiscoveryState==="idle"
+      ?<div className="pi-digest-empty pi-review-result pi-first-return">
+        <p>{firstScanDescription}</p>
+        {firstScanButton}
+      </div>:undefined;
   const todayScanRunning=todayScanAvailable&&!showTodayScanAction;
   const todayScanResumable=todayScanAvailable&&(canResumeActiveScan||resumeAvailable)&&!todayScanRunning;
   const showTodayScanNotice=showTodayDiscoveryStatus
@@ -3171,12 +3210,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     const hydrationTimer = window.setTimeout(() => {
       let savedLocale:string|null=null;
       try{savedLocale = window.localStorage.getItem(demo ? "pi-demo-locale" : "pi-locale")}catch{/* Server identity works without local storage. */}
-      if (savedLocale === "en" || savedLocale === "zh") setLocale(savedLocale);
+      if (savedLocale === "en" || savedLocale === "zh") applyLocale(savedLocale);
     }, 0);
 
     initializeWorkspaceSession(demo,abort.signal)
       .then(session=>{if(cancelled)return null;if(session?.signedOut){window.location.replace("/signed-out");return null}setWorkspaceSession(session);if(session?.mode==='locked'){setSpaces([]);setWorkspaceEmpty(true);setWorkspaceReady(true);return null}return readSavedJson("/api/spaces", value=>{
-          const data=value as {spaces?:Space[];deletedSpaces?:Space[];deletionAvailable?:boolean;modelConfigured?:boolean;model?:string|null;modelCredentialSource?:"browser"|"server"|null}|null;
+          const data=value as {spaces?:Space[];deletedSpaces?:Space[];deletionAvailable?:boolean;modelConfigured?:boolean;model?:string|null;provider?:"deepseek"|"bailian-cn"|null;modelCredentialSource?:"browser"|"server"|null}|null;
           if(!data||!Array.isArray(data.spaces))throw new SavedReadError("invalid");
           return data;
         },abort.signal,true);
@@ -3188,30 +3227,26 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         if (data.spaces?.length) {
           let savedSpace:string|null=null;
           try{savedSpace=window.localStorage.getItem(demo ? "pi-demo-active-space" : "pi-active-space")}catch{/* Keep owned server spaces accessible. */}
-          const requestedSpace=readWorkspaceLocation(window.location.hash).space;
+          const initialLocation=readWorkspaceLocation(window.location.hash);
+          const requestedSpace=initialLocation.space;
+          if(requestedSpace&&!data.spaces.some(space=>space.id===requestedSpace)){
+            setRequestedLocation(initialLocation);
+            setNavigationIssue("space");
+          }
           setActiveSpaceId(data.spaces.find(space=>space.id===requestedSpace)?.id||data.spaces.find(space=>space.id===savedSpace)?.id||data.spaces[0].id);
           const workspaceParams=new URLSearchParams(window.location.search);
-          if(!demo&&workspaceParams.get('workspace-access')==='1'){setSpaceSection('identity');setSpaceDialog(true)}
+          if(requestedSpace&&!data.spaces.some(space=>space.id===requestedSpace)){
+            setLinkRecoveryOpen(!demo&&workspaceParams.get('workspace-access')==='1');
+          }
+          else if(!demo&&workspaceParams.get('workspace-access')==='1'){setSpaceSection('identity');setSpaceDialog(true)}
           else if(!demo&&workspaceParams.get('space-template')==='quantum-experiments'){setSpaceSection('new');setSpaceDialog(true)}
         }
         const credentialPresent = Boolean(data.modelConfigured);
         setModelConnectionState(credentialPresent ? "checking" : "unconfigured");
         setConnectedModel(data.model || null);
         setModelCredentialSource(data.modelCredentialSource || null);
-        if (credentialPresent&&data.spaces.length) {
-          setCheckingModel(true);
-          void modelSettingsRequest("/api/model-settings?verify=1")
-            .then(({ response, data: status }) => {
-              if (!response.ok || !status.configured) throw new Error(status.error || "model status unavailable");
-              setModelConnectionState("connected");
-              setConnectedModel(status.model || null);
-              setModelCredentialSource(status.source || null);
-            })
-            .catch((error) => {
-              setModelConnectionState(modelConnectionFailureState(error));
-            })
-            .finally(() => setCheckingModel(false));
-        }
+        if (credentialPresent&&data.provider)setModelKeyProvider(data.provider);
+        setPendingModelProbe(credentialPresent&&data.spaces.length>0);
       })
       .catch(() => {
         if(cancelled)return;
@@ -3224,9 +3259,28 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   }, [demo]);
 
   useEffect(() => {
+    if(!pendingModelProbe || spaceLinkBlocked)return;
+    const abort=new AbortController();
+    setCheckingModel(true);
+    void modelSettingsRequest("/api/model-settings?verify=1&reuse=1",{signal:abort.signal})
+      .then(({ response, data: status }) => {
+        if (abort.signal.aborted)return;
+        if (!response.ok) throw new Error(status.error || "model status unavailable");
+        setModelConnectionState(status.configured?"connected":"unconfigured");
+        if (status.provider)setModelKeyProvider(status.provider);
+        setConnectedModel(status.model || null);
+        setModelCredentialSource(status.source || null);
+      })
+      .catch((error) => {
+        if (!abort.signal.aborted)setModelConnectionState(modelConnectionFailureState(error));
+      })
+      .finally(() => {if(!abort.signal.aborted){setCheckingModel(false);setPendingModelProbe(false)}});
+    return () => abort.abort();
+  }, [pendingModelProbe, spaceLinkBlocked]);
+
+  useEffect(() => {
     document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
-    try{window.localStorage.setItem(demo ? "pi-demo-locale" : "pi-locale", locale)}catch{/* Language remains usable when storage is blocked. */}
-  }, [locale, demo]);
+  }, [locale]);
 
   useEffect(() => {
     window.addEventListener("popstate", requestLocationRestore);
@@ -3240,7 +3294,12 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     const key = activeSpace.id + hash;
     if (restoredLocationRef.current === key || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
     let location = readWorkspaceLocation(hash);
-    if (location.space && location.space !== activeSpace.id) { setRequestedLocation(location); setNavigationIssue("space"); return; }
+    if (location.space && location.space !== activeSpace.id) {
+      restoredLocationRef.current = "";
+      setRequestedLocation(location);
+      setNavigationIssue("space");
+      return;
+    }
     if (location.view === 'memory' && new URLSearchParams(hash.split('?')[1]).get('section') === 'insights') {
       hash = workspaceHash({...location,space:activeSpace.id,tab:undefined});
       window.history.replaceState(window.history.state,'',hash);
@@ -3365,7 +3424,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   }, [recoveryFocusRequested, view, todaySurface, monitor?.status]);
 
   useEffect(() => {
-    if (activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
+    if (spaceLinkBlocked || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
     let cancelled = false;
     let stopPolling: () => void = () => undefined;
     const read = async () => {
@@ -3393,7 +3452,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       window.clearTimeout(timer);
       window.removeEventListener("online",read);
     };
-  }, [activeSpace.id, learningMonitorWake, reloadSavedMonitor]);
+  }, [activeSpace.id, learningMonitorWake, reloadSavedMonitor, spaceLinkBlocked]);
 
   useEffect(() => {
     if (!toast) return;
@@ -3809,7 +3868,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (document.querySelector("[data-pi-dialog]")) return;
+      if (spaceLinkBlocked || document.querySelector("[data-pi-dialog]")) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         if (!question.trim()) setAskContext(view === "paper-detail" && selectedMonitorPaper ? { paperId: selectedMonitorPaper.id } : view === "thread-detail" && selectedThread ? { trackId: selectedThread.id } : view === "workbook" && workbookTrackId ? { trackId: workbookTrackId } : {});
@@ -3823,7 +3882,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, selectedMonitorPaper, selectedThread, workbookTrackId, question]);
+  }, [view, selectedMonitorPaper, selectedThread, workbookTrackId, question, spaceLinkBlocked]);
 
   const navigate = (next: View, workbookTarget = workbookTrackId, target: Partial<WorkspaceLocation> = {}, preserveScroll = false) => {
     rememberCurrentLocation();
@@ -4131,6 +4190,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       if (data.monitor) updateMonitor(data.monitor);
       if (!response.ok && (data as {code?:string}).code==="model_connection_required")throw new Error("model_connection_required");
       if (!response.ok || !data.monitor) throw new Error(data.error || data.monitor?.error || data.monitor?.scanJob?.error || "scan unavailable");
+      if (data.monitor.scanJob && isCurrentSpace()) setDesignInvitation(current=>current===spaceId?"":current);
       if (!dailyVisit && data.monitor.status === "idle") {
         setToast(locale === "zh" ? "当前没有可接续的候选评审。" : "No candidate review is waiting to continue.");
         return;
@@ -4193,6 +4253,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       const response = await fetch("/api/monitor", {
         method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ spaceId, autoSearchEnabled: enabled }),
+        signal: AbortSignal.timeout(50_000),
       });
       const data = await response.json() as { monitor?: MonitorState; code?:string };
       if (monitorSpaceRef.current !== spaceId) return;
@@ -4200,6 +4261,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       if (!response.ok || !data.monitor || data.monitor.automation?.userEnabled !== enabled) throw new Error(data.code || "setting_save_failed");
       setMonitor(data.monitor);
       if (enabled) setToast(locale === "zh" ? "本空间自动搜索已开启" : "Automatic search is on for this space");
+      else setToast(locale === "zh" ? "本空间自动搜索已关闭，仍可手动扫描" : "Automatic search is off. You can still scan manually.");
     } catch (error) {
       const code = error instanceof Error ? error.message : "";
       const message = modelConnectionFailureState(code) === "balance"
@@ -5501,8 +5563,9 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       setModelConnectionState(data.configured ? "connected" : "unconfigured");
       setConnectedModel(data.model || null);
       setModelCredentialSource(data.source || null);
+      if(data.provider)setModelKeyProvider(data.provider);
       setToast(data.configured
-        ? (locale === "zh" ? "DeepSeek 已连接" : "DeepSeek is connected")
+        ? (locale === "zh" ? "模型连接已验证" : "Model connection verified")
         : (locale === "zh" ? "当前浏览器还没有可用的 API Key" : "This browser does not have a usable API key yet"));
     } catch (error) {
       const problem = modelConnectionProblemCopy(modelConnectionFailureState(error), locale);
@@ -5552,12 +5615,13 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
       setModelApiKey("");
       setModelCredentialSource(null);
       setConnectedModel(null);
-      const { response: statusResponse, data: status } = await modelSettingsRequest("/api/model-settings?verify=1");
+      setToast(locale === "zh" ? "当前浏览器保存的 API Key 已删除" : "The browser-stored API key was removed");
+      const { response: statusResponse, data: status } = await modelSettingsRequest("/api/model-settings?verify=1&reuse=1");
       if (!statusResponse.ok) throw new Error(status.error || "model status unavailable");
       setModelConnectionState(status.configured ? "connected" : "unconfigured");
       setConnectedModel(status.model || null);
       setModelCredentialSource(status.source || null);
-      setToast(locale === "zh" ? "当前浏览器保存的 API Key 已删除" : "The browser-stored API key was removed");
+      if(status.provider)setModelKeyProvider(status.provider);
     } catch (error) {
       setModelConnectionState(modelConnectionFailureState(error));
       const problem = modelConnectionProblemCopy(modelConnectionFailureState(error), locale);
@@ -5600,7 +5664,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
   ) : null;
 
   const askVisible = askOpen && !importOpen && !feedbackPrompt && !modelSettingsOpen && !sourceSettingsOpen && !spaceDialog && !mobileNav;
-  const activeDialogKind = askVisible ? "ask" : importOpen ? "import" : feedbackPrompt ? "feedback" : modelSettingsOpen ? "model" : sourceSettingsOpen ? "sources" : spaceDialog ? "space" : mobileNav ? "mobile" : null;
+  const activeDialogKind = spaceLinkBlocked ? null : askVisible ? "ask" : importOpen ? "import" : feedbackPrompt ? "feedback" : modelSettingsOpen ? "model" : sourceSettingsOpen ? "sources" : spaceDialog ? "space" : mobileNav ? "mobile" : null;
   const closeActiveDialogRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     closeActiveDialogRef.current = () => {
@@ -5624,11 +5688,58 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
     return restoreFocus;
   }, [activeDialogKind]);
 
-  if(!workspaceReady&&!workspaceLoadFailed)return <main className="pi-workspace-welcome"><header><div className="pi-welcome-brand"><span className="pi-welcome-mark" aria-hidden="true"/><strong>Pi Research</strong></div></header><section className="pi-welcome-layout" role="status"><div className="pi-welcome-heading"><h1>{locale==='zh'?'正在读取你的工作区':'Loading your workspace'}</h1><p>{locale==='zh'?'先核对访问身份与已有空间。':'Checking workspace access and saved spaces.'}</p></div></section></main>;
+  if(!workspaceReady){
+    const zh=locale==="zh";
+    return <main className="pi-workspace-welcome">
+      <header><div className="pi-welcome-brand"><span className="pi-welcome-mark" aria-hidden="true"/><strong>Pi Research</strong></div></header>
+      <section className="pi-welcome-layout" role={workspaceLoadFailed?"alert":"status"}>
+        <div className="pi-welcome-heading">
+          <h1>{workspaceLoadFailed?(zh?"研究空间暂时未能载入":"Workspace could not be loaded"):(zh?"正在读取你的工作区":"Loading your workspace")}</h1>
+          <p>{workspaceLoadFailed?(zh?"请检查网络连接后重试。当前链接会保留。":"Check your connection and try again. You’ll keep your current link."):(zh?"先核对访问身份与已有空间。":"Checking workspace access and saved spaces.")}</p>
+          {workspaceLoadFailed
+            ?<button type="button" className="pi-workspace-reload" onClick={()=>window.location.reload()}>{zh?"重新载入":"Retry loading"}</button>
+            :<>
+              <div className="pi-workspace-slow">
+                <p>{zh?"等候时间较长，请检查网络连接或刷新页面。":"Taking longer than usual. Check your connection or reload the page."}</p>
+                <button id="pi-bootstrap-retry" type="button" className="pi-workspace-reload"
+                  ref={button=>{if(button)button.dataset.ready="true"}} onClick={()=>window.location.reload()}>
+                  {zh?"刷新页面":"Reload page"}
+                </button>
+                <script dangerouslySetInnerHTML={{__html:workspaceBootstrap}}/>
+              </div>
+              <noscript>请在浏览器中启用 JavaScript，然后刷新页面。 Enable JavaScript and reload this page.</noscript>
+            </>}
+        </div>
+      </section>
+    </main>;
+  }
   const link=typeof window==="undefined"?null:readWorkspaceLocation(window.location.hash);
   const recoveryHash=!demo&&link?.view==="today"&&link.space?workspaceHash(link):"";
   if(workspaceReady&&workspaceEmpty)return <WorkspaceWelcome locale={locale} onLocale={setLocale} session={workspaceSession} demo={demo} returnHash={recoveryHash} deletedSpaces={deletedSpaces} onRestored={space=>changeSpaceList(space,false)} onCreated={(space,seeded)=>{setSpaces(current=>[...current,space]);setWorkspaceEmpty(false);switchSpace(space);if(!seeded)setDesignInvitation(space.id)}}/>;
-  const linkedSpace=navigationIssue==="space"?spaces.find(space=>space.id===requestedLocation?.space):undefined;
+  if(spaceLinkBlocked){
+    const linkedSpace=spaces.find(space=>space.id===requestedLocation?.space);
+    const zh=locale==="zh";
+    return <main className="pi-workspace-welcome pi-link-recovery">
+      <header><div className="pi-welcome-brand"><span className="pi-welcome-mark" aria-hidden="true"/><strong>Pi Research</strong></div></header>
+      <section className="pi-navigation-notice" role="alert" tabIndex={-1}>
+        <h1>{linkedSpace?(zh?"打开另一个研究空间":"Open another workspace"):(zh?"当前工作区无法访问这个链接":"This link is unavailable in your current workspace")}</h1>
+        <p>{linkedSpace?(zh?`切换到「${linkedSpace.name}」后即可打开此链接。`:`Switch to “${linkedSpace.name}” to open this link.`):
+          (zh?"不同浏览器可能使用不同的工作区。请用原账号登录或恢复已连接的工作区。":"Different browsers may use different workspaces. Sign in with the original account or restore the connected workspace.")}</p>
+        {linkedSpace?<button type="button" onClick={()=>{
+          if(!requestedLocation)return;
+          const destination=workspaceHash(requestedLocation);
+          switchSpace(linkedSpace);
+          window.history.replaceState(null,"",destination);
+          requestLocationRestore();
+        }}>{zh?"切换并打开链接":"Switch and open link"}</button>:!demo&&<button type="button" aria-expanded={linkRecoveryOpen}
+          onClick={()=>setLinkRecoveryOpen(open=>!open)}>{zh?"访问与恢复":"Access & recovery"}</button>}
+        <button type="button" onClick={()=>navigate("today")}>{zh?"返回当前空间":"Return to current workspace"}</button>
+      </section>
+      {!demo&&!linkedSpace&&linkRecoveryOpen&&requestedLocation&&<div className="pi-link-access">
+        <WorkspaceAccess session={workspaceSession} locale={locale} returnHash={workspaceHash(requestedLocation)}/>
+      </div>}
+    </main>;
+  }
   const mapReadNotice = mapReadIssue && <section className="pi-content-loading" role="alert">
               <strong>{mapReadIssue === "busy" ? (locale === "zh" ? "研究数据暂时繁忙" : "Research storage is busy") : mapReadIssue==="timeout" ? (locale==="zh"?"读取路线超时":"Loading routes timed out") : mapReadIssue==="access" ? (locale==="zh"?"当前会话无法读取这个空间":"This session cannot access this space") : (locale === "zh" ? "研究路线暂未载入" : "Research routes could not load")}</strong>
               <button type="button" onClick={() => setMapReadRevision(value => value + 1)}>{locale === "zh" ? "重试读取路线" : "Retry loading routes"}</button>
@@ -5797,24 +5908,14 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         </div>
       </aside>
 
-      <div className="v2-main" id="workspace-content" tabIndex={-1} data-workspace-link-blocked={navigationIssue==="space"||undefined}>
+      <div className="v2-main" id="workspace-content" tabIndex={-1}>
         {navigationIssue && <section className="pi-navigation-notice" role="alert" tabIndex={-1}>
-          <strong>{navigationIssue==="space"?(linkedSpace?(locale==="zh"?"打开另一个研究空间":"Open another workspace"):(locale==="zh"?"当前工作区无法访问这个链接":"This link is unavailable in your current workspace")):
-            navigationIssue==="missing"?(locale==="zh"?"暂时找不到这条研究路线":"This research route is unavailable"):(locale==="zh"?"论文暂时无法读取":"This paper could not be loaded")}</strong>
-          <p>{navigationIssue==="space"?(linkedSpace?(locale==="zh"?`切换到「${linkedSpace.name}」后即可打开此链接。`:`Switch to “${linkedSpace.name}” to open this link.`):
-            (locale==="zh"?"不同浏览器可能使用不同的工作区。请用原账号登录或恢复已连接的工作区。":"Different browsers may use different workspaces. Sign in with the original account or restore the connected workspace.")):
-            (locale==="zh"?"已有内容保留，你可以重试或返回当前空间。":"Saved content is preserved. Retry or return to your workspace.")}</p>
-          {navigationIssue==="space"?(linkedSpace?<button type="button" onClick={()=>{
-            if(!requestedLocation)return;
-            const destination=workspaceHash(requestedLocation);
-            switchSpace(linkedSpace);
-            window.history.replaceState(null,"",destination);
-            requestLocationRestore();
-          }}>{locale==="zh"?"切换并打开链接":"Switch and open link"}</button>:!demo&&<button type="button" onClick={()=>{setSpaceSection("identity");setSpaceDialog(true)}}>{locale==="zh"?"访问与恢复":"Access & recovery"}</button>):
+          <strong>{navigationIssue==="missing"?(locale==="zh"?"暂时找不到这条研究路线":"This research route is unavailable"):(locale==="zh"?"论文暂时无法读取":"This paper could not be loaded")}</strong>
+          <p>{locale==="zh"?"已有内容保留，你可以重试或返回当前空间。":"Saved content is preserved. Retry or return to your workspace."}</p>
           <button type="button" onClick={()=>{
             if(navigationIssue==="missing")navigate("threads");
             else if(requestedLocation){window.history.pushState(null,"",workspaceHash(requestedLocation));requestLocationRestore();}
-          }}>{navigationIssue==="missing"?(locale==="zh"?"查看路线总览":"View routes"):(locale==="zh"?"重试":"Retry")}</button>}
+          }}>{navigationIssue==="missing"?(locale==="zh"?"查看路线总览":"View routes"):(locale==="zh"?"重试":"Retry")}</button>
           <button type="button" onClick={()=>navigate("today")}>{locale==="zh"?"返回当前空间":"Return to current workspace"}</button>
         </section>}
 
@@ -5831,10 +5932,18 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
         {view === "today" && (
           <main className={`v2-page v2-today pi-editorial-today pi-focus-today pi-today-${todaySurface}`}>
 
-            {todaySurface==="home"&&designInvitation===activeSpace.id&&<aside className="pi-route-invite">
-              <div><strong>{locale==="zh"?"研究空间已创建":"Workspace created"}</strong><p>{activeSpace.description||activeSpace.name} · {locale==="zh"?"自动搜索已关闭。手动启动后可查看检索与评审进度。":"Automatic search is off. Start manually to follow retrieval and review."}</p><p>{workspaceSession?.mode==="account"?(locale==="zh"?"已连接账号，可跨设备恢复。":"Connected account · recover across devices."):<button onClick={()=>{setSpaceSection("identity");setSpaceDialog(true)}}>{locale==="zh"?"仅此浏览器可访问 · 连接账号":"Browser access only · connect account"}</button>}</p></div>
-              <div><button onClick={()=>{setDesignInvitation("");setTodaySurface("discovery")}}>{locale==="zh"?"前往文献发现":"Open discovery"}</button><button onClick={()=>{setDesignInvitation("");navigatePrimary("threads")}}>{locale==="zh"?"设计第一条研究路线":"Design your first research route"}</button>
+            {showCreatedSpace&&<aside className="pi-route-invite pi-first-scan" aria-label={locale==="zh"?"首次扫描":"First scan"}>
+              <div>
+                <strong>{locale==="zh"?"研究空间已创建":"Workspace created"}</strong>
+                <p>{firstScanDescription}
+                  {monitor?.automation?.userEnabled===false&&(locale==="zh"?" 自动搜索已关闭。":" Automatic search is off.")}</p>
+              </div>
+              <div className="pi-first-actions">
+                {firstScanButton}
+                <button type="button" onClick={()=>{setDesignInvitation("");navigatePrimary("threads")}}>{locale==="zh"?"设计第一条研究路线":"Design your first research route"}</button>
               <button onClick={()=>setDesignInvitation("")}>{locale==="zh"?"先逛逛":"Explore first"}</button></div>
+              {workspaceSession?.mode!=="account"&&<button type="button" className="pi-first-identity"
+                onClick={()=>{setSpaceSection("identity");setSpaceDialog(true)}}>{locale==="zh"?"仅此浏览器可访问 · 连接账号":"Browser access only · connect account"}</button>}
             </aside>}
             {todaySurface!=="home"&&monitorReadNotice}
             <section className="pi-home-heading">
@@ -5894,11 +6003,11 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                 </div>}
             </section>
 
-            {todaySurface==="home"&&(demo||workspaceLoadFailed||monitorLoadFailed)&&monitorReadNotice}
+            {todaySurface==="home"&&(demo||monitorLoadFailed)&&monitorReadNotice}
             {!demo&&!workspaceLoadFailed&&todaySurface==="home"&&!todayEdition&&!activeSpace.id.startsWith("local-")&&!activeSpace.id.startsWith("space-")&&
               <Suspense fallback={null}><RevisionInvitation key={activeSpace.id} spaceId={activeSpace.id} locale={locale}
                 onReview={id=>navigate("thread-detail",undefined,{id,space:activeSpace.id,tab:"problem",routeFocus:"manage"})}/></Suspense>}
-            {!workspaceLoadFailed && activeSpaceSupportsLearning && (todaySurface==="home"||todaySurface==="discovery") && <DeferredWorkspacePanel locale={locale} loadingLabel={todaySurface==="home"&&!demo?(locale==="zh"?"正在读取已发布快报…":"Loading the published edition…"):undefined}><ResearchEntry unreadRecommendations={unreadRecommendations} livePapers={livePapers} liveJobId={liveReading?.jobId || undefined} todayCovers={todayCovers} published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={todaySurface==="home"&&!showingLivePapers&&taskBriefState.loading} discoveryNoticeVisible={showTodayDiscoveryStatus} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={todaySurface==="home"&&!showingLivePapers?taskBriefState.brief:null} taskBriefError={todaySurface==="home"&&!showingLivePapers&&taskBriefState.error} retryTaskBrief={monitorLoadFailed?undefined:taskBriefState.reload} overview={todaySurface==="home"&&!showingLivePapers&&taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={historyPapers} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
+            {!workspaceLoadFailed && activeSpaceSupportsLearning && (todaySurface==="home"||todaySurface==="discovery") && <DeferredWorkspacePanel locale={locale} loadingLabel={todaySurface==="home"&&!demo?(locale==="zh"?"正在读取已发布快报…":"Loading the published edition…"):undefined}><ResearchEntry pendingFullReviews={pendingFullReviews} firstScanPrompt={firstScanPrompt} scanState={todayDiscoveryState} unreadRecommendations={unreadRecommendations} livePapers={livePapers} liveJobId={liveReading?.jobId || undefined} todayCovers={todayCovers} published={!demo&&todaySurface==="home"} archived={Boolean(todayEdition)} briefLoading={todaySurface==="home"&&!showingLivePapers&&taskBriefState.loading} discoveryNoticeVisible={showTodayDiscoveryStatus} fieldDescription={activeSpace.description} bibliography={historyPapers} taskBrief={todaySurface==="home"&&!showingLivePapers?taskBriefState.brief:null} taskBriefError={todaySurface==="home"&&!showingLivePapers&&taskBriefState.error} retryTaskBrief={monitorLoadFailed?undefined:taskBriefState.reload} overview={todaySurface==="home"&&!showingLivePapers&&taskBriefState.brief?taskBriefOverview(taskBriefState.brief,locale):digestOverview(monitor?.dailyBrief,historyPapers,locale)} searchPapers={historyPapers} onLibrary={()=>{setLibraryFilter("all");setLibraryStageFilter("all");setLibrarySearch("");setLibraryPageNumber(1);navigate("library",undefined,{libraryQuery:undefined,libraryFilter:undefined,libraryStage:undefined,libraryInbox:undefined,librarySort:undefined,libraryTag:undefined,libraryPage:undefined});}} mode={todaySurface} onFeaturedReadings={ids=>setFeaturedReadings(current=>current.spaceId===activeSpace.id&&current.ids.join("|")===ids.join("|")?current:{spaceId:activeSpace.id,ids})} fallbackPapers={fieldBriefReading([...(briefingPick?[briefingPick]:[]),...dailyBriefPapers,...todayReadingCandidates],excludedReadingIds,8).map(p=>({id:p.id,title:p.title,whyZh:p.whyReadZh||"",whyEn:p.whyReadEn||"",focusZh:p.readingFocusZh||"",focusEn:p.readingFocusEn||"",checkZh:p.limitationsZh||"",checkEn:p.limitationsEn||"",contributionZh:p.contributionZh||"",contributionEn:p.contributionEn||""}))} key={`entry:${activeSpace.id}`} spaceId={activeSpace.id} spaceName={activeSpace.name} locale={locale} demo={demo} resume={monitor && !monitorLoadFailed ? resumePaper : null} onProgress={() => openTodaySurface("discovery")} excludedReadingIds={excludedReadingIds} refreshKey={`${monitor?.lastRunAt}:${monitor?.newCount}:${readingQueueKey}`} scanStatus={scanIsActive ? scanPhase : monitor?.status === "error" ? monitorFailureMessage(failedScanError, locale) : ""} blocked={!monitor || monitorLoadFailed ? (locale === "zh" ? "先载入空间内容，再开始检索。" : "Load workspace content before searching.") : scanIsActive ? (locale === "zh" ? "当前扫描进行中，新问题用于后续新扫描。" : "A scan is running; the new question applies to a future new scan.") : analysisBudgetBlocked ? (locale === "zh" ? "今日额度已用完，问题已保留。" : "Today's budget is exhausted; your question is saved.") : manualCooldownBlocked ? (locale === "zh" ? "扫描暂在冷却期，稍后可继续。" : "Discovery is cooling down; continue later.") : resumeAvailable ? (locale === "zh" ? "当前有待恢复的扫描，请先在下方从断点继续；新问题用于之后的新扫描。" : "Resume the saved scan below first. The new question applies to a subsequent new scan.") : ""} onDiscover={() => void runManualMonitor()} onRead={(id,task) => void openRoutePaper(id, "today",task)} onReadingList={ids=>setQuestionReadingIds(current=>current.spaceId===activeSpace.id && current.ids.join("|")===ids.join("|") ? current : {spaceId:activeSpace.id,ids})} onSaved={() => { setLibraryRevision(n=>n+1); void readResearchMapState(activeSpace.id).then(data => { if(paperNetworkSpaceRef.current === activeSpace.id)setResearchMap(data); }).catch(() => {}); }} onRoute={id => void openResearchQuestion(id)} /></DeferredWorkspacePanel>}
             {todaySurface==="home"&&!demo&&!workspaceLoadFailed&&!resumePaper&&<TodayContinuation key={`${user.userId}:${activeSpace.id}`} userId={user.userId} spaceId={activeSpace.id} locale={locale} showUnavailable={!monitorLoadFailed&&!taskBriefState.error} onResume={hash=>{navigationScroll.current.set(window.location.hash,window.scrollY);window.location.hash=hash;setMobileNav(false);}}/>}
 
             {todaySurface==="home"&&!todayEdition&&!showingLivePapers&&!workspaceLoadFailed&&!taskBriefState.loading&&!hasPublishedTodayBrief&&monitor?.dailyBrief&&remainingBrief.length>0&&
@@ -5915,10 +6024,21 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
 
             {todaySurface==="discovery"&&<QualityReviewStatus monitor={monitor} locale={locale} phase={scanPhase} failureMessage={monitorFailureMessage(failedScanError, locale)} formatTime={formatMonitorDate} onOpenPaper={id => void openRoutePaper(id, "today")} onContinueReview={() => void runManualMonitor(true)} reviewDisabled={demo || !monitor || scanIsActive || monitoring || analysisBudgetBlocked} />}
             {todaySurface === "settings" && !demo && !workspaceLoadFailed && <section className="v2-monitor-panel">
-              <label><input type="checkbox" role="switch" checked={(monitor?.automation?.dailySearchEnabled ?? monitor?.automation?.userEnabled) === true}
-                disabled={!monitor?.automation || savingPreferences || monitorSpaceRef.current !== activeSpace.id || (!(monitor.automation.dailySearchEnabled ?? monitor.automation.userEnabled) && workspaceSession?.mode!=="account")}
+              <label><input type="checkbox" role="switch" checked={automaticSearchSelected} aria-describedby="pi-automatic-search-state"
+                disabled={!monitor?.automation || savingPreferences || monitorSpaceRef.current !== activeSpace.id || (!automaticSearchSelected && workspaceSession?.mode!=="account")}
                 onChange={event => void setAutomaticSearch(event.target.checked)} /> {locale === "zh" ? "本空间自动搜索" : "Automatic search for this space"}</label>
-              {monitor?.automation?.dailySearchEnabled&&<small>{locale==="zh"?"按北京时间每日检索一次，关闭页面后继续。":"Searches daily on Shanghai time, even with this page closed."}</small>}
+              <small id="pi-automatic-search-state" role="status">
+                {!monitor?.automation ? (locale==="zh"?"暂时无法确认自动搜索状态":"Checking automatic search settings")
+                : modelHold ? (locale==="zh"?"后台模型不可用，自动搜索已暂停。恢复前不会重试。":"Automatic search is paused because the background model is unavailable. It will not retry until resumed.")
+                : !automaticSearchSelected ? (locale==="zh"?"自动搜索已关闭，仍可手动扫描。":"Automatic search is off. Manual scans are available.")
+                : monitor.automation.paused ? (locale==="zh"?monitor.automation.pauseMessageZh||"自动搜索已暂停。":monitor.automation.pauseMessageEn||"Automatic search is paused.")
+                : legacySearch ? (locale==="zh"?"沿用旧版自动搜索设置。打开「今日」可能启动检索并消耗模型额度。":"Legacy automatic search is enabled. Opening Today can start a search and use model credits.")
+                : (locale==="zh"?"按北京时间每日检索一次，关闭页面后继续。":"Searches daily on Shanghai time, even with this page closed.")}
+              </small>
+              {workspaceSession?.mode==="account" && (modelHold || legacySearch) &&
+                <button type="button" disabled={savingPreferences} onClick={()=>void setAutomaticSearch(true)}>
+                  {modelHold?(locale==="zh"?"恢复自动搜索":"Resume automatic search"):(locale==="zh"?"改为每日检索":"Switch to daily search")}
+                </button>}
               {workspaceSession?.mode!=="account"&&<button onClick={()=>{setSpaceSection("identity");setSpaceDialog(true)}}>{locale==="zh"?"连接账号以开启后台搜索":"Connect an account for background search"}</button>}
             </section>}
             {todaySurface==="settings" && !workspaceLoadFailed && activeSpaceSupportsLearning && <ResearchMaintenance key={`maintenance:${activeSpace.id}`} spaceId={activeSpace.id} locale={locale} />}
@@ -6577,7 +6697,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
                     {selectedMonitorPaper.qualityStage==="recommended"&&selectedMonitorPaper.qualityScore>0&&
                       <div><dt>{t.qualityScore}</dt><dd>{displayQualityScore(selectedMonitorPaper.qualityScore)}</dd></div>}
                   </dl>
-                  {selectedMonitorPaper.screeningReason&&selectedMonitorPaper.qualityStage!=="recommended"&&<p><MathText>{selectedMonitorPaper.screeningReason}</MathText></p>}
+                  {selectedMonitorPaper.screeningReason&&!selectedMonitorPaper.screeningReason.startsWith("Independent evidence gate withheld")&&selectedMonitorPaper.qualityStage!=="recommended"&&<p><MathText>{selectedMonitorPaper.screeningReason}</MathText></p>}
                 </details>
               </div>}
             </div>
@@ -6597,7 +6717,7 @@ export default function ResearchApp({ user, demo = false }: { user: User; demo?:
           <div className="v2-space-modal">
             <div className="v2-modal-head"><div><h2>{t.spaceDialogTitle}</h2><p>{t.spaceDialogIntro}</p></div><button type="button" aria-label={t.close} onClick={() => setSpaceDialog(false)}>×</button></div>
             <nav className="pi-dialog-nav" aria-label={locale === "zh" ? "空间管理" : "Manage spaces"}>{[["existing", "切换空间", "Switch space"], ["new", "新建空间", "New space"], ["deleted", "已删除", "Deleted"], ["identity", "访问与恢复", "Access & recovery"]].map(([id, zh, en]) => <button type="button" key={id} aria-pressed={spaceSection === id} onClick={() => setSpaceSection(id)}>{locale === "zh" ? zh : en}{id==='deleted'&&deletedSpaces.length>0?` (${deletedSpaces.length})`:''}</button>)}</nav>
-            {spaceSection==='identity'&&<WorkspaceAccess session={workspaceSession} locale={locale} demo={demo} returnHash={navigationIssue==="space"&&requestedLocation?workspaceHash(requestedLocation):recoveryHash}/>}
+            {spaceSection==='identity'&&<WorkspaceAccess session={workspaceSession} locale={locale} demo={demo} returnHash={recoveryHash}/>}
             <div className="v2-space-list" hidden={spaceSection !== "existing"}>
               <SpaceManagementList spaces={spaces} activeId={activeSpace.id} locale={locale} available={spaceDeletionEnabled} onSelect={switchSpace} onChanged={changeSpaceList}/>
             </div>

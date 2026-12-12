@@ -51,15 +51,30 @@ test('an owned deep link takes priority over the browser default and a foreign l
   await expect(page.locator('.pi-navigation-notice')).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp('space='+own+'$'));
 
+  const calls=[];
+  await page.route(url=>['/api/monitor','/api/task-brief','/api/model-settings'].includes(url.pathname),route=>{
+    calls.push(new URL(route.request().url()).pathname);
+    return route.continue();
+  });
   await page.goto('/?acceptance=unavailable#today?space='+other);
   const notice=page.getByRole('alert').filter({hasText:'当前工作区无法访问这个链接'});
   await expect(notice).toBeVisible();
-  await expect(page.locator('main.v2-today')).toBeHidden();
+  await expect(page.locator('main.v2-today,.v2-sidebar,.v2-topbar')).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await notice.getByRole('button',{name:'访问与恢复',exact:true}).click();
   const signIn=page.getByRole('link',{name:'登录 ChatGPT',exact:true});
   const url=new URL(await signIn.getAttribute('href'),page.url());
   expect(url.searchParams.get('return_to')).toBe('/?workspace-access=1#today?space='+other+'&tab=start');
   await expect(page).toHaveURL(new RegExp('space='+other+'$'));
+  expect(calls).toEqual([]);
+  await notice.getByRole('button',{name:'返回当前空间'}).click();
+  await expect(page.locator('main.v2-today')).toBeVisible();
+  await expect.poll(()=>calls.includes('/api/monitor')).toBe(true);
+  await page.goBack();
+  await expect(notice).toBeVisible();
+  await page.goForward();
+  await expect(page.locator('main.v2-today')).toBeVisible();
 });
 
 test('a fresh browser opening a Today link reaches account recovery with the original link',async({page})=>{

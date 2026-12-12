@@ -37,7 +37,8 @@ test("each completed scan persists an evidence-grounded bilingual daily brief", 
   assert.match(monitor, /generateDailyBrief/);
   assert.match(monitor, /isCurrent: dailyBriefRow\.brief_date === shanghaiDateKey/);
   assert.match(monitor, /synthesize only the supplied paper analyses/);
-  assert.match(monitor, /No paper cleared today's strict recommendation bar/);
+  assert.match(monitor, /emptyReviewSummary\(metrics,"en"\)/);
+  assert.match(monitor, /emptyReviewSummary\(metrics,"zh"\)/);
   assert.match(client, /pi-today-legacy-brief/);
   assert.match(client, /<time dateTime=\{monitor\.dailyBrief\.date\}>\{monitor\.dailyBrief\.date\}/);
   assert.doesNotMatch(client, /todayNavigationCount\s*=.*dailyBrief/);

@@ -2,13 +2,35 @@ type Candidate={canonicalId:string;title:string;authors:string;venue:string;doi:
 type Review={canonicalId:string;recommended:boolean;isPaper:boolean;verificationStatus:string;verificationRetryable?:boolean;verificationCoverageScore:number;screeningReason:string;researchProblemId:string;summaryZh:string;summaryEn:string;contributionZh:string;contributionEn:string;whyReadZh:string;whyReadEn:string;readingFocusZh:string;readingFocusEn:string;limitationsZh:string;limitationsEn:string};
 export type TaskBriefSummary={briefDate:string;status:string;headlineZh:string;headlineEn:string;overviewZh:string;overviewEn:string;signalsZh:string[];signalsEn:string[];readingPlanZh:string[];readingPlanEn:string[];metrics:Record<string,number>;model:string;error?:string|null};
 export type TaskBriefRecord={paperId:string|null;canonicalId:string;title:string;authors:string;venue:string;doi:string|null;url:string;publishedAt:string|null;journalDoi?:string;journalPublishedOnline?:string;preprintUrl?:string;preprintPublishedAt?:string;discoveredAt:string|null;source:string;horizon:string;queries:{channel:string;query:string}[];abstractText:string;abstractHash:string|null;abstractTruncated:boolean;selected:boolean;signalZh:string;signalEn:string;actionZh:string;actionEn:string;review:Review|null};
-export type TaskBriefPayload={version:1;job:{id:string;startedAt:string;trigger:string;resumeOfJobId:string|null};scope:{description:string;problemId:string|null};plan:{days:string[];months:string[];years:string[]}|null;summary:TaskBriefSummary;records:TaskBriefRecord[];coverage:{candidateCount:number;reviewCount:number;capturedCount:number;bounded:boolean}};
+type SearchWindow={horizon:'days'|'months'|'years';returned:number;examined?:number;eligible?:number;retained:number;failedQueries?:number};
+export type TaskBriefPayload={version:1;job:{id:string;startedAt:string;trigger:string;resumeOfJobId:string|null};scope:{description:string;problemId:string|null};plan:{days:string[];months:string[];years:string[]}|null;searchWindows?:SearchWindow[];summary:TaskBriefSummary;records:TaskBriefRecord[];coverage:{candidateCount:number;reviewCount:number;capturedCount:number;bounded:boolean}};
 export type TaskBriefView=TaskBriefPayload & {snapshotId:string;capturedAt:string;covers?:Record<string,import('./paper-figure').PaperFigure>;currentStates:{paperId:string;readingStatus:string;feedback:string|null;saved:boolean;recommended:boolean;snoozed:boolean}[]};
 export type TodayEdition={id:string;date:string;publishedAt:string;trigger:string};
 export type TodayArchive={editions:TodayEdition[];currentId:string|null;issue:TaskBriefView|null;changes:{added:number;removed:number}|null};
 async function storageAvailable(db:D1Database){return Boolean(await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='monitor_task_briefs'").first());}
 function object(text:string):Record<string,unknown>{try{const v=JSON.parse(text);return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch{return {}}}
 async function hash(text:string){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));return Array.from(new Uint8Array(bytes)).map(b=>b.toString(16).padStart(2,'0')).join('');}
+
+// This belongs to one immutable edition. Never substitute the latest run's
+// counts or copy provider payloads, author details or queue identifiers.
+export function briefSearchWindows(work:Record<string,unknown>) {
+ const saved=work.horizonStats as Record<string,{completed?:boolean;rawCandidates?:number;candidates?:number;
+   sourceTiming?:{admissionExamined?:number;admissionEligible?:number}}>|undefined;
+ const receipts=work.receipts as Record<string,{total?:number;failedQueries?:number}>|undefined;
+ const count=(n?:number)=>typeof n==="number" && Number.isSafeInteger(n) && n>=0?n:undefined;
+ const windows:SearchWindow[]=[];
+ if (work.scanMode==="quality_queue") return windows;
+ for(const horizon of ['days','months','years'] as const) {
+  const h=saved?.[horizon], receipt=receipts?.[horizon];
+  if(h?.completed!==true || work.scanMode==="fresh_only"&&horizon!=="days")continue;
+  const returned=count(h.rawCandidates),retained=count(h.candidates);
+  if(returned===undefined || retained===undefined)continue;
+  windows.push({horizon,returned,retained,
+   examined:count(receipt?.total)??count(h.sourceTiming?.admissionExamined),
+   eligible:count(h.sourceTiming?.admissionEligible),failedQueries:count(receipt?.failedQueries)});
+ }
+ return windows;
+}
 
 /** Captures the actual candidates/reviews supplied to this task's brief, before daily merging. */
 export async function prepareTaskBriefCapture(db:D1Database,spaceId:string,jobId:string,description:string,summary:TaskBriefSummary,candidates:Candidate[],reviews:Review[],selectedCanonicalIds:string[]) {
@@ -35,6 +57,9 @@ export async function prepareTaskBriefCapture(db:D1Database,spaceId:string,jobId
   return {paperId:row?.id||null,canonicalId,title:c.title,authors:c.authors,venue:c.venue,doi:c.doi,url:c.url,publishedAt:c.publishedAt,discoveredAt:row?.discovered_at||null,source:c.source,horizon:c.horizon,queries:(c.provenance||[]).filter(p=>p.queryText).map(p=>({channel:p.channel,query:p.queryText!})),abstractText,abstractHash:abstractText?await hash(abstractText):null,abstractTruncated:Boolean(r&&c.abstractText.length>abstractText.length),selected:index>=0&&Boolean(r?.recommended&&!r.verificationRetryable&&['verified','revised'].includes(r.verificationStatus)),signalZh:index>=0?summary.signalsZh[index]||'':'',signalEn:index>=0?summary.signalsEn[index]||'':'',actionZh:index>=0?summary.readingPlanZh[index]||'':'',actionEn:index>=0?summary.readingPlanEn[index]||'':'',review};
  }));
  const payload:TaskBriefPayload={version:1,job:{id:job.id,startedAt:job.started_at,trigger:job.trigger_source,resumeOfJobId:job.resume_of_job_id},scope:{description,problemId:typeof frozen?.problemQueries?.problemId==='string'?frozen.problemQueries.problemId:null},plan,summary,records,coverage:{candidateCount:candidates.length,reviewCount:reviews.length,capturedCount:records.length,bounded:order.length>records.length}};
+ const windows=briefSearchWindows(work);
+ if(windows.length)payload.searchWindows=windows;
+ if(work.scanMode==="quality_queue")payload.plan=null;
  let json=JSON.stringify(payload);
  while(new TextEncoder().encode(json).byteLength>1200000&&payload.records.length>6){payload.records.pop();payload.coverage.capturedCount=payload.records.length;payload.coverage.bounded=true;json=JSON.stringify(payload)}
  if(new TextEncoder().encode(json).byteLength>1200000)throw Error('Task brief evidence exceeds the capture bound');

@@ -139,7 +139,9 @@ test("monitoring starts immediately and advances through resumable two-pass AI s
   assert.match(monitor, /minimumAnalysisCallsForCheckpoint/);
   assert.match(monitor, /space\.ownerUserId/);
   assert.doesNotMatch(monitor, /const budgetRemaining = Math\.max\(0, MONITOR_SPACE_DAILY_ANALYSIS_LIMIT - automationCounters\.dailyRequests\)/);
-  assert.match(monitor, /work\.newCandidateCount = work\.currentCandidateIds\.length/);
+  assert.match(monitor, /checkpointStoredPapers\(work, stored, CANDIDATE_WORK_QUEUE_LIMIT, batch\.receipts, persistedIds\)/);
+  const receipts = await readFile(new URL("../lib/discovery/receipts.ts", import.meta.url), "utf8");
+  assert.match(receipts, /work\.newCandidateCount\s*=\s*work\.currentCandidateIds\.length/);
   assert.match(monitor, /const earlyPublished = earlyReviews\.filter\(isPublishedRecommendation\)\.length/);
   assert.match(monitor, /recommendation_acceptance_sentinel/);
   assert.match(monitor, /model_preflight_failed/);
@@ -186,7 +188,7 @@ test("screening refreshes stale fallback plans and enriches evidence before deep
   assert.match(monitor, /evidenceExcludedIds: string\[\]/);
   assert.match(monitor, /work\.evidenceExcludedIds = Array\.from\(new Set/);
   assert.match(monitor, /rescueCandidates = evidenceReadyRescueCandidates\([\s\S]*work\.evidenceExcludedIds,[\s\S]*candidateHasReviewableEvidence/);
-  assert.match(monitor, /rawCorrectionVerification\.verdict === "insufficient" \? "insufficient" : "verified"/);
+  assert.doesNotMatch(monitor, /rawCorrectionVerification\.verdict === "insufficient" \? "insufficient" : "verified"/);
   assert.match(monitor, /minimumCoverageScore: 80/);
   assert.match(monitor, /MONITOR_REVIEW_PIPELINE_RELEASED_AT/);
   assert.match(profiles, /stochastic localization/);

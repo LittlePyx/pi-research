@@ -2,7 +2,12 @@ import {expectCenteredDialog} from './assert-centered-dialog.mjs';
 import {test,expect} from '@playwright/test';
 
 test('shares a historical edition in order and opens it in a new visitor session',async({page,browser,baseURL})=>{
-  await page.route(url=>url.pathname==='/api/monitor',route=>route.request().method()==='POST'?route.abort():route.continue());
+  const starts=[];
+  await page.route(url=>url.pathname==='/api/monitor',route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    starts.push(route.request().method());
+    return route.abort();
+  });
   await page.goto('/__acceptance/start');
   await page.goto('/#today?space=acceptance-share');
   const header=page.locator('main.pi-today-home .pi-home-heading');
@@ -10,6 +15,7 @@ test('shares a historical edition in order and opens it in a new visitor session
   const share=header.getByRole('button',{name:'分享本期'});
   await expect(share).toBeEnabled();
   await expect(header.getByRole('button',{name:'扫描新文献'})).toBeVisible();
+  expect(starts).toEqual([]);
   const slots=()=>header.locator('.pi-edition-trigger,.pi-today-tool').evaluateAll(nodes=>nodes.map(node=>{
     const {x,y,width,height}=node.getBoundingClientRect();
     return [x,y,width,height].map(Math.round);
@@ -61,6 +67,12 @@ test('shares a historical edition in order and opens it in a new visitor session
 
   const visitor=await browser.newPage({baseURL,viewport:page.viewportSize()});
   try{
+    const lookups=[];
+    await visitor.route(url=>url.pathname==='/api/share-figure'&&url.searchParams.get('resolve')==='1'&&
+      url.searchParams.get('paperId')==='acceptance-share-paper-3',route=>{
+      lookups.push(Date.now());
+      return lookups.length===1?route.fulfill({status:503,headers:{'Retry-After':'1'}}):route.continue();
+    });
     await visitor.route(url=>url.hostname==='arxiv.org'&&url.pathname.endsWith('.png'),route=>route.fulfill({
       path:'public/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',contentType:'image/webp',
     }));
@@ -84,6 +96,10 @@ test('shares a historical edition in order and opens it in a new visitor session
     await expect.poll(()=>remote.getByRole('img').first().evaluate(element=>element.naturalWidth)).toBeGreaterThan(0);
     await expect(remote.locator('figcaption')).toContainText('预印本');
     const discovered=visitor.getByRole('article').nth(3).getByRole('img',{name:'原文图 1'});
+    await expect(discovered).toHaveCount(1,{timeout:15000});
+    expect(lookups.length).toBeGreaterThanOrEqual(2);
+    expect(lookups.length).toBeLessThanOrEqual(3);
+    expect(lookups[1]-lookups[0]).toBeGreaterThanOrEqual(990);
     await discovered.scrollIntoViewIfNeeded();
     await expect(discovered).toHaveAttribute('src','https://arxiv.org/html/9901.12345v1/setup.png');
     await expect.poll(()=>discovered.evaluate(element=>element.naturalWidth)).toBeGreaterThan(0);

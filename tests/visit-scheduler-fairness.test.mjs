@@ -25,7 +25,7 @@ const compiled = ts.transpileModule(sweepSource, { compilerOptions: {
 } }).outputText;
 
 // Execute the production sweep, replacing only external workers and D1 I/O.
-function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedError = false, progress = false, yieldAfterAdvance = false, failSavedStart = false } = {}) {
+function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedError = false, progress = false, yieldAfterAdvance = false, failSavedStart = false, daily, clock = Date } = {}) {
   const calls = [], finalizations = [], attempts = [], snapshots = [], yielded = [];
   const state = { ordinal: 0, acquired: true };
   const has = new Set(available);
@@ -62,7 +62,7 @@ function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedErr
     };
   } };
   const context = vm.createContext({
-    Request, Response, Date, JSON, Promise, crypto,
+    Request, Response, Date: clock, JSON, Promise, crypto,
     holdSavedBalanceFailures: async () => {},
     MONITOR_YIELD_RUN_LEASE_SQL,
     SCHEDULED_MONITOR_ERROR_SPACE_SQL, RECORD_MONITOR_ERROR_ATTEMPT_SQL, scheduledMonitorProgressSnapshot,
@@ -92,6 +92,19 @@ function harness({ available = visitSchedulerTaskOrder(1), fail = null, savedErr
       const payload = await request.json();
       assert.ok(["space-a", "saved-error"].includes(payload.spaceId));
       if (failSavedStart && payload.spaceId === "saved-error") throw new Error("fixture start failed");
+      if (daily) {
+        const number = calls.filter(lane=>lane==="advance").length;
+        const stage = payload.action === "start" ? 0 : number + 1;
+        const monitor = {status:"discovering_days",leaseOwner:true,leaseToken:"owned",leaseGeneration:1,
+          automation:{dailySearchEnabled:true},scanJob:{id:"daily",checkpoint:"discovering_days",scanMode:"full"}};
+        if(stage){
+          assert.equal(payload.leaseToken,"owned");
+          assert.equal(payload.leaseGeneration,1);
+          assert.equal(payload.jobId,"daily");
+          calls.push("advance");
+        }
+        return Response.json({monitor:{...monitor,...daily(stage)}});
+      }
       if (payload.action === "advance") {
         assert.equal(payload.jobId, `job:${payload.spaceId}`);
         if (yieldAfterAdvance) return Response.json({monitor:{status:"deep_reviewing",leaseOwner:true,scanJob:{id:payload.jobId,checkpoint:"deep_reviewing"}}});
@@ -113,6 +126,35 @@ test("a scheduled pass releases an unfinished job immediately after its bounded 
   assert.equal(tick.advancedCount,1);
   assert.equal(tick.completedCount,0);
   assert.deepEqual(worker.yielded,[["space-a","job:space-a","scheduler-token",7]]);
+});
+
+test("explicit background discovery advances up to five owned checkpoints without borrowing another space's turn",async()=>{
+  for(const trigger of ["cloudflare_cron","external_watchdog","visit_backstop"]){
+    const worker=harness({available:["monitor"],daily:()=>({})});
+    const result=await worker.run(trigger);
+    assert.equal(result.advancedCount,trigger==="visit_backstop"?1:5);
+    assert.deepEqual(worker.yielded,[["space-a","daily","owned",1]]);
+  }
+});
+
+test("daily advances respect the time slice, pause, quota deferral, changed ownership and completion",async()=>{
+  for(const outcome of ["time","off","paused","deferred","owner","generation","complete"]){
+    let elapsed=0;
+    const clock=class extends Date { static now(){return elapsed} };
+    const worker=harness({available:["monitor"],clock,daily:stage=>{
+      if(!stage)return {};
+      if(outcome==="time")elapsed+=70_000;
+      return ({
+        off:{automation:{dailySearchEnabled:false}},paused:{automation:{paused:true}},
+        deferred:{automationDeferred:true},owner:{leaseOwner:false},generation:{leaseGeneration:2},
+        complete:{status:"ready",scanJob:{id:"daily",checkpoint:"complete"}},
+      })[outcome]||{};
+    }});
+    const tick=await worker.run("external_watchdog");
+    assert.equal(worker.calls.filter(lane=>lane==="advance").length,1,outcome);
+    assert.equal(tick.completedCount,Number(outcome==="complete"));
+    assert.equal(tick.failedCount,0,outcome);
+  }
 });
 
 test("saved-error repair does not claim unused visits or block healthy work after a failed start", async () => {

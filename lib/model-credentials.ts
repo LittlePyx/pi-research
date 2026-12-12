@@ -46,9 +46,9 @@ async function probeJson(phase: ProbePhase, url: string, init: RequestInit, time
   } finally { clearTimeout(timer); }
 }
 
-export async function verifyDeepSeekCredential(credentialValue: string) {
+export async function verifyDeepSeekCredential(credentialValue: string, automatic = false) {
   const headers = { Authorization: `Bearer ${credentialValue}`, Accept: "application/json" };
-  const models = await probeJson("models", "https://api.deepseek.com/models", { headers }, 20_000) as { data?: Array<{ id?: unknown } | null> } | null;
+  const models = await probeJson("models", "https://api.deepseek.com/models", { headers }, automatic ? 7_000 : 20_000) as { data?: Array<{ id?: unknown } | null> } | null;
   if (!models || !Array.isArray(models.data) || !models.data.every((item: { id?: unknown } | null) => item && typeof item.id === "string")) {
     throw new DeepSeekProbeError("deepseek_invalid_response", "models");
   }
@@ -56,7 +56,7 @@ export async function verifyDeepSeekCredential(credentialValue: string) {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },
     body: JSON.stringify({ model: MODEL_NAME, messages: [{ role: "user", content: "Reply OK." }], thinking: { type: "disabled" }, max_tokens: 4, temperature: 0, stream: false }),
-  }, 25_000) as { choices?: Array<{ message?: { content?: string } }> } | null;
+  }, automatic ? 13_000 : 25_000) as { choices?: Array<{ message?: { content?: string } }> } | null;
   if (typeof probe?.choices?.[0]?.message?.content !== "string" || !probe.choices[0].message.content.trim()) {
     throw new DeepSeekProbeError("deepseek_invalid_response", "chat");
   }

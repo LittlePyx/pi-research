@@ -15,6 +15,8 @@
 .v2-app .v2-paper-detail .pi-paper-abstract h2, .v2-app .v2-paper-detail .pi-paper-review h2 { font-size: 18px; margin: 0 0 14px; font-weight: 600; }
 .pi-paper-abstract p, .pi-paper-review p { font-size: 16px; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; }
 .pi-paper-muted { color: #77817b; font-size: 14px !important; }
+.pi-paper-workspace .pi-reading-gap { padding:10px 14px; margin:12px 0; border-inline-start:3px solid #ab7933; color:#594321; background:#fffaf0; line-height:1.75; font-size:15px; overflow-wrap:anywhere; }
+.pi-reading-gap strong { margin-inline-end: .45em; }
 .pi-paper-review small { color: #77817b; font-size: 12px; }
 .pi-paper-reading-tools { max-width: 860px; margin-top: 24px; border-top: 1px solid #dfe3df; }
 .pi-paper-reading-tools > summary { cursor: pointer; padding: 18px 0; font-size: 15px; color: #476151; }
@@ -45,6 +47,16 @@
 .pi-paper-review-refresh > p:not(:first-child) { flex-basis:100%; }
 .pi-paper-review-refresh > button { min-height:36px; padding:0; background:none; border:0; color:#385573; font-size:13px; }
 @media (pointer:coarse) { .pi-paper-saved-description>summary,.pi-paper-review-refresh>button { min-height:44px; } }
+.pi-scope-citations { margin-block: 14px; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.pi-scope-citations summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.pi-scope-citations dl { margin: 6px 0; }
+.v2-app.pi-workspace .pi-paper-workspace .pi-scope-citations dt { font-weight: 600; margin-block: 12px 4px; color: #273f5e; font-size: 14px!important; }
+.pi-scope-citations dl > div { min-width: 0; }
+.pi-scope-citations dd { margin: 0 0 6px; max-width: 100%; }
+.pi-scope-citations .pi-math { display:inline-block; max-width:100%; overflow-x:auto; vertical-align:middle; }
+.pi-scope-citations q { color:#354c68; }
+.pi-scope-citations mark { background:#e2f1ef; color:#124e47; }
+.pi-scope-citations dd > :first-child { font-size: .91em; margin-inline-end: .75em; white-space: nowrap; }
 .pi-paper-abstract .pi-paper-source-status{font-size:12px!important;line-height:1.8;color:#7a889c}
 .pi-paper-abstract-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:18px}
 .pi-paper-abstract-actions>button{min-height:44px;padding:10px 18px;border:1px solid #c9d5e3;border-radius:6px;background:#f5f8fc;color:#3d5d81;font-size:14px!important;line-height:1.5;cursor:pointer}

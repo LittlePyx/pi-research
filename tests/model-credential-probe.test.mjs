@@ -52,6 +52,29 @@ test("the saved key is verified with a real non-thinking completion, then stored
   assert.equal(h.timers.size, 0);
 });
 
+test("only startup can reuse a recent successful probe, a manual failure immediately invalidates it",async()=>{
+  const h=harness([models,chat,()=>new Response(null,{status:402}),models,chat]);
+  const automatic=()=>new Request(h.request("GET").url+"&reuse=1",{headers:h.request("GET").headers});
+  assert.equal((await h.route.POST(h.request())).status,200);
+  assert.equal((await h.route.GET(automatic())).status,200);
+  assert.equal(h.calls.length,2);
+  const manual=await h.route.GET(h.request("GET"));
+  assert.equal((await manual.json()).error,"deepseek_insufficient_balance");
+  assert.equal((await h.route.GET(automatic())).status,200);
+  assert.equal(h.calls.length,5);
+  assert.doesNotMatch(JSON.stringify(h.logs),new RegExp(key));
+});
+
+test("deleting a browser credential clears the startup shortcut",async()=>{
+  const h=harness([models,chat,()=>new Response(null,{status:401})]);
+  await h.route.POST(h.request());
+  await h.route.DELETE(h.request("DELETE"));
+  const delayedTab=new Request(h.request("GET").url+"&reuse=1",{headers:h.request("GET").headers});
+  const result=await h.route.GET(delayedTab);
+  assert.equal((await result.json()).error,"deepseek_credential_invalid");
+  assert.equal(h.calls.length,3);
+});
+
 for (const [status, code] of [[401, "deepseek_credential_invalid"], [402, "deepseek_insufficient_balance"], [429, "deepseek_rate_limited"], [403, "deepseek_access_denied"], [500, "deepseek_unavailable"], [503, "deepseek_unavailable"]]) {
   for (const phase of ["models", "chat"]) test(`${phase} HTTP ${status} is classified without leaking provider text or saving a key`, async () => {
     const failure = () => new Response(`provider echoed ${key}`, { status });

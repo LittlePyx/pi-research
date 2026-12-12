@@ -91,7 +91,7 @@ function fixture(candidateStatus = "ghost") {
     .run("seed-a", "track-a", "space-a");
   sqlite.prepare("INSERT INTO research_network_candidate_edges (id, space_id, candidate_id, seed_paper_id) VALUES (?, ?, ?, ?)")
     .run("edge-a", "space-a", "candidate-a", "seed-a");
-  sqlite.prepare("INSERT INTO monitor_query_plans (id, space_id, plan_date) VALUES ('today', 'space-a', date('now')), ('tomorrow', 'space-a', date('now', '+1 day'))").run();
+  sqlite.prepare("INSERT INTO monitor_query_plans (id, space_id, plan_date) VALUES ('today', 'space-a', date('now','+8 hours')), ('tomorrow', 'space-a', date('now','+8 hours', '+1 day'))").run();
   return { sqlite, database: d1Database(sqlite) };
 }
 
@@ -165,7 +165,7 @@ test("accepting a dismissed candidate atomically removes only its network dismis
      ('dismiss-b', 'space-a', 'explicit', 'exclusion', '排除论文 B', 'Exclude paper B', 96, 100, 'paper_feedback', 'paper-b:network_dismissed')`).run();
 
   await dismiss(database);
-  sqlite.prepare("INSERT INTO monitor_query_plans (id, space_id, plan_date) VALUES ('regenerated-today', 'space-a', date('now'))").run();
+  sqlite.prepare("INSERT INTO monitor_query_plans (id, space_id, plan_date) VALUES ('regenerated-today', 'space-a', date('now','+8 hours'))").run();
   const results = await accept(database);
 
   assert.equal(results[0].meta.changes, 1);

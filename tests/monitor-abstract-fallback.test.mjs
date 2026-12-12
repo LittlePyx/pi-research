@@ -3,8 +3,11 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
 import { Miniflare } from 'miniflare';
+import * as integrity from '../lib/abstract-integrity.ts';
+import * as audit from '../lib/discovery/abstract-audit.ts';
 
 async function loadFunction(name, dependencies) {
+  dependencies={...integrity,...audit,...dependencies};
   const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
   const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
   const node = ast.statements.find(item => ts.isFunctionDeclaration(item) && item.name?.text === name);
@@ -32,8 +35,29 @@ test('abstract enrichment continues past short evidence and uses a healthy DOI s
   assert.deepEqual(calls, [['openalex', ['short', 'empty']], ['crossref', ['short', 'empty']]]);
   assert.equal(result.enriched, 2);
   assert.equal(writes.length, 2);
-  assert.ok(writes.every(write => write.args[1] === fresh));
+  assert.ok(writes.every(write => write.args[0] === fresh));
   assert.ok(writes.every(write => !/SET\s+(?:analysis_source|ever_recommended)/i.test(write.sql)));
+});
+
+test('a slow first provider lookup cannot prevent the second candidate reaching a preprint', async () => {
+  const calls=[], started=Promise.withResolvers();
+  const db={prepare(){return {bind:(_space,id)=>({first:async()=>({id})})}}};
+  const enrich=await loadFunction('enrichDeepReviewAbstracts',{
+    fetchSemanticScholarAbstracts:async()=>new Map(),fetchOpenAlexAbstracts:async()=>new Map(),fetchCrossrefAbstracts:async()=>new Map(),
+    parseAbstractAttempts:JSON.parse,
+    recoverPaperAbstract:async(_db,_space,id,only,budget)=>{
+      assert.ok(only&&budget>0&&budget<=6500);
+      calls.push(id);
+      if(id==='first')await started.promise;
+      if(id==='second')started.resolve();
+      return {status:id==='second'?'found':'source_error',attempted_json:JSON.stringify([{source:'datacite',outcome:id==='second'?'found':'timeout'}])};
+    },
+  });
+  const result=await enrich(db,'space',['first','second','third','fourth','later'].map(id=>({canonicalId:id,abstractText:'',doi:id})));
+  assert.equal(result.requested,5);assert.equal(result.enriched,1);
+  assert.deepEqual(calls,['first','second','third','fourth']);
+  assert.equal(result.checks[1].ready,true);
+  assert.equal(result.checks[4].attempts[0].outcome,'deferred');
 });
 
 test('Crossref fallback checks returned DOI, cleans JATS and keeps successful partial evidence', async () => {

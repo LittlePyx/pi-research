@@ -10,6 +10,7 @@ import type {PaperFigure as SavedCover} from '../../lib/paper-figure';
 import {editorialPaperFigure} from '../../lib/editorial-paper-figure';
 import type {LivePaper} from '../../lib/live-recommendations';
 import type {TaskBriefView} from '../../lib/task-brief';
+import {emptyReviewSummary} from '../../lib/discovery/review-summary';
 import {TaskBriefEvidence} from './task-brief-evidence';
 import {publishedBriefReading,taskBriefReading} from '../../lib/task-brief-presentation.mjs';
 import {ProblemDiscovery} from './problem-discovery';
@@ -39,7 +40,10 @@ function checkedResult(value:unknown, requireGoal=false):Result {
  if(data.papers.some(p=>!p||typeof p.id!=='string'||typeof p.title!=='string'))throw Error('Invalid reading response');
  return data;
 }
-export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations,todayCovers,livePapers=[],liveJobId}: {
+export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations,todayCovers,livePapers=[],liveJobId,scanState,pendingFullReviews=0,firstScanPrompt}: {
+ scanState?:"idle"|"running"|"error";
+ pendingFullReviews?:number;
+ firstScanPrompt?:ReactNode;
  spaceId:string;spaceName?:string;fieldDescription?:string;locale:'zh'|'en';demo:boolean;refreshKey:string;scanStatus:string;blocked:string;
  onDiscover:()=>void;onRead:(id:string,task?:{trackId:string;question:string})=>void;onRoute:(id:string)=>void;onSaved:()=>void;onReadingList:(ids:string[])=>void;
  resume:{id:string;title:string;readingNote:string}|null;onProgress:()=>void;
@@ -170,6 +174,8 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const editionReadings=liveIssue?livePapers:publishedBriefReading(currentBrief);
  const homeReadings=published?editionReadings:(usingTaskReadings?taskReadings!:(goal?queued:fallbackPapers)).filter((p,i,a)=>p.id!==resume?.id&&!excludedReadingIds.includes(p.id)&&a.findIndex(x=>x.id===p.id)===i);
  const digestPapers=homeReadings.slice(0,3);
+ const emptyReview=published&&!digestPapers.length&&currentBrief?emptyReviewSummary(currentBrief.summary.metrics,locale):null;
+ const emptyLibraryAction=Boolean(onLibrary&&emptyReview&&["reviewed","screened","evidence","known","library"].includes(emptyReview.code));
  const moreReadings=homeReadings.slice(3);
  const featuredKey=mode==='home'&&!editing&&(published||!readError&&result)?homeReadings.map(p=>p.id).join('|'):'';
  const featuredCallback=useRef(onFeaturedReadings);
@@ -242,6 +248,15 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
   {mode!=='home'&&(editing||!goal)&&continuation}
   {(mode==='home'||goal)&&!editing&&(mode==="home"?<>
    <section ref={digestElement} className="pi-research-digest" aria-label={zh?'阅读与发现简报':'Reading and discovery brief'}>
+    {pendingFullReviews>0&&<div className="pi-digest-empty pi-review-result pi-review-deferred">
+      <strong>{zh?"本轮深度评审尚未完成":"Full review is incomplete"}</strong>
+      <p>{zh?`${pendingFullReviews} 篇候选已保存，等待续评。暂未发布新快报。`:
+        `${pendingFullReviews} saved for further review. No new edition was published.`}</p>
+      <button type="button" onClick={onLibrary||onProgress}>
+        {onLibrary?(zh?"查看论文库":"Open library"):(zh?"查看发现进度":"View discovery progress")} →
+      </button>
+      {currentBrief&&<small>{zh?"下方显示上次发布的快报。":"The last published edition follows."}</small>}
+    </div>}
     <ResearchBulletin locale={locale} compact
       field={fieldEdition&&!archived?{scope:fieldDescription?.trim()||spaceName,action:<button ref={addButton} type="button" onClick={startDraft}>
         {zh?'提出研究问题':'Add a research question'}
@@ -263,7 +278,28 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       })}
       topic={topic} deck={deck} onRead={readPaper} onEvidence={usingTaskReadings?showEvidence:undefined}/>
     {published?(briefLoading?<p role="status">{zh?'正在读取已发布快报…':'Loading the published edition…'}</p>:
-      !taskBriefError&&!digestPapers.length&&<p className="pi-digest-empty">{currentBrief?(zh?'这轮扫描没有论文达到推荐门槛。可切换到上一期。':'No papers met the recommendation criteria. Earlier editions are still available.'):archived?(zh?'这期快报暂未找到。':'This edition was not found.'):(zh?'还没有已发布的快报。点击「扫描新文献」生成第一期。':'Choose Scan for papers to publish your first edition.')}</p>)
+      !taskBriefError&&!digestPapers.length&&(!pendingFullReviews||currentBrief)&&(
+        !archived&&scanState==="running"?<div className="pi-digest-empty pi-review-result" role="status">
+          <strong>{scanStatus||(zh?"正在检索和评审":"Searching and reviewing")}</strong>
+          <p>{zh?"首篇通过核验后会自动显示，无需刷新。":"The first verified paper will appear here automatically."}</p>
+          <button type="button" onClick={onProgress}>{zh?"查看发现进度":"View discovery progress"} →</button>
+        </div>:
+        !archived&&scanState==="error"?<div className="pi-digest-empty pi-review-result">
+          <strong>{zh?"本轮检索中断":"Search interrupted"}</strong>
+          <p>{scanStatus}</p>
+          <button type="button" onClick={onProgress}>{zh?"查看恢复方式":"View recovery options"} →</button>
+        </div>:
+        emptyReview?<div className="pi-digest-empty pi-review-result">
+          <strong>{emptyReview.headline}</strong>
+          <p>{emptyReview.detail}</p>
+          {currentBrief?.summary.metrics?.screened!==undefined&&<small>{emptyReview.counts}</small>}
+          <button type="button" onClick={emptyLibraryAction?onLibrary:onProgress}>
+            {emptyLibraryAction?(zh?"查看论文库":"Open library"):(zh?"查看发现进度":"View discovery progress")} →
+          </button>
+        </div>:
+        !archived&&firstScanPrompt!==undefined?firstScanPrompt:
+        <p className="pi-digest-empty">{archived?(zh?'这期快报暂未找到。':'This edition was not found.'):blocked||
+          (zh?'点击「扫描新文献」开始检索。通过核验的论文会在这里显示。':'Choose Scan for papers to start. Verified papers will appear here.')}</p>))
       :readError||!result?<p role="status">{readError?(zh?'问题关联暂未核对，推荐稍后显示。':'Question links could not be verified. Recommendations will appear when available.'):(zh?'正在整理已有阅读…':'Loading saved readings…')}</p>:
       !digestPapers.length&&<p className="pi-digest-empty">{goal?(zh?'当前问题暂无可读的已核验推荐。可到「发现进度」查看检索材料。':'No verified reading is available for this question. Open Discovery to see retrieved materials.'):(zh?'本领域暂无可读的正式推荐。可到「发现进度」查看检索材料。':'No published reading is available for this field. Open Discovery to see retrieved materials.')}</p>}
     {(showEditionRecommendations||unreadRecommendations)&&<section id="today-recommendations" className="pi-today-recommendations" aria-label={zh?'更多推荐':'More recommendations'}>

@@ -367,7 +367,7 @@ function invalidationStatements(database: D1Database, spaceId: string, trackIds:
      updated_at = CURRENT_TIMESTAMP WHERE id = ? AND space_id = ?`,
   ).bind(trackId, spaceId));
   statements.push(
-    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date >= date('now')").bind(spaceId),
+    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date >= date('now','+8 hours')").bind(spaceId),
     database.prepare(
       `INSERT INTO research_paper_network_states (space_id, status, built_paper_count, model, sources_json, error, updated_at)
        VALUES (?, 'idle', 0, '', '[]', NULL, CURRENT_TIMESTAMP)
@@ -648,7 +648,7 @@ export function reconcileResearchMapEvidenceStatements(
     ),
     bind(
       `${ctes}
-       DELETE FROM monitor_query_plans WHERE space_id = ?1 AND plan_date >= date('now')
+       DELETE FROM monitor_query_plans WHERE space_id = ?1 AND plan_date >= date('now','+8 hours')
         AND EXISTS (SELECT 1 FROM active JOIN final_state WHERE ${activeDecisionChanges})`,
     ),
     bind(
@@ -964,7 +964,7 @@ export function confirmedExternalResearchMapEvidenceStatements(
        intelligence_lock_expires_at = NULL, intelligence_refresh_requested_at = CURRENT_TIMESTAMP,
        updated_at = CURRENT_TIMESTAMP WHERE id = ? AND space_id = ?`,
     ).bind(input.trackId, input.spaceId),
-    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date >= date('now')").bind(input.spaceId),
+    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date >= date('now','+8 hours')").bind(input.spaceId),
     database.prepare(
       `INSERT INTO research_paper_network_states (space_id, status, built_paper_count, model, sources_json, error, updated_at)
        VALUES (?, 'idle', 0, '', '[]', NULL, CURRENT_TIMESTAMP)

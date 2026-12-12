@@ -11,6 +11,20 @@ import {
   verifyDeepSeekCredential,
 } from "../../../lib/model-credentials";
 
+// A short, isolate-local positive cache prevents a freshly verified browser
+// connection from being billed again on every view reload. No raw credentials,
+// user IDs, response bodies or cross-request promises are retained.
+const verifiedAt=new Map<string,number>();
+async function probeId(key:string,userId:string) {
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([userId,key])));
+  return Array.from(new Uint8Array(digest)).map(n=>n.toString(16).padStart(2,"0")).join("");
+}
+function remember(id:string) {
+  for(const [key,stamp] of verifiedAt) if(Date.now()-stamp>=120_000) verifiedAt.delete(key);
+  if(verifiedAt.size>=128) verifiedAt.delete(verifiedAt.keys().next().value!);
+  verifiedAt.set(id,Date.now());
+}
+
 function probeFailure(error: unknown) {
   const code = normalizedDeepSeekProbeError(error);
   const phase = error instanceof DeepSeekProbeError ? error.phase : undefined;
@@ -27,12 +41,21 @@ function workspaceFailure() {
 }
 
 export async function GET(request: Request) {
-  if (!getApiUser(request)) return workspaceFailure();
+  const user=getApiUser(request);
+  if (!user) return workspaceFailure();
   const credential = resolveDeepSeekCredential(request);
-  if (new URL(request.url).searchParams.get("verify") === "1" && credential.apiKey) {
+  const params=new URL(request.url).searchParams;
+  if (params.get("verify") === "1" && credential.apiKey) {
+    const id=await probeId(credential.apiKey,user.userId);
+    const recent=verifiedAt.get(id);
     try {
-      await verifyDeepSeekCredential(credential.apiKey);
+      if (params.get("reuse")!=="1" || !recent || Date.now()-recent>=120_000) {
+        verifiedAt.delete(id);
+        await verifyDeepSeekCredential(credential.apiKey,params.get("reuse")==="1");
+        remember(id);
+      }
     } catch (error) {
+      verifiedAt.delete(id);
       return probeFailure(error);
     }
   }
@@ -46,18 +69,20 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!getApiUser(request)) return workspaceFailure();
+  const user=getApiUser(request);
+  if (!user) return workspaceFailure();
   const body = await request.json().catch(() => null) as { apiKey?: string; provider?:string } | null;
   const raw = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
   const provider = body?.provider ?? "deepseek";
   if(!["deepseek","bailian-cn"].includes(provider)||(!raw.startsWith("sk-"))||(raw.startsWith("sk-ws-")&&provider!=="bailian-cn"))
-    return Response.json({error:"请选择密钥的签发平台 / Select the key issuer"},{status:400});
+    return Response.json({error:"deepseek_credential_invalid"},{status:400,headers:{"Cache-Control":"private, no-store"}});
   const apiKey=provider==="bailian-cn"?bailianCredential(raw):raw;
   if (!validDeepSeekApiKey(apiKey)) {
-    return Response.json({ error: "请输入有效的 DeepSeek API Key" }, { status: 400, headers: { "Cache-Control": "private, no-store" } });
+    return Response.json({ error: "deepseek_credential_invalid" }, { status: 400, headers: { "Cache-Control": "private, no-store" } });
   }
   try {
     const availableModels = await verifyDeepSeekCredential(apiKey);
+    remember(await probeId(apiKey,user.userId));
     return Response.json({
       configured: true,
       source: "browser",
@@ -72,12 +97,16 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
+    verifiedAt.delete(await probeId(apiKey,user.userId));
     return probeFailure(error);
   }
 }
 
 export async function DELETE(request: Request) {
-  if (!getApiUser(request)) return workspaceFailure();
+  const user=getApiUser(request);
+  if (!user) return workspaceFailure();
+  const credential=resolveDeepSeekCredential(request);
+  if(credential.source==="browser")verifiedAt.delete(await probeId(credential.apiKey,user.userId));
   return Response.json({ configured: false, source: null, browserStored: false }, {
     headers: { "Set-Cookie": clearModelKeyCookie(request), "Cache-Control": "private, no-store" },
   });

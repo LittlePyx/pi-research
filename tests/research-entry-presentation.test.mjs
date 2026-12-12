@@ -6,7 +6,8 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import React from 'react';
 import ts from 'typescript';
 
-const require=createRequire(import.meta.url);
+const load=createRequire(import.meta.url);
+const require=name=>load(name==='../../lib/discovery/review-summary'?'../lib/discovery/review-summary.ts':name);
 const compile=name=>ts.transpileModule(readFileSync(new URL('../app/components/'+name+'.tsx',import.meta.url),'utf8'),{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
 }).outputText;

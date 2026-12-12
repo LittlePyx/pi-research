@@ -1,0 +1,51 @@
+import {test,expect} from '@playwright/test';
+const space='acceptance-library';
+
+async function openEmpty(page,metrics){
+ await page.goto('/__acceptance/start');
+ const {monitor}=await (await page.request.get('/api/monitor?spaceId='+space)).json();
+ const brief={snapshotId:'empty-saved',job:{id:'empty',trigger:'manual'},capturedAt:'2026-12-10T01:00:00Z',
+   ...(metrics.checkedQueries?{plan:{days:['observed temperature series'],months:['one-month-term'],years:['older-term']},
+     searchWindows:[{horizon:'days',returned:0,examined:0,eligible:0,retained:0,failedQueries:0}]}:{}),
+   scope:{problemId:null},summary:{briefDate:'2026-12-10',metrics},records:[],currentStates:[],
+   coverage:{bounded:false,capturedCount:0,candidateCount:0,reviewCount:0}};
+ await page.route('**/api/monitor*',route=>route.fulfill({json:{monitor:{...monitor,status:'ready',scanJob:null,automation:{...monitor.automation,userEnabled:false}}}}));
+ await page.route('**/api/task-brief?*',route=>route.fulfill({json:new URL(route.request().url()).searchParams.has('live')?
+   {jobId:null,running:false,papers:[]}:{brief,archive:{currentId:brief.snapshotId,editions:[{id:brief.snapshotId,publishedAt:brief.capturedAt,trigger:'manual'}],changes:null}}}));
+ await page.goto('/#today?space='+space);
+ const result=page.locator('.pi-review-result');
+ await expect(result).toBeVisible();
+ await expect(result).not.toContainText('上一期');
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
+ return result;
+}
+test('first empty result distinguishes a source delay and opens progress',async({page})=>{
+ const result=await openEmpty(page,{screened:0,deepReviewed:0,awaitingAbstract:2,delayedAbstract:1,checked:0});
+ await expect(result).toContainText('2 篇待补摘要');
+ await expect(result).toContainText('重试时间');
+ await result.getByRole('button',{name:/发现进度/}).click();
+ await expect(page).toHaveURL(/panel=discovery/);
+});
+test('a completed first screen with no full review links to candidates',async({page})=>{
+ const result=await openEmpty(page,{screened:2,deepReviewed:0,reviewed:2,checked:0});
+ await expect(result).toContainText('初筛 2 篇 · 深评 0 篇 · 核验 0 篇');
+ await result.getByRole('button',{name:/论文库/}).click();
+ await expect(page).toHaveURL(/#library/);
+});
+
+test('a completed search with no records explains where to inspect the actual queries',async({page})=>{
+ const result=await openEmpty(page,{screened:0,deepReviewed:0,checked:0,checkedQueries:31,failedQueries:0,
+   admissionExamined:0,scanned:0,newCandidates:0,recommended:0});
+ await expect(result).toContainText('没有可供初筛的论文');
+ await expect(result).toContainText('31 次来源查询');
+ await expect(result).toContainText('检索词');
+ await result.getByRole('button',{name:/发现进度/}).click();
+ await expect(page).toHaveURL(/panel=discovery/);
+ const panel=page.locator('details.pi-task-brief-evidence');
+ await expect(panel).toHaveAttribute('open','');
+ await expect(panel).toContainText('返回 0 · 合并后检查 0 · 符合范围 0 · 保留候选 0');
+ await expect(panel.getByText('observed temperature series',{exact:true})).toBeVisible();
+ await expect(panel).not.toContainText('older-term');
+ await expect(panel).not.toContainText('one-month-term');
+ await expect.poll(()=>panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBeTruthy();
+});

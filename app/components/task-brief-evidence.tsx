@@ -4,6 +4,32 @@ import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
 import type {TaskBriefView} from '../../lib/task-brief';
+function SearchWindows({brief,zh}:{brief:TaskBriefView;zh:boolean}){
+ const windows=brief.searchWindows;
+ if(!windows?.length)return null;
+ const names=zh?{days:'近 14 天',months:'两周前至半年前',years:'半年前至五年前'}:
+   {days:'Last 14 days',months:'Two weeks to six months ago',years:'Six months to five years ago'};
+ return <div className="pi-edition-windows">
+   <dl>{windows.map(w=>{
+    const terms=brief.plan?.[w.horizon]||[];
+    const counts=[
+     zh?'返回 '+w.returned:'Returned '+w.returned,
+     w.examined!==undefined&&(zh?'合并后检查 '+w.examined:'Checked after merging '+w.examined),
+     w.eligible!==undefined&&(zh?'符合范围 '+w.eligible:'In scope '+w.eligible),
+     zh?'保留候选 '+w.retained:'Retained '+w.retained,
+    ].filter(Boolean);
+    return <div key={w.horizon}>
+     <dt>{names[w.horizon]}</dt>
+     <dd>{counts.join(' · ')}
+      {Boolean(w.failedQueries)&&<span>{zh?w.failedQueries+' 条查询未成功':w.failedQueries+' unsuccessful queries'}</span>}
+      {terms.length>0&&<ul>{terms.map((term,i)=><li key={i}>{term}</li>)}</ul>}
+     </dd>
+    </div>;
+   })}</dl>
+   <small>{zh?'按时间窗分别计数，同一篇论文可能重复出现。列表为本期计划检索词，各来源会调整写法。':
+    'Counts are per window. A paper can appear more than once. These are the planned terms, adapted by each source.'}</small>
+ </div>;
+}
 export function TaskBriefEvidence({spaceId,brief,locale,demo,paperId,onRead,overview}:{spaceId:string;brief:TaskBriefView;locale:'zh'|'en';demo:boolean;paperId?:string;onRead?:(id:string)=>void;overview?:ReactNode}){
  const [evidence,setEvidence]=useState<TaskBriefView|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(false),[unavailable,setUnavailable]=useState(false);
  const alive=useRef(true),loading=useRef(false),panel=useRef<HTMLElement>(null);
@@ -19,11 +45,13 @@ export function TaskBriefEvidence({spaceId,brief,locale,demo,paperId,onRead,over
  const saved=evidence||(boundToBrief?brief:null);
  const title=(evidence||brief).records.find(r=>r.paperId===paperId)?.title||(locale==='zh'?'本篇论文':'This paper');
  const zh=locale==='zh';
+ const showSearch=!paperId&&!!brief.searchWindows?.length;
+ const noSelection=showSearch&&brief.summary.metrics?.recommended===0;
  const content=<>
   {overview&&<p>{overview}</p>}
   {!paperId&&saved?.scope.description&&<p><MathText>{saved.scope.description}</MathText></p>}
   {paperId&&!boundToBrief&&<p>{zh?'依据来自这篇论文入选时的快报。':'Evidence comes from the edition that selected this paper.'}</p>}
-  {!paperId&&brief.plan&&<dl>{(['days','months','years'] as const).map((h,i)=><div key={h}><dt>{(locale==='zh'?['近期进展','方法与假设','基础文献']:['Recent progress','Methods & assumptions','Foundations'])[i]}</dt><dd>{brief.plan![h].join(' · ')}</dd></div>)}</dl>}
+  {showSearch?<SearchWindows brief={brief} zh={zh}/>:!paperId&&brief.plan&&<dl>{(['days','months','years'] as const).map((h,i)=><div key={h}><dt>{(zh?['近期进展','方法与假设','基础文献']:['Recent progress','Methods & assumptions','Foundations'])[i]}</dt><dd>{brief.plan![h].join(' · ')}</dd></div>)}</dl>}
   {!paperId&&brief.coverage.bounded&&<p>{locale==='zh'?`保存了 ${brief.coverage.capturedCount} 篇材料的依据摘录；任务计数包含其他候选。`:`Evidence is retained for ${brief.coverage.capturedCount} materials; task counts include other candidates.`}</p>}
   {busy&&<p role="status">{locale==='zh'?'正在读取保存的依据…':'Loading saved evidence…'}</p>}
   {error&&<p role="alert">{locale==='zh'?'依据暂未载入。':'Evidence could not be loaded.'}<button type="button" onClick={()=>void load()}>{locale==='zh'?'重试':'Retry'}</button></p>}
@@ -33,8 +61,10 @@ export function TaskBriefEvidence({spaceId,brief,locale,demo,paperId,onRead,over
  const setPanel=(node:HTMLElement|null)=>{panel.current=node};
  return paperId
   ? <section ref={setPanel} tabIndex={-1} className="pi-task-brief-evidence pi-paper-abstract-evidence" aria-label={(zh?'摘要依据：':'Abstract evidence: ')+title}>{content}</section>
-  : <details className="pi-task-brief-evidence" onToggle={event=>{if(event.currentTarget.open)void load()}}>
-     <summary>{zh?'本期选文依据':'How this edition was selected'}</summary>
+  : <details className="pi-task-brief-evidence" open={noSelection||undefined} onToggle={event=>{
+     if(event.currentTarget.open&&(!showSearch||brief.coverage.capturedCount))void load();
+    }}>
+     <summary>{noSelection?(zh?'本期检索词与筛选记录':'Search terms and screening for this edition'):(zh?'本期选文依据':'How this edition was selected')}</summary>
      {content}
     </details>;
 }

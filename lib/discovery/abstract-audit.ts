@@ -1,0 +1,59 @@
+import { isAbstractPlaceholder, isPossiblyTruncatedAbstract } from "../abstract-integrity.ts";
+import type { AbstractAttempt } from "../abstract-recovery";
+
+export type LookupReport = (id: string, source: string, outcome: string) => void;
+
+export function failureOutcome(error: unknown) {
+  const cause = error as {name?: string; lastStatus?: number; status?: number};
+  if (cause?.status === 429 || cause?.lastStatus === 429 || cause?.name === "SemanticScholarRateLimitError") return "rate_limited";
+  if (cause?.name === "SemanticScholarQuotaError") return "quota";
+  if (cause?.name === "ExternalSourceCooldownError") return "cooldown";
+  if (cause?.status === 404) return "not_found";
+  if (cause?.status === 408 || cause?.status === 504 || /abort|timeout/iu.test(cause?.name || "")) return "timeout";
+  return "source_error";
+}
+
+export function abstractOutcome(text: string) {
+  if (!text.trim()) return "not_found";
+  if (isAbstractPlaceholder(text)) return "placeholder";
+  if (isPossiblyTruncatedAbstract(text)) return "truncated";
+  if (text.trim().length < 120) return "too_short";
+  return text.trim().length < 400 ? "short_abstract" : "found";
+}
+
+export function reviewableAbstract(text: string) {
+  const outcome = abstractOutcome(text);
+  return outcome === "found" || outcome === "short_abstract";
+}
+
+// A batch position is not an identity. Do not attach a mismatched response, even
+// if it has a long abstract or the server returned the expected number of rows.
+export function matchesScholarId(id: string, externalIds?: {DOI?: string; ArXiv?: string} | null) {
+  const key = id.toLowerCase();
+  if (key.startsWith("doi:")) return key.slice(4) === externalIds?.DOI?.trim().toLowerCase();
+  if (key.startsWith("arxiv:")) return key.slice(6).replace(/v\d+$/u,"") === externalIds?.ArXiv?.trim().toLowerCase().replace(/v\d+$/u,"");
+  return false;
+}
+
+export type AbstractCheck = {id: string; ready: boolean; attempts: AbstractAttempt[]};
+
+export function mergeAbstractChecks(previous: AbstractCheck[] = [], latest: AbstractCheck[] = []) {
+  const byId = new Map(previous.map(check=>[check.id,check]));
+  for (const check of latest) {
+    const combined = [...(byId.get(check.id)?.attempts || []), ...check.attempts];
+    const attempts = new Map(combined.map(a=>[a.source+":"+a.outcome,a]));
+    byId.set(check.id,{...check,attempts:[...attempts.values()].slice(-12)});
+  }
+  return [...byId.values()].slice(-100);
+}
+
+export function parseAbstractChecks(value: unknown): AbstractCheck[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(-100).flatMap(check=>{
+    if (!check || typeof check.id !== "string" || typeof check.ready !== "boolean" || !Array.isArray(check.attempts)) return [];
+    const attempts = check.attempts.slice(-12).flatMap((a:AbstractAttempt)=>
+      typeof a?.source === "string" && typeof a.outcome === "string" && /^[a-z_]{1,32}$/u.test(a.source) && /^[a-z_]{1,32}$/u.test(a.outcome)
+        ? [{source:a.source,outcome:a.outcome}] : []);
+    return [{id:check.id.slice(0,512),ready:check.ready,attempts}];
+  });
+}

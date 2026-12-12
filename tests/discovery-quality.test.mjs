@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {readFileSync} from "node:fs";
 
 import {shortlistByQueryEvidence} from "../lib/discovery/query-evidence.ts";
+import {checkpointStoredPapers} from "../lib/discovery/receipts.ts";
 import { compareBulletinReviews, recentInEdition } from "../lib/bulletin-freshness.ts";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../lib/discovery/arxiv.ts";
 import { hasStrongFitScoreContradiction, inferModelScoreScale, normalizeModelScore } from "../lib/discovery/model-score.ts";
@@ -43,16 +43,14 @@ test("builds rotating arXiv date-window queries and stable work identities", () 
 });
 
 test("a scan checkpoints the stored paper identity across repeated provider discoveries", async () => {
-  const route=readFileSync(new URL("../app/api/monitor/route.ts",import.meta.url),"utf8");
-  const start=route.indexOf("const persistStart = Date.now();");
-  const phase=route.slice(start,route.indexOf("work.horizonStats[horizonKey] = {",start));
-  assert.ok(phase.length > 0);
-  const run=new Function("persistCandidatePool","work","batch","CANDIDATE_WORK_QUEUE_LIMIT","database","space","horizonKey","return (async()=>{"+phase+"})()");
-  const work={discoveredCandidateIds:[],candidateIds:[],currentCandidateIds:[],rawCandidateCount:0};
-  const batch={candidates:[{canonicalId:"arxiv:source-id"}],rawCount:1};
+  const work={discoveredCandidateIds:[],candidateIds:[],currentCandidateIds:[],newCandidateCount:0};
+  const receipt={rows:[["","2503.00001",8,"selected",640,"arxiv:source-id"]],admissionLookups:[{id:"arxiv:source-id"}]};
+  const resolved=new Map([["arxiv:source-id","title:persisted"]]);
   const stored={canonicalIds:["title:persisted"],newCanonicalIds:["title:persisted"],newCandidateCount:1};
-  await run(async()=>stored,work,batch,320,{}, {id:"space"},"days");
-  await run(async()=>({...stored,newCanonicalIds:[],newCandidateCount:0}),work,batch,320,{}, {id:"space"},"days");
+  checkpointStoredPapers(work,stored,320,receipt,resolved);
+  checkpointStoredPapers(work,{...stored,newCanonicalIds:[],newCandidateCount:0},320,receipt,resolved);
+  assert.equal(receipt.rows[0][5],"title:persisted");
+  assert.equal(receipt.admissionLookups[0].id,"title:persisted");
   for(const ids of [work.discoveredCandidateIds,work.candidateIds,work.currentCandidateIds])assert.deepEqual(ids,stored.canonicalIds);
   assert.equal(work.newCandidateCount,1);
 });

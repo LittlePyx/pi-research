@@ -1,11 +1,12 @@
 import {discoveryAdmission,promisingTitle} from "../lib/discovery/admission.ts";
+import {discoveryReceipts} from "../lib/discovery/receipts.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import {crossrefJournalIdentity} from "../lib/registry-identities.ts";
 import {arxivPublicationUrl, preprintDoi} from "../lib/publication-versions.ts";
-import {crossrefPublicationDate} from "../lib/discovery/crossref.ts";
+import {crossrefPublicationDate,isConferenceChapter} from "../lib/discovery/crossref.ts";
 import { createFirstArrivalQueue, firstArrivalPriority } from "../lib/discovery/query-evidence.ts";
 
 const route = readFileSync(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
@@ -28,7 +29,7 @@ test("an eligible first arrival starts while the directory is still pending and 
   const ineligible = {...candidate("no abstract"), abstractText: ""};
   const deps = {
     coalesceDiscoveredPublications: async items => [...new Map(items.map(item=>[item.canonicalId,item])).values()],
-    discoveryAdmission, promisingTitle, createFirstArrivalQueue, firstArrivalPriority, createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
+    discoveryAdmission, promisingTitle, discoveryReceipts, createFirstArrivalQueue, firstArrivalPriority, createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
     setScanSource: async () => {}, routeDiscoveryQueries: async () => [], discoveryQueries: () => [],
     prioritizeDiscoveryPlans: async () => [], fetchOnlineJournalCandidates: () => directory.promise,
     fetchSemanticScholarHorizon: async () => [ineligible], fetchOpenAlexHorizon: () => openAlex.promise,
@@ -147,7 +148,7 @@ test("frozen query terms in future plans alone cannot occupy the early review sl
 
 test("Crossref records keep an explicit online date and a repository DOI remains a preprint", async () => {
   const normalize = realFunction("normalizeItem", {cleanText: s=>s, PAPER_TYPES:new Set(["journal-article","posted-content"]),
-    isResearchPaper:()=>true, publicationDate:crossrefPublicationDate, crossrefPublicationDate, preprintDoi, arxivPublicationUrl, crossrefJournalIdentity});
+    isResearchPaper:()=>true, publicationDate:crossrefPublicationDate, crossrefPublicationDate, preprintDoi, arxivPublicationUrl, crossrefJournalIdentity,isConferenceChapter});
   const item = {title:["Work"], DOI:"10.1234/published", type:"journal-article", "container-title":["Journal"],
     "published-print":{"date-parts":[[2026,10,1]]}, "published-online":{"date-parts":[[2026,12,8]]}};
   const journal = await normalize(item,"days");
@@ -160,4 +161,9 @@ test("Crossref records keep an explicit online date and a repository DOI remains
   assert.equal(preprintDoi("10.1101/gad.123456"),false);
   assert.equal(preprintDoi("10.1101/2024.01.02.123456"),true);
   assert.equal(repository.version.preprintUrl,"https://arxiv.org/abs/2612.12345");
+  const chapter={...item,type:"book-chapter",author:[{family:"Sample"}],title:["An analysis of random iterative algorithms"],
+    "container-title":["Proceedings of the Annual Symposium on Algorithms"]};
+  assert.equal((await normalize(chapter,"years")).version.journalDoi,"10.1234/published");
+  for(const changed of [{DOI:""},{author:[]},{"container-title":["Algorithms handbook"]},{"container-title":["Proceedings of the Society"]},{title:["Preface to the annual symposium"]}])
+    assert.equal(await normalize({...chapter,...changed},"years"),null);
 });

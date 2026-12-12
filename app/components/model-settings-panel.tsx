@@ -20,7 +20,7 @@ export function ModelSettingsPanel(props: Props) {
     <div className="pi-model-content">
       <section className="pi-model-provider" aria-label={zh ? "当前模型" : "Current model"}>
         <div className="pi-model-symbol" aria-hidden="true">∿</div>
-        <div><strong>{props.model}</strong><span>{demo ? (zh ? "模型预览" : "Model preview") : credentialSource === "server" ? (zh ? "平台配置" : "Host configuration") : (zh ? "当前浏览器" : "This browser")}</span></div>
+        <div><strong>{demo||credentialSource?props.model:(zh?"尚未配置模型":"No model configured")}</strong><span>{demo ? (zh ? "模型预览" : "Model preview") : credentialSource === "server" ? (zh ? "平台配置" : "Host configuration") : credentialSource==="browser" ? (zh ? "当前浏览器" : "This browser") : (zh?"可连接账号或使用个人密钥":"Connect your account or use a personal key")}</span></div>
         {!demo && <span className={`pi-model-connection ${props.connected ? "connected" : ""}`} role="status"><i />{props.status}</span>}
       </section>
       {demo ? <section className="pi-model-demo">

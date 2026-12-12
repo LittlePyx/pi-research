@@ -43,7 +43,7 @@ async function primaryNavigation(page,name){
   if(await menu.isVisible())await menu.click();
   await page.getByRole('navigation',{name:'Primary navigation',exact:true}).getByRole('button',{name}).click();
 }
-async function selectFromSearch(page){
+async function selectFromSearch(page,{expand=true}={}){
   await page.goto('/__acceptance/start');
   await selectLibraryRoute(page,'acceptance-quantum');
   await setQuestion(page,question);
@@ -56,7 +56,7 @@ async function selectFromSearch(page){
   await choose(page,1).check();
   await expect(tray(page)).toContainText('2/3');
   await expect(async()=>{
-    await expandTask(page);
+    if (expand) await expandTask(page);
     await expect(tray(page).getByRole('button',{name:/^(开始新比较|继续这次比较) →$/})).toBeEnabled({timeout:1000});
   }).toPass({timeout:15000});
 }
@@ -469,8 +469,22 @@ test('research memory finds an older saved comparison after a new draft and retu
   await filter.selectOption('acceptance-quantum');await expect(record).toBeVisible();
 });
 test('library reuses saved thumbnails and automatically finds covers near the viewport',async({page})=>{
+ // Prepare a real unfiltered result once. Opening a paper cancels the library's
+ // background refresh. A second, uncancellable route.fetch() could otherwise
+ // try to fulfill the cancelled request after the user has gone back.
+ const session=await page.request.get('/__acceptance/start',{maxRedirects:0});
+ expect(session.status()).toBe(302);
+ const url='/api/library/search?spaceId=acceptance-library&q=&filter=all&stage=all&inbox=all&sort=priority&tag=all&offset=0';
+ const response=await page.request.get(url);
+ expect(response.ok()).toBe(true);
+ const data=await response.json();
+ const [saved,missing]=data.papers;
+ const savedId=saved.id,missingId=missing.id;
+ saved.thumbnail={url:'/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',label:'1',
+  sourceUrl:'https://doi.org/10.1103/PRXQuantum.3.020341',version:'published'};
+ await page.route(u=>u.pathname+u.search===url,route=>route.fulfill({json:data}));
  const requests=[];
- let savedId='',missingId='',active=0,maxActive=0;
+ let active=0,maxActive=0;
  await page.route(url=>url.pathname==='/api/paper-figure',async route=>{
   const query=new URL(route.request().url()).searchParams;
   if(!query.has('thumbnail'))return route.fulfill({json:{status:'unavailable',figure:null}});
@@ -484,18 +498,6 @@ test('library reuses saved thumbnails and automatically finds covers near the vi
    await route.fulfill({json:{status:figure?'available':'no_figure',figure}});
   }finally{active--}
  });
- await page.route(url=>url.pathname==='/api/library/search',async route=>{
-  const response=await route.fetch();
-  const data=await response.json();
-  if(data.papers?.length){
-   savedId=data.papers[0].id;
-   missingId=data.papers[1]?.id;
-   data.papers[0].thumbnail={url:'/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',label:'1',
-    sourceUrl:'https://doi.org/10.1103/PRXQuantum.3.020341',version:'published'};
-  }
-  return route.fulfill({response,json:data});
- });
- await page.goto('/__acceptance/start');
  await page.goto('/#library?space=acceptance-library');
  const rows=page.locator('[data-library-paper]');
  const first=rows.first(),second=rows.nth(1),third=rows.nth(2);
@@ -724,7 +726,7 @@ test('library and route selection stay synchronized in both directions without m
   await expect(current.getByRole('button',{name:'开始新比较',exact:true})).toBeEnabled();
   await expect(tray(page)).toHaveCount(0);
   const panels=page.getByRole('navigation',{name:'路线工作台'});
-  await expect(panels.getByRole('button')).toHaveText(['材料','阅读指南']);
+  await expect(panels.getByRole('button')).toHaveText(['材料','阅读指南','研究进展','下一步研究']);
   await expect(current).toContainText('已选 2/3 篇论文');
   const selection=page.locator('.pi-route-picked');
   await selection.locator('summary').click();
@@ -806,7 +808,7 @@ test('a real saved-version conflict retains local input and allows explicit reco
 });
 
 test('compact task disclosure has one continuation and retains selections across refresh and routes',async({page},info)=>{
- await selectFromSearch(page);
+ await selectFromSearch(page,{expand:false});
  await expect(tray(page).getByRole('button')).toHaveCount(2);
  await expect(tray(page).getByRole('button',{name:'展开任务',exact:true})).toHaveAttribute('aria-expanded','false');
  expect(await tray(page).evaluate(e=>e.getBoundingClientRect().height)).toBeLessThan(165);

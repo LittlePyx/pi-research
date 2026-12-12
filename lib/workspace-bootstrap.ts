@@ -1,0 +1,43 @@
+/**
+ * This fixed snippet runs from server-rendered HTML even when the client runtime
+ * is unavailable. Never interpolate request, workspace or user content here.
+ * Only a failed same-origin boot script can request one automatic retry.
+ */
+export const workspaceBootstrap = `(() => {
+  const button = document.getElementById('pi-bootstrap-retry');
+  if (!button) return;
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    window.location.reload();
+  });
+  const localScript = value => {
+    if (!value) return false;
+    const url = new URL(value, location.href);
+    return url.origin === location.origin && url.pathname.startsWith('/_next/static/chunks/') && url.pathname.endsWith('.js');
+  };
+  let failed = false;
+  const onError = event => {
+    if (event.target instanceof HTMLScriptElement && localScript(event.target.src)) failed = true;
+  };
+  addEventListener('error', onError, true);
+  addEventListener('load', () => {
+    removeEventListener('error', onError, true);
+    if (!button.isConnected || button.dataset.ready) return;
+    // Module preloads can fail before this part of the document arrives.
+    if (!failed && !performance.getEntriesByType('resource').some(resource =>
+      localScript(resource.name) && (resource.responseStatus >= 400 ||
+      (resource.responseStatus === 0 && resource.transferSize === 0 && resource.decodedBodySize === 0)))) return;
+    setTimeout(() => {
+      if (!button.isConnected || button.dataset.ready || document.hidden || !navigator.onLine) return;
+      try {
+        const key = 'pi:bootstrap-reload-at';
+        const now = Date.now();
+        const last = Number(sessionStorage.getItem(key) || 0);
+        if (!Number.isFinite(last) || now - last < 120000) return;
+        sessionStorage.setItem(key, String(now));
+        if (sessionStorage.getItem(key) !== String(now)) return;
+      } catch { return; }
+      window.location.reload();
+    }, 1200);
+  }, {once: true});
+})();`;

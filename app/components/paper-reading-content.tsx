@@ -4,6 +4,8 @@ import { abstractRecoverySummary } from "../../lib/abstract-recovery-presentatio
 import { workspaceFetch as fetch } from "../../lib/workspace-request";
 import { useEffect, useState } from "react";
 import { MathText } from "./math-text";
+import type { ReadingCriterion } from "../../lib/scope-citations";
+import type { ReadingGap } from "../../lib/reading-gap";
 import "./paper-reading.css";
 
 type ReadingSummary = { zh: string; en: string; sourceUrl: string } & (
@@ -11,33 +13,61 @@ type ReadingSummary = { zh: string; en: string; sourceUrl: string } & (
   { kind: "source-excerpt"; locatorZh: string; locatorEn: string; contextZh: string; contextEn: string;
     quoteLanguage?: "zh"; contextKind?: "interpretation" | "reading-note"; expandAbstract?: true }
 );
-type ReadingResponse = { paper?: { abstractText?: string; analysisSource?: string; readingSummary?: ReadingSummary }; recovery?: { status: string; attempted_json?: string; source_url: string; retry_at: number; related?: { abstractText: string; sourceUrl: string; doi: string } | null } | null };
+type ReadingResponse = { paper?: { abstractText?: string; analysisSource?: string; readingSummary?: ReadingSummary; criteria?:ReadingCriterion[]; gap?:ReadingGap }; recovery?: { status: string; attempted_json?: string; source_url: string; retry_at: number; related?: { abstractText: string; sourceUrl: string; doi: string } | null } | null };
+function SelectionGap({gap,locale}:{gap?:ReadingGap;locale:"zh"|"en"}) {
+  if(!gap?.[locale]) return null;
+  return <p className="pi-reading-gap"><strong>{locale==="zh"?"暂未推荐":"Not selected"}</strong> {gap[locale]}</p>;
+}
 const showsStoredAbstract = (summary?: ReadingSummary | null) => !summary || (summary.kind === "source-excerpt" && summary.expandAbstract === true);
 
 export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figureLink}:{
   spaceId:string; paperId:string; locale:"zh"|"en"; originalUrl?:string; figureLink?:{sourceUrl:string;label?:string};
 }) {
   const [summary,setSummary]=useState<ReadingSummary|null|undefined>(undefined);
+  const [criteria,setCriteria]=useState<ReadingCriterion[]>([]);
+  const [gap,setGap]=useState<ReadingGap>();
+  const [attempt,setAttempt]=useState(0);
   const [failed,setFailed]=useState(false);
   useEffect(()=>{
     const controller=new AbortController();
+    setFailed(false);setSummary(undefined);setCriteria([]);setGap(undefined);
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]);
     fetch("/api/paper-reading?"+new URLSearchParams({spaceId,paperId}),{signal})
       .then(async response=>{
         if(!response.ok)throw new Error("read_failed");
         const data=await response.json() as ReadingResponse;
-        if(!controller.signal.aborted)setSummary(data.paper?.readingSummary||null);
+        if(!controller.signal.aborted){setSummary(data.paper?.readingSummary||null);setCriteria(data.paper?.criteria||[]);setGap(data.paper?.gap)}
       })
       .catch(()=>{if(!controller.signal.aborted){setFailed(true);setSummary(null)}});
     return ()=>controller.abort();
-  },[spaceId,paperId]);
+  },[spaceId,paperId,attempt]);
   const zh=locale==="zh";
   const excerpt=summary?.kind==="source-excerpt"?summary:null;
+  const journal=(url?:string)=>url?.startsWith("https://pmc.ncbi.nlm.nih.gov/articles/");
+  const hasJournal=criteria.some(c=>c.citations.some(ref=>journal(ref.sourceUrl)));
   return <section className="pi-paper-evidence-section" aria-labelledby="pi-paper-citation-title">
     <h2 id="pi-paper-citation-title">{zh?"原文依据":"Source evidence"}</h2>
+    <SelectionGap gap={gap} locale={locale}/>
     {excerpt?<blockquote cite={excerpt.sourceUrl} lang={excerpt.quoteLanguage||"en"}><MathText>{zh?excerpt.zh:excerpt.en}</MathText></blockquote>:
       <p role={summary===undefined?"status":undefined}>{summary===undefined?(zh?"正在读取已保存的出处…":"Loading saved evidence…"):
         failed?(zh?"暂时无法读取已保存的出处。":"Saved evidence is temporarily unavailable."):(zh?"当前记录暂无可定位的原文节选。":"No located source excerpt is saved for this paper.")}</p>}
+    {failed&&<button type="button" onClick={()=>setAttempt(n=>n+1)}>{zh?"重新读取出处":"Retry loading evidence"}</button>}
+    {criteria.length>0&&<details className="pi-scope-citations">
+      <summary>{zh?"核对推荐条件":"Check selection criteria"}</summary>
+      <dl>{criteria.map(({label,citations},i)=><div key={i}>
+        <dt><MathText inline>{label}</MathText></dt>
+        {citations.map(({quote,sourceUrl,context},j)=><dd key={j}>
+          {sourceUrl?<a href={sourceUrl} target="_blank" rel="noreferrer">{journal(sourceUrl)?
+            (zh?"期刊正文 · PMC":"Journal · PMC"):(zh?"预印本正文":"Preprint")} ↗</a>:<span>{zh?"摘要":"Abstract"}</span>}
+          <q>{context && !/[\\$]/.test(context) && context.includes(quote) ?
+            <>{context.slice(0,context.indexOf(quote))}<mark>{quote}</mark>{context.slice(context.indexOf(quote)+quote.length)}</>:
+            <MathText inline>{context||quote}</MathText>}</q>
+        </dd>)}
+      </div>)}</dl>
+      {hasJournal&&<p>{zh?"本文作者的期刊正文节选，取自 PMC 存档第 1 版，已去除排版和引文编号。":
+        "Excerpts by the paper’s authors from PMC archive v1. Formatting and reference numbers removed."}{" "}
+        <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0 ↗</a></p>}
+    </details>}
     <div className="pi-paper-evidence-links">
       {excerpt?<a href={excerpt.sourceUrl} target="_blank" rel="noreferrer">{zh?excerpt.locatorZh:excerpt.locatorEn} ↗</a>:
         originalUrl&&<a href={originalUrl} target="_blank" rel="noreferrer">{zh?"打开论文原文":"Open paper"} ↗</a>}
@@ -52,6 +82,7 @@ export function PaperReadingContent({ spaceId, paperId, locale, stage, reason, o
   spaceId: string; paperId: string; locale: "zh" | "en"; stage?: string|null; reason: string; onReviewStage?: (paperId: string, stage: "queued") => void; onReviewUpdated?: () => Promise<void>; showReview?:boolean;
 }) {
   const [abstract, setAbstract] = useState<string | null>(null);
+  const [gap,setGap]=useState<ReadingGap>();
   const [summary, setSummary] = useState<ReadingSummary | null>(null);
   const [reviewCurrent, setReviewCurrent] = useState(false);
   const [limitedEvidence, setLimitedEvidence] = useState(false);
@@ -61,7 +92,7 @@ export function PaperReadingContent({ spaceId, paperId, locale, stage, reason, o
   const [searching, setSearching] = useState(false);
   const [now,setNow]=useState(()=>Date.now());
   const [identity,setIdentity]=useState(`${spaceId}:${paperId}`);
-  if(identity!==`${spaceId}:${paperId}`){setIdentity(`${spaceId}:${paperId}`);setAbstract(null);setSummary(null);setRecovery(null);setFailed(false);setLimitedEvidence(false);setReviewCurrent(false);setSearching(false)}
+  if(identity!==`${spaceId}:${paperId}`){setIdentity(`${spaceId}:${paperId}`);setAbstract(null);setGap(undefined);setSummary(null);setRecovery(null);setFailed(false);setLimitedEvidence(false);setReviewCurrent(false);setSearching(false)}
   useEffect(()=>{
     if(!recovery?.retry_at)return;
     const timer=setTimeout(()=>setNow(Date.now()),Math.max(0,Math.min(2147483647,recovery.retry_at-Date.now()+50)));
@@ -76,6 +107,7 @@ export function PaperReadingContent({ spaceId, paperId, locale, stage, reason, o
       let data = await response.json() as ReadingResponse;
       if (cancelled) return;
       setFailed(false);setNow(Date.now());
+      setGap(data.paper?.gap);
       setLimitedEvidence(showsStoredAbstract(data.paper?.readingSummary) && (isPossiblyTruncatedAbstract(data.paper?.abstractText || "") || Boolean(data.recovery?.attempted_json?.includes('"legacy_truncated"'))));
       setSummary(data.paper?.readingSummary || null); setAbstract(data.paper?.abstractText || ""); setRecovery(data.recovery || null);
       if (data.paper?.analysisSource === "deepseek_screened") onReviewStage?.(paperId, "queued");
@@ -84,7 +116,7 @@ export function PaperReadingContent({ spaceId, paperId, locale, stage, reason, o
         const recovered = await fetch("/api/paper-reading", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spaceId, paperId }), signal: controller.signal });
         if (!recovered.ok) throw new Error("recovery_failed");
         data = await recovered.json() as ReadingResponse;
-        if (!cancelled) { setSummary(data.paper?.readingSummary || null); setAbstract(data.paper?.abstractText || ""); setRecovery(data.recovery || null);
+        if (!cancelled) { setGap(data.paper?.gap);setSummary(data.paper?.readingSummary || null); setAbstract(data.paper?.abstractText || ""); setRecovery(data.recovery || null);
       if (data.paper?.analysisSource === "deepseek_screened") onReviewStage?.(paperId, "queued"); }
       }
     })().catch(() => { if (!cancelled) setFailed(true); })
@@ -98,6 +130,7 @@ export function PaperReadingContent({ spaceId, paperId, locale, stage, reason, o
   const sourceExcerpt=summary?.kind==="source-excerpt"?summary:null;
   const showAbstract=showsStoredAbstract(summary);
   return <>
+    {stage!=="recommended"&&!reviewCurrent&&<SelectionGap gap={gap} locale={locale}/>}
     <section className="pi-paper-abstract"><h2>{sourceExcerpt ? (zh ? "原文节选" : "Source excerpt") : summary ? (summary.kind === "overview" ? (zh ? "文献简介" : "Paper overview") : (zh ? "摘要概述" : "Abstract summary")) : !placeholder && abstract && needsAbstractRecovery(abstract) && (recovery?.status !== "found" || isPossiblyTruncatedAbstract(abstract)) ? (zh ? "已保存的简介 · 待核对" : "Saved description · needs checking") : (zh ? "论文摘要" : "Abstract")}</h2>
       {sourceExcerpt ? <div className="pi-source-excerpt">
         <a className="pi-source-excerpt-location" href={sourceExcerpt.sourceUrl} target="_blank" rel="noreferrer">{zh ? sourceExcerpt.locatorZh : sourceExcerpt.locatorEn} ↗</a>

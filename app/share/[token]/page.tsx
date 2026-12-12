@@ -80,7 +80,7 @@ function SharedPaper({ paper, token, locale, lead, single, image }: {
       {!single && <Heading><MathText inline>{paper.title}</MathText></Heading>}
       <p className="share-byline">{[paper.authors, paper.venue, date].filter(Boolean).join(" · ")}</p>
     </header>
-    <SharedFigure image={image} lookupUrl={shareFigureLookupUrl(token, paper)} locale={locale} lead={lead} />
+    <SharedFigure key={paper.id} image={image} lookupUrl={shareFigureLookupUrl(token, paper)} locale={locale} lead={lead} />
     <div className="share-story-copy">
       {summary && summary.trim() !== rationale?.trim() && <p><MathText>{summary}</MathText></p>}
       {rationale && <p><strong>{zh ? "为什么读" : "Why read"}</strong> <MathText inline>{rationale}</MathText></p>}

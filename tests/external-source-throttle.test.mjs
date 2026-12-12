@@ -209,6 +209,34 @@ test("every production OpenAlex path uses the shared D1 source circuit", async (
   assert.match(repository, /CREATE TABLE IF NOT EXISTS external_source_throttles/);
 });
 
+test("expired queued lookups exit before a slow predecessor and leave provider health untouched", {timeout:5000}, async () => {
+  const sqlite=throttleDatabase();
+  const original=globalThis.fetch;
+  const entered=Promise.withResolvers(), release=Promise.withResolvers();
+  let now=Date.now(),calls=0;
+  const context={database:d1Database(sqlite),sourceKey:"datacite",now:()=>now,wait:async ms=>{now+=ms}};
+  globalThis.fetch=async()=>{calls++;entered.resolve();await release.promise;return Response.json({})};
+  try {
+    const url="https://api.datacite.org/dois";
+    const slow=fetchExternalSource(url,{},context);
+    await entered.promise;
+    const stop=new AbortController();
+    const waiting=fetchExternalSource(url,{signal:stop.signal},context);
+    stop.abort();
+    await assert.rejects(waiting,error=>error.name==="AbortError");
+    await assert.rejects(fetchExternalSource(url,{signal:stop.signal},context),error=>error.name==="AbortError");
+    assert.equal(calls,1);
+    release.resolve();
+    await slow;
+    await fetchExternalSource(url,{},context);
+    assert.equal(calls,2);
+    const row=sqlite.prepare("SELECT * FROM external_source_throttles").get();
+    assert.equal(row.failure_count,0);
+    assert.equal(row.last_status,200);
+    assert.equal(row.lease_token,null);
+  }finally{release.resolve();globalThis.fetch=original;sqlite.close()}
+});
+
 test("the generated migration creates the durable source circuit lookup", async () => {
   const sqlite = new DatabaseSync(":memory:");
   try {

@@ -58,8 +58,16 @@ test('explicit candidate review resumes a restored backlog without discovery or 
 
   const dailyVisit={spaceId:'empty',action:'start',trigger:'visit',dailyVisit:true};
   await sql([{sql:"UPDATE monitor_runs SET auto_search_enabled=1 WHERE space_id='empty'"}]);
-  const visits=await Promise.all([call('/api/monitor',{spaceId:'empty',action:'start',trigger:'scheduled'}),call('/api/monitor',dailyVisit)]);
-  const replies=await Promise.all(visits.map(r=>r.json()));
+  // Each client consumes its own response immediately, even if the other
+  // request is still waiting for D1. Both requests must return usable JSON.
+  const submit=async body=>{
+   const response=await call('/api/monitor',body);
+   assert.ok(response.ok,body.trigger+' status '+response.status);
+   const result=await response.json();
+   assert.ok(result.monitor,body.trigger+' must return a monitor');
+   return result;
+  };
+  const replies=await Promise.all([submit({spaceId:'empty',action:'start',trigger:'scheduled'}),submit(dailyVisit)]);
   assert.equal(replies.filter(r=>r.monitor?.leaseOwner===true).length,1,'concurrent tabs share one daily scan');
   const fresh=replies.find(r=>r.monitor?.leaseOwner===true).monitor.scanJob;
   assert.equal(fresh.checkpoint,'planning');

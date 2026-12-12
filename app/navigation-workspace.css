@@ -1,5 +1,28 @@
 .v2-app.pi-workspace [hidden] { display:none !important; }
-.v2-app.pi-workspace .v2-main[data-workspace-link-blocked="true"] > .v2-page { display:none !important; }
+.pi-link-recovery :is(.pi-navigation-notice,.pi-link-access) {
+  width:min(100%, 560px);
+  margin:20px auto;
+  overflow-wrap:anywhere;
+}
+.pi-link-recovery .pi-navigation-notice {
+  margin-top:clamp(36px, 12vh, 144px);
+  outline-offset:8px;
+}
+.pi-link-recovery .pi-navigation-notice h1 {font-size:clamp(24px,4vw,32px); line-height:1.35; letter-spacing:-.02em;}
+.pi-link-recovery .pi-navigation-notice p {font-size:16px; line-height:1.7; color:#41516a; margin:14px 0 22px;}
+.pi-link-recovery .pi-navigation-notice button {
+  padding:10px 16px;
+  min-height:44px;
+  margin:0 12px 12px 0;
+  font:inherit;
+  color:#214d9e;
+  background:white;
+  border:1px solid #bdcce3;
+  border-radius:9px;
+  cursor:pointer;
+}
+.pi-link-recovery .pi-navigation-notice button:first-of-type {background:#2159bb; border-color:#2159bb; color:white;}
+.pi-link-recovery .pi-navigation-notice button:hover {box-shadow:0 2px 8px #21365820;}
 .v2-app.pi-workspace :is(.pi-navigation-notice,.pi-draft-recovery) { padding:18px 22px; margin:16px 0; border:1px solid #cbd9e8; background:#f6f9fd; border-radius:6px; font:14px/1.7 system-ui,sans-serif; }
 .v2-app.pi-workspace .pi-navigation-notice { margin:18px 28px; scroll-margin-top:90px; position:sticky; top:80px; z-index:110; }
 .v2-app.pi-workspace :is(.pi-navigation-notice,.pi-draft-recovery) button { margin:8px 16px 0 0; border:0; padding:6px 0; background:none; color:#245dc1; }

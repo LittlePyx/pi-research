@@ -3,6 +3,14 @@ import test from "node:test";
 
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../lib/discovery/datacite.ts";
 
+test("DataCite uses structured names and never promotes comments, methods or other descriptions to abstracts",()=>{
+  const parse = descriptions => parseDataCiteArxivRecords({data:[{id:"10.48550/arxiv.2509.12345",attributes:{
+    titles:[{title:"Structured metadata"}],creators:[{name:"Curie, Marie",familyName:"Curie",givenName:"Marie"},{name:"Noether, Emmy"}],descriptions}}]});
+  const note = {descriptionType:"Other",description:"Comments: proceedings, revised pagination and acknowledgements."};
+  assert.deepEqual(parse([note]),[]);
+  assert.deepEqual(parse([note,{descriptionType:"Abstract",description:"Results."}])[0].authors,["Marie Curie","Emmy Noether"]);
+});
+
 test("DataCite arXiv fallback builds a bounded fielded year-window query", () => {
   const query = buildDataCiteArxivQuery(
     "information theory research using modern coding methods",

@@ -4,6 +4,8 @@ import test from 'node:test';
 import ts from 'typescript';
 import { Miniflare } from 'miniflare';
 import { enqueueMonitorCandidates } from '../lib/monitor-candidate-queue.ts';
+import { publicationVersionsDdl } from '../lib/publication-versions.ts';
+import { scopeSourceUrl } from '../lib/discovery/scope-passages.ts';
 import { activeResearchRouteSupplyPredicate } from '../lib/research-map-curation.ts';
 import { parseResearchRouteExperimentQueryKey } from '../lib/research-route-experiment.ts';
 import { pendingQualityCandidateCondition, qualityQueueCountsSql } from '../lib/monitor-quality-status-sql.mjs';
@@ -25,8 +27,8 @@ test('the actual monitor reader reloads enriched evidence for frozen jobs in bot
   const compiled = ts.transpileModule([...declarations, reader.getText(ast)].join('\n'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
-  const pendingCandidateQueue = new Function('activeResearchRouteSupplyPredicate', 'parseResearchRouteExperimentQueryKey', 'pendingQualityCandidateCondition',
-    `${compiled}\nreturn pendingCandidateQueue;`)(activeResearchRouteSupplyPredicate, parseResearchRouteExperimentQueryKey, pendingQualityCandidateCondition);
+  const pendingCandidateQueue = new Function('activeResearchRouteSupplyPredicate', 'parseResearchRouteExperimentQueryKey', 'pendingQualityCandidateCondition','scopeSourceUrl',
+    `${compiled}\nreturn pendingCandidateQueue;`)(activeResearchRouteSupplyPredicate, parseResearchRouteExperimentQueryKey, pendingQualityCandidateCondition,scopeSourceUrl);
   const repository = await readFile(new URL('../db/repository.ts', import.meta.url), 'utf8');
   const tables = ['research_spaces', 'research_tracks', 'research_track_papers', 'monitored_papers', 'paper_insights',
     'paper_abstract_recovery', 'monitor_candidate_sources', 'monitor_discovery_coverage', 'monitor_runs', 'paper_feedback'];
@@ -38,6 +40,7 @@ test('the actual monitor reader reloads enriched evidence for frozen jobs in bot
   try {
     const db = await mf.getD1Database('DB');
     await db.batch(definitions.map((sql) => db.prepare(sql)));
+    await db.batch(publicationVersionsDdl.map(sql=>db.prepare(sql)));
     for (const [space, status] of [['fixture-information', 'deepseek_screened'], ['fixture-mathematics', 'deepseek_verification_pending']]) {
       await db.prepare("INSERT INTO research_spaces (id,owner_user_id,name,member_name) VALUES (?, 'fixture-owner', ?, 'QA only')").bind(space, space).run();
       const candidate = { canonicalId: `doi:${space}`, doi: space, title: `QA paper ${space}`, authors: 'Fixture author',
@@ -66,6 +69,17 @@ test('the actual monitor reader reloads enriched evidence for frozen jobs in bot
         assert.deepEqual(new Set(result[0].provenance.map((entry) => entry.sourceKey)), new Set(['research-route:learning', 'openalex:classic-rescue']));
       }
       assert.deepEqual(await pendingCandidateQueue(db, space, []), []);
+      const url='https://arxiv.org/html/2403.00001';
+      const units=[{id:'body:1',text:'A statement for the original matching version.',sourceUrl:url+'#S2'}];
+      const original=[{canonicalId:frozen[0],title:candidate.title,url,status:'ready',units}];
+      const linked=async()=>(await pendingCandidateQueue(db,space,frozen,original))[0];
+      await db.prepare('INSERT INTO paper_publication_versions (paper_id,space_id,preprint_url,journal_doi) VALUES (?,?,?,?) ON CONFLICT(paper_id) DO UPDATE SET preprint_url=excluded.preprint_url,journal_doi=excluded.journal_doi')
+        .bind(id,space,url.replace('/html/','/abs/'),'10.1234/example').run();
+      assert.deepEqual((await linked()).scopePassages,units);
+      assert.equal((await linked()).version.journalDoi,'10.1234/example');
+      await db.prepare('UPDATE paper_publication_versions SET preprint_url=? WHERE paper_id=? AND space_id=?')
+        .bind('https://arxiv.org/abs/2403.99999',id,space).run();
+      assert.equal((await linked()).scopePassages,undefined,'a re-linked paper must not retain evidence from a different preprint');
       assert.deepEqual(frozen, queued.canonicalIds, 'no replacement task or identity mutation required');
       await db.prepare('UPDATE paper_insights SET ever_recommended=1 WHERE paper_id=?').bind(id).run();
       assert.equal((await db.prepare(qualityQueueCountsSql(activeResearchRouteSupplyPredicate('p')))

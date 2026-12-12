@@ -111,7 +111,7 @@ export async function DELETE(request: Request) {
     db.prepare('INSERT OR IGNORE INTO research_entry_removals(space_id,problem_id) VALUES(?,?)').bind(spaceId,goalId),
     db.prepare("UPDATE research_problems SET status='paused',updated_at=CURRENT_TIMESTAMP WHERE id=? AND space_id=? AND status='active'").bind(goalId,spaceId),
     db.prepare("UPDATE research_tracks SET monitoring_status='paused',updated_at=CURRENT_TIMESTAMP WHERE id=? AND space_id=? AND monitoring_status='active'").bind(goal.track_id,spaceId),
-    db.prepare("DELETE FROM monitor_query_plans WHERE space_id=? AND plan_date>=date('now')").bind(spaceId),
+    db.prepare("DELETE FROM monitor_query_plans WHERE space_id=? AND plan_date>=date('now','+8 hours')").bind(spaceId),
   ]);
   return Response.json({removed:true,goal:null,papers:[]},{headers:{'Cache-Control':'private, no-store'}});
 }

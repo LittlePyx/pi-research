@@ -1,4 +1,5 @@
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
+import { shanghaiDateKey } from "../../../lib/monitor-automation.mjs";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
 import { upsertPreferenceSignal } from "../../../lib/preference-memory";
@@ -241,7 +242,7 @@ export async function POST(request: Request) {
 
     const credential = resolveDeepSeekCredential(request);
     if (!credential.apiKey) return Response.json({ error: "DeepSeek is not configured" }, { status: 503 });
-    const usageDate = new Date().toISOString().slice(0, 10);
+    const usageDate = shanghaiDateKey(new Date());
     const workspaceScope = "import-workspace:" + user.userId.slice("anonymous:".length);
     const [globalCount, workspaceCount] = await Promise.all([
       usageCount(database, "import:global", usageDate),

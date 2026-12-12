@@ -58,6 +58,19 @@ test("quality-only finalization preserves the source scan clock", () => {
   }), completedAt);
 });
 
+test("a source window opened before Shanghai midnight cannot count for tomorrow", () => {
+  const sourceStartedAt = "2026-12-12T15:59:59.000Z";
+  const completedAt = "2026-12-12T16:00:15.000Z";
+  for (const scanMode of ["full", "fresh_only"]) {
+    assert.equal(monitorLastSourceScanAt({scanMode,sourceStartedAt,completedAt}), sourceStartedAt);
+    for (const start of ["invalid", "2026-12-12T16:00:00Z", "2026-12-13T18:00:00Z"]) {
+      assert.equal(monitorLastSourceScanAt({scanMode,sourceStartedAt:start,completedAt}), completedAt);
+    }
+  }
+  assert.equal(monitorLastSourceScanAt({scanMode:"quality_queue",sourceStartedAt,completedAt,
+    previousLastRunAt:"2026-12-11T15:59:59Z"}),"2026-12-11T15:59:59Z");
+});
+
 test("a recent completed scan hands persisted backlog to a bounded quality-only continuation", () => {
   const base = {
     trigger: "scheduled",
