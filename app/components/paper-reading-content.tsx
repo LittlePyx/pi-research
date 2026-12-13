@@ -1,3 +1,4 @@
+import { readSavedJson, SavedReadError } from "../../lib/saved-read";
 import { PaperReviewRefresh, type ReviewRefreshStatus } from "./paper-review-refresh";
 import { needsAbstractRecovery, isPossiblyTruncatedAbstract, isAbstractPlaceholder } from "../../lib/abstract-integrity";
 import { abstractRecoverySummary } from "../../lib/abstract-recovery-presentation";
@@ -80,10 +81,11 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
   </section>;
 }
 
-export function PaperReadingContent({ spaceId, paperId, locale, stage, reason, onReviewStage, onReviewUpdated, figureTarget, showReview=true }: {
-  spaceId: string; paperId: string; locale: "zh" | "en"; stage?: string|null; reason: string; onReviewStage?: (paperId: string, stage: "queued") => void; onReviewUpdated?: () => Promise<void>; showReview?:boolean; figureTarget?:string;
+export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, stage, reason, onReviewStage, onReviewUpdated, figureTarget, showReview=true }: {
+  spaceId: string; paperId: string; savedAbstract?: string; locale: "zh" | "en"; stage?: string|null; reason: string; onReviewStage?: (paperId: string, stage: "queued") => void; onReviewUpdated?: () => Promise<void>; showReview?:boolean; figureTarget?:string;
 }) {
-  const [abstract, setAbstract] = useState<string | null>(null);
+  const [readingPending,setReadingPending] = useState(true);
+  const [abstract, setAbstract] = useState<string | null>(savedAbstract || null);
   const [gap,setGap]=useState<ReadingGap>();
   const [summary, setSummary] = useState<ReadingSummary | null>(null);
   const [reviewCurrent, setReviewCurrent] = useState(false);
@@ -97,7 +99,7 @@ export function PaperReadingContent({ spaceId, paperId, locale, stage, reason, o
   const [searching, setSearching] = useState(false);
   const [now,setNow]=useState(()=>Date.now());
   const [identity,setIdentity]=useState(`${spaceId}:${paperId}`);
-  if(identity!==`${spaceId}:${paperId}`){setIdentity(`${spaceId}:${paperId}`);setAbstract(null);setGap(undefined);setSummary(null);setRecovery(null);setFailed(false);setLimitedEvidence(false);setReviewCurrent(false);setAnalysisSource(undefined);setReviewStatus(undefined);setSearching(false)}
+  if(identity!==`${spaceId}:${paperId}`){setIdentity(`${spaceId}:${paperId}`);setAbstract(savedAbstract || null);setReadingPending(true);setGap(undefined);setSummary(null);setRecovery(null);setFailed(false);setLimitedEvidence(false);setReviewCurrent(false);setAnalysisSource(undefined);setReviewStatus(undefined);setSearching(false)}
   useEffect(()=>{
     if(!recovery?.retry_at)return;
     const timer=setTimeout(()=>setNow(Date.now()),Math.max(0,Math.min(2147483647,recovery.retry_at-Date.now()+50)));
@@ -107,11 +109,13 @@ export function PaperReadingContent({ spaceId, paperId, locale, stage, reason, o
     const controller = new AbortController(); let cancelled = false;
     const timer = setTimeout(() => controller.abort(), 35000);
     void (async () => {
-      const response = await fetch(`/api/paper-reading?spaceId=${encodeURIComponent(spaceId)}&paperId=${encodeURIComponent(paperId)}${wantReview ? "&review=1" : ""}`, { signal: controller.signal });
-      if (!response.ok) throw new Error("read_failed");
-      let data = await response.json() as ReadingResponse;
+      const url = `/api/paper-reading?spaceId=${encodeURIComponent(spaceId)}&paperId=${encodeURIComponent(paperId)}${wantReview ? "&review=1" : ""}`;
+      let data = await readSavedJson(url, value => {
+        if (!value || typeof value !== "object" || !("paper" in value) || !value.paper) throw new SavedReadError("invalid");
+        return value as ReadingResponse;
+      }, controller.signal, true);
       if (cancelled) return;
-      setFailed(false);setNow(Date.now());
+      setReadingPending(false);setFailed(false);setNow(Date.now());
       setAnalysisSource(data.paper?.analysisSource);setReviewStatus(data.review);
       setGap(data.paper?.gap);
       setLimitedEvidence(showsStoredAbstract(data.paper?.readingSummary) && (isPossiblyTruncatedAbstract(data.paper?.abstractText || "") || Boolean(data.recovery?.attempted_json?.includes('"legacy_truncated"'))));
@@ -125,7 +129,13 @@ export function PaperReadingContent({ spaceId, paperId, locale, stage, reason, o
         if (!cancelled) { setAnalysisSource(data.paper?.analysisSource);setReviewStatus(data.review);setGap(data.paper?.gap);setSummary(data.paper?.readingSummary || null); setAbstract(data.paper?.abstractText || ""); setRecovery(data.recovery || null);
       if (data.paper?.analysisSource === "deepseek_screened") onReviewStage?.(paperId, "queued"); }
       }
-    })().catch(() => { if (!cancelled) setFailed(true); })
+    })().catch(error => {
+      if (cancelled) return;
+      if (error instanceof SavedReadError && (error.kind==="access" || error.kind==="missing")) {
+        setAbstract(null); setSummary(null); setGap(undefined); setRecovery(null); setReviewStatus(undefined);
+      }
+      setFailed(true);
+    })
       .finally(() => { clearTimeout(timer); if (!cancelled) setSearching(false); });
     return () => { cancelled = true; clearTimeout(timer); controller.abort(); };
   }, [spaceId, paperId, attempt, onReviewStage, wantReview]);
@@ -142,7 +152,7 @@ export function PaperReadingContent({ spaceId, paperId, locale, stage, reason, o
     !!abstract && abstract.length>=120 && !placeholder && !truncated;
   return <>
     {stage!=="recommended"&&!reviewCurrent&&<SelectionGap gap={gap} locale={locale}/>}
-    <section className="pi-paper-abstract" data-waiting={figureTarget&&abstract===null&&!failed?"true":undefined}>
+    <section className="pi-paper-abstract" data-waiting={figureTarget&&readingPending&&!failed?"true":undefined}>
       {figureTarget&&<button type="button" className="pi-source-figures-link" aria-controls={figureTarget}
         onClick={()=>{
           const target=document.getElementById(figureTarget);

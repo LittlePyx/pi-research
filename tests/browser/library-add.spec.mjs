@@ -160,3 +160,61 @@ for(const slow of ['figures','source'])test('an imported paper leads with its ab
    expect(await overflow(page)).toBe(false);
  }finally{release()}
 });
+
+test('opening a saved paper retries only a transient read, and shows the saved abstract while reader code loads',async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:720});
+ let focusReads=0, saves=0, reading=0, chunk=0;
+ const gate=Promise.withResolvers();
+ await page.route(url=>url.pathname.includes('/paper-reading-content-')&&url.pathname.endsWith('.js'),async route=>{
+   chunk++;await gate.promise;await route.continue().catch(()=>{});
+ });
+ await page.route(url=>url.pathname==='/api/monitor'&&url.searchParams.has('paperId'),async route=>{
+   expect(route.request().method()).toBe('GET');
+   expect(new URL(route.request().url()).searchParams.get('view')).toBe('paper');
+   if(++focusReads===1)return route.fulfill({status:503,headers:{'Retry-After':'1'},json:{code:'workspace_busy'}});
+   await route.continue();
+ });
+ page.on('request',r=>{if(r.url().endsWith('/api/library/add')&&r.postDataJSON()?.action==='save')saves++});
+ await page.route(url=>url.pathname==='/api/paper-reading',async route=>{
+   if(++reading===1)return route.fulfill({status:503,json:{code:'workspace_busy'}});
+   await route.fulfill({json:{paper:{abstractText:'Recovered version of this abstract. '.repeat(14),analysisSource:'library'},recovery:null}});
+ });
+ try{
+   await page.goto('/__acceptance/empty-library');
+   await button(page,'添加论文').click();
+   const add=panel(page),field=add.getByRole('textbox');
+   await field.fill('10.5555/manual.001');await field.press('Enter');
+   const began=Date.now();
+   await button(add,'保存并阅读').click();
+   await expect(page.locator('.v2-paper-head h1')).toContainText('Stable estimates');
+   const saved=page.locator('.pi-paper-abstract[data-saved-preview]');
+   await expect(saved).toContainText('0 < ε < 1 and r > k');
+   await expect(saved).toBeInViewport();
+   expect(Date.now()-began).toBeGreaterThanOrEqual(1000);
+   expect(chunk).toBeGreaterThan(0);expect(focusReads).toBe(2);expect(saves).toBe(1);
+   expect(reading).toBe(0);expect(await overflow(page)).toBe(false);
+   gate.resolve();
+   await expect(page.locator('.pi-paper-abstract')).toContainText('Recovered version');
+   expect(reading).toBe(2);expect(saves).toBe(1);
+   await expect(saved).toHaveCount(0);
+ }finally{gate.resolve()}
+});
+
+test('a denied paper read cannot repeat a save, reveal the abstract or trigger a background retry',async({page})=>{
+ let opens=0,saves=0;
+ page.on('request',r=>{if(r.url().endsWith('/api/library/add')&&r.postDataJSON()?.action==='save')saves++});
+ await page.route(url=>url.pathname==='/api/monitor'&&url.searchParams.has('paperId'),async route=>{
+   opens++;await route.fulfill({status:403,json:{error:'Denied'}});
+ });
+ await page.goto('/__acceptance/empty-library');
+ await button(page,'添加论文').click();
+ const add=panel(page),field=add.getByRole('textbox');
+ await field.fill('10.5555/manual.001');await field.press('Enter');
+ await button(add,'保存并阅读').click();
+ await expect(add.getByRole('alert')).toContainText('暂时无法打开');
+ await expect(button(add,'打开论文')).toBeVisible();
+ await expect(button(add,'保存并阅读')).toHaveCount(0);
+ expect(opens).toBe(1);expect(saves).toBe(1);
+ await expect(page.locator('.v2-paper-head')).toHaveCount(0);
+ await expect(page.getByText(/0 < ε < 1 and r > k/)).toHaveCount(0);
+});

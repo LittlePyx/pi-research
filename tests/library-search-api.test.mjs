@@ -59,6 +59,18 @@ test('full-library search and exports find oldest notes beyond display limits an
   await sql([insert('research_tracks',{id:'route',space_id:'s',title_zh:'路线',title_en:'Route'}),insert('research_track_papers',{id:'route-p0000',space_id:'s',track_id:'route',canonical_id:'fixture:p0000',title:'Oldest Lossy Compression',role:'background',summary_zh:'',summary_en:'',rationale_zh:'',rationale_en:''})]);
   const resolvedResponse=await call('/api/monitor?spaceId=s&paperId=route-p0000');assert.equal(resolvedResponse.status,200);
   const resolved=(await resolvedResponse.json()).monitor;assert.equal(resolved.resolvedPaperId,'p0000');assert.ok(resolved.historyPapers.some(p=>p.id==='p0000'),'route aliases must resolve papers outside the display cap');
+  const focused=await call('/api/monitor?spaceId=s&paperId=route-p0000&view=paper');
+  assert.equal(focused.status,200);
+  assert.equal(focused.headers.get('cache-control'),'private, no-store');
+  const text=await focused.text();
+  const reader=JSON.parse(text).monitor;
+  assert.equal(reader.resolvedPaperId,'p0000');
+  assert.deepEqual(reader.historyPapers,[resolved.historyPapers.find(p=>p.id==='p0000')]);
+  assert.ok(text.length*100<JSON.stringify(resolved).length,'one paper must not carry the rest of a large library');
+  for(const path of ['spaceId=other&paperId=route-p0000','spaceId=s&paperId=foreign','spaceId=s&paperId=missing']){
+    const denied=await call('/api/monitor?view=paper&'+path);
+    assert.equal(denied.status,404);assert.ok(!(await denied.text()).includes('Unique dispersion note'));
+  }
   assert.equal((await call('/api/monitor?spaceId=other&paperId=route-p0000')).status,404);assert.equal((await call('/api/monitor?spaceId=s&paperId=foreign')).status,404);assert.equal((await call('/api/monitor?spaceId=s&paperId=missing')).status,404);
   assert.equal((await search("q="+encodeURIComponent("%' OR 1=1 --"))).total,0,'query is literal, not SQL');
   assert.equal((await call('/api/library/search?spaceId=other')).status,404);assert.equal((await call('/api/library/search?spaceId=s&offset=-1')).status,400);

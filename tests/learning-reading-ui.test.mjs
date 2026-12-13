@@ -231,7 +231,7 @@ test("HTTP success without a save acknowledgement keeps the draft",async()=>{
 
 test("learning detail navigation returns to the path and retains original-resource fallback", () => {
   const open = app.slice(app.indexOf("  const openLearningResource ="), app.indexOf("  const shareSnapshot ="));
-  assert.match(open, /paperId=\$\{encodeURIComponent\(paperId\)\}/);
+  assert.match(open, /readSavedPaper<MonitorPaper>\(spaceId,paperId\)/);
   assert.match(open, /paperNetworkSpaceRef\.current !== spaceId/);
   assert.match(open, /openMonitorPaper\(paper, "learn"\)/);
   assert.match(app, /navigate\(paperReturnView\)/);

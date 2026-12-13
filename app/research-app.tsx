@@ -31,7 +31,7 @@ import ShareSnapshotDialog, { type SnapshotDraft } from "./components/share-snap
 import "./components/share-snapshot-dialog.css";
 import { RecommendationMemoryLink } from "./components/recommendation-memory-link";
 import { ResearchPreferencesPanel } from "./components/research-preferences-panel";
-import {readSavedJson,SavedReadError,savedReadFailure} from '../lib/saved-read';
+import {readSavedJson,readSavedPaper,SavedReadError,savedReadFailure} from '../lib/saved-read';
 import { MemoryResume } from "./components/memory-resume";
 import { workspaceFetch as fetch } from "../lib/workspace-request";
 import {workbookLookup} from '../lib/workbook-lookup';
@@ -150,8 +150,8 @@ const ReadingBranch = lazy(() => import("./components/route-designer").then(modu
 const RevisionInvitation = lazy(() => import("./components/route-revision-invite").then(module => ({default:module.RevisionInvitation})));
 const RouteEvolutionWorkbench = lazy(() => import("./components/route-evolution-workbench").then(module => ({ default: module.RouteEvolutionWorkbench })));
 
-function DeferredWorkspacePanel({ locale, children, loadingLabel }: { locale: "zh" | "en"; children: ReactNode; loadingLabel?: string }) {
-  return <WorkspacePanelBoundary locale={locale}><Suspense fallback={<section className="pi-deferred-surface" role="status"><span aria-hidden="true">◌</span>{loadingLabel ?? (locale === "zh" ? "正在载入工作区…" : "Loading workspace…")}</section>}>{children}</Suspense></WorkspacePanelBoundary>;
+function DeferredWorkspacePanel({ locale, children, loadingLabel, savedContent }: { locale: "zh" | "en"; children: ReactNode; loadingLabel?: string; savedContent?: ReactNode }) {
+  return <WorkspacePanelBoundary locale={locale} savedContent={savedContent}><Suspense fallback={savedContent ?? <section className="pi-deferred-surface" role="status"><span aria-hidden="true">◌</span>{loadingLabel ?? (locale === "zh" ? "正在载入工作区…" : "Loading workspace…")}</section>}>{children}</Suspense></WorkspacePanelBoundary>;
 }
 
 type Locale = "zh" | "en";
@@ -169,6 +169,7 @@ type Localized = { zh: string; en: string };
 type RouteDiscoveryKind = "route_foundation" | "route_milestone" | "route_frontier" | "route_gap" | "route_synthesis" | "route_network" | "route_version_shadow" | "route_learning" | "route_classic" | "route_search";
 type RouteDiscoveryType = "route_search" | "gap" | "synthesis" | "citation_network";
 type MonitorPaper = {
+  savedAbstract?: string;
   journalDoi?: string | null;
   journalPublishedOnline?: string | null;
   journalPublishedAt?: string | null;
@@ -3416,14 +3417,10 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     const abort = new AbortController();
     let completed = false, disposed = false;
     const isTarget = () => !disposed && window.location.hash === hash && activeSpace.id === paperNetworkSpaceRef.current;
-    const timeout = window.setTimeout(() => abort.abort(), 20_000);
     if (location.from === "workbook" && location.track) setWorkbookTrackId(location.track);
-    fetch(`/api/monitor?spaceId=${encodeURIComponent(activeSpace.id)}&paperId=${encodeURIComponent(location.id!)}`, { signal: abort.signal })
-      .then(async response => { if (!response.ok) throw Error(); return response.json() as Promise<{ monitor?: MonitorState }>; })
-      .then(data => {
-        const targetId = data.monitor?.resolvedPaperId || location.id;
-        const paper = data.monitor?.historyPapers?.find(item => item.id === targetId) || data.monitor?.papers?.find(item => item.id === targetId);
-        if (!paper) throw Error();
+    readSavedPaper<MonitorPaper>(activeSpace.id, location.id!, abort.signal)
+      .then(paper => {
+        const targetId = paper.id;
         if (!isTarget() || abort.signal.aborted) return;
         if (targetId !== location.id) {
           // A merged record can still be reached through its old link.
@@ -3440,10 +3437,9 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         completed = true;
         setView(location.from === "paper-detail" ? "today" : location.from || "today");
         setRequestedLocation(location); setNavigationIssue("paper");
-      }).finally(() => window.clearTimeout(timeout));
+      });
     return () => {
       disposed = true;
-      window.clearTimeout(timeout);
       abort.abort();
       if (!completed && restoredLocationRef.current === activeSpace.id + hash) restoredLocationRef.current = "";
     };
@@ -4673,12 +4669,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     setOpeningLearningResourceId(resource.id);
     try {
       let paper = historyPapers.find((item) => item.id === paperId);
-      if (!paper) {
-        const response = await fetch(`/api/monitor?spaceId=${encodeURIComponent(spaceId)}&paperId=${encodeURIComponent(paperId)}`);
-        if (!response.ok) throw new Error("paper unavailable");
-        const data = await response.json() as { monitor?: MonitorState };
-        paper = data.monitor?.historyPapers?.find((item) => item.id === paperId);
-      }
+      if (!paper) paper=await readSavedPaper<MonitorPaper>(spaceId,paperId);
       if (requestId !== learningPaperRequestRef.current || paperNetworkSpaceRef.current !== spaceId) return;
       if (!paper) throw new Error("paper unavailable");
       openMonitorPaper(paper, "learn");
@@ -4699,10 +4690,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       let paper = historyPapers.find(item => item.id === paperId);
       if (!paper) {
         setToast(locale === "zh" ? "正在读取这篇论文…" : "Loading this paper…");
-        const response = await fetch(`/api/monitor?spaceId=${encodeURIComponent(spaceId)}&paperId=${encodeURIComponent(paperId)}`, { signal: AbortSignal.timeout(15000) });
-        if (!response.ok) throw new Error("paper unavailable");
-        const data = await response.json() as { monitor?: MonitorState };
-        paper = data.monitor?.historyPapers?.find(item => item.id === (data.monitor?.resolvedPaperId||paperId));
+        paper=await readSavedPaper<MonitorPaper>(spaceId,paperId);
       }
       if (paperNetworkSpaceRef.current !== spaceId || learningPaperRequestRef.current !== requestId) return;
       if (!paper) throw new Error("paper unavailable");
@@ -4825,12 +4813,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     const requestId = ++learningPaperRequestRef.current;
     try {
       let paper = historyPapers.find(p => p.id === source.id);
-      if (!paper) {
-        const response = await fetch(`/api/monitor?spaceId=${encodeURIComponent(spaceId)}&paperId=${encodeURIComponent(source.id)}`);
-        if (!response.ok) throw new Error("paper unavailable");
-        const data = await response.json() as { monitor?: MonitorState };
-        paper = data.monitor?.historyPapers?.find(p => p.id === source.id);
-      }
+      if (!paper) paper=await readSavedPaper<MonitorPaper>(spaceId,source.id);
       if (paperNetworkSpaceRef.current !== spaceId || learningPaperRequestRef.current !== requestId) return;
       if (!paper) throw new Error("paper unavailable");
       workbookScrollRef.current = window.scrollY;
@@ -6797,7 +6780,14 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                       {paperLimits?.trim() && <div><dt>{locale === "zh" ? "适用边界" : "Limits"}</dt><dd><MathText inline>{paperLimits}</MathText></dd></div>}
                     </dl>
                   </section>}
-                  <DeferredWorkspacePanel locale={locale}><PaperReadingContent figureTarget={importedPaper?"pi-import-figures":undefined} showReview={false} key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} stage={selectedMonitorPaper.qualityStage} reason={selectedMonitorPaper.screeningReason} onReviewStage={updateOpenedPaperReviewStage} onReviewUpdated={demo ? undefined : refreshOpenedPaperReview} /></DeferredWorkspacePanel>
+                  <DeferredWorkspacePanel locale={locale} loadingLabel={locale==="zh"?"正在载入摘要与来源…":"Loading abstract and sources…"}
+                    key={`${activeSpace.id}:${selectedMonitorPaper.id}`}
+                    savedContent={selectedMonitorPaper.savedAbstract ? <section className="pi-paper-abstract" data-saved-preview="true">
+                      <h2>{locale==="zh"?"已保存的摘要":"Saved abstract"}</h2>
+                      <p><MathText>{selectedMonitorPaper.savedAbstract}</MathText></p>
+                    </section> : undefined}>
+                    <PaperReadingContent savedAbstract={selectedMonitorPaper.savedAbstract} figureTarget={importedPaper?"pi-import-figures":undefined} showReview={false} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} stage={selectedMonitorPaper.qualityStage} reason={selectedMonitorPaper.screeningReason} onReviewStage={updateOpenedPaperReviewStage} onReviewUpdated={demo ? undefined : refreshOpenedPaperReview} />
+                  </DeferredWorkspacePanel>
                 </div>}
                 {!showFigureFirst && readerFigure}
 

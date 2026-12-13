@@ -3,6 +3,7 @@
 import {useEffect,useId,useRef,useState} from "react";
 import {libraryReference,type LibraryEntry,type LibraryLookupResult} from "../../lib/library-reference";
 import {workspaceFetch} from "../../lib/workspace-request";
+import {readSavedPaper} from "../../lib/saved-read";
 import {MathText} from "./math-text";
 
 function explanation(code:string,zh:boolean){
@@ -51,13 +52,7 @@ export function LibraryAdd<Paper extends {id:string}>({id,locale,spaceId,query,o
   async function open(entry:LibraryEntry,control:AbortController){
     setBusy("open");
     try{
-      const response=await workspaceFetch("/api/monitor?"+new URLSearchParams({spaceId,paperId:entry.paperId}),
-        {signal:AbortSignal.any([control.signal,AbortSignal.timeout(20000)])});
-      if(!response.ok)throw Error();
-      const {monitor}=await response.json() as {monitor?:{historyPapers?:Paper[];papers?:Paper[];resolvedPaperId?:string}};
-      const paperId=monitor?.resolvedPaperId||entry.paperId;
-      const paper=monitor?.historyPapers?.find(item=>item.id===paperId)||monitor?.papers?.find(item=>item.id===paperId);
-      if(!paper)throw Error();
+      const paper=await readSavedPaper<Paper>(spaceId,entry.paperId,control.signal);
       if(!control.signal.aborted){onOpen(paper);onClose();}
     }catch{if(!control.signal.aborted)setError("open");}
   }

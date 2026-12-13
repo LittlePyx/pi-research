@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
+import {savedReadsWith} from './saved-read-harness.mjs';
 import {readWorkspaceLocation,workspaceHash} from '../lib/workspace-navigation.ts';
 import {workbookLookup} from '../lib/workbook-lookup.ts';
 const app=readFileSync(new URL('../app/research-app.tsx',import.meta.url),'utf8');
@@ -44,8 +45,10 @@ test('a cold route-material entry resolves the paper alias and loads its active 
  const scope={activeSpace:{id:'s'},window:{location},learningPaperRequestRef:{current:0},historyPapers:[],setToast:()=>{},locale:'en',AbortSignal,
   fetch:async(url,options)=>{requests.push([url,options]);return{ok:true,json:async()=>url.startsWith('/api/monitor')?{monitor:{resolvedPaperId:'actual',historyPapers:[{id:'actual'}]}}:{problemState:{problem:{status:'active',question:'Exact active research question'}}}}},
   paperNetworkSpaceRef:{current:'s'},researchMap:{tracks:[]},selectedThread:{id:'r',titleEn:'Generic route title'},researchProblemTrackRef:{current:''},researchProblemState:undefined,setSelectedThread:()=>{},openMonitorPaper:(...args)=>opened.push(args),showPaperLoadError:()=>assert.fail('Valid alias should open')};
+ scope.readSavedPaper=savedReadsWith(scope.fetch).readSavedPaper;
  const run=new Function(...Object.keys(scope),routeCode+';return openRoutePaper')(...Object.values(scope));await run('route-alias');
- assert.deepEqual(opened,[[{id:'actual'},'thread-detail','Exact active research question','r']]);assert.equal(requests.length,2);assert.ok(requests.every(([,options])=>!options.method),'Entry must only read existing question and evidence');
+ assert.deepEqual(opened,[[{id:'actual'},'thread-detail','Exact active research question','r']]);assert.equal(requests.length,2);assert.ok(requests.every(([,options])=>!options.method||options.method==="GET"),'Entry must only read existing question and evidence');
+ assert.equal(requests[0][0],'/api/monitor?spaceId=s&paperId=route-alias&view=paper');
 });
 
 test('a refreshed comparison loads its original route before returning, retaining the exact tab and preventing late redirects',async()=>{

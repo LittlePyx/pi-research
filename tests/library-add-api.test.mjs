@@ -95,6 +95,28 @@ test("a library paper requires an owned space and a stable preview, keeps notes 
     assert.equal(found.papers[0].analysisSource,"library");
     assert.equal(found.papers[0].readingNote,note);
     assert.equal(found.papers[0].discoverySources[0].key,"library");
+    // The focused route returns one owned record and no unrelated private state.
+    const focus="/api/monitor?spaceId=s&view=paper&paperId="+paperId;
+    const response=await call(focus);
+    assert.equal(response.headers.get("cache-control"),"private, no-store");
+    const {monitor}=await check(response);
+    assert.deepEqual(Object.keys(monitor).sort(),["historyPapers","resolvedPaperId"]);
+    assert.equal(monitor.resolvedPaperId,paperId);
+    assert.equal(monitor.historyPapers.length,1);
+    assert.equal(monitor.historyPapers[0].readingNote,note);
+    assert.equal(monitor.historyPapers[0].title,title);
+    assert.equal(monitor.historyPapers[0].savedAbstract,undefined,"too short to classify as complete");
+    for(const [target,who,expected] of [[focus,visitor,404],[focus+"-missing",owner,404],[focus.replace("spaceId=s","spaceId=other"),visitor,404],["/api/monitor?spaceId=s&view=paper",owner,400]]){
+      const failed=await call(target,undefined,who);
+      assert.equal(failed.status,expected);assert.ok(!(await failed.text()).includes(note));
+    }
+    const complete="Full text of a saved abstract. ".repeat(8);
+    for(const [text,expected] of [[complete,complete],["Abstract not available. "+complete,undefined],["A".repeat(2200),undefined]]){
+      await db.prepare("UPDATE paper_insights SET abstract_text=? WHERE paper_id=?").bind(text,paperId).run();
+      const result=await check(await call(focus));
+      assert.equal(result.monitor.historyPapers[0].savedAbstract,expected);
+    }
+    await db.prepare("UPDATE paper_insights SET abstract_text=? WHERE paper_id=?").bind(abstract,paperId).run();
     const bib=await (await call("/api/library?spaceId=s&format=bibtex&scope=all")).text();
     assert.match(bib,/^@article/);assert.ok(bib.includes(doi));assert.match(bib,/year = \{2024\}/);
     const manuscript=await check(await call(endpoint,{...preview,reference:"arXiv:"+id}));

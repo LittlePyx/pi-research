@@ -77,3 +77,18 @@ export function readWorkspaceInitialization<T>(legacyWorkspaceId:string|undefine
   });
 }
 export function savedReadFailure(error:unknown):SavedReadFailure{return error instanceof SavedReadError?error.kind:'unavailable'}
+
+// A paper link needs just its own library record, not the full monitor.
+// A bounded retry is only for reads. Library imports and note mutations
+// never pass through this path, including after a successful save.
+export function readSavedPaper<Paper extends {id: string}>(spaceId:string, paperId:string, signal?:AbortSignal) {
+  const budget = AbortSignal.timeout(30_000);
+  const url = "/api/monitor?" + new URLSearchParams({spaceId,paperId,view:"paper"});
+  return readSavedJson(url, value => {
+    const monitor = (value as {monitor?:{resolvedPaperId?:string;historyPapers?:Paper[];papers?:Paper[]}} | null)?.monitor;
+    const target = monitor?.resolvedPaperId || paperId;
+    const paper = monitor?.historyPapers?.find(row=>row.id===target) || monitor?.papers?.find(row=>row.id===target);
+    if (!paper) throw new SavedReadError("missing");
+    return paper;
+  }, signal ? AbortSignal.any([signal,budget]) : budget, true);
+}

@@ -6315,9 +6315,12 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
 }
 
 export async function GET(request: Request) {
-  const spaceId = new URL(request.url).searchParams.get("spaceId")?.trim() || "";
-  const focusPaperId = new URL(request.url).searchParams.get("paperId")?.trim().slice(0, 100) || null;
+  const params = new URL(request.url).searchParams;
+  const spaceId = params.get("spaceId")?.trim() || "";
+  const focusPaperId = params.get("paperId")?.trim().slice(0, 100) || null;
   if (!spaceId) return Response.json({ error: "spaceId is required" }, { status: 400 });
+  const readerOnly = params.get("view") === "paper";
+  if (readerOnly && !focusPaperId) return Response.json({error:"paperId is required"}, {status:400});
   try {
     const context = await ownedSpace(request, spaceId);
     if ("error" in context) return context.error;
@@ -6339,14 +6342,34 @@ export async function GET(request: Request) {
       const work=parseScanWorkQueue(work_queue_json);
       return Response.json({job,mode:work.scanMode,horizons:work.horizonStats,...projectDiscoveryAudit(work)},{headers});
     }
+    // Resolve a direct ID first. Only route aliases need a canonical-ID join.
+    const resolved = focusPaperId ? await context.database.prepare(`
+      SELECT COALESCE(
+        (SELECT id FROM monitored_papers WHERE space_id=? AND id=?),
+        (SELECT p.id FROM research_track_papers t JOIN monitored_papers p
+         ON p.space_id=t.space_id AND lower(p.canonical_id)=lower(t.canonical_id)
+         WHERE t.space_id=? AND t.id=? LIMIT 1)
+      ) AS id`)
+      .bind(spaceId,focusPaperId,spaceId,focusPaperId).first<{id:string|null}>() : null;
+    if(focusPaperId&&!resolved?.id)return Response.json({error:"Paper not found in this space"},{status:404});
     try {
       await recordMonitorVisitActivity(context.database, context.space.id);
     } catch (error) {
       // Visit tracking is ancillary to opening saved papers.
       console.warn("Pi monitor activity update failed", error);
     }
-    const resolved=focusPaperId?await context.database.prepare(`SELECT p.id FROM monitored_papers p WHERE p.space_id=? AND (p.id=? OR EXISTS(SELECT 1 FROM research_track_papers t WHERE t.space_id=p.space_id AND t.id=? AND lower(t.canonical_id)=lower(p.canonical_id))) ORDER BY CASE WHEN p.id=? THEN 0 ELSE 1 END LIMIT 1`).bind(context.space.id,focusPaperId,focusPaperId,focusPaperId).first<{id:string}>():null;
-    if(focusPaperId&&!resolved)return Response.json({error:'Paper not found in this space'},{status:404});
+    if (readerOnly && resolved?.id) {
+      // Opening a paper does not require quality statistics, the daily review
+      // or up to 2,000 unrelated records. Use exactly the library projection.
+      const row = await context.database.prepare(`${LIBRARY_PAPER_SELECT} WHERE p.space_id=? AND p.id=? LIMIT 1`)
+        .bind(context.space.id,resolved.id).first<PaperRow>();
+      if (!row) return Response.json({error:"Paper not found in this space"},{status:404});
+      const paper = toPaper(row,Date.now());
+      const savedAbstract = row.analysis_source === "library" && reviewableAbstract(row.abstract_text)
+        ? row.abstract_text : undefined;
+      return Response.json({monitor:{resolvedPaperId:row.id,historyPapers:[{...paper,savedAbstract}]}},
+        {headers:{"Cache-Control":"private, no-store"}});
+    }
     return Response.json(await readState(context.database, context.space, resolved?{resolvedPaperId:resolved.id}:{}, resolved?.id||null));
   } catch (error) {
     console.error("Pi monitor saved-state read failed", error);
