@@ -10,9 +10,12 @@ const cavity=/\bcavit(?:y|ies)\b|oscillator|bosonic|谐振腔|微波腔|玻色|�
 const correction=/\bQEC\b|error[- ]correct|纠错/iu;
 const lifetime=/lifetime|logical (?:error|relaxation)|break[- ]?even|coherence time|寿命|错误率/iu;
 
+export function sharedLinkScope(scope:string) {
+  return /共享(?:广播)?(?:链路|信道)|(?:common|single|shared) (?:broadcast |multicast )?(?:link|channel)|一条广播/iu.test(scope);
+}
+
 export function sharedCacheScope(scope:string) {
-  return cache.test(scope) && worst.test(scope) &&
-    /共享(?:广播)?(?:链路|信道)|(?:common|single|shared) (?:broadcast |multicast )?(?:link|channel)|一条广播/iu.test(scope);
+  return cache.test(scope) && worst.test(scope) && sharedLinkScope(scope);
 }
 
 export function cavityExperimentScope(scope:string) {

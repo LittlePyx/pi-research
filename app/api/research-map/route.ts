@@ -1,3 +1,4 @@
+import { publicationText } from "../../../lib/publication-text";
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { readDesignReview, readRouteChoice } from "../../../lib/route-design";
 import { scholarlyReferenceProfiles, sharedReferenceEvidence, type ScholarlyReference } from "../../../lib/research-network";
@@ -14,6 +15,7 @@ import { buildArxivSearchQuery, parseArxivAtom } from "../../../lib/discovery/ar
 import { crossrefPublicationDate } from "../../../lib/discovery/crossref";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
 import { fetchExternalSource } from "../../../lib/external-source-throttle";
+import {createCrossrefReader} from "../../../lib/discovery/crossref-reader";
 import { enqueueMonitorCandidates, likelySameResearchWork, RESEARCH_ROUTE_DISCOVERY_EFFECT_SQL, RESEARCH_ROUTE_PORTFOLIO_COUNTS_SQL, RESEARCH_ROUTE_REVIEW_QUEUE_COUNTS_SQL } from "../../../lib/monitor-candidate-queue";
 import { readPreferenceSignals } from "../../../lib/preference-memory";
 import { isDatabaseVerifiedCitationEdge } from "../../../lib/paper-network";
@@ -183,7 +185,7 @@ type CrossrefItem = {
   "is-referenced-by-count"?: number;
   type?: string;
 };
-type CrossrefResponse = { message?: { items?: CrossrefItem[] } };
+type CrossrefPage = { items: CrossrefItem[] };
 type OpenAlexWork = {
   id?: string;
   doi?: string | null;
@@ -454,7 +456,7 @@ const GLOBAL_DAILY_LIMIT = 240;
 const WORKSPACE_DAILY_LIMIT = 32;
 
 function cleanText(value: string) {
-  return value.replace(/<[^>]*>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  return publicationText(value);
 }
 
 function extractCompleteJsonObject(value: string) {
@@ -823,7 +825,13 @@ function roleDates(role: ResearchTrackRole) {
   return { from: `${year - 5}-01-01`, until: new Date().toISOString().slice(0, 10) };
 }
 
-async function fetchCrossref(query: string, role: ResearchTrackRole, offset: number, rows: number) {
+async function crossrefSearchItems(database: D1Database, endpoint: URL) {
+  const reader = createCrossrefReader<CrossrefPage>(fetch,database);
+  const page = await reader.read(endpoint,"search",Date.now()+20_000);
+  return page.items;
+}
+
+async function fetchCrossref(database: D1Database, query: string, role: ResearchTrackRole, offset: number, rows: number) {
   const dates = roleDates(role);
   const endpoint = new URL("https://api.crossref.org/works");
   endpoint.searchParams.set("query.bibliographic", cleanText(query).slice(0, 420));
@@ -833,17 +841,7 @@ async function fetchCrossref(query: string, role: ResearchTrackRole, offset: num
   endpoint.searchParams.set("sort", role === "frontier" ? "relevance" : "is-referenced-by-count");
   endpoint.searchParams.set("order", "desc");
   endpoint.searchParams.set("mailto", "pi-research@qiudao-pika.chatgpt.site");
-  const options: RequestInit = {
-    headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
-    signal: AbortSignal.timeout(20_000),
-  };
-  let response = await fetch(endpoint, options);
-  if (response.status === 429) {
-    await new Promise((resolve) => setTimeout(resolve, 950));
-    response = await fetch(endpoint, options);
-  }
-  if (!response.ok) throw new Error(`Crossref returned ${response.status}`);
-  return (await response.json() as CrossrefResponse).message?.items || [];
+  return crossrefSearchItems(database,endpoint);
 }
 
 function openAlexAbstract(index: Record<string, number[]> | null | undefined) {
@@ -872,22 +870,12 @@ async function fetchOpenAlex(database: D1Database, query: string, role: Research
   return (await response.json() as OpenAlexResponse).results || [];
 }
 
-async function fetchCrossrefClassic(title: string, rows = 6) {
+async function fetchCrossrefClassic(database: D1Database, title: string, rows = 6) {
   const endpoint = new URL("https://api.crossref.org/works");
   endpoint.searchParams.set("query.title", cleanText(title).slice(0, 420));
   endpoint.searchParams.set("rows", String(rows));
   endpoint.searchParams.set("mailto", "pi-research@qiudao-pika.chatgpt.site");
-  const options: RequestInit = {
-    headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
-    signal: AbortSignal.timeout(20_000),
-  };
-  let response = await fetch(endpoint, options);
-  if (response.status === 429) {
-    await new Promise((resolve) => setTimeout(resolve, 950));
-    response = await fetch(endpoint, options);
-  }
-  if (!response.ok) throw new Error(`Crossref returned ${response.status}`);
-  return (await response.json() as CrossrefResponse).message?.items || [];
+  return crossrefSearchItems(database,endpoint);
 }
 
 async function fetchOpenAlexClassic(database: D1Database, title: string, rows = 6) {
@@ -979,7 +967,7 @@ async function discoverClassicRescueCandidates(database: D1Database, direction: 
       const source = `${provider}:classic-rescue:${seed.id}`;
       try {
         const normalized = provider === "crossref"
-          ? await Promise.all((await fetchCrossrefClassic(seed.title)).map((item) => normalizeItem(item, direction.key, seed.role)))
+          ? await Promise.all((await fetchCrossrefClassic(database, seed.title)).map((item) => normalizeItem(item, direction.key, seed.role)))
           : await Promise.all((await fetchOpenAlexClassic(database, seed.title)).map((item) => normalizeOpenAlexItem(item, direction.key, seed.role)));
         const records = normalized.filter((item): item is MapCandidate => Boolean(item));
         const exact = records.filter((candidate) => matchesResearchClassicRecord(seed, candidate));
@@ -1013,7 +1001,7 @@ async function discoverCandidates(database: D1Database, directions: DirectionDra
     const settled = await Promise.allSettled(plan.map(async ({ provider, role }) => {
       const query = direction.searchQueries[(role === "foundation" ? 0 : role === "milestone" ? 1 : 2) % direction.searchQueries.length];
       const normalized = provider === "crossref"
-        ? await Promise.all((await fetchCrossref(query, role, offset, rows)).map((item) => normalizeItem(item, direction.key, role)))
+        ? await Promise.all((await fetchCrossref(database, query, role, offset, rows)).map((item) => normalizeItem(item, direction.key, role)))
         : provider === "openalex"
           ? await Promise.all((await fetchOpenAlex(database, query, role, offset, rows)).map((item) => normalizeOpenAlexItem(item, direction.key, role)))
           : await Promise.all((await fetchArxiv(query, role, offset, rows)).map((item) => normalizeArxivItem(item, direction.key, role)));

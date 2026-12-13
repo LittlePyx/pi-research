@@ -1,9 +1,9 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import { workspaceFetch as fetch } from '../../lib/workspace-request';
-type State={eligible:boolean;needsRefresh:boolean;status:string;retryAt:number;busy?:boolean;attempts?:number};
-export function PaperReviewRefresh({spaceId,paperId,locale,onUpdated,onReady}:{spaceId:string;paperId:string;locale:'zh'|'en';onUpdated:()=>Promise<void>;onReady:(ready:boolean)=>void}) {
- const [state,setState]=useState<State|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+export type ReviewRefreshStatus={eligible:boolean;needsRefresh:boolean;status:string;retryAt:number;busy?:boolean;attempts?:number};
+export function PaperReviewRefresh({spaceId,paperId,locale,onUpdated,onReady,initialStatus}:{initialStatus?:ReviewRefreshStatus;spaceId:string;paperId:string;locale:'zh'|'en';onUpdated:()=>Promise<void>;onReady:(ready:boolean)=>void}) {
+ const [state,setState]=useState<ReviewRefreshStatus|null>(initialStatus ?? null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const alive=useRef(true),running=useRef(false),ready=useRef(onReady);
  const [now,setNow]=useState(()=>Date.now());
  const zh=locale==='zh';
@@ -14,10 +14,12 @@ export function PaperReviewRefresh({spaceId,paperId,locale,onUpdated,onReady}:{s
   return()=>clearTimeout(timer);
  },[state?.retryAt,now]);
  useEffect(()=>{alive.current=true;const controller=new AbortController();
-  fetch('/api/paper-review-refresh?'+new URLSearchParams({spaceId,paperId}),{signal:controller.signal}).then(async r=>{if(!r.ok)throw Error();return r.json() as Promise<State>}).then(data=>{if(alive.current){setState(data);ready.current(data.status==='ready')}}).catch(()=>{});
+  if(initialStatus){
+   ready.current(initialStatus.status==='ready');
+  }else void fetch('/api/paper-review-refresh?'+new URLSearchParams({spaceId,paperId}),{signal:controller.signal}).then(async r=>{if(!r.ok)throw Error();return r.json() as Promise<ReviewRefreshStatus>}).then(data=>{if(alive.current&&!controller.signal.aborted){setState(data);ready.current(data.status==='ready')}}).catch(()=>{});
   return()=>{alive.current=false;controller.abort()};
- },[spaceId,paperId]);
- useEffect(()=>{if(!state?.busy && !(state && state.retryAt>Date.now()))return;const timer=setTimeout(()=>{void fetch('/api/paper-review-refresh?'+new URLSearchParams({spaceId,paperId})).then(r=>r.ok?r.json() as Promise<State>:null).then(data=>{if(alive.current&&data)setState(data)}).catch(()=>{})},4000);return()=>clearTimeout(timer)},[state,spaceId,paperId]);
+ },[spaceId,paperId,initialStatus]);
+ useEffect(()=>{if(!state?.busy && !(state && state.retryAt>Date.now()))return;const timer=setTimeout(()=>{void fetch('/api/paper-review-refresh?'+new URLSearchParams({spaceId,paperId})).then(r=>r.ok?r.json() as Promise<ReviewRefreshStatus>:null).then(data=>{if(alive.current&&data)setState(data)}).catch(()=>{})},4000);return()=>clearTimeout(timer)},[state,spaceId,paperId]);
  const run=async()=>{
   if(running.current)return;running.current=true;setBusy(true);setError('');
   try {
@@ -25,11 +27,11 @@ export function PaperReviewRefresh({spaceId,paperId,locale,onUpdated,onReady}:{s
    for(let step=0;step<2;step++) {
     const response=await fetch('/api/paper-review-refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({spaceId,paperId}),signal:AbortSignal.timeout(55000)});
     if(!response.ok)throw Error();
-    const data=await response.json() as State;if(!alive.current)return;setState(data);
+    const data=await response.json() as ReviewRefreshStatus;if(!alive.current)return;setState(data);
     if(data.status==='ready'){await onUpdated();if(alive.current)ready.current(true);break}
     if(data.status!=='correction'||data.busy)break;
    }
-  }catch{void fetch('/api/paper-review-refresh?'+new URLSearchParams({spaceId,paperId})).then(r=>r.ok?r.json() as Promise<State>:null).then(data=>{if(alive.current&&data)setState(data)}).catch(()=>{});if(alive.current)setError(zh?'更新未完成，原评审与笔记保留。一分钟后可重试，已完成步骤会复用。':'Update incomplete. Saved review and notes are retained. Retry after a minute; completed steps are reused.')}
+  }catch{void fetch('/api/paper-review-refresh?'+new URLSearchParams({spaceId,paperId})).then(r=>r.ok?r.json() as Promise<ReviewRefreshStatus>:null).then(data=>{if(alive.current&&data)setState(data)}).catch(()=>{});if(alive.current)setError(zh?'更新未完成，原评审与笔记保留。一分钟后可重试，已完成步骤会复用。':'Update incomplete. Saved review and notes are retained. Retry after a minute; completed steps are reused.')}
   finally{running.current=false;if(alive.current)setBusy(false)}
  };
  if(!state?.eligible||(!state.needsRefresh&&!busy&&!error))return null;

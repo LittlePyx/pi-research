@@ -1,3 +1,4 @@
+import { publicationText } from "./publication-text.ts";
 import { guideFigureLabels } from "./route-guide-figures.ts";
 
 type Evidence = { paperId: string; sourceUrl: string; evidenceQuote: string; evidenceLevel: string; locator: string };
@@ -10,7 +11,7 @@ function figureLabels(...texts: string[]) {
 
 export function excerptFigures(source: Evidence, zh: boolean): EvidenceFigure[] {
   if (!source.evidenceQuote || source.evidenceLevel === "metadata" || !/^https:\/\//i.test(source.sourceUrl)) return [];
-  const quote = source.evidenceQuote.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const quote = publicationText(source.evidenceQuote);
   const labels = figureLabels(source.locator || "", quote);
   if (labels.length) return labels.map(label => ({ label, sourceUrl: source.sourceUrl }));
   // These two passages refer to the published deployment and stability plots.

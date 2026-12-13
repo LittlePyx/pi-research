@@ -68,6 +68,19 @@ async function enterComparison(page){
   await page.getByRole('button',{name:'准备有据的比较与任务',exact:true}).click();
 }
 async function ready(page){await expect(page.getByRole('region',{name:'比较成果概览',exact:true})).toBeVisible();if(!await page.getByRole('textbox',{name:'目前的判断及依据',exact:true}).isVisible())await page.getByRole('region',{name:'比较成果概览',exact:true}).getByRole('button',{name:/^(记录我的判断|编辑我的判断|查看本地草稿)$/}).click();await expect(page.getByRole('textbox',{name:'目前的判断及依据',exact:true})).toBeVisible();}
+async function saveComparison(page,button){
+ const response=page.waitForResponse(r=>{
+  const request=r.request();
+  return request.method()==='POST'&&new URL(r.url()).pathname==='/api/research-workbook'
+    && request.postDataJSON()?.action==='save-artifact';
+ });
+ await button.click();
+ const result=await response;
+ expect(result.status()).toBe(200);
+ const revision=(await result.json()).workbook.artifact.revision;
+ expect(revision).toBeGreaterThan(0);
+ await expect(page.locator('.pi-overview-judgment .pi-overview-label')).toContainText('已保存 · 版本 '+revision);
+}
 async function assertSearchRestored(page){
   await expect(page).toHaveURL(/#library\?/);
   await expect(query(page)).toHaveValue('erasure');
@@ -97,7 +110,7 @@ test('Today distinguishes discarding a draft, keeping a question and stopping tr
   expect(receipt.ok()).toBeTruthy();
   const {goal}=await receipt.json();
   const note=async()=>{
-    const response=await page.request.get('/api/monitor?'+new URLSearchParams({spaceId,paperId:sample.sources[0].id}));
+    const response=await page.request.get('/api/monitor?'+new URLSearchParams({spaceId,paperId:sample.sources[0].id}),{maxRetries:1});
     return (await response.json()).monitor.historyPapers.find(p=>p.id===sample.sources[0].id).readingNote;
   };
   const savedNote=await note();
@@ -137,7 +150,7 @@ test('Today distinguishes discarding a draft, keeping a question and stopping tr
   await expect(page.getByRole('region',{name:'领域精选',exact:true}).getByRole('button',{name:'提出研究问题',exact:true})).toBeVisible();
   await expect(card.getByText(savedQuestion,{exact:true})).toHaveCount(0);
   expect(await note()).toBe(savedNote);
-  const removed=await page.request.get('/api/research-entry?'+new URLSearchParams({spaceId,goalId:goal.id}));
+  const removed=await page.request.get('/api/research-entry?'+new URLSearchParams({spaceId,goalId:goal.id}),{maxRetries:1});
   expect(removed.status()).toBe(410);
 });
 test('a library paper opens its citation network first and keeps the starting point through reading and refresh',async({page},info)=>{
@@ -487,7 +500,7 @@ test('library reuses saved thumbnails and automatically finds covers near the vi
   sourceUrl:'https://doi.org/10.1103/PRXQuantum.3.020341',version:'published'};
  await page.route(u=>u.pathname+u.search===url,route=>route.fulfill({json:data}));
  const requests=[];
- let active=0,maxActive=0;
+ let active=0,maxActive=0,simulateLatency=true;
  await page.route(url=>url.pathname==='/api/paper-figure',async route=>{
   const query=new URL(route.request().url()).searchParams;
   if(!query.has('thumbnail'))return route.fulfill({json:{status:'unavailable',figure:null}});
@@ -495,7 +508,7 @@ test('library reuses saved thumbnails and automatically finds covers near the vi
   requests.push(paperId);
   maxActive=Math.max(maxActive,++active);
   try{
-   await new Promise(resolve=>setTimeout(resolve,100));
+   if(simulateLatency)await new Promise(resolve=>setTimeout(resolve,100));
    const figure=paperId===missingId?{url:'/brief-demo/fitzke-star-qkd-figure-1.png',
     label:'1',sourceUrl:'https://doi.org/10.1103/PRXQuantum.3.020341',version:'published'}:null;
    await route.fulfill({json:{status:figure?'available':'no_figure',figure}});
@@ -517,6 +530,10 @@ test('library reuses saved thumbnails and automatically finds covers near the vi
  expect(requests).not.toContain(savedId);
  expect(requests).not.toContain(await rows.last().getAttribute('data-library-paper'));
  expect(maxActive).toBeLessThanOrEqual(2);
+ // Firefox cancels delayed route handlers during reload. Drain the
+ // concurrent thumbnail fixture after checking it and before navigating.
+ simulateLatency=false;
+ await expect.poll(()=>active).toBe(0);
  await page.reload();
  await expect(thumbnail).toBeVisible();
  await thumbnail.click();
@@ -776,6 +793,69 @@ test('compact library and paper position survive reading refresh, draft recovery
   await page.screenshot({path:info.outputPath('restored-library-position.png'),fullPage:false});
 });
 
+test('a dropped route overview and eligibility check recover without changing selections or starting work',async({page})=>{
+ await selectFromSearch(page);
+ await primaryNavigation(page,/^研究$/);
+ const attempts={overview:0,eligibility:0,intent:0};
+ const writes=[];
+ const bodies=[];
+ await page.route(url=>url.pathname==='/api/research-workbook',async routed=>{
+   const r=routed.request(),url=new URL(r.url());
+   if(url.searchParams.get('overview')==='1'){
+     if(++attempts.overview===1)return routed.abort('connectionreset');
+   }else if(url.searchParams.get('lookup')==='1'){
+     const data=r.postDataJSON();
+     bodies.push({action:data.action,body:r.postData(),method:r.method(),url:url.search,mode:data.mode});
+     if(data.mode==='eligibility'&&++attempts.eligibility===1)return routed.abort('connectionreset');
+     if(data.mode==='intent'&&++attempts.intent===1)return routed.fulfill({status:503});
+   }else if(r.method()!=='GET'){
+     writes.push(r.method());return routed.abort();
+   }
+   return routed.continue();
+ });
+ await page.getByRole('button',{name:'进入研究：量子编码条件比较',exact:true}).click();
+ const current=page.getByRole('region',{name:'当前任务',exact:true});
+ await expect(current.getByRole('button',{name:'开始新比较',exact:true})).toBeEnabled({timeout:6000});
+ await expect(current).toContainText('已选 2/3 篇论文');
+ await expect(current).not.toContainText('比较状态暂未载入');
+ expect(attempts).toEqual({overview:2,eligibility:2,intent:2});
+ expect(writes).toEqual([]);
+ expect(bodies.every(r=>r.method==='POST'&&r.action==='lookup'&&r.url==='?lookup=1')).toBe(true);
+ for(const kind of ['eligibility','intent'])expect(new Set(bodies.filter(r=>r.mode===kind).map(r=>r.body)).size).toBe(1);
+});
+
+test('an incomplete comparison response cannot be mistaken for permission to start over',async({page})=>{
+ await selectFromSearch(page);
+ await primaryNavigation(page,/^研究$/);
+ let invalid=true,reads=0;
+ const writes=[];
+ await page.route(url=>url.pathname==='/api/research-workbook',async routed=>{
+   const r=routed.request(),u=new URL(r.url());
+   if(r.method()==='GET')return routed.continue();
+   if(u.searchParams.get('lookup')!=='1'||r.postDataJSON().action!=='lookup'){
+     writes.push(r.method());return routed.abort();
+   }
+   const {spaceId,trackId,mode}=r.postDataJSON();
+   if(mode==='intent'){
+     reads++;
+     if(invalid)return routed.fulfill({json:{spaceId,trackId}});
+   }
+   return routed.continue();
+ });
+ await page.getByRole('button',{name:'进入研究：量子编码条件比较',exact:true}).click();
+ const current=page.getByRole('region',{name:'当前任务',exact:true});
+ const retry=current.getByRole('button',{name:'重试核对选材',exact:true});
+ await expect(retry).toBeVisible();
+ await expect(current.getByRole('button',{name:'开始新比较',exact:true})).toHaveCount(0);
+ expect(reads).toBe(1);
+ invalid=false;
+ await retry.click();
+ await expect(current.getByRole('button',{name:'开始新比较',exact:true})).toBeEnabled();
+ await expect(current).toContainText('已选 2/3 篇论文');
+ expect(reads).toBe(2);
+ expect(writes).toEqual([]);
+});
+
 test('library and route selection stay synchronized in both directions without mixing routes',async({page})=>{
   await selectFromSearch(page);
   await primaryNavigation(page,/^研究$/);
@@ -1030,7 +1110,7 @@ test('task evidence groups each dimension once and opens the correct paper witho
  await panel.locator('.pi-workbook-task-standard summary').click();await expect(panel.locator('.pi-workbook-task-standard')).toContainText(sample.content.task.criterionZh);
  await expect(panel.locator('.pi-workbook-lesson')).not.toHaveAttribute('open');
  await panel.locator('.pi-workbook-lesson summary').click();await expect(panel.getByRole('button',{name:'开始这项学习练习 →',exact:true})).toBeVisible();
- await page.getByRole('button',{name:'保存记录',exact:true}).click();await page.reload();
+ await saveComparison(page,page.getByRole('button',{name:'保存记录',exact:true}));await page.reload();
  await first.click();await expect(inspector.getByRole('textbox',{name:'这一项的核查笔记',exact:true})).toHaveValue('第一篇论文的独立依据笔记。');
  await inspector.getByRole('button',{name:'关闭依据 ×',exact:true}).click();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
@@ -1169,7 +1249,10 @@ test('a saved practice result returns to its exact workbook without relying on a
  const input=page.getByRole('textbox',{name:'本项成果与依据',exact:true});
  await input.fill("核对第一版摘要。");
  await page.getByRole('button',{name:'保存成果并返回原判断',exact:true}).click();
- await ready(page);
+ // The edit control was open before practice. Wait for this save to
+ // reach the workbook and assert the UI without reopening the editor.
+ await expect(page.getByRole('region',{name:'已保存核查成果',exact:true})).toContainText("核对第一版摘要。");
+ await expect(overview.getByRole('textbox',{name:'目前的判断及依据',exact:true})).toBeVisible();
  await overview.getByRole('button',{name:'继续核查 01 →',exact:true}).click();
  await expect(input).toHaveValue("核对第一版摘要。");
  const result='核对前提条件并保留原文页码。';
@@ -1195,13 +1278,15 @@ test('a saved practice result returns to its exact workbook without relying on a
 test('legacy judgments acquire stable links and revised checks require an explicit saved update',async({page},info)=>{
  await enterComparison(page);await ready(page);const overview=page.getByRole('region',{name:'比较成果概览',exact:true});await overview.getByRole('button',{name:'开始核查 01 →',exact:true}).click();
  const first='原核查成果：只依据摘要，完整条件仍待查。',second='修订核查成果：摘要中的条件已定位，原文定理编号仍待查。';
- await page.getByRole('textbox',{name:'本项成果与依据',exact:true}).fill(first);await page.getByRole('button',{name:'保存成果并返回原判断',exact:true}).click();await ready(page);
+ await page.getByRole('textbox',{name:'本项成果与依据',exact:true}).fill(first);await page.getByRole('button',{name:'保存成果并返回原判断',exact:true}).click();
+ await expect(page.getByRole('region',{name:'已保存核查成果',exact:true})).toContainText(first);
+ await expect(overview.getByRole('textbox',{name:'目前的判断及依据',exact:true})).toBeVisible();
  const decision=overview.getByRole('textbox',{name:'目前的判断及依据',exact:true}),legacy='保留旧判断正文。\n\n研究核查 1 · 核查材料：'+sample.sources.map(s=>s.title).join(' / ')+'\n'+first;
  await decision.fill(legacy);await overview.getByRole('button',{name:'保存判断与笔记',exact:true}).click();
  const results=page.getByRole('region',{name:'已保存核查成果',exact:true});await results.getByRole('button',{name:'为旧记录建立关联',exact:true}).click();await expect(decision).toHaveValue(legacy);await overview.getByRole('button',{name:'保存判断与笔记',exact:true}).click();
  const links=overview.getByRole('region',{name:'关联核查成果',exact:true}),detail=links.locator('[data-result-link="decision:task-0"]');await expect(detail).toContainText(first);await overview.getByRole('button',{name:'继续核查 01 →',exact:true}).click();await page.getByRole('textbox',{name:'本项成果与依据',exact:true}).fill(second);await page.getByRole('button',{name:'保存成果并返回原判断',exact:true}).click();
  await expect(detail).toContainText('成果已有修订');await expect(detail).toContainText(first);await expect(detail).toContainText(second);await ready(page);await expect(decision).toHaveValue(legacy);await detail.screenshot({path:info.outputPath('result-revision.png')});
- await detail.getByRole('button',{name:'更新到当前成果',exact:true}).click();await page.reload();await overview.getByRole('button',{name:'恢复到编辑区',exact:true}).click();await expect(decision).toHaveValue(legacy);await expect(detail).toContainText('关联待保存');await overview.getByRole('button',{name:'保存判断与笔记',exact:true}).click();await page.reload();
+ await detail.getByRole('button',{name:'更新到当前成果',exact:true}).click();await page.reload();await overview.getByRole('button',{name:'恢复到编辑区',exact:true}).click();await expect(decision).toHaveValue(legacy);await expect(detail).toContainText('关联待保存');await saveComparison(page,overview.getByRole('button',{name:'保存判断与笔记',exact:true}));await page.reload();
  await expect(detail).toContainText(second);await expect(detail).not.toContainText('成果已有修订');
  if(info.project.name==='desktop')await page.setViewportSize({width:1440,height:1000});
  await detail.locator('summary').click();const evidence=detail.locator('button[data-evidence-id]').first(),origin=await evidence.getAttribute('data-evidence-origin');await evidence.click();await expect(page.getByRole('region',{name:'本项比较陈述',exact:true})).toBeInViewport();await page.reload();await expect(page.getByRole('region',{name:'本项比较陈述',exact:true})).toBeInViewport();await page.getByRole('button',{name:'关闭依据 ×',exact:true}).click();await expect(evidence).toBeFocused();await expect(evidence).toBeInViewport();expect(await evidence.getAttribute('data-evidence-origin')).toBe(origin);
@@ -1311,8 +1396,79 @@ test('dimension cards and the wide table share exact notes, context and return a
   await origin.click();await expect(note).toHaveValue('原论文、原维度的本地核查笔记。');await page.setViewportSize({width:390,height:844});await expect(inspector).toHaveAttribute('aria-modal','true');await expect(note).toHaveValue('原论文、原维度的本地核查笔记。');
   await inspector.getByRole('button',{name:'关闭依据 ×',exact:true}).click();await expect(origin).toBeFocused();await expect(origin).toBeInViewport();
  }
- await page.locator('.pi-workbook-savebar').getByRole('button',{name:'保存记录',exact:true}).click();await page.reload();await origin.click();await expect(note).toHaveValue('原论文、原维度的本地核查笔记。');await expect(statement).toContainText(current.textZh);
+ await saveComparison(page,page.locator('.pi-workbook-savebar').getByRole('button',{name:'保存记录',exact:true}));await page.reload();await origin.click();await expect(note).toHaveValue('原论文、原维度的本地核查笔记。');await expect(statement).toContainText(current.textZh);
  await inspector.getByRole('button',{name:'关闭依据 ×',exact:true}).click();
+});
+
+test('an interrupted judgment save survives reload as an editable draft until confirmed',async({page})=>{
+ await enterComparison(page);await ready(page);
+ const overview=page.getByRole('region',{name:'比较成果概览',exact:true});
+ const decision=overview.getByRole('textbox',{name:'目前的判断及依据',exact:true});
+ const save=overview.getByRole('button',{name:'保存判断与笔记',exact:true});
+ const value='只核对了定理适用范围，实验条件尚待查证。';
+ await decision.fill(value);
+ let intercepted=false;
+ const abortSave=async route=>{
+  const request=route.request();
+  if(request.method()==='POST'&&request.postDataJSON()?.action==='save-artifact'){
+   intercepted=true;await route.abort('aborted');return;
+  }
+  await route.continue();
+ };
+ await page.route('**/api/research-workbook',abortSave);
+ await save.click();
+ await expect(page.getByText('本次操作未完成，输入仍保留在当前页。',{exact:true})).toBeVisible();
+ expect(intercepted).toBeTruthy();
+ await expect(decision).toHaveValue(value);
+ await page.unroute('**/api/research-workbook',abortSave);
+ await page.reload();
+ await overview.getByRole('button',{name:'恢复到编辑区',exact:true}).click();
+ await expect(decision).toHaveValue(value);
+ await saveComparison(page,save);
+ await page.reload();
+ await expect(overview.locator('.pi-overview-judgment')).toContainText(value);
+ await expect(overview.getByRole('button',{name:'恢复到编辑区',exact:true})).toHaveCount(0);
+});
+
+test('saving a practice result switches to its pinned comparison without waiting for scroll frames',async({page})=>{
+ await enterComparison(page);await ready(page);
+ const overview=page.getByRole('region',{name:'比较成果概览',exact:true});
+ await overview.getByRole('button',{name:'开始核查 01 →',exact:true}).click();
+ const editor=page.getByRole('textbox',{name:'本项成果与依据',exact:true});
+ const value='保留任务一的证据，尚未确认完成。';
+ await editor.fill(value);
+ const practiceUrl=new URL(page.url()),version=new URLSearchParams(practiceUrl.hash.split('?')[1]).get('workbookId');
+ expect(version).toBeTruthy();
+ const writes=[];
+ page.on('request',r=>{
+   if(new URL(r.url()).pathname==='/api/research-workbook'&&r.method()==='POST'&&r.postDataJSON().action==='save-practice')
+     writes.push(r.postDataJSON().workbookId);
+ });
+ // Simulate delayed animation frames after the save changes the address.
+ // The active panel must change even if scroll and focus run much later.
+ await page.evaluate(()=>{
+   const frame=window.requestAnimationFrame.bind(window),waiting=[];
+   window.requestAnimationFrame=fn=>{
+     if(!location.hash.startsWith('#workbook/'))return frame(fn);
+     waiting.push(fn);return -waiting.length;
+   };
+   window.resumeFrames=()=>{window.requestAnimationFrame=frame;for(const fn of waiting)frame(fn)};
+ });
+ try{
+   await page.getByRole('button',{name:'保存成果并返回原判断',exact:true}).click();
+   await expect.poll(()=>page.evaluate(()=>window.location.hash.split('/')[0])).toBe('#workbook');
+   await expect.poll(()=>page.evaluate(()=>Boolean(document.querySelector('.pi-practice')?.closest('[hidden]'))||
+     !document.querySelector('.pi-practice')),{timeout:2500}).toBe(true);
+ }finally{await page.evaluate(()=>window.resumeFrames())}
+ const destination=new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+ expect(destination.get('workbookId')).toBe(version);
+ expect(destination.get('workbookFocus')).toBe('practice-results');
+ await expect(overview.getByRole('button',{name:'继续核查 01 →',exact:true})).toBeEnabled();
+ await page.goBack();
+ await expect(editor).toHaveValue(value);
+ await page.reload();
+ await expect(editor).toHaveValue(value);
+ expect(writes).toEqual([version]);
 });
 
 test('overview and open-question continuation go straight to the same saved or next research check',async({page})=>{
@@ -1333,7 +1489,8 @@ test('overview and open-question continuation go straight to the same saved or n
 test('three-paper layout replay keeps every long statement readable in dimension cards',async({page},info)=>{
  await enterComparison(page);await ready(page);
  // Layout-only replay after the real two-source fixture has passed. No replay data is saved.
- await page.route('**/api/research-workbook?**',async routed=>{
+ await page.route(url=>url.pathname==='/api/research-workbook' &&
+   (url.searchParams.has('workbookId')||url.searchParams.get('lookup')==='1'),async routed=>{
   const response=await routed.fetch(),data=await response.json();if(data.workbook?.content){
    const third={...data.workbook.sources[0],id:'ui-third-layout',title:'UI layout replay · '+sample.sources[0].title+' · A long title for the third paper'};data.workbook.sources.push(third);
    for(const dimension of data.workbook.content.dimensions)dimension.cells.push({...dimension.cells[0],paperId:third.id,textZh:'三篇布局验收内容。'+dimension.cells[0].textZh.repeat(3)});

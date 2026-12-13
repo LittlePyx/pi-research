@@ -67,6 +67,7 @@ test('a checked theory paper displays the verified no-figure state even when fig
  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=today');
  const state=page.locator('.pi-paper-figure-state[data-status="no_figure"]');
  await expect(state).toContainText('已核对的全文版本无配图。');
+ await expect(page.locator('.pi-paper-reading-guide + .pi-paper-lead')).toContainText('已核对的全文版本无配图。');
  await expect(state.getByRole('link',{name:'查看已核对的全文'})).toHaveAttribute('href','https://arxiv.org/html/2405.01332v2');
  expect(lookups).toBe(0);
 });
@@ -429,6 +430,77 @@ test('the Duan–Kimble arXiv record shows the formal loading diagram without ca
  expect(lookups).toBe(0);
 });
 
+test('zoom, pan, reset and close a figure without switching the gallery', async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:740});
+ const title='The Duan-Kimble cavity-atom quantum memory loading scheme revisited';
+ const doi='10.48550/arXiv.2406.12201',url='https://arxiv.org/abs/2406.12201';
+ await page.route(target=>target.pathname==='/api/monitor'&&target.searchParams.get('paperId')===paper.id,async route=>{
+  const response=await route.fetch(),body=await response.json();
+  const replace=item=>item.id===paper.id?{...item,title,doi,url}:item;
+  return route.fulfill({response,json:{...body,monitor:{...body.monitor,
+   papers:body.monitor.papers?.map(replace),historyPapers:body.monitor.historyPapers?.map(replace)}}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ const gallery=page.getByRole('region',{name:'论文原图'});
+ const launcher=gallery.getByRole('button',{name:'放大原文图 2',exact:true});
+ await launcher.click();
+ const dialog=page.getByRole('dialog',{name:'原文图 2'});
+ await expectCenteredDialog(dialog);
+ const viewport=dialog.locator('.pi-figure-pan');
+ const image=viewport.getByRole('img').first();
+ const actual=()=>image.evaluate(img=>img.getBoundingClientRect().width);
+ const left=()=>viewport.evaluate(box=>box.scrollLeft);
+ const zoom=dialog.getByRole('button',{name:'放大图片',exact:true});
+ const reset=dialog.getByRole('button',{name:'恢复适合窗口',exact:true});
+ await expect(dialog.getByRole('button',{name:'关闭图片'})).toBeFocused();
+ await expect.poll(()=>image.evaluate(img=>img.naturalWidth)).toBe(800);
+ const fitted=await actual();
+ await zoom.click();
+ await expect(reset).toHaveText('200%');
+ await expect.poll(actual).toBeGreaterThan(fitted*1.75);
+ await expect.poll(left).toBeGreaterThan(0);
+ await viewport.focus();
+ const start=await left();
+ await page.keyboard.press('ArrowRight');
+ await expect.poll(left).toBeGreaterThan(start+20);
+ await page.keyboard.press('=');
+ await expect(reset).toHaveText('300%');
+ await expect.poll(actual).toBeGreaterThan(fitted*2.6);
+ await expect(dialog.getByRole('button',{name:'关闭图片'})).toBeInViewport();
+ const before=await left();
+ const box=await viewport.boundingBox();
+ const x=box.x+box.width/2,y=box.y+box.height/2;
+ if(isMobile){
+   // Deliver the same touch events used for swiping the underlying rail.
+   await viewport.dispatchEvent('touchstart',{touches:[{identifier:1,clientX:x,clientY:y}]});
+   await viewport.dispatchEvent('touchend',{changedTouches:[{identifier:1,clientX:x-76,clientY:y}]});
+ }else{
+   await page.mouse.move(x,y);
+   await page.mouse.down();
+   await page.mouse.move(x+65,y,{steps:3});
+   await page.mouse.up();
+   await expect.poll(left).toBeLessThan(before-30);
+ }
+ await zoom.click();
+ await expect(reset).toHaveText('400%');
+ await expect(zoom).toBeDisabled();
+ await expect.poll(actual).toBeGreaterThan(fitted*3.5);
+ await expect.poll(()=>dialog.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+ await reset.click();
+ await expect(reset).toHaveText('100%');
+ await expect.poll(left).toBe(0);
+ await zoom.click();
+ await dialog.getByRole('button',{name:'关闭图片'}).click();
+ await expect(launcher).toBeFocused();
+ await expect(gallery.locator('.pi-figure-gallery-position')).toHaveText('1 / 8');
+ await launcher.click();
+ await expect(reset).toHaveText('100%');
+ await page.keyboard.press('Escape');
+ await expect(dialog).toBeHidden();
+ await expect(launcher).toBeFocused();
+});
+
 test('the transatlantic paper shows eight original panels and its relay illustration',async({page})=>{
  const title='On the viability of transatlantic quantum entanglement distribution using combined satellite and stratospheric relay nodes';
  const doi='10.1088/2058-9565/aec62d';
@@ -493,6 +565,7 @@ test('changing figures during the transition to the saved abstract keeps the con
   const guide=page.locator('.pi-paper-reading-guide');
   const button=page.getByRole('region',{name:'论文原图'}).getByRole('button',{name:'图 1',exact:true});
   await expect(button).toBeVisible();
+  await expect(page.locator('.pi-paper-lead + .pi-paper-reading-guide')).toHaveCount(1);
   await expect(guide.locator('.pi-deferred-surface')).toBeVisible();
   await page.evaluate(async()=>{
    await document.fonts.ready;

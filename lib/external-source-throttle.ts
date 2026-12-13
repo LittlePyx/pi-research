@@ -76,7 +76,7 @@ function queueSource<T>(key: string, operation: () => Promise<T>, signal?: Abort
   });
 }
 
-function retryAfterMilliseconds(response: Response, failureCount: number, now: number) {
+export function retryAfterMilliseconds(response: Response, failureCount: number, now: number) {
   const value = response.headers.get("retry-after")?.trim() || "";
   if (value) {
     const seconds = Number(value);
@@ -92,7 +92,8 @@ function retryAfterMilliseconds(response: Response, failureCount: number, now: n
 }
 
 function failureDelayMilliseconds(status: number, failureCount: number, response: Response | null, now: number) {
-  if (status === 429 && response) return retryAfterMilliseconds(response, failureCount, now);
+  if (response && (status === 429 || status === 503 && response.headers.has("Retry-After")))
+    return retryAfterMilliseconds(response, failureCount, now);
   const base = status >= 500 ? 2_000 : 1_000;
   return Math.min(status >= 500 ? 2 * 60_000 : 30_000, base * (2 ** Math.min(6, Math.max(0, failureCount))));
 }
@@ -205,6 +206,7 @@ export async function fetchExternalSource(
       if (response.status === 429) {
         const delay = failureDelayMilliseconds(429, lease.failureCount, response, resolved.now());
         await completeSourceLease(resolved, lease.leaseToken, 429, lease.failureCount, delay);
+        await response.body?.cancel().catch(() => {});
         if (attempt + 1 < resolved.maxRetries && delay <= resolved.maxInlineWaitMs) continue;
         throw new ExternalSourceCooldownError(key, Math.ceil(delay / 1_000), 429);
       }
@@ -212,7 +214,10 @@ export async function fetchExternalSource(
       if (response.status === 408 || response.status === 425 || response.status >= 500) {
         const delay = failureDelayMilliseconds(response.status, lease.failureCount, response, resolved.now());
         await completeSourceLease(resolved, lease.leaseToken, response.status, lease.failureCount, delay);
-        if (attempt + 1 < resolved.maxRetries && delay <= resolved.maxInlineWaitMs) continue;
+        if (attempt + 1 < resolved.maxRetries && delay <= resolved.maxInlineWaitMs) {
+          await response.body?.cancel().catch(() => {});
+          continue;
+        }
         return response;
       }
 

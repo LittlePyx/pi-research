@@ -102,4 +102,15 @@ test('the real lookup respects cooldowns, bounded transport, admission and parti
    assert(coverage.at(-1).error);assert.doesNotMatch(coverage.at(-1).error,/private data/);
  }
  assert.equal(events.length,6);
+  // Consecutive misses can otherwise eliminate the oldest window even
+  // after the service has recovered. Each window gets at most one call.
+  for(const [key,budget] of [["days",450],["months",2000],["years",4000]]){
+    response=()=>new Response(null,{status:503});
+    const before=events.length;
+    await lookup({},"test",{key,daysFrom:1825,daysUntil:181},new Date(),rules,1,()=>true);
+    assert.equal(events.length,before+1);
+    assert.equal(events.at(-1).options.maxInlineWaitMs,budget);
+    assert.equal(events.at(-1).options.maxRetries,0);
+    assert.match(coverage.at(-1).error,/503/);
+  }
 });

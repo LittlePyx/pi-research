@@ -37,7 +37,7 @@ test('model timeout keeps the saved issuer and permits a manual verification wit
  });
  await page.route(url=>url.pathname==='/api/model-settings',route=>{
   const url=new URL(route.request().url());
-  probes.push([route.request().method(),url.searchParams.get('reuse')]);
+  probes.push([route.request().method(),url.searchParams.get('verify')]);
   return probes.length===1?route.fulfill({status:504,json:{error:'deepseek_timeout',phase:'chat'}}):
    route.fulfill({json:{configured:true,provider:'bailian-cn',source:'browser',model:'deepseek-v4.1-flash'}});
  });
@@ -48,16 +48,19 @@ test('model timeout keeps the saved issuer and permits a manual verification wit
  await expect(menu.or(page.locator('.v2-sidebar')).first()).toBeAttached();
  if(await menu.isVisible())await menu.click();
  const trigger=page.locator('.v2-sidebar').getByRole('button',{name:'打开 AI 模型设置',exact:true});
- await expect(trigger).toContainText('检测超时');
+ await expect(trigger).toContainText('已配置');
+ expect(probes).toEqual([]);
  await trigger.click();
  const dialog=page.locator('[data-pi-dialog="model"]');
  await expect(dialog.getByRole('combobox')).toHaveValue('bailian-cn');
+ await expect(dialog.locator('.pi-model-connection')).toHaveText('已配置');
+ await dialog.getByRole('button',{name:'检测已保存连接'}).click();
  await expect(dialog).toContainText('检测超时');
  await expect(dialog).not.toContainText('认证失败');
  await expect(dialog.locator('#pi-model-key')).toHaveValue('');
  await dialog.getByRole('button',{name:'检测已保存连接'}).click();
  await expect(dialog.locator('.pi-model-connection')).toContainText('已验证');
- expect(probes).toEqual([['GET','1'],['GET',null]]);
+ expect(probes).toEqual([['GET','1'],['GET','1']]);
 });
 
 test('a failed batch cover and a failed image lookup do not block reading the verified paper',async({page})=>{
@@ -83,4 +86,37 @@ test('a failed batch cover and a failed image lookup do not block reading the ve
  await lead.getByRole('button',{name:paper.title}).click();
  await expect(page.locator('.v2-paper-head h1')).toHaveText(paper.title);
  expect(errors).toEqual([]);
+});
+
+test('a damaged legacy abstract can be retried without mislabeling its source',async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:720});
+ const paper=sample.sources[0],source='https://arxiv.org/abs/2301.12345';
+ const fragment='We evaluate rates in a finite alphabet. '.repeat(12)+'For a channel $W$, the theorem requires $R';
+ let attempts=0;
+ await page.route(url=>url.pathname==='/api/paper-reading',route=>{
+   if(route.request().method()==='POST' && ++attempts===1)
+     return route.fulfill({json:{paper:{abstractText:fragment},recovery:{status:'source_error',source_url:'',retry_at:0,
+       attempted_json:JSON.stringify([{source:'datacite',outcome:'truncated'},{source:'arxiv',outcome:'timeout'}])}}});
+   const ready=attempts>1;
+   return route.fulfill({json:{paper:{abstractText:fragment+(ready?'<C$. Under this condition the conclusion is valid.':'')},
+     recovery:{status:'found',retry_at:0,source_url:ready?source:''}}});
+ });
+ await page.request.get('/__acceptance/start',{maxRedirects:0});
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ const region=page.locator('.pi-paper-abstract');
+ await expect(region).toContainText('这段摘要可能被截断');
+ await expect(region).toContainText('arXiv：请求超时');
+ await expect(region.getByRole('heading',{name:/待核对/})).toBeVisible();
+ await region.getByRole('button',{name:'重试读取'}).click();
+ const link=region.getByRole('link',{name:/arXiv 预印本/});
+ await expect(link).toHaveAttribute('href',source);
+ await expect(region).toContainText('the conclusion is valid.');
+ await expect(region).not.toContainText('暂不用于评审');
+ await expect(region.getByRole('button',{name:'重试读取'})).toHaveCount(0);
+ expect(await region.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ const formula=region.locator('.pi-math').last();
+ await expect(formula.locator('.katex')).toHaveCount(1);
+ await page.evaluate(()=>document.fonts.ready);
+ expect(await formula.evaluate(el=>el.getClientRects().length)).toBe(1);
+ expect(attempts).toBe(2);
 });

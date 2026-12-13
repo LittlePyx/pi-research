@@ -51,7 +51,10 @@ function authorsOf(display: string) {
 function citation(p: Paper) {
   const title = line(p.title), display = line(p.authors);
   const source = normalizePublicationDoi(p.doi);
-  const formal = normalizePublicationDoi(p.journalDoi) || (!preprintDoi(source) ? source : null);
+  // Crossref also registers preprints under journal publishers' own prefixes.
+  const repositoryDoi = preprintDoi(source) || (!!source && !p.journalDoi &&
+    normalizePublicationDoi(p.preprintUrl) === source);
+  const formal = normalizePublicationDoi(p.journalDoi) || (!repositoryDoi ? source : null);
   const entry = formal && exampleCitations[formal];
   const example = entry && entry.title === title && entry.displayAuthors === display ? entry : undefined;
   const venue = line(example?.venue || p.venue);
@@ -59,10 +62,10 @@ function citation(p: Paper) {
   const year = date?.match(/^([1-9]\d{3})(?:-|$)/u)?.[1] || "";
   const conference = /\b(conference|workshop|symposium|congress|convention record|PMLR|ICML|NeurIPS|ICLR|CVPR|ICCV|ACL|EMNLP)\b|会议论文/iu.test(venue);
   const repository = dateDescribesPreprint(p) || (!date && (
-    !!p.preprintUrl || preprintDoi(source) || /^(arXiv|bioRxiv|medRxiv|SSRN|Research Square)\b/iu.test(venue)));
+    !!p.preprintUrl || repositoryDoi || /^(arXiv|bioRxiv|medRxiv|SSRN|Research Square)\b/iu.test(venue)));
   const kind: Kind = example?.kind || (repository ? "preprint" : conference ? "conference" : venue ? "article" : "document");
   // A related DOI cannot turn a submission year into a publication year.
-  const doi = kind === "preprint" ? (preprintDoi(source) ? source : null) : formal || source;
+  const doi = kind === "preprint" ? (repositoryDoi ? source : null) : formal || source;
   const url = line(kind === "preprint" ? p.preprintUrl || p.url :
     p.journalDoi && formal ? "https://doi.org/" + formal : p.url);
   const preprint = line(p.preprintUrl || (kind === "preprint" ? url : ""));

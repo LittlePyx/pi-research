@@ -1,3 +1,4 @@
+import { publicationNotice } from "./publication-notice.ts";
 import { contradictsCavityExperiment, principalScopeMatch, treeTemperatureScope } from "./scope-concepts.ts";
 import { conflictsWithTreeStudy } from "./reconstruction-target.ts";
 import { positiveResearchScope } from "./scope-language.ts";
@@ -54,6 +55,7 @@ function phrase(alias:string) {
 
 // Select a bounded set for abstract lookup. A title alone never bypasses admission.
 export function promisingTitle(title:string, queries:string[], rules:TopicRule[]) {
+  if (publicationNotice(title)) return false;
   const text=normalized(title);
   if (rules.some(rule=>[...rule.subject,...rule.focus].some(alias=>terms(alias).length>=2 && phrase(alias)(text)))) return true;
   return queries.some(q=>terms(q).filter(word=>phrase(word)(text)).length>=2);
@@ -138,7 +140,8 @@ export function discoveryAdmission(name:string,scope:string,coreQueries:string[]
   const coreGroups = coreQueries.map(positiveResearchScope).map(terms).filter(group=>group.length>=3).map(group=>group.map(phrase));
   const groups = [positiveResearchScope(name||""),positiveResearchScope(scope),...coreQueries.map(positiveResearchScope)]
     .map(terms).filter(g=>g.length).map(group=>group.map(phrase));
-  return (candidate:{title:string;abstractText:string})=>{
+  return (candidate:{title:string;abstractText:string;preprintNotice?:string})=>{
+    if (candidate.preprintNotice || publicationNotice(candidate.title,candidate.abstractText)) return false;
     const title=normalized(candidate.title || "");
     const raw=(candidate.title || "")+" "+(candidate.abstractText || "");
     const text=normalized(raw);

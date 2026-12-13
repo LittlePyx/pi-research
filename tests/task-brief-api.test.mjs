@@ -4,11 +4,13 @@ import {glob,readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {Miniflare} from 'miniflare';
-import ts from 'typescript';
+import {build} from 'esbuild';
 test('task briefs retain independent immutable evidence, retry safely and isolate owners',{timeout:60000},async()=>{
  const root=fileURLToPath(new URL('../dist/server/',import.meta.url)),modules=[];
  for await(const p of glob('**/*.js',{cwd:root}))modules.push({type:'ESModule',path:root+p});
- const captureCode=ts.transpileModule(await readFile(new URL('../lib/task-brief.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+ const bundled=await build({entryPoints:[fileURLToPath(new URL('../lib/task-brief.ts',import.meta.url))],
+   bundle:true,format:'esm',platform:'neutral',write:false});
+ const captureCode=bundled.outputFiles[0].text;
  const mf=new Miniflare({cf:false,d1Databases:['DB'],compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat'],modulesRoot:root,modules:[{type:'ESModule',path:root+'task-brief-fixture.js',contents:`import app from './index.js';import {prepareTaskBriefCapture} from './capture-fixture.js';export default{async fetch(r,e,c){const path=new URL(r.url).pathname;if(path==='/fixture')return Response.json(await e.DB.batch((await r.json()).map(x=>e.DB.prepare(x.sql).bind(...(x.values||[])))));if(path==='/capture'){const b=await r.json();const s=await prepareTaskBriefCapture(e.DB,b.spaceId,b.jobId,'Fixture field',b.summary,b.candidates,b.reviews,b.selected);if(!s)return Response.json({captured:false});try{return Response.json(await e.DB.batch([...(b.before||[]).map(x=>e.DB.prepare(x.sql).bind(...(x.values||[]))),s]))}catch{return Response.json({error:'batch rejected'},{status:500})}}return app.fetch(r,e,c)}}`},{type:'ESModule',path:root+'capture-fixture.js',contents:captureCode},...modules],outboundService:()=>{throw Error('Capturing a brief must not call a model')}});
  const call=(path,body,owner='task-brief-fixture-owner')=>mf.dispatchFetch('http://localhost'+path,{method:body?'POST':'GET',headers:{cookie:`pi_anonymous_workspace=${owner}`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
  const sql=async items=>{const r=await call('/fixture',items);assert.equal(r.status,200,await r.clone().text());return r.json()};

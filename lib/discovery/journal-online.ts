@@ -1,3 +1,4 @@
+import { publicationText } from "../publication-text.ts";
 import { queryEvidenceScorer } from "./query-evidence.ts";
 import { crossrefPublicationDate } from "./crossref.ts";
 
@@ -33,7 +34,7 @@ function selectJournals(samples: JournalWork[], score: (text: string) => number)
     const venue = work["container-title"]?.[0]?.replace(/&amp;/gi, "&").trim();
     const issn = work.ISSN?.filter(id => /^\d{4}-\d{3}[\dX]$/i.test(id)).sort()[0];
     if (!venue || !issn || !work.DOI) continue;
-    const fit = score((work.title?.[0] || "") + " " + (work.abstract || "").replace(/<[^>]*>/g, " "));
+    const fit = score((work.title?.[0] || "") + " " + publicationText(work.abstract || ""));
     if (fit < 0.25) continue;
     const group = groups.get(issn) || { venue, issn, works: new Map<string, number>() };
     const doi = work.DOI.toLowerCase();
@@ -50,7 +51,7 @@ function selectJournals(samples: JournalWork[], score: (text: string) => number)
 async function matchObservedJournals(observe: ObservedSamples, score: (text:string)=>number) {
   const groups = new Map<string, {issn:string; venue:string; matches:Map<string,number>}>();
   for await (const paper of observe()) {
-    const fit = score(paper.title + " " + paper.abstractText.replace(/<[^>]*>/g, " "));
+    const fit = score(paper.title + " " + publicationText(paper.abstractText));
     if (fit < 0.25) continue;
     const group = groups.get(paper.issn) || {issn:paper.issn, venue:paper.venue, matches:new Map<string,number>()};
     group.matches.set(paper.doi, Math.max(group.matches.get(paper.doi) || 0, fit));
@@ -198,7 +199,7 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
           const title = work.title?.[0], firstPublication = crossrefPublicationDate(work);
           if (!title || !work.DOI || !firstPublication || firstPublication < from || firstPublication > day) continue;
           if (firstPublication === day) feed.todayReviewed++;
-          const abstract = (work.abstract || "").replace(/<[^>]*>/g, " ");
+          const abstract = publicationText(work.abstract || "");
           const fit = score(title + " " + abstract);
           if (fit >= (abstract.trim().length >= 120 ? 0.5 : 0.75)) hits.set(work.DOI.toLowerCase(), { work, fit });
         }
@@ -220,5 +221,5 @@ export async function discoverOnlineJournalWorks(queries: string[], day: string,
     await Promise.all([worker(), worker()]);
   }
   await Promise.all([readPrimary(), ...journals.slice(primary.length).map((_,index) => readJournal(primary.length + index))]);
-  return { feeds, seedErrors, fallbackIssns, fallbackError };
+  return { feeds, seedCount:seeds.length, seedErrors, fallbackIssns, fallbackError };
 }

@@ -8,6 +8,8 @@ test("saved switch survives monitor GET and stale automatic starts on the built 
   const root = fileURLToPath(new URL("../dist/server/", import.meta.url));
   const modules = [];
   for await (const path of glob("**/*.js", { cwd: root })) modules.push({ type: "ESModule", path: root + path });
+  assert.ok(modules.some(module => module.path === root + "index.js"),
+    "Missing dist/server/index.js. Finish building the Worker before starting its integration tests.");
   const runtime = new Miniflare({
     cf: false, d1Databases: ["DB"], compatibilityDate: "2026-05-15", compatibilityFlags: ["nodejs_compat"],
     modulesRoot: root, modules: [
@@ -15,7 +17,6 @@ test("saved switch survives monitor GET and stale automatic starts on the built 
     ],
     outboundService: () => { throw Error("Paused search reached an external service"); },
   });
-  const db = await runtime.getD1Database("DB");
   let bound=false;
   const call = async (path, method = "GET", body, browser = "search-setting-test-browser") => {
     const response = await runtime.dispatchFetch("http://localhost" + path, {
@@ -26,6 +27,7 @@ test("saved switch survives monitor GET and stale automatic starts on the built 
     return [response.status, result];
   };
   try {
+    const db = await runtime.getD1Database("DB");
     await call("/api/spaces");
     for (const id of ["paused", "kept"]) {
       await db.prepare("INSERT INTO research_spaces(id,name,member_name,owner_user_id) VALUES(?,?,?,?)")

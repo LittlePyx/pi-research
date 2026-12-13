@@ -1,3 +1,4 @@
+import { publicationText } from "../../../lib/publication-text";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import type {
   ResearchNetworkCandidate,
@@ -182,7 +183,7 @@ type ExternalCallBudget = { database: D1Database; spaceId: string };
 type OpenAlexCallBudget = { remaining: number; database: D1Database };
 
 function cleanText(value: unknown) {
-  return String(value || "").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  return publicationText(String(value || ""));
 }
 
 function isSemanticScholarCircuitError(error: unknown): error is SemanticScholarRateLimitError | SemanticScholarQuotaError {

@@ -9,6 +9,10 @@ const missing = new Map<string,ReadingGap>([
     zh:"请核对重建使用的树轮指标，以及它是否只用于比较。",en:"Check which tree-ring measurements enter the reconstruction and which are used only for comparison."}],
   ["No evidence for reconstructed summer temperatures",{
     zh:"请核对作者重建的气温对应哪个季节。",en:"Check which season the reconstructed temperatures represent."}],
+  ["Missing evidence for the requested reconstruction interval",{
+    zh:"请核对重建结果的起止年份是否覆盖所需时段。树轮年表和校准期可能不同。",en:"Check whether the reconstruction covers the requested dates. The tree-ring series and calibration may cover different years."}],
+  ["No evidence for the requested reconstruction months",{
+    zh:"请核对重建结果覆盖的月份，区分重建目标和校准所用的月份。",en:"Check the months covered by the reconstructed temperatures separately from those used for calibration."}],
   ["The reconstruction covers a different hemisphere",{
     zh:"请核对重建区域是否属于所需的半球。",en:"Check whether the reconstruction covers the requested hemisphere."}],
   ["Missing a measured comparison after physical error correction",{
@@ -39,9 +43,10 @@ export function readingGap(paper:{verificationStatus:string; verificationJson:st
     if(scope?.passed===false){
       if(Array.isArray(scope.failures))for(const issue of scope.failures){
         if(typeof issue!=="string") continue;
-        const check=missing.get(issue);
+        const reason=issue.replace(/^Criterion \d+: /u,"");
+        const check=missing.get(reason);
         if(check)return check;
-        if(/^Missing evidence for a reconstruction spanning \d+ years$/.test(issue))return {
+        if(/^Missing evidence for a reconstruction spanning \d+ years$/.test(reason))return {
           zh:"请核对气温重建的起止年份，区分重建期、树轮序列长度与校准期。",
           en:"Check the reconstruction dates separately from the tree-ring chronology and the calibration period."};
       }

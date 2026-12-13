@@ -55,6 +55,8 @@
 .pi-scope-citations dd { margin: 0 0 6px; max-width: 100%; }
 .pi-scope-citations .pi-math { display:inline-block; max-width:100%; overflow-x:auto; vertical-align:middle; }
 .pi-scope-citations q { color:#354c68; }
+.pi-scope-citations .pi-cited-equation { display:block; margin-block:4px; quotes:none; }
+.pi-scope-citations .pi-cited-equation .pi-math { padding-block:2px; line-height:1.7; }
 .pi-scope-citations mark { background:#e2f1ef; color:#124e47; }
 .pi-scope-citations dd > :first-child { font-size: .91em; margin-inline-end: .75em; white-space: nowrap; }
 .pi-paper-abstract .pi-paper-source-status{font-size:12px!important;line-height:1.8;color:#7a889c}

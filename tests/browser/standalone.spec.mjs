@@ -27,6 +27,8 @@ test('standalone exit and privacy pages are legible in both languages without lo
     await fits();
     await expect(page.getByRole('heading',{level:2,name:en?'Which key is used':'使用哪个密钥'})).toBeVisible();
     await expect(page.getByText(en?/Without one, a connected workspace/:/未配置个人密钥时，已连接账号的工作区/)).toBeVisible();
+    await expect(page.getByRole('heading',{level:2,name:en?'How your personal key is sent':'个人密钥如何传输'})).toBeVisible();
+    await expect(page.getByText(en?/includes it in requests to the site’s API/:/访问本站 API 时浏览器会附带此 Cookie/)).toBeVisible();
     await expect(page.getByRole('navigation').getByRole('link').last()).toHaveAttribute('lang',en?'zh-CN':'en');
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await page.reload();

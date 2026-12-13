@@ -1,8 +1,11 @@
+import {currentWithdrawal, publicationNotice, repositoryNotice, type PublicationNotice, type RepositoryDate} from "./publication-notice.ts";
+import { publicationText } from "../publication-text.ts";
 import { normalizePublicationDoi, preprintDoi } from "../registry-doi.ts";
 import { arxivPublicationUrl } from "../publication-versions.ts";
 import { discoverySearchTerms, normalizeWorkTitle } from "./arxiv.ts";
 
 export type DataCiteArxivRecord = {
+  preprintNotice?: PublicationNotice;
   arxivId: string;
   dataCiteDoi: string;
   publishedDoi: string | null;
@@ -26,7 +29,7 @@ type DataCitePayload = {
       titles?: Array<{ title?: string }>;
       creators?: Array<{ name?: string; givenName?: string; familyName?: string }>;
       descriptions?: Array<{ description?: string; descriptionType?: string }>;
-      dates?: Array<{ date?: string; dateType?: string }>;
+      dates?: RepositoryDate[];
       published?: string;
       updated?: string;
       publicationYear?: number;
@@ -61,7 +64,7 @@ function arxivIdFromDataCiteDoi(value: string) {
 }
 
 function cleanMetadataText(value: string) {
-  return value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  return publicationText(value);
 }
 
 // Do this while each creator is still a separate record. Splitting an already
@@ -100,8 +103,9 @@ export function buildDataCiteArxivQuery(focus: string, from: Date, until: Date) 
   return `(titles.title:(${conceptGroups}) OR descriptions.description:(${conceptGroups})) AND ${yearWindow}`;
 }
 
-export function parseDataCiteArxivRecords(payload: unknown): DataCiteArxivRecord[] {
+export function parseDataCiteArxivRecords(payload: unknown,requireList=false,options?:{bibliographyOnly?:boolean;includeNotices?:boolean}): DataCiteArxivRecord[] {
   const data = (payload && typeof payload === "object" ? payload : {}) as DataCitePayload;
+  if(requireList&&!Array.isArray(data.data))throw Error("Incomplete DataCite results");
   return (data.data || []).map((entry) => {
     const attributes = entry.attributes || {};
     const dataCiteDoi = String(attributes.doi || entry.id || "").trim().toLocaleLowerCase();
@@ -123,12 +127,19 @@ export function parseDataCiteArxivRecords(payload: unknown): DataCiteArxivRecord
       related.relatedIdentifierType?.toUpperCase() === "DOI")
       .map(related => normalizePublicationDoi(related.relatedIdentifier)).filter(doi => doi && !preprintDoi(doi)));
     const publishedDoi = versionLinks.size === 1 ? [...versionLinks][0] || null : null;
+    const title=cleanMetadataText(attributes.titles?.[0]?.title || "");
+    const summary=cleanMetadataText(abstract);
+    const preprintNotice=publicationNotice(title,summary)||
+      (currentWithdrawal(attributes.dates) ? "withdrawal" as const :
+       attributes.descriptions?.filter(d=>/^other$/i.test(d.descriptionType||""))
+        .map(d=>repositoryNotice(cleanMetadataText(d.description||""))).find(Boolean));
     return {
       arxivId,
       dataCiteDoi,
       publishedDoi,
-      title: cleanMetadataText(attributes.titles?.[0]?.title || ""),
-      abstract: cleanMetadataText(abstract),
+      title,
+      abstract: summary,
+      ...(preprintNotice?{preprintNotice}:{}),
       authors: (attributes.creators || []).map(creatorName).filter(Boolean),
       publishedAt: isoDay(submitted || attributes.published || issued || available || attributes.publicationYear),
       updatedAt: isoDay(attributes.updated),
@@ -136,5 +147,6 @@ export function parseDataCiteArxivRecords(payload: unknown): DataCiteArxivRecord
       primaryCategory: categoryMatch?.[1] || category,
       citationCount: Math.max(0, Math.round(Number(attributes.citationCount) || 0)),
     };
-  }).filter((record) => Boolean(record.arxivId && record.title && record.abstract));
+  }).filter((record) => Boolean(record.arxivId && record.title && (!record.preprintNotice || options?.includeNotices)
+    && (record.abstract || record.preprintNotice || options?.bibliographyOnly)));
 }

@@ -30,6 +30,7 @@ for (const en of [false,true]) test('hosted DeepSeek points guests to account ac
   await expect(connect).toBeInViewport();
   await expect(dialog).toContainText(en?'No personal key needed':'无需填写个人密钥');
   await expect(dialog.locator('#pi-model-hint')).toContainText(en?'may incur a charge':'可能产生费用');
+  await expect(dialog.locator('#pi-model-hint')).toContainText(en?'sends your key to your chosen provider':'密钥会经本站发给所选平台');
   await expect(dialog.getByRole('combobox')).toHaveValue('deepseek');
   await expect(dialog.locator('#pi-model-key')).toHaveValue('');
   await expect(dialog.getByRole('button',{name:en?'Verify & save':'验证并保存'})).toBeDisabled();
@@ -147,4 +148,157 @@ test('exploring and returning before the first scan keeps the correct action wit
   await expect(page.getByText(/Choose Scan for papers/)).toHaveCount(0);
   expect(await prompt.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
   expect(writes).toEqual([]);
+});
+
+for(const en of [false,true]) test('a guest can set up a model directly from a research draft and return without submitting it '+(en?'EN':'ZH'),async({page,isMobile})=>{
+  if(isMobile)await page.setViewportSize({width:320,height:680});
+  await page.setExtraHTTPHeaders({'X-Acceptance-Credential':'none'});
+  const attempted=[];
+  await page.route(url=>['/api/research-map','/api/monitor','/api/model-settings','/signin-with-chatgpt'].includes(url.pathname),route=>{
+    const req=route.request(),url=new URL(req.url());
+    const design=url.pathname==='/api/research-map'&&req.method()==='POST'&&req.postDataJSON()?.action?.startsWith('design-');
+    if(design||url.pathname==='/signin-with-chatgpt'||(url.pathname!=='/api/research-map'&&(req.method()!=='GET'||url.searchParams.has('verify')))){
+      attempted.push(url.pathname);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await page.goto('/');
+  await page.getByRole('textbox',{name:'空间名称'}).fill('Draft');
+  if(en)await page.getByRole('button',{name:'EN',exact:true}).click();
+  await page.getByRole('button',{name:en?'Create & enter space':'创建并进入空间',exact:true}).click();
+  await page.locator('.pi-first-scan').getByRole('button',{name:en?'Design your first research route':'设计第一条研究路线'}).click();
+  const designer=page.getByRole('region',{name:en?'Design a research route':'设计研究路线',exact:true});
+  const text=designer.getByRole('textbox').first();
+  const note='Compare the convergence rates for block Krylov methods.';
+  await text.fill(note);
+  const setup=designer.getByRole('button',{name:en?'Set up a model to continue':'设置模型以继续',exact:true});
+  await expect(setup).toBeEnabled();
+  await expect(setup).toHaveAttribute('aria-haspopup','dialog');
+  await setup.click();
+  await expect(page.locator('.pi-model-panel')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(setup).toBeFocused();
+  await expect(text).toHaveValue(note);
+  await page.reload();
+  await expect(text).toHaveValue(note);
+  await expect(setup).toBeEnabled();
+  expect(await designer.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  expect(attempted).toEqual([]);
+});
+
+test('losing a model after entering the designer preserves the question and opens setup once',async({page})=>{
+  let requests=0;
+  await page.route(url=>url.pathname==='/api/research-map',route=>{
+    const req=route.request();
+    if(req.method()!=='POST'||req.postDataJSON()?.action!=='design-review')return route.continue();
+    requests++;
+    return route.fulfill({status:503,json:{error:'model_unconfigured'}});
+  });
+  await page.goto('/');
+  await page.getByRole('textbox',{name:'空间名称'}).fill('气候');
+  await page.getByRole('button',{name:'创建并进入空间',exact:true}).click();
+  await page.locator('.pi-first-scan').getByRole('button',{name:'设计第一条研究路线'}).click();
+  const designer=page.getByRole('region',{name:'设计研究路线',exact:true});
+  const note='北半球过去一千年的夏季气温';
+  const text=designer.getByRole('textbox').first();
+  await text.fill(note);
+  await designer.getByRole('button',{name:'帮我梳理方向'}).click();
+  await expect(page.locator('.pi-model-panel')).toContainText('输入已保留');
+  await page.keyboard.press('Escape');
+  await expect(text).toHaveValue(note);
+  await expect(designer.getByRole('button',{name:'设置模型以继续'})).toBeVisible();
+  expect(requests).toBe(1);
+});
+
+for(const en of [false,true])test('model setup stays under the pointer as the automatic search preference arrives '+(en?'EN':'ZH'),async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:620});
+ const gate=Promise.withResolvers(),seen=Promise.withResolvers(),writes=[];
+ await page.setExtraHTTPHeaders({'X-Acceptance-Credential':'none'});
+ await page.route(url=>['/api/model-settings','/api/monitor','/signin-with-chatgpt'].includes(url.pathname),async route=>{
+   const r=route.request(),u=new URL(r.url());
+   if(r.method()!=='GET'||u.searchParams.has('verify')||u.pathname==='/signin-with-chatgpt'){
+     writes.push(u.pathname);return route.abort();
+   }
+   if(u.pathname==='/api/monitor'){
+     seen.resolve();await gate.promise;
+   }
+   return route.continue();
+ });
+ try{
+   await page.goto('/');
+   await page.getByRole('textbox',{name:'空间名称'}).fill('Stable setup');
+   if(en)await page.getByRole('button',{name:'EN',exact:true}).click();
+   await page.getByRole('button',{name:en?'Create & enter space':'创建并进入空间',exact:true}).click();
+   const panel=page.locator('.pi-first-scan');
+   const entry=panel.getByRole('button',{name:en?'Set up a model':'设置扫描模型'});
+   await expect(entry).toBeEnabled();
+   await seen.promise;
+   const positions=()=>panel.getByRole('button').evaluateAll(nodes=>nodes.map(b=>{
+     const {x,y,width,height}=b.getBoundingClientRect();
+     return [x,y,width,height].map(v=>Math.round(v));
+   }));
+   await expect(panel.getByText(en?'Automatic search is off.':'自动搜索已关闭。',{exact:false})).toBeHidden();
+   const before=await positions();
+   const [x,y,w,h]=before[0];
+   await page.mouse.move(x+w/2,y+h/2);await page.mouse.down();
+   gate.resolve();
+   await expect(panel.getByText(en?'Automatic search is off.':'自动搜索已关闭。',{exact:false})).toBeVisible();
+   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true)))));
+   const after=await positions();
+   await page.mouse.up();
+   const dialog=page.locator('.pi-model-panel');
+   await expect.soft(dialog).toBeVisible({timeout:3500});
+   if(await dialog.isVisible()){
+     await page.keyboard.press("Escape");
+     await expect(dialog).toHaveCount(0);
+   }
+   expect.soft(after).toEqual(before);
+   await expect(entry).toBeFocused({timeout:3000});
+   expect(writes).toEqual([]);
+ }finally{gate.resolve()}
+});
+
+for(const en of [false,true])test('route entry works before optional styles and model status arrive '+(en?'EN':'ZH'),async({page,isMobile})=>{
+  if(isMobile)await page.setViewportSize({width:320,height:620});
+  const gate=Promise.withResolvers();
+  const writes=[];
+  await page.route(u=>/\/route-designer[^/]*\.css$/u.test(u.pathname)||['/api/model-settings','/api/monitor'].includes(u.pathname),
+    async route=>{
+      const req=route.request(),url=new URL(req.url());
+      // The local Worker supplies a simulated model status over GET.
+      if(req.method()!=='GET'){
+        writes.push(url.pathname);
+        return route.abort();
+      }
+      await gate.promise;
+      return route.continue();
+    });
+  try{
+    await page.route(/\.woff2?(?:\?|$)/u,async route=>{await gate.promise;return route.continue();});
+    await page.goto('/',{waitUntil:"domcontentloaded"});
+    await page.getByRole('textbox',{name:'空间名称'}).fill('First visit');
+    if(en)await page.getByRole('button',{name:'EN',exact:true}).click();
+    await page.getByRole('button',{name:en?'Create & enter space':'创建并进入空间',exact:true}).click();
+    const panel=page.locator('.pi-first-scan');
+    const routeButton=panel.getByRole('button',{name:en?'Design your first research route':'设计第一条研究路线'});
+    await expect(routeButton).toBeVisible();
+    const positions=()=>panel.getByRole('button').evaluateAll(buttons=>buttons.map(button=>{
+      const {x,y,width,height}=button.getBoundingClientRect();
+      return [x,y,width,height].map(v=>Math.round(v));
+    }));
+    const before=await positions();
+    const [x,y,width,height]=before[1];
+    await page.mouse.move(x+width/2,y+height/2);
+    await page.mouse.down();
+    gate.resolve();
+    await expect(panel.getByRole('button',{name:en?'Start first scan':'开始首次扫描'})).toBeEnabled();
+    await page.evaluate(()=>document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))));
+    const after=await positions();
+    await page.mouse.up();
+    expect.soft(Math.min(height,...before.map(area=>area[3]))).toBeGreaterThanOrEqual(44);
+    expect.soft(after).toEqual(before);
+    await expect(page.locator('.pi-designer textarea').first()).toBeVisible({timeout:5000});
+    expect(writes).toEqual([]);
+  }finally{gate.resolve()}
 });

@@ -53,7 +53,11 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
   const [panel, setPanel] = useState<WorkbookPanel>(initialPanel);
   const [focus, setFocus] = useState(initialFocus);
   const [restoredView, setRestoredView] = useState({spaceId,trackId,panel:initialPanel,focus:initialFocus});
-  const [artifactEditing,setArtifactEditing]=useState(false);
+  // A practice save re-reads this workbook. The editor belongs to its
+  // version, even while the record is temporarily absent during a refresh.
+  const [editingVersion,setEditingVersion]=useState("");
+  const editorVersion=state?.id ? JSON.stringify([userId,spaceId,trackId,state.id]) : "";
+  const artifactEditing=!!editorVersion && editingVersion===editorVersion;
   const [artifact, setArtifact] = useState<WorkbookArtifact>(emptyArtifact);
   const [busy, setBusy] = useState("load"); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
   const [draftStored,setDraftStored]=useState(true);
@@ -109,7 +113,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     const readId = readTarget(refreshOnly);
     if (readId === null) return;
     const abort = new AbortController(); const epoch = ++generation.current;
-    setBusy("load"); setError(""); setSaveConflict(false); setDraftStored(true); setState(null); setArtifact(emptyArtifact()); setArtifactEditing(false); setMissing([]);
+    setBusy("load"); setError(""); setSaveConflict(false); setDraftStored(true); setState(null); setArtifact(emptyArtifact()); setMissing([]);
     if (!refreshOnly) setComparisonQuestion(taskContext?.question || '');
     const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]);
     const read=taskContext
@@ -255,24 +259,24 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
   const artifactRecovery = pendingDraft && content && <DraftRecovery
     key={draftKey+":"+recoveryRevision} storageKey={draftKey} current={noteDraft(artifact)}
     base={noteDraft(savedNotes || emptyArtifact())} locale={locale} preview={value=>previewNotes(value,zh)}
-    onDiscard={()=>{setRecoveryRevision(v=>v+1);setArtifactEditing(true);}}
+    onDiscard={()=>{setRecoveryRevision(v=>v+1);setEditingVersion(editorVersion);}}
     onRestore={value=>{
       try {
         setArtifact(restoreNotes(value,savedNotes || emptyArtifact(),content));
-        setArtifactEditing(true);
+        setEditingVersion(editorVersion);
       } catch {
         setRecoveryRevision(v=>v+1);
         setError(zh ? "草稿无法读取，已保存内容不受影响。" : "Draft unavailable. Saved content is unchanged.");
       }
     }}/>;
-  const jumpToRecord=()=>{setArtifactEditing(true);requestAnimationFrame(()=>{const element=pendingDraft?(document.querySelector<HTMLElement>('.pi-workbook-inspector[open] .pi-draft-recovery button')||document.querySelector<HTMLElement>('.pi-workbook-artifact .pi-draft-recovery button')):document.querySelector<HTMLElement>('.pi-workbook-artifact textarea');element?.scrollIntoView({block:'center',behavior:'auto'});element?.focus({preventScroll:true});});};
+  const jumpToRecord=()=>{setEditingVersion(editorVersion);requestAnimationFrame(()=>{const element=pendingDraft?(document.querySelector<HTMLElement>('.pi-workbook-inspector[open] .pi-draft-recovery button')||document.querySelector<HTMLElement>('.pi-workbook-artifact .pi-draft-recovery button')):document.querySelector<HTMLElement>('.pi-workbook-artifact textarea');element?.scrollIntoView({block:'center',behavior:'auto'});element?.focus({preventScroll:true});});};
 
   const linkResult=(taskId:string,field:WorkbookResultLink['field'])=>{
     if(!content||!state||busy||state.stale||pendingDraft)return;
     editArtifact(value=>associateWorkbookResult(value,content,state.artifact?.value.practice,state.artifact?.revision||0,taskId,field));
   };
   const reviewLink=(key:string)=>{requestAnimationFrame(()=>{const node=Array.from(document.querySelectorAll<HTMLDetailsElement>('[data-result-link]')).find(node=>node.dataset.resultLink===key);if(node){node.open=true;node.scrollIntoView({block:'center'});node.querySelector<HTMLElement>('summary')?.focus({preventScroll:true});}});};
-  const artifactEditor=<section className="pi-workbook-artifact">{!focused && artifactRecovery}<p>{zh ? "记录自己的判断；这不会自动确认研究路线、已读或掌握。" : "Record your judgment. This does not confirm a research route, reading status or mastery."}</p><label>{zh ? "目前的判断及依据" : "Current judgment and evidence"}<textarea value={artifact.decision} maxLength={4000} disabled={Boolean(busy)} readOnly={pendingDraft} onChange={e => editArtifact(a => ({ ...a, decision: e.target.value }))} /></label><label>{zh ? "仍缺的条件或待解决问题" : "Missing conditions or unresolved questions"}<textarea value={artifact.unresolved} maxLength={4000} disabled={Boolean(busy)} readOnly={pendingDraft} onChange={e => editArtifact(a => ({ ...a, unresolved: e.target.value }))} /></label><div className="pi-inline-editor-actions"><button type="button" disabled={!saveUI.canSave} onClick={()=>void save()}>{zh?'保存判断与笔记':'Save judgment and notes'}</button><button type="button" disabled={Boolean(busy)||Boolean(pendingDraft)} onClick={()=>setArtifactEditing(false)}>{zh?'收起编辑':'Close editor'}</button></div></section>;
+  const artifactEditor=<section className="pi-workbook-artifact">{!focused && artifactRecovery}<p>{zh ? "记录自己的判断；这不会自动确认研究路线、已读或掌握。" : "Record your judgment. This does not confirm a research route, reading status or mastery."}</p><label>{zh ? "目前的判断及依据" : "Current judgment and evidence"}<textarea value={artifact.decision} maxLength={4000} disabled={Boolean(busy)} readOnly={pendingDraft} onChange={e => editArtifact(a => ({ ...a, decision: e.target.value }))} /></label><label>{zh ? "仍缺的条件或待解决问题" : "Missing conditions or unresolved questions"}<textarea value={artifact.unresolved} maxLength={4000} disabled={Boolean(busy)} readOnly={pendingDraft} onChange={e => editArtifact(a => ({ ...a, unresolved: e.target.value }))} /></label><div className="pi-inline-editor-actions"><button type="button" disabled={!saveUI.canSave} onClick={()=>void save()}>{zh?'保存判断与笔记':'Save judgment and notes'}</button><button type="button" disabled={Boolean(busy)||Boolean(pendingDraft)} onClick={()=>setEditingVersion("")}>{zh?'收起编辑':'Close editor'}</button></div></section>;
   const progress=workbookPresentation(state,busy,error,zh);
   const refreshProgress=()=>{if(dirty||state&&questionDirty)return;if(state?.id)void openVersion(state.id);else setLoadRetry(n=>n+1);};
 

@@ -107,3 +107,18 @@ test('actual D1 enrichment preserves longer stored evidence and never promotes a
     assert.deepEqual(await database.prepare("SELECT analysis_source,ever_recommended,quality_score,verification_status FROM paper_insights WHERE paper_id='qa'").first(), before);
   } finally { await mf.dispose(); }
 });
+
+test('the new abstract may be shorter only when the original fragment is not reviewable',async()=>{
+  const fragment='We evaluate a finite alphabet. '.repeat(30)+'For $n$ trials, the condition is $R';
+  const fresh='We compare two bounds under the same conditions. '.repeat(11);
+  const writes=[];
+  const db={prepare(sql){return {bind(...args){return {sql,args}}}},async batch(items){writes.push(...items)}};
+  const enrich=await loadFunction('enrichDeepReviewAbstracts',{
+    fetchSemanticScholarAbstracts:async()=>new Map([['broken',fresh]]),
+    fetchCrossrefAbstracts:async()=>new Map(),fetchOpenAlexAbstracts:async()=>new Map(),
+  });
+  const out=await enrich(db,'s',[{doi:'10.7777/test',canonicalId:'broken',abstractText:fragment}]);
+  assert.equal(out.enriched,1);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].args[0],fresh);assert.equal(writes[0].args.at(-1),fragment);
+});

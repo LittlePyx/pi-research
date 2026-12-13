@@ -27,6 +27,15 @@ const references=[graphNeighbor(sources[1],'reference'),...Array.from({length:3}
   canonicalId:'fixture:reference-'+index,title:'External reference '+(index+1),authors:'Fixture author',url:'https://example.test/reference/'+index,year:'2020',kind:'reference',provider:'Semantic Scholar',
 }))];
 const mf=new Miniflare({host:'127.0.0.1',port:acceptancePort,cf:false,d1Databases:['DB'],compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat'],bindings:{DEEPSEEK_API_KEY:'sk-isolated-browser-fixture-no-provider-access'},modulesRoot:root,assets:{directory:fileURLToPath(new URL('../dist/client/',import.meta.url)),binding:'ASSETS',routerConfig:{has_user_worker:true,invoke_user_worker_ahead_of_assets:true}},modules:[{type:'ESModule',path:root+'browser-acceptance-entry.js',contents:`import app from './index.js';export default{async fetch(r,e,c){const u=new URL(r.url);
+if(u.pathname==='/__acceptance/empty-library'){
+ const id=crypto.randomUUID(),guest='manual-reader-'+crypto.randomUUID();
+ await e.DB.batch([
+   e.DB.prepare("INSERT INTO research_spaces(id,owner_user_id,name,member_name) VALUES(?,?,?,?)")
+     .bind(id,'anonymous:'+guest,'My Papers','Test reader'),
+   e.DB.prepare("INSERT INTO monitor_runs(id,space_id,auto_search_enabled) VALUES(?,?,0)").bind(crypto.randomUUID(),id),
+ ]);
+ return new Response(null,{status:302,headers:{Location:'/?lang=zh#library?space='+id,'Set-Cookie':'pi_anonymous_workspace='+guest+'; Path=/; SameSite=Lax'}});
+}
 if(u.pathname==='/__acceptance/figure-bytes')return e.TEST_FIGURE_BYTES.fetch(r);
 if(u.pathname==='/__acceptance/start')return new Response(null,{status:302,headers:{Location:'/#library?space=${space}&q=erasure','Set-Cookie':'pi_anonymous_workspace=${owner}; Path=/; SameSite=Lax'}});
 if(u.pathname==='/__acceptance/reset'){await e.DB.batch(['DELETE FROM research_comparison_artifacts','DELETE FROM research_workbook_attempts','DELETE FROM research_comparison_workbooks'].map(sql=>e.DB.prepare(sql)));await e.DB.prepare("UPDATE library_graph_checks SET status='ready',result_json=?,retry_at=0,lease_until=0,lock_token=NULL WHERE paper_id=?").bind(${JSON.stringify(JSON.stringify({items:[graphNeighbor(sources[0],'citation'),references[1],references[2]],offsets:{references:-1,citations:-1},errors:[],limited:false}))},${JSON.stringify(sources[1].id)}).run();return new Response('reset');}
@@ -57,6 +66,20 @@ serviceBindings:{TEST_FIGURE_BYTES: (() => {
  }
 })()},outboundService:async request=>{
   const url=new URL(request.url);
+  if(url.hostname==='api.crossref.org' && decodeURIComponent(url.pathname).startsWith('/works/10.5555/manual.')){
+    const doi=decodeURIComponent(url.pathname).slice('/works/'.length);
+    if(doi.endsWith('.missing'))return new Response('',{status:404});
+    return Response.json({message:{type:'journal-article',DOI:doi,
+      title:['Stable estimates for $n<k$ and $r>k$'],author:[{given:'Ada',family:'Li'}],
+      'container-title':['Journal of Test Cases'],'published-online':{'date-parts':[[2024,3]]},
+      ...(doi.endsWith('.withdrawn')?{'updated-by':[{type:'withdrawal'}]}:{}),
+      ...(doi.endsWith('.brief')?{}:{abstract:'<jats:p>Our proof assumes 0 < ε < 1 and r > k. We report the hypotheses separately so that the expected error cannot be compared with a uniform bound for all input matrices.</jats:p>'})}});
+  }
+  if(url.hostname==='api.datacite.org'&&decodeURIComponent(url.pathname)==='/dois/10.48550/arxiv.2401.12345'){
+    return Response.json({data:{id:'10.48550/arxiv.2401.12345',attributes:{url:'https://arxiv.org/abs/2401.12345',
+      titles:[{title:'A preprint on a different task'}],creators:[{familyName:'Li',givenName:'Ada'}],
+      publicationYear:2024,descriptions:[{descriptionType:'Abstract',description:'Our note describes a constrained problem of finite dimensional approximation. The text concerns an example only and does not claim optimality for the general setting.'}]}}});
+  }
   if(url.hostname==='arxiv.org'&&url.pathname==='/html/9901.12345')return new Response(
     '<meta name="citation_title" content="快报论文 4"><div id="watermark-tr">arXiv:9901.12345v1</div><article class="ltx_document"><span class="ltx_personname">Paper author</span><figure id="S1.F1"><img src="setup.png"><figcaption>Figure 1: Experimental setup.</figcaption></figure></article>',
     {headers:{'Content-Type':'text/html;charset=utf-8'}},

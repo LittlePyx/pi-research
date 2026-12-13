@@ -4,6 +4,27 @@ import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
 import type {TaskBriefView} from '../../lib/task-brief';
+function SourceCoverage({row,zh}:{row:NonNullable<TaskBriefView['searchWindows']>[number];zh:boolean}){
+ if(!row.sources?.length)return row.failedQueries?<span>{zh?row.failedQueries+' 条查询未成功':row.failedQueries+' unsuccessful queries'}</span>:null;
+ const completed:string[]=[],partial:string[]=[];
+ for(const {source,completed:done,limited,timedOut,unavailable=0,quota,incomplete} of row.sources) {
+  const name=source==='other'?(zh?'其他来源':'Other sources'):source;
+  const count=done+limited+timedOut+unavailable+quota+incomplete;
+  if(done===count){completed.push(name+' '+done);continue}
+  const reasons=[
+   limited&&(zh?limited+' 条限流':limited+' rate-limited'),
+   timedOut&&(zh?timedOut+' 条超时':timedOut+' timed out'),
+   unavailable&&(zh?unavailable+' 条因服务暂不可用而未完成':unavailable+' affected by service downtime'),
+   quota&&(zh?quota+' 条受当日书目查询额度限制':quota+' over the daily search quota'),
+   incomplete&&(zh?incomplete+' 条未完成':incomplete+' incomplete'),
+  ].filter(Boolean);
+  partial.push(name+(zh?' 完成 ':' completed ')+done+'/'+count+(zh?'，':', ')+reasons.join(zh?'，':', '));
+ }
+ return <>
+  {completed.length>0&&<small className="pi-window-completed">{zh?'查询完成 · ':'Queries completed · '}{completed.join(' · ')}</small>}
+  {partial.map(line=><span key={line}>{line}</span>)}
+ </>;
+}
 function SearchWindows({brief,zh}:{brief:TaskBriefView;zh:boolean}){
  const windows=brief.searchWindows;
  if(!windows?.length)return null;
@@ -21,11 +42,14 @@ function SearchWindows({brief,zh}:{brief:TaskBriefView;zh:boolean}){
     return <div key={w.horizon}>
      <dt>{names[w.horizon]}</dt>
      <dd>{counts.join(' · ')}
-      {Boolean(w.failedQueries)&&<span>{zh?w.failedQueries+' 条查询未成功':w.failedQueries+' unsuccessful queries'}</span>}
+      <SourceCoverage row={w} zh={zh}/>
       {terms.length>0&&<ul>{terms.map((term,i)=><li key={i}>{term}</li>)}</ul>}
      </dd>
     </div>;
    })}</dl>
+   {windows.some(w=>w.sources?.length&&w.failedQueries)&&<small className="pi-window-gap">{zh?
+    '本期覆盖有限。已返回的论文仍按原条件评审。需要补查时，可用上面的检索词核对未完成的来源。':
+    'Coverage was limited. The same criteria apply to all returned papers. Use the terms above to check incomplete sources.'}</small>}
    <small>{zh?'按时间窗分别计数，同一篇论文可能重复出现。列表为本期计划检索词，各来源会调整写法。':
     'Counts are per window. A paper can appear more than once. These are the planned terms, adapted by each source.'}</small>
  </div>;
@@ -82,7 +106,8 @@ export function TaskBriefEvidence({spaceId,brief,locale,demo,paperId,onRead,over
   : <details className="pi-task-brief-evidence" open={noSelection||undefined} onToggle={event=>{
      if(event.currentTarget.open&&(!showSearch||brief.coverage.capturedCount))requestEvidence();
     }}>
-     <summary>{noSelection?(zh?'本期检索词与筛选记录':'Search terms and screening for this edition'):(zh?'本期选文依据':'How this edition was selected')}</summary>
+     <summary>{noSelection?(zh?'本期检索词与筛选记录':'Search terms and screening for this edition'):(zh?'本期选文依据':'How this edition was selected')}{!noSelection&&brief.searchWindows?.some(w=>w.failedQueries)&&
+       <span className="pi-partial-queries">{zh?' · 部分检索未完成':' · Incomplete coverage'}</span>}</summary>
      {content}
     </details>;
 }

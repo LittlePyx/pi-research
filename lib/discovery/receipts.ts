@@ -1,6 +1,8 @@
+import { publicationNotice } from "./publication-notice.ts";
 import { arxivPublicationUrl, type PublicationVersion } from "../publication-versions.ts";
 import { parseAbstractChecks, type AbstractCheck } from "./abstract-audit.ts";
 import type { ScopeSource } from "./scope-passages.ts";
+import {summarizeQueries,validatedSources,type SourceQuery,type SourceCounts} from "./query-coverage.ts";
 
 // Append only. Older task snapshots store these positions in a bit mask.
 const channels=["crossref","semantic","openalex","arxiv","datacite","citation","journal","route","other","europe_pmc"];
@@ -11,12 +13,12 @@ function channel(value:string) {
 }
 
 type Observed = {
-  canonicalId:string;doi:string|null;url:string;abstractText:string;version?:PublicationVersion;
+  preprintNotice?:string;canonicalId:string;title?:string;doi:string|null;url:string;abstractText:string;version?:PublicationVersion;
   provenance:{sourceKey:string}[]; source:string;
 };
 type Horizon="days"|"months"|"years";
-type Receipt=[doi:string,arxiv:string,sourceMask:number,outcome:"outside"|"overflow"|"selected",abstractChars:number,key:string];
-export type HorizonReceipts={total:number;truncated:boolean;rows:Receipt[];failedQueries:number;checkedQueries:number;admissionLookups?:AbstractCheck[]};
+type Receipt=[doi:string,arxiv:string,sourceMask:number,outcome:"outside"|"overflow"|"selected"|"publication_hold",abstractChars:number,key:string];
+export type HorizonReceipts={total:number;truncated:boolean;rows:Receipt[];failedQueries:number;checkedQueries:number;sources?:SourceCounts[];admissionLookups?:AbstractCheck[]};
 export type Receipts=Partial<Record<Horizon,HorizonReceipts>>;
 export type FinalDisposition={key:string;status:"recommended"|"checking"|"evidence_failed"|"scope_failed"|"publication_hold"|"reviewed"};
 const outcomes=["recommended","checking","evidence_failed","scope_failed","publication_hold","reviewed"];
@@ -48,7 +50,7 @@ export function checkpointStoredPapers(
 
 // Keep just the identifiers and paths through the funnel, never full provider
 // payloads. The first items are the ones retained for queue reconciliation.
-export function discoveryReceipts(merged:Observed[],admitted:Observed[],selected:Observed[],admissionLookups:AbstractCheck[]=[]):HorizonReceipts {
+export function discoveryReceipts(merged:Observed[],admitted:Observed[],selected:Observed[],admissionLookups:AbstractCheck[]=[],queries:SourceQuery[]=[]):HorizonReceipts {
   const eligible=new Set(admitted.map(c=>c.canonicalId));
   const chosen=new Set(selected.map(c=>c.canonicalId));
   const rows:Receipt[]=[];
@@ -57,12 +59,13 @@ export function discoveryReceipts(merged:Observed[],admitted:Observed[],selected
     const doi=(item.version?.journalDoi || item.doi || "").toLowerCase();
     const arxiv=(arxivPublicationUrl(item.version?.preprintUrl) || arxivPublicationUrl(item.url) || arxivPublicationUrl(doi) || "").slice("https://arxiv.org/abs/".length);
     const included=chosen.has(item.canonicalId);
+    const held=!included && Boolean(item.preprintNotice || publicationNotice(item.title || "",item.abstractText));
     const sources=item.provenance?.length ? item.provenance.map(s=>s.sourceKey) : [item.source || "other"];
     const mask=sources.reduce((bits,key)=>bits|(1<<channels.indexOf(channel(key))),0);
-    rows.push([validDoi(doi)?doi:"",arxiv,mask,included?"selected":eligible.has(item.canonicalId)?"overflow":"outside",
-      item.abstractText.length,included && validKey(item.canonicalId)?item.canonicalId:""]);
+    rows.push([validDoi(doi)?doi:"",arxiv,mask,included?"selected":held?"publication_hold":eligible.has(item.canonicalId)?"overflow":"outside",
+      item.abstractText.length,(included || held) && validKey(item.canonicalId)?item.canonicalId:""]);
   }
-  return {total:merged.length,truncated:rows.length<merged.length,rows,failedQueries:0,checkedQueries:0,
+  return {total:merged.length,truncated:rows.length<merged.length,rows,...summarizeQueries(queries),
     ...(admissionLookups.length?{admissionLookups:admissionLookups.slice(0,4)}:{})};
 }
 
@@ -74,10 +77,11 @@ export function parseReceipts(raw?:Receipts) {
     const rows:Receipt[]=saved.rows.slice(0,receiptLimit).filter(r=>Array.isArray(r)&&r.length===6&&
       typeof r[0]==="string" && validDoi(r[0]) && typeof r[1]==="string" && validArxiv(r[1]) &&
       Number.isInteger(r[2]) && r[2]>0 && r[2]<1<<channels.length &&
-      ["selected","outside","overflow"].includes(r[3]) && r[4]===count(r[4]) && validKey(r[5]));
+      ["selected","outside","overflow","publication_hold"].includes(r[3]) && r[4]===count(r[4]) && validKey(r[5]));
     const lookups=parseAbstractChecks(saved.admissionLookups).filter(c=>validKey(c.id)).slice(0,4);
     result[key]={total:count(saved.total),truncated:saved.truncated===true || rows.length<count(saved.total),rows,
       ...(lookups.length?{admissionLookups:lookups}:{}),
+      ...validatedSources(saved.sources,saved.checkedQueries,saved.failedQueries),
       failedQueries:count(saved.failedQueries),checkedQueries:count(saved.checkedQueries)};
   }
   return result;
@@ -110,8 +114,9 @@ export function reviewEvidenceCounts(work:ReviewProgress) {
     scopeFailed:(work.scopeOutcomes||[]).filter(o=>o.status==="scope_failed").length,
     publicationHeld:(work.scopeOutcomes||[]).filter(o=>o.status==="publication_hold").length,
     checkedQueries:receipts.reduce((n,s)=>n+s.checkedQueries,0),failedQueries:receipts.reduce((n,s)=>n+s.failedQueries,0),
+    admissionHeld:new Set(receipts.flatMap(s=>s.rows.filter(r=>r[3]==="publication_hold").map(r=>r[5] || r[0] || r[1])).filter(Boolean)).size,
     admissionExamined:receipts.reduce((n,s)=>n+s.total,0),
-    admissionEligible:receipts.reduce((n,s)=>n+s.rows.filter(r=>r[3]!=="outside").length,0),
+    admissionEligible:receipts.reduce((n,s)=>n+s.rows.filter(r=>r[3]==="selected" || r[3]==="overflow").length,0),
     originalPassages:(work.scopeSources||[]).filter(s=>s.status==="ready" && s.units.length).length,
     delayedPassages:(work.scopeSources||[]).filter(s=>s.status==="unavailable" &&
       ["timeout","rate_limited","cooldown","source_error","quota"].includes(s.issue||"")).length,

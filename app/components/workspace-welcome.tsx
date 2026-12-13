@@ -47,8 +47,8 @@ export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpace
      <label>{zh?'空间名称':'Space name'}<input required maxLength={80} autoComplete="off" value={name} onChange={e=>setName(e.target.value)} placeholder={zh?'例如：信息论':'e.g. Information theory'}/></label>
      <label>{zh?'研究方向（选填）':'Research direction (optional)'}<textarea maxLength={300} value={description} onChange={e=>setDescription(e.target.value)} placeholder={zh?'你关注什么领域，或想解决什么问题？':'What field or question are you exploring?'}/></label>
      <p className="pi-welcome-form-note">{session?.mode==='account'
-       ?(zh?'进入空间后可手动扫描论文。新空间默认关闭自动搜索。':'Scan for papers after creating your space. Automatic search starts off.')
-       :(zh?'连接 ChatGPT 后可用站点 DeepSeek 扫描，也可使用个人模型密钥。自动搜索默认关闭。':'Connect ChatGPT to use the site’s DeepSeek for scans, or verify a personal model key. Automatic search starts off.')}</p>
+       ?(zh?'可以手动添加论文或开始扫描。自动搜索默认关闭。':'Add a paper or start a scan. Automatic search starts off.')
+       :(zh?'添加论文无需模型。扫描时可连接 ChatGPT 使用站点 DeepSeek，或使用个人模型密钥。自动搜索默认关闭。':'Add a paper without a model. For scans, connect ChatGPT to use the site’s DeepSeek or verify a personal model key. Automatic search starts off.')}</p>
      {error&&<p role="alert">{error}</p>}
      <button type="submit" disabled={busy||!name.trim()}>{busy?(zh?'正在创建…':'Creating…'):(zh?'创建并进入空间':'Create & enter space')}</button>
     </form>}

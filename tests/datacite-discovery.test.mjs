@@ -71,7 +71,7 @@ test("DataCite arXiv fallback keeps abstract evidence and stable arXiv identity"
     arxivId: "2608.12345",
     dataCiteDoi: "10.48550/arxiv.2608.12345v2",
     publishedDoi: "10.1000/published.1",
-    title: "A &amp; B Information Result",
+    title: "A & B Information Result",
     abstract: "A structured abstract with usable evidence.",
     authors: ["Ada Lovelace"],
     publishedAt: "2026-08-20",

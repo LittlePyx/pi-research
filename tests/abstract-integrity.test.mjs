@@ -38,6 +38,42 @@ test('complete audit spans include a tail after many short sentences and a long 
     assert.ok(units.every(x=>x.text.length<=900));
   }
 });
+
+test('a registry cut in an inline inequality cannot supply evidence or outrank an intact duplicate',async()=>{
+  const {reviewableAbstract,abstractOutcome}=await loadModule('lib/discovery/abstract-audit.ts');
+  const {coalesceDiscoveredPublications}=await loadModule('lib/monitor-candidate-queue.ts');
+  const {firstArrivalPriority,shortlistByQueryEvidence}=await loadModule('lib/discovery/query-evidence.ts');
+  const queries=['feedback channel capacity'];
+  const priority=firstArrivalPriority(queries[0],queries);
+  const base={doi:'10.9999/truncated',title:'Feedback channel capacity',authors:'Ada Example',provenance:[]};
+  const complete='We prove a feedback channel capacity bound. '.repeat(4)+'The channel has $N$ states and a rate $R<C$.';
+  assert.equal(priority({...base,abstractText:complete}).direct,true);
+  const prefix='We prove a feedback channel capacity bound. '.repeat(10)+'For a channel $W$ and ';
+  for(const tail of ['rate $R','the interval $2.3','all $1\\le k','a library of size $N_i']){
+    const abstractText=prefix+tail, broken={...base,abstractText};
+    assert.equal(abstractOutcome(abstractText),'truncated');
+    assert.ok(integrity.needsAbstractRecovery(abstractText));
+    assert.equal(reviewableAbstract(abstractText),false);
+    assert.deepEqual(abstractEvidenceUnits(abstractText,{complete:true}),[]);
+    assert.deepEqual(abstractEvidenceUnits(abstractText),[]);
+    assert.deepEqual(priority(broken),{direct:false,score:0,evidence:''});
+    assert.deepEqual(shortlistByQueryEvidence([broken],queries,1),[]);
+    const intact={...base,abstractText:complete};
+    for(const pair of [[broken,intact],[intact,broken],[broken]]){
+      const [result]=await coalesceDiscoveredPublications(pair);
+      assert.equal(result.abstractText,pair.length===1?'':complete);
+    }
+  }
+});
+test('currency, escaped dollar signs, balanced formulas and punctuation alone are not truncation',()=>{
+  for(const text of [
+    'Simulation with $n$ observations ends at a budget of $15,000',
+    'We spend $10 or $50 or $100','We counted $N$ cases at US$10',
+    'The program uses \\$x_1','The rate is $R<C$','$$x=2$$',
+    'The optimum is obtained when $a \\le b < c$','A count of $N$ trials with no trailing stop',
+    'The lower limit is 0.23','设样本数为 $n$，则有 $n<10$',
+  ])assert.equal(integrity.isPossiblyTruncatedAbstract(text),false,text);
+});
 test('legacy recovery is bounded, preserves review and notes, and retains longer evidence',async()=>{
   const mf=new Miniflare({host:'127.0.0.1',cf:false,modules:true,d1Databases:['DB'],script:'export default {fetch(){return new Response("QA")}}'});
   try {
@@ -117,4 +153,29 @@ test('a shorter verified abstract replaces a legacy placeholder, preserves notes
   const stale=await recover(db,'s','p');assert.equal(stale.status,'superseded');assert.equal(stale.source_url,'');
   row=await db.prepare('SELECT * FROM paper_insights').first();assert.equal(row.abstract_text,correction);assert.equal(row.notes,'Keep this note');
  }finally{await mf.dispose()}
+});
+
+test('editorial solicitations provide no abstract evidence, even with a long description',async()=>{
+  const {reviewableAbstract,abstractOutcome} = await loadModule('lib/discovery/abstract-audit.ts');
+  const {coalesceDiscoveredPublications} = await loadModule('lib/monitor-candidate-queue.ts');
+  const editorial = 'Request for Columns! We invite interested readers to contact the journal. '
+    + 'There is space for submissions on key questions in many areas of research. '.repeat(7);
+  const accepted = 'We study the language of calls for papers in journal newsletters. An analysis of 320 notices reveals a change in editorial emphasis.';
+  for(const text of [editorial,'Call for papers. Please submit your manuscript by June.','征稿启事。欢迎相关领域的研究人员投稿。']){
+    assert.equal(abstractOutcome(text),'placeholder');
+    assert.equal(integrity.needsAbstractRecovery(text),true);
+    assert.equal(reviewableAbstract(text),false);
+    assert.deepEqual(abstractEvidenceUnits(text,{complete:true}),[]);
+  }
+  for(const text of [accepted,'Call for papers: a longitudinal analysis of editorial decisions and incentives.',
+      '征稿启事。本文分析十年间征稿启事中的措辞变化。','We invite readers to submit a replication study.']){
+    assert.equal(integrity.isAbstractPlaceholder(text),false);
+  }
+  assert.equal(reviewableAbstract(accepted),true);
+  const base={doi:'10.5555/notice-test',title:'Editing for the sciences',authors:'Alex Example',provenance:[]};
+  for(const abstracts of [[editorial,accepted],[accepted,editorial],[editorial]]){
+    const rows=await coalesceDiscoveredPublications(abstracts.map(abstractText=>({...base,abstractText})));
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].abstractText,abstracts.includes(accepted)?accepted:'');
+  }
 });

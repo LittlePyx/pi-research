@@ -136,7 +136,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const closeConfirmationOnEscape=(event:React.KeyboardEvent)=>handleEscape(event,keepQuestion);
  const discardDraftOnEscape=(event:React.KeyboardEvent)=>handleEscape(event,discardDraft);
  const goal=result?.goal;
- const fieldEdition=mode==='home'&&Boolean(result)&&!readError&&!goal;
+ const canAddQuestion=mode==='home'&&Boolean(result)&&!readError&&!goal;
  const inactive=Boolean(goal&&(goal.status!=='active'||goal.monitoringStatus!=='active'));
  const currentBrief=published?taskBrief:result&&taskBrief&&(!demo||!goal||goal.trackId)&&(taskBrief.scope.problemId||'')===(goal?.id||'')?taskBrief:null;
  const evidencePaperId=evidenceRequest.snapshotId===currentBrief?.snapshotId?evidenceRequest.paperId:'';
@@ -174,6 +174,12 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const editionReadings=liveIssue?livePapers:publishedBriefReading(currentBrief);
  const homeReadings=published?editionReadings:(usingTaskReadings?taskReadings!:(goal?queued:fallbackPapers)).filter((p,i,a)=>p.id!==resume?.id&&!excludedReadingIds.includes(p.id)&&a.findIndex(x=>x.id===p.id)===i);
  const digestPapers=homeReadings.slice(0,3);
+ // A saved issue should not switch columns when today's research question
+ // arrives or changes. Only the editing action depends on that live request.
+ const savedScope=published&&!liveIssue&&digestPapers.length&&currentBrief?.job.trigger!=='legacy'
+   ?currentBrief?.scope:undefined;
+ const fieldHeader=mode==='home'&&(savedScope?!savedScope.problemId:canAddQuestion);
+ const fieldEdition=fieldHeader&&canAddQuestion;
  const emptyReview=published&&!digestPapers.length&&currentBrief?emptyReviewSummary(currentBrief.summary.metrics,locale):null;
  const emptyLibraryAction=Boolean(onLibrary&&emptyReview&&["reviewed","screened","evidence","known","library"].includes(emptyReview.code));
  const moreReadings=homeReadings.slice(3);
@@ -258,7 +264,8 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       {currentBrief&&<small>{zh?"下方显示上次发布的快报。":"The last published edition follows."}</small>}
     </div>}
     <ResearchBulletin locale={locale} compact
-      field={fieldEdition&&!archived?{scope:fieldDescription?.trim()||spaceName,action:<button ref={addButton} type="button" onClick={startDraft}>
+      field={fieldHeader&&(!archived||savedScope)?{scope:savedScope?.description?.trim()||fieldDescription?.trim()||spaceName,
+        action:fieldEdition&&!archived&&<button ref={addButton} type="button" onClick={startDraft}>
         {zh?'提出研究问题':'Add a research question'}
       </button>}:undefined}
       papers={!published&&(readError||!result)?[]:digestPapers.map((p,index)=>{

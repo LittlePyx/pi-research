@@ -1,3 +1,4 @@
+import { publicationText } from "../../../lib/publication-text";
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { shanghaiDateKey } from "../../../lib/monitor-automation.mjs";
 import {libraryExportRows} from '../monitor/route';
@@ -56,7 +57,7 @@ async function ownedSpace(request: Request, spaceId: string) {
 }
 
 function cleanText(value: string) {
-  return value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  return publicationText(value);
 }
 
 function parseJsonObject(content: string) {

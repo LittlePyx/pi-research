@@ -1,3 +1,4 @@
+import { publicationText } from "./publication-text.ts";
 import {normalizeWorkTitle,parseArxivAtom} from "./discovery/arxiv.ts";
 import {crossrefOnlineDate} from "./discovery/crossref.ts";
 import {arxivPublicationUrl,ensurePublicationVersions,normalizePublicationDoi,preprintDoi,publicationVersionStatements} from "./publication-versions.ts";
@@ -29,7 +30,7 @@ function day(parts:number[]|undefined) {
   return date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d?date.toISOString().slice(0,10):"";
 }
 function comparableTitle(value:string) {
-  return normalizeWorkTitle(value.replace(/<[^>]*>/g,"").replace(/&amp;/gi,"&"));
+  return normalizeWorkTitle(publicationText(value));
 }
 function journal(work:Work|undefined,expectedDoi:string,title:string) {
   if(!work||work.type!=="journal-article"||formalDoi(work.DOI)!==expectedDoi||!title)return null;

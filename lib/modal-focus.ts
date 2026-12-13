@@ -1,3 +1,10 @@
+// WebKit taps can otherwise leave focus on the document. Native dialog
+// dismissal and our focus trap both need the actual opening button.
+export const dialogButton = {
+  "aria-haspopup": "dialog",
+  onClickCapture: ({currentTarget}: {currentTarget: HTMLButtonElement}) => currentTarget.focus({preventScroll:true}),
+} as const;
+
 /** Scope keyboard focus to the open modal and restore a usable entry on close. */
 export function activateModalFocus(dialog: HTMLElement, onClose: () => void, fallback: HTMLElement | null) {
   const doc = dialog.ownerDocument;

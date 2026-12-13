@@ -3,6 +3,8 @@ import {normalizePublicationDoi,preprintDoi} from "./registry-doi.ts";
 export {normalizePublicationDoi,preprintDoi} from "./registry-doi.ts";
 export type PublicationVersion = {
   registryDois?: JournalIdentity[];
+  // Transient hint. Only a confirmed pair contributes a persistent link.
+  crossrefPeer?: string;
   journalDoi?: string | null;
   journalVenue?: string | null;
   journalUrl?: string | null;

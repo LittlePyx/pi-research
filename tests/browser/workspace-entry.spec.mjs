@@ -168,7 +168,7 @@ test('research design resumes, refines the goal and saves only the approved rout
   expect((await read()).tracks.map(t=>t.titleZh)).toEqual(['现场量子存储']);
 });
 
-test('a missing old research script reloads once while preserving the selected library context',async({page})=>{
+test('an unavailable research panel reloads only on request and restores the selected library context',async({page})=>{
   await page.goto('/__acceptance/start');
   const initialUrl=page.url();
   await page.getByRole('button',{name:'比较选材',exact:true}).click();
@@ -185,6 +185,12 @@ test('a missing old research script reloads once while preserving the selected l
     return route.fulfill({status:404,body:'old asset removed'});
   });
   await research(page);
+  const alert=page.getByRole('alert').filter({hasText:'这部分暂未载入'});
+  await expect(alert).toContainText('未保存的内容');
+  await expect(page).toHaveURL(/#threads\?/);
+  expect(missing).toBe(1);
+  expect(reloads).toBe(0);
+  await alert.getByRole('button',{name:'重新加载页面'}).click();
   await expect(page.getByRole('region',{name:'研究线索'})).toBeVisible();
   await expect(page).toHaveURL(/#threads\?/);
   expect(missing).toBe(2);

@@ -1,3 +1,4 @@
+import {workbookLookup} from './workbook-lookup';
 import {workspaceFetch} from './workspace-request';
 
 export type SavedReadFailure = 'timeout' | 'unavailable' | 'access' | 'missing' | 'invalid' | 'cancelled';
@@ -57,6 +58,16 @@ async function readWithRetry<T>(url:string,decode:(value:unknown)=>T,signal:Abor
 }
 export function readSavedJson<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,retryTransient=false,decodeGone?:(value:unknown)=>T){
   return readWithRetry(url,decode,signal,retryTransient,{method:'GET'},decodeGone);
+}
+
+// These POSTs only look up existing work. The question stays in the body.
+// Creation, saving and generation never go through the retry loop.
+export function readComparisonStatus<T>(
+  input:Parameters<typeof workbookLookup>[0] & {mode:'eligibility'|'intent'},
+  decode:(value:unknown)=>T,signal:AbortSignal
+){
+  const [url,init]=workbookLookup(input,signal);
+  return readWithRetry(url,decode,signal,true,init);
 }
 
 // Initializing reads the current binding. Explicit login, logout and account changes use separate requests.

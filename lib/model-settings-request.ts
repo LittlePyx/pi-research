@@ -3,13 +3,14 @@ import { workspaceFetch } from "./workspace-request";
 /** A negative reply from the settings endpoint, distinct from a lost response. */
 export class ModelSettingsRejection extends Error {}
 
-type ModelSettings = { configured?: boolean; source?: "browser" | "server" | null; provider?: "deepseek"|"bailian-cn"|null; model?: string | null; error?: string };
+type ModelSettings = { configured?: boolean; verified?: boolean; source?: "browser" | "server" | null; provider?: "deepseek"|"bailian-cn"|null; model?: string | null; error?: string };
 
 /** Bound both response headers and body, so a stalled request cannot lock the dialog. */
 export async function modelSettingsRequest(url: string, init?: RequestInit) {
   const controller = new AbortController();
   const signal=init?.signal ? AbortSignal.any([controller.signal,init.signal]) : controller.signal;
-  const timeout=init?.method==="DELETE" ? 10_000 : /[?&]reuse=1\b/.test(url) ? 24_000 : 50_000;
+  const verifying=init?.method==="POST" || /[?&]verify=1\b/.test(url);
+  const timeout=verifying ? 50_000 : 10_000;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => { reject(new Error("deepseek_timeout")); controller.abort(); }, timeout);

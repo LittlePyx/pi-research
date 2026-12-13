@@ -1,29 +1,34 @@
-# Discovery benchmark
+# Discovery diagnostics
 
-This directory contains Pi Research's internal discovery release gate. It is
-not a researcher-facing quality console.
+The two offline profiles cover information theory and applied mathematics. Run
+`npm run test:discovery` to check both a neutral source prior and the original
+adversarial source scores. Each pool contains ten positives plus hard negatives.
+The regression thresholds are unchanged. Require recall at K of at least 80%,
+precision at ten of at least 70%, at most 5% wrong types and coverage of at
+least 75% of the labeled facets. Incomplete pools fail. Only a unique, labeled
+relevant article contributes to recall or facet coverage.
 
-The benchmark currently protects the two production spaces with the clearest
-retrieval failures: information theory and applied mathematics. Each profile
-contains representative positive papers, difficult wrong-type results,
-protected subfield facets, and rotating baseline queries.
+The worker uses discipline terms and query options from
+`lib/discovery/domain-coverage.mjs`. Titles, DOIs, judgments and reasons live
+in the offline fixture. Its metadata was checked against Crossref or DataCite
+by DOI. The neutral replay uses equal priors, with no generated abstracts.
+The stress replay deliberately ranks distractors higher at the input. Labels
+are used to build that challenge and grade both results. Neither case provides
+an independent estimate of field performance. These are known development
+cases and the vocabulary has been refined using them.
 
-Run the deterministic replay before every release:
+Run `npm run test:discovery:live` for two additional source diagnostics.
 
-```sh
-npm run test:discovery
-```
+- Search OpenAlex and Crossref by known title. Prefer an exact DOI. Count an
+  exact normalized title or listed alias only when the provider lacks a DOI.
+  A high similarity alone does not establish identity.
+- Run general queries, inspect the number of returned records, domain term hits,
+  possible exclusions, lexical facet coverage and provider errors. Keep the
+  corresponding 80%, 70%, 5% and 75% thresholds as source smoke checks. Require
+  ten returned records so a truncated list cannot inflate the rates.
 
-Run the real OpenAlex/Crossref replay when network access is available:
-
-```sh
-npm run test:discovery:live
-```
-
-The live gate requires at least 80% gold-title recall, 70% top-ten direct-fit
-precision, no more than 5% obvious wrong-type results, and 75% protected-facet
-coverage. The production monitor consumes the same calibration definitions in
-query planning, candidate prioritization, fast LLM screening, and deep LLM
-review. Production yield and user feedback continue to flow through
-`monitor_discovery_coverage` and adaptive branch scoring, so the protected
-baseline does not disable personalization.
+These diagnostics stop before a researcher's actual evidence review. Assess
+recommendation quality separately with a frozen, independently labeled pool,
+the original research question and direct quotations from the relevant
+publication version. Report verification failures and missing evidence. Check
+whether readers can reopen the exact sources and reproduce the cited claims.

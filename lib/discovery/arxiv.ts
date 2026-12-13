@@ -1,6 +1,8 @@
-import { hasPublicationMath, publicationText } from "../publication-text.ts";
+import {publicationNotice, repositoryNotice, type PublicationNotice} from "./publication-notice.ts";
+import { publicationText } from "../publication-text.ts";
 
 export type ArxivRecord = {
+  preprintNotice?: PublicationNotice;
   arxivId: string;
   doi: string | null;
   title: string;
@@ -23,25 +25,12 @@ export function normalizeWorkTitle(value: string) {
 }
 
 export function arxivIdFromUrl(value: string) {
-  const match = value.match(/arxiv\.org\/(?:abs|pdf)\/([^?#/]+?)(?:\.pdf)?(?:[?#].*)?$/i);
+  const match = value.match(/^https?:\/\/(?:(?:www|export)\.)?arxiv\.org\/(?:abs|pdf)\/((?:[a-z][a-z.-]*\/\d{7}|[^?#/]+?)(?:v\d+)?)(?:\.pdf)?\/?(?:[?#].*)?$/i);
   return match?.[1]?.replace(/v\d+$/i, "") || "";
 }
 
 function decodeXml(value: string) {
-  if (hasPublicationMath(value)) return publicationText(value);
-  const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-  return value
-    .replace(/<\/?[a-z][\w:-]*(?:\s[^<>]*)?\/?>/gi, " ")
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&#(x?[0-9a-f]+);/gi, (_match, entity: string) => {
-      const numeric = entity.toLocaleLowerCase().startsWith("x")
-        ? Number.parseInt(entity.slice(1), 16)
-        : Number.parseInt(entity, 10);
-      return Number.isFinite(numeric) ? String.fromCodePoint(numeric) : "";
-    })
-    .replace(/&([a-z]+);/gi, (_match, entity: string) => named[entity.toLocaleLowerCase()] || "")
-    .replace(/\s+/g, " ")
-    .trim();
+  return publicationText(value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1"));
 }
 
 function tagText(fragment: string, tag: string) {
@@ -54,19 +43,30 @@ function isoDay(value: string) {
   return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : null;
 }
 
-export function parseArxivAtom(xml: string): ArxivRecord[] {
+export function parseArxivAtom(xml: string,requireFeed=false,options?:{includeNotices?:boolean}): ArxivRecord[] {
   const entries = xml.match(/<entry(?:\s[^>]*)?>[\s\S]*?<\/entry>/gi) || [];
-  return entries.map((entry) => {
+  // Some callers parse a single entry from a saved edition. Only a live
+  // discovery request requires an intact feed, including a genuine empty page.
+  if (requireFeed) {
+    const page=xml.replace(/^\s*<\?xml\b[^?]*\?>/i,"").trim();
+    if (!/^<feed(?:\s[^>]*)?(?:\/>|>[\s\S]*<\/feed\s*>)$/i.test(page) ||
+        /<id>\s*https?:\/\/(?:www\.)?arxiv\.org\/api\/errors?\b/i.test(page) ||
+        (page.match(/<entry\b/gi)?.length || 0)!==entries.length)
+      throw Error("Incomplete arXiv results");
+  }
+  const records=entries.map((entry) => {
     const idUrl = tagText(entry, "id");
     const arxivId = arxivIdFromUrl(idUrl);
     const authorBlocks = entry.match(/<author(?:\s[^>]*)?>[\s\S]*?<\/author>/gi) || [];
     const doi = tagText(entry, "arxiv:doi").toLocaleLowerCase() || null;
     const categoryMatch = entry.match(/<arxiv:primary_category[^>]*term=["']([^"']+)["'][^>]*\/?\s*>/i);
+    const title=tagText(entry,"title"),abstract=tagText(entry,"summary");
+    const preprintNotice=publicationNotice(title,abstract)||repositoryNotice(tagText(entry,"arxiv:comment"));
     return {
       arxivId,
       doi,
-      title: tagText(entry, "title"),
-      abstract: tagText(entry, "summary"),
+      title,abstract,
+      ...(preprintNotice?{preprintNotice}:{}),
       authors: authorBlocks.map((author) => tagText(author, "name")).filter(Boolean),
       publishedAt: isoDay(tagText(entry, "published")),
       updatedAt: isoDay(tagText(entry, "updated")),
@@ -74,6 +74,8 @@ export function parseArxivAtom(xml: string): ArxivRecord[] {
       primaryCategory: categoryMatch?.[1] || "",
     };
   }).filter((record) => Boolean(record.arxivId && record.title));
+  if(requireFeed&&entries.length&&!records.length)throw Error("Invalid arXiv results");
+  return options?.includeNotices ? records : records.filter(item=>!item.preprintNotice);
 }
 
 function arxivTimestamp(date: Date, endOfDay = false) {

@@ -173,11 +173,26 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.equal(excerpt.sourceUrl,"https://arxiv.org/html/2311.15580v3#S0.F2");
       assert.match(excerpt.contextZh,/较低陷阱频率/);
       const review="/api/paper-review-refresh?spaceId=math&paperId="+paperId;
+      const read="/api/paper-reading?spaceId=math&paperId="+paperId;
+      assert.equal((await request(read)).review,undefined);
+      await request(read.replace("spaceId=math","spaceId=other-owner")+"&review=1",null,404);
       const before=await request(review);
+      assert.deepEqual((await request(read+"&review=1")).review,before);
       assert.equal(before.eligible,true);
       assert.equal(before.needsRefresh,false);
       await sql([insert("paper_abstract_recovery",{paper_id:paperId,space_id:"math",status:"found",source_url:"https://doi.org/"+doi})]);
-      assert.equal((await request(review)).needsRefresh,true);
+      const after=await request(review);
+      assert.equal(after.needsRefresh,true);
+      assert.deepEqual((await request(read+"&review=1")).review,after);
+      assert.deepEqual((await request("/api/paper-reading",{spaceId:"math",paperId,review:true})).review,after);
+      await sql([insert("paper_review_refresh",{
+        space_id:"math",paper_id:paperId,revision:after.revision,status:"ready",
+        result_json:'{"private":"result"}',draft_json:'{"private":"draft"}',lock_token:"private-lock"
+      })]);
+      const ready=await request(read+"&review=1");
+      assert.deepEqual(ready.review,await request(review));
+      assert.equal(ready.review.status,"ready");
+      assert.doesNotMatch(JSON.stringify(ready.review),/private|result_json|draft_json|lock_token/);
     });
     await t.test("alternate DOI abstracts stay separate and do not overwrite or requeue the original record", async () => {
       await sql([

@@ -15,6 +15,7 @@ function harness(file,name,props,renderReturnedComponent=false){
   useCallback(fn,deps){const i=index++;if(!same(cells[i]?.deps,deps))cells[i]={deps,value:fn};return cells[i].value},
   useEffect(fn,deps){const i=index++,old=cells[i];if(!same(old?.deps,deps)){cells[i]={deps,cleanup:old?.cleanup};pending.push(()=>{cells[i].cleanup?.();cells[i].cleanup=fn()})}}
  };
+ hooks.useLayoutEffect=hooks.useEffect;
  const timer=(fn,ms)=>{const id=++timerId;timers.set(id,{fn,at:clock+ms});return id};
  const code=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,mod={exports:{}};
  new Function('require','exports','Date','setTimeout','clearTimeout',code)(module=>module==='react'?hooks:module==='./math-text'?{MathText:({children})=>children}:module==='../../lib/math-text'?{plainMathText:value=>value}:module==='../../lib/paper-figure'?paperFigure:module==='../../lib/private-figure-store'?require('../lib/private-figure-store.ts'):module.includes('workspace-request')?{workspaceFetch:(url,init={})=>new Promise((resolve,reject)=>requests.push({url,init,reject,resolve:(data,ok=true)=>resolve({ok,json:async()=>data})}))}:module==='./today-figures'?{enqueueTodayFigure:(_signal,run)=>run()}:module==='../../lib/editorial-paper-figure'?require('../lib/editorial-paper-figure.ts'):module==='../../lib/route-guide-figures'?require('../lib/route-guide-figures.ts'):require(module),mod.exports,class extends Date{static now(){return clock}},timer,id=>timers.delete(id));
@@ -71,9 +72,12 @@ test('first-figure modal keeps native dialog semantics, focuses close on opening
  const h=harness('app/components/paper-figure.tsx','PaperFigure',{spaceId:'s',paperId:'p',locale:'en',demo:false},true);
  h.requests.shift().resolve({figure:{url:'https://example.test/figure.png',caption:'Figure 1: Test only',sourceUrl:'https://example.test/paper'}});await settle();h.render();
  const dialog=h.nodes().find(n=>n.type==='dialog'),buttons=h.nodes().filter(n=>n.type==='button'),element=dialog.props.ref.current;
- assert.equal(dialog.props['aria-label'],'First figure');assert.equal(buttons[1].props.autoFocus,undefined);
+ const close=buttons.find(node=>node.props['aria-label']==='Close figure');
+ assert.ok(close);
+ assert.deepEqual(buttons.filter(b=>b!==close).slice(1).map(b=>b.props['aria-label']),['Zoom out','Fit to window','Zoom in']);
+ assert.equal(dialog.props['aria-label'],'First figure');assert.equal(close.props.autoFocus,undefined);
  const attrs=new Map();element.setAttribute=(name,value)=>attrs.set(name,value);
- buttons[0].props.onClick();assert.equal(element.open,true);assert.equal(buttons[1].props.ref.current.focusCount,1);
+ buttons[0].props.onClick();assert.equal(element.open,true);assert.equal(close.props.ref.current.focusCount,1);
  assert.equal(attrs.get('closedby'),'any');
  element.getBoundingClientRect=()=>({top:10,left:10,right:200,bottom:200});
  const outside={target:element,currentTarget:element,clientX:4,clientY:7,pointerId:1,button:0};
@@ -81,5 +85,5 @@ test('first-figure modal keeps native dialog semantics, focuses close on opening
  dialog.props.onPointerDown(inside);dialog.props.onPointerUp(outside);assert.equal(element.open,true);
  dialog.props.onPointerDown(outside);dialog.props.onPointerCancel();dialog.props.onPointerUp(outside);assert.equal(element.open,true);
  dialog.props.onPointerDown(outside);dialog.props.onPointerUp(outside);assert.equal(element.open,false);
- buttons[0].props.onClick();buttons[1].props.onClick();assert.equal(element.open,false);h.unmount();assert.equal(element.listeners.size,0);
+ buttons[0].props.onClick();close.props.onClick();assert.equal(element.open,false);h.unmount();assert.equal(element.listeners.size,0);
 });

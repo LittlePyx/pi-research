@@ -1,12 +1,14 @@
+import {isAbstractPlaceholder} from "../../../lib/abstract-integrity";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { readAbstractRecovery, recoverPaperAbstract, type Recovery } from "../../../lib/abstract-recovery";
 import { isCoreReadingExcerpt, selectReadingExcerpt, type ExcerptPaper, type FulltextExcerptClaim } from "../../../lib/paper-reading-excerpt";
 import { quantumEditorial } from "../../../lib/quantum-experiment-preview.mjs";
 import { readingCriteria } from "../../../lib/scope-citations";
+import { reviewRefreshFromEvidence } from "../../../lib/paper-review-refresh";
 import { readingGap } from "../../../lib/reading-gap";
 
 function readOwnedPaper(db: ReturnType<typeof getDatabase>, spaceId: string, paperId: string, userId: string) {
-  return db.prepare(`SELECT p.doi, p.url, p.source, v.preprint_url AS preprintUrl, COALESCE(i.abstract_text, '') AS abstractText, i.analysis_source AS analysisSource,
+  return db.prepare(`SELECT p.doi, p.url, p.source, v.preprint_url AS preprintUrl, COALESCE(i.abstract_text, '') AS abstractText, i.analysis_source AS analysisSource, i.llm_recommended AS llmRecommended,
       COALESCE(i.verification_status, '') AS verificationStatus, COALESCE(i.verification_json, '{}') AS verificationJson,
       COALESCE(i.method_zh, '') AS methodZh, COALESCE(i.method_en, '') AS methodEn,
       COALESCE(i.contribution_zh, '') AS contributionZh, COALESCE(i.contribution_en, '') AS contributionEn
@@ -14,7 +16,7 @@ function readOwnedPaper(db: ReturnType<typeof getDatabase>, spaceId: string, pap
     LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
     LEFT JOIN paper_publication_versions v ON v.paper_id = p.id AND v.space_id = p.space_id
     WHERE p.id = ? AND p.space_id = ? AND s.owner_user_id = ? LIMIT 1`)
-    .bind(paperId, spaceId, userId).first<ExcerptPaper & { analysisSource: string | null }>();
+    .bind(paperId, spaceId, userId).first<ExcerptPaper & { analysisSource: string | null; llmRecommended: number | null }>();
 }
 
 type ReadingPaper = NonNullable<Awaited<ReturnType<typeof readOwnedPaper>>>;
@@ -29,7 +31,8 @@ function savedEditorialExcerpt({ doi, abstractText, analysisSource }: ReadingPap
   return Response.json({ paper: { abstractText, analysisSource, readingSummary }, recovery: null }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
-async function readingResponse(db: ReturnType<typeof getDatabase>, spaceId: string, paperId: string, paper: ReadingPaper, recovery: Recovery | null) {
+async function readingResponse(db: ReturnType<typeof getDatabase>, spaceId: string, paperId: string, paper: ReadingPaper, recovery: Recovery | null, includeReview: boolean) {
+  if (isAbstractPlaceholder(paper.abstractText)) paper = {...paper, abstractText: ""};
   const claims = await db.prepare(`SELECT c.kind, c.evidence_quote AS quote, c.claim_zh AS claimZh, c.claim_en AS claimEn,
       c.section_label AS section, c.locator, COALESCE(NULLIF(c.source_url,''), d.source_url) AS url
     FROM paper_evidence_documents d JOIN paper_evidence_claims c
@@ -41,8 +44,18 @@ async function readingResponse(db: ReturnType<typeof getDatabase>, spaceId: stri
   const readingSummary = selectReadingExcerpt(paper, recoveredUrl, claims.results);
   const criteria=readingCriteria(paper);
   const gap=readingGap(paper);
+  // Only the full reader requests this. A failed status lookup should not
+  // hide a readable paper. The client can still use the standalone endpoint.
+  const review = includeReview && paper.analysisSource === "deepseek"
+    ? await reviewRefreshFromEvidence(db, spaceId, paperId, {
+        abstract_text: paper.abstractText,
+        analysis_source: paper.analysisSource,
+        llm_recommended: paper.llmRecommended,
+        verification_json: paper.verificationJson,
+      }, recovery?.status === "found" && Boolean(recovery.source_url)).catch(() => undefined)
+    : undefined;
   return Response.json({ paper: { abstractText: paper.abstractText, analysisSource: paper.analysisSource, readingSummary,
-    ...(gap?{gap}:{}), ...(criteria.length?{criteria}:{}) }, recovery },
+    ...(gap?{gap}:{}), ...(criteria.length?{criteria}:{}) }, recovery, review },
     { headers: { "Cache-Control": "private, no-store" } });
 }
 
@@ -59,7 +72,7 @@ export async function GET(request: Request) {
   const excerpt = savedEditorialExcerpt(paper);
   if (excerpt) return excerpt;
   const recovery = await readAbstractRecovery(db, spaceId, paperId);
-  return readingResponse(db, spaceId, paperId, paper, recovery);
+  return readingResponse(db, spaceId, paperId, paper, recovery, url.searchParams.get("review") === "1");
 }
 
 export async function POST(request: Request) {
@@ -67,7 +80,7 @@ export async function POST(request: Request) {
   if (!user) return Response.json({ error: "Authentication required" }, { status: 401 });
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin) return Response.json({ error: "Invalid origin" }, { status: 403 });
-  let input: { spaceId?: string; paperId?: string };
+  let input: { spaceId?: string; paperId?: string; review?: boolean };
   try { input = await request.json(); } catch { return Response.json({ error: "Invalid request" }, { status: 400 }); }
   if (!input || typeof input !== "object") return Response.json({ error: "Invalid request" }, { status: 400 });
   const { spaceId, paperId } = input;
@@ -80,5 +93,5 @@ export async function POST(request: Request) {
   const recovery = await recoverPaperAbstract(db, spaceId, paperId);
   const paper = await readOwnedPaper(db, spaceId, paperId, user.userId);
   if (!paper) return Response.json({ error: "Paper not found" }, { status: 404 });
-  return readingResponse(db, spaceId, paperId, paper, recovery);
+  return readingResponse(db, spaceId, paperId, paper, recovery, input.review === true);
 }

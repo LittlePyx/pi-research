@@ -20,18 +20,33 @@ async function insight(db:D1Database,spaceId:string,paperId:string) {
   return db.prepare(`SELECT abstract_text,${fields.join(',')},analysis_source,llm_recommended FROM paper_insights WHERE space_id=? AND paper_id=?`).bind(spaceId,paperId).first<Insight>();
 }
 export async function readReviewRefresh(db:D1Database,spaceId:string,paperId:string) {
-  const paper=await insight(db,spaceId,paperId);
+  return reviewRefreshFromEvidence(db,spaceId,paperId,await insight(db,spaceId,paperId));
+}
+
+type ReviewEvidence = {
+  abstract_text: string;
+  analysis_source?: string|number|null;
+  llm_recommended?: string|number|null;
+  verification_json?: string|number;
+};
+
+// Use the same saved abstract as the reading page. No draft, source snapshot,
+// lock token or generated review is needed to decide whether an update is due.
+export async function reviewRefreshFromEvidence(
+  db:D1Database, spaceId:string, paperId:string,
+  paper:ReviewEvidence|null, recoveredAbstract?:boolean,
+) {
   const eligible=Boolean(paper&&paper.analysis_source==='deepseek'&&paper.llm_recommended&&paper.abstract_text.length>=120&&!isPossiblyTruncatedAbstract(paper.abstract_text));
   if(!paper||!eligible)return {eligible:false,needsRefresh:false,status:'unavailable',retryAt:0};
   const revision=await evidenceRevision(paper.abstract_text);
-  const row=await db.prepare('SELECT * FROM paper_review_refresh WHERE space_id=? AND paper_id=? AND revision=?').bind(spaceId,paperId,revision).first<RefreshState>();
+  const row=await db.prepare('SELECT status,retry_at,lease_until,attempts FROM paper_review_refresh WHERE space_id=? AND paper_id=? AND revision=?').bind(spaceId,paperId,revision).first<Pick<RefreshState,'status'|'retry_at'|'lease_until'|'attempts'>>();
   let reviewedRevision:string|undefined;
   try {
     const value=JSON.parse(String(paper.verification_json))?.evidenceRevision;
     if(typeof value==='string'&&/^[a-f0-9]{64}$/.test(value))reviewedRevision=value;
   } catch { /* Earlier reviews may have no evidence fingerprint. */ }
-  const recovered=!(row||reviewedRevision)&&await db.prepare("SELECT 1 AS found FROM paper_abstract_recovery WHERE space_id=? AND paper_id=? AND status='found' AND source_url<>''")
-    .bind(spaceId,paperId).first<{found:number}>();
+  const recovered=!(row||reviewedRevision)&&(recoveredAbstract ?? await db.prepare("SELECT 1 AS found FROM paper_abstract_recovery WHERE space_id=? AND paper_id=? AND status='found' AND source_url<>''")
+    .bind(spaceId,paperId).first<{found:number}>());
   const needsRefresh=row?row.status!=='ready':reviewedRevision?reviewedRevision!==revision:Boolean(recovered);
   return {eligible,needsRefresh,status:row?.status||'pending',retryAt:row?.retry_at||0,busy:!!row&&row.lease_until>Date.now(),attempts:row?.attempts||0,revision};
 }

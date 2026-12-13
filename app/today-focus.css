@@ -71,9 +71,34 @@
   border:1px solid #d3dce5; border-radius:8px; background:white; color:#263c50;
 }
 .pi-figure-dialog::backdrop { background:#132c35a6; }
-.pi-figure-dialog img { width:100%; max-height:65vh; object-fit:contain; }
 .pi-figure-dialog p { font-size:14px; line-height:1.7; }
-.pi-figure-dialog .pi-figure-close { display:block; margin-left:auto; min-width:44px; min-height:44px; font-size:24px; }
+.pi-figure-dialog .pi-figure-controls {
+  display:flex; align-items:center; justify-content:space-between; gap:6px;
+  position:sticky; top:0; z-index:1; margin-bottom:8px; padding:2px;
+  background:#fff; border-bottom:1px solid #e1e7ef;
+}
+.pi-figure-controls [role=group] { display:flex; gap:2px; align-items:center; }
+.pi-figure-dialog .pi-figure-controls button {
+  display:inline-grid; place-items:center; flex-shrink:0; width:auto; min-width:44px; min-height:44px;
+  margin:0; padding:0 6px; font-size:21px; font-weight:500; line-height:1.1;
+  background:#f1f5f9; color:#243b54; border:1px solid transparent; border-radius:7px; cursor:pointer;
+}
+.pi-figure-dialog .pi-figure-controls .pi-figure-close { background:transparent; font-size:24px; }
+.pi-figure-dialog .pi-figure-controls button span {
+  min-width:4ch; font-size:14px; color:inherit; font-variant-numeric:tabular-nums; line-height:1.4;
+}
+.pi-figure-dialog .pi-figure-controls button:hover:enabled { background:#e0ebf8; }
+.pi-figure-dialog .pi-figure-controls button:disabled { color:#788694; background:#f8fafc; cursor:default; }
+.pi-figure-dialog :is(.pi-figure-controls button,.pi-figure-pan):focus-visible { outline:2px solid #1759af; outline-offset:-2px; }
+.pi-figure-pan { max-width:100%; overflow:auto; max-height:58vh; max-height:58dvh; }
+.pi-figure-pan[data-zoomed=true] { cursor:grab; overscroll-behavior:contain; user-select:none; }
+.pi-figure-pan[data-zoomed=true]:active { cursor:grabbing; }
+.pi-figure-dialog .pi-figure-pan .pi-figure-images { width:calc(100% * var(--pi-zoom)); max-width:none; }
+.pi-figure-dialog .pi-figure-pan img {
+  display:block; width:100%; height:auto; max-height:calc(58vh * var(--pi-zoom));
+  max-height:calc(58dvh * var(--pi-zoom)); object-fit:contain;
+}
+.pi-figure-dialog .pi-figure-tip { font-size:13px; color:#476079; line-height:1.5; margin-top:6px; }
 @media(max-width:700px) {
  .v2-app.pi-workspace .pi-focus-today.pi-today-home .pi-reading-poster,
  .v2-app.pi-workspace .pi-focus-today.pi-today-home .pi-reading-poster:has(.pi-poster-figure) { grid-template-columns:minmax(0,1fr); gap:24px; padding:30px 24px; }
@@ -172,6 +197,9 @@
 .pi-edition-windows ul { margin:.2rem 0 0; padding-inline-start:1.25rem; color:#355979; }
 .pi-edition-windows dd>span { display:block; color:#894006; }
 .pi-edition-windows small { display:block; font-size:13px; line-height:1.7; color:#4a6179; }
+.pi-edition-windows .pi-window-completed,.pi-edition-windows .pi-window-gap { display:block; }
+.pi-edition-windows .pi-window-gap { margin-bottom:.3rem; }
+.pi-task-brief-evidence .pi-partial-queries { color:#894006; }
 .pi-task-brief-evidence:focus-visible { outline:2px solid #587d99; outline-offset:5px; }
 .pi-task-brief-evidence summary { overflow-wrap:anywhere; }
 .v2-app.pi-workspace .pi-task-brief-evidence article>button,.pi-task-brief-evidence article>a { display:inline-block; min-height:44px; padding:10px 12px; margin:8px 12px 0 0; border:1px solid #c7d3df; border-radius:4px; background:none; color:#315d80; font-size:14px; text-decoration:none; cursor:pointer; }
@@ -223,7 +251,8 @@
 @media(max-width:700px) { .pi-today-continuation>span { -webkit-line-clamp:2; line-clamp:2; }.v2-app.pi-workspace .pi-today-continuation>button { max-width:100%; } }
 
 .pi-library-pagination { display:flex; align-items:center; justify-content:center; gap:18px; padding:24px 0; }
-.pi-library-pagination span { font-size:14px; color:#6c7e8b; }
+.v2-library-paper-meta .pi-publication-date { white-space:nowrap; }
+.pi-library-pagination span { font-size:14px; color:#526476; }
 .v2-app.pi-workspace .pi-library-pagination button { min-height:44px; padding:8px 14px; border:1px solid #c7d3df; border-radius:5px; background:#f8fafc; color:#315d80; font-size:14px !important; cursor:pointer; }
 .pi-library-pagination button:disabled { opacity:.5; cursor:default; }
 @media(max-width:640px) { .pi-library-pagination { gap:10px; }.pi-library-pagination span { font-size:12px; } }
@@ -341,3 +370,41 @@
 .v2-app.pi-workspace .pi-today-alerts li small,.pi-today-legacy-brief time { font-size:13px; color:#4c5d70; }
 .v2-app.pi-workspace .pi-focus-today .pi-paper-abstract-evidence { scroll-margin-top:80px; margin-top:6px; }
 .v2-app.pi-workspace .pi-focus-today .pi-paper-abstract-evidence article { border-top:0; padding:8px 0; }
+
+/* The creation card is part of Today, so its controls must be usable even
+   before the optional route editor and the model status have arrived. */
+.pi-first-scan {
+  display:grid; gap:.6rem; max-width:48rem; min-width:0; margin:0 0 1.5rem;
+  padding:1.1rem 1.2rem; border:1px solid #dbe3ed; border-radius:.8rem;
+  background:#fff; color:#20344b; font:400 1rem/1.6 system-ui,sans-serif;
+  overflow-wrap:anywhere;
+}
+.pi-first-scan p { margin:0; font-size:.9rem; color:#415b76; }
+.pi-first-scan .pi-first-actions { display:flex; flex-wrap:wrap; gap:.5rem; }
+.pi-first-scan button {
+  cursor:pointer; max-width:100%; overflow-wrap:anywhere;
+  border:1px solid #c7d4e2; color:#25476d; background:#fff; border-radius:.45rem;
+  padding:.55rem .85rem; margin:0; font:inherit;
+}
+/* Keep both the glyph metrics and the target size independent of the
+   workspace font download and the generic compact button rule. */
+.v2-app.pi-workspace.pi-product .pi-first-scan button[type="button"] {
+  font-family:system-ui,sans-serif;
+  min-height:44px;
+}
+.pi-first-scan button:focus-visible { outline:2px solid #346eae; outline-offset:2px; }
+.pi-first-scan button.pi-first-primary {
+  color:#fff; background:#285079; border-color:#285079; font-weight:600;
+  width:10.5em;
+}
+.pi-first-scan:lang(zh) button.pi-first-primary { width:8.5em; }
+.pi-first-scan button.pi-first-primary:hover:enabled { background:#1e4164; }
+.pi-first-scan button.pi-first-primary:disabled { background:#58728c; border-color:#58728c; cursor:wait; }
+.pi-first-scan button.pi-first-identity {
+  width:fit-content; border:0; padding:.25rem 0; font-size:.85rem; text-align:start;
+  text-decoration:underline; text-underline-offset:.2em;
+}
+@media(max-width:540px) {
+  .pi-first-scan .pi-first-actions button { flex:1 1 auto; }
+  .pi-first-scan .pi-first-actions .pi-first-primary { flex-basis:100%; }
+}

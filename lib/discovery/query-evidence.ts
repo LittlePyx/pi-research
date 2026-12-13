@@ -1,3 +1,5 @@
+import { isAbstractPlaceholder, isPossiblyTruncatedAbstract } from "../abstract-integrity.ts";
+import { reviewableAbstract } from "./abstract-audit.ts";
 import { positiveResearchScope } from "./scope-language.ts";
 
 // Measure overlap across the specific concepts in one planned search. Index scores alone
@@ -21,7 +23,7 @@ export function queryEvidenceScorer(queries: string[]) {
 export function shortlistByQueryEvidence<T extends { title: string; abstractText: string }>(candidates: T[], queries: string[], limit: number) {
   if (limit <= 0) return [];
   const score = queryEvidenceScorer(queries);
-  return candidates.filter(candidate => candidate.abstractText.trim().length >= 120).map(candidate => ({
+  return candidates.filter(candidate => reviewableAbstract(candidate.abstractText)).map(candidate => ({
     candidate, coverage: score(candidate.title + " " + candidate.abstractText),
   })).filter(hit => hit.coverage >= 0.5).sort((a, b) => b.coverage - a.coverage)
     .slice(0, limit).map(hit => hit.candidate);
@@ -39,6 +41,8 @@ export function firstArrivalPriority(scope: string, queries: string[]) {
     return anchors.length ? anchors.filter(term => terms.has(term)).length / anchors.length : 0;
   };
   return (candidate: {title: string; abstractText: string}) => {
+    if (isPossiblyTruncatedAbstract(candidate.abstractText) || isAbstractPlaceholder(candidate.abstractText))
+      return {direct:false, score:0, evidence:""};
     const article = candidate.title + " " + candidate.abstractText;
     const usedAcronyms = new Set((article.match(/\b[A-Za-z][A-Za-z0-9]{1,7}\b/g) || []).map(term => term.toLowerCase()));
     const sections = candidate.abstractText.split(/(?<=[.!?。；;])\s+(?=[A-Z(])|[。；]/);

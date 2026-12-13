@@ -1,3 +1,4 @@
+import { publicationText } from "./publication-text.ts";
 export type ResearchRouteEvolutionStatus = "proposed" | "confirmed" | "dismissed" | "superseded";
 
 /**
@@ -117,7 +118,7 @@ export type SanitizedResearchRouteEvolution = {
 };
 
 function cleanText(value: unknown, limit: number) {
-  return String(value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
+  return publicationText(String(value || "")).slice(0, limit);
 }
 
 function stableHash(values: string[]) {

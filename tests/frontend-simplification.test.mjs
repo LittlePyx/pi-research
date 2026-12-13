@@ -83,7 +83,9 @@ test("library and paper detail keep reading primary while management and audit s
     readFile(cssUrl, "utf8"),
     readFile(new URL("../app/components/primary-library.tsx", import.meta.url), "utf8"),
   ]);
-  const paperDetail = app.slice(app.indexOf('{view === "paper-detail" &&'), app.indexOf('</main>', app.indexOf('{view === "paper-detail" &&')));
+  const reader = app.indexOf('<main className="v2-page v2-paper-detail pi-paper-workspace">');
+  assert.ok(reader >= 0, "the loaded reader must have its own workspace");
+  const paperDetail = app.slice(reader, app.indexOf('</main>', reader));
   const paperHead = paperDetail.slice(paperDetail.indexOf('<section className="v2-paper-head">'), paperDetail.indexOf('<div className="v2-paper-detail-grid">'));
   const toolbar=paperDetail.slice(paperDetail.indexOf('<div className="pi-paper-toolbar">'),paperDetail.indexOf('<div className="v2-paper-detail-grid">'));
 

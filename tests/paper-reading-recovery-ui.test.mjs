@@ -38,3 +38,66 @@ test('source diagnostics distinguish unavailable, absent and legacy outcomes wit
  const value=JSON.stringify([{source:'crossref',outcome:'source_error'},{source:'crossref',outcome:'not_found'},{source:'openalex',outcome:'not_found'},'arxiv',{source:'constructor',outcome:'unknown'},{source:'<script>',outcome:'not_found'}]);
  assert.equal(presentation.abstractRecoverySummary(value,'zh'),'Crossref：暂不可访问 · OpenAlex：未返回匹配摘要 · arXiv：结果未记录');assert.equal(presentation.abstractRecoverySummary('invalid','en'),'');
 });
+
+test('review status waits for the current evidence and excludes papers without a model review',async()=>{
+ const h=harness();
+ h.props.onReviewUpdated=async()=>{};
+ h.render();
+ assert.ok(h.requests.shift().init.signal.aborted);
+ assert.ok(h.requests[0].url.endsWith("&review=1"));
+ const status={eligible:true,status:"ready",retryAt:0,needsRefresh:false};
+ const refresh=()=>h.nodes().filter(node=>node.props?.onUpdated===h.props.onReviewUpdated);
+ assert.equal(refresh().length,0,'no request while the first abstract is pending');
+ const full='A complete abstract with a statement of hypotheses and results. '.repeat(8).trim();
+ h.requests.shift().resolve({paper:{analysisSource:'deepseek',abstractText:full},review:status});
+ await settle();h.render();
+ assert.equal(refresh().length,1);
+ assert.equal(refresh()[0].props.paperId,'p');
+ assert.deepEqual(refresh()[0].props.initialStatus,status);
+ h.props.paperId='added';h.render();
+ assert.equal(refresh().length,0);
+ h.requests.shift().resolve({paper:{analysisSource:'library',abstractText:full}});
+ await settle();h.render();
+ assert.equal(refresh().length,0);
+ h.props.paperId='recovered';h.render();
+ h.requests.shift().resolve({paper:{analysisSource:'deepseek',abstractText:''}});
+ await settle();h.render();
+ assert.equal(refresh().length,0,'a recovery request is in progress');
+ assert.equal(h.requests.length,1);
+ assert.equal(JSON.parse(h.requests[0].init.body).review,true);
+ h.requests.shift().resolve({paper:{analysisSource:'deepseek',abstractText:full},recovery:{status:'found'}});
+ await settle();h.render();
+ assert.equal(refresh().length,1);
+ assert.equal(refresh()[0].props.paperId,'recovered');
+ assert.equal(refresh()[0].props.initialStatus,undefined);
+ h.props.paperId='short-confirmed';h.render();
+ h.requests.shift().resolve({paper:{analysisSource:'deepseek',abstractText:full.slice(0,230)},recovery:{status:'found'}});
+ await settle();h.render();
+ assert.equal(h.requests.length,0);
+ assert.equal(refresh().length,1);
+ h.props.paperId='held';h.render();
+ h.requests.shift().resolve({paper:{analysisSource:'deepseek',abstractText:full.slice(0,230)}});
+ await settle();h.render();
+ assert.equal(h.requests.length,1,'a short unconfirmed abstract still needs recovery');
+ assert.equal(refresh().length,0);
+});
+
+test('a legacy found status never turns incomplete math into a recovered or reviewed result',async()=>{
+ const fragment='We estimate the lower bound with finite alphabets. '.repeat(10)+'The proof applies to $n$ symbols when $R';
+ const h=harness();
+ h.requests.shift().resolve({paper:{abstractText:fragment,analysisSource:'deepseek'},recovery:{status:'found',source_url:'',retry_at:0}});
+ await settle();h.render();
+ assert.equal(h.requests.length,1);
+ assert.doesNotMatch(h.text(),/摘要已补到/);
+ assert.match(h.text(),/摘要可能被截断/);
+ h.requests.shift().resolve({paper:{abstractText:fragment,analysisSource:'deepseek'},recovery:{status:'source_error',retry_at:101000,
+   attempted_json:JSON.stringify([{source:'datacite',outcome:'truncated'},{source:'arxiv',outcome:'timeout'}])}});
+ await settle();h.render();
+ assert.match(h.text(),/材料不足/);assert.match(h.text(),/arXiv：请求超时/);
+ assert.doesNotMatch(h.text(),/摘要已补到/);
+ h.advance(1051);h.nodes().find(n=>n.type==='button').props.onClick();h.render();
+ const found={paper:{abstractText:fragment+'<C$.'},recovery:{status:'found',source_url:'https://arxiv.org/abs/2301.12345',retry_at:0}};
+ h.requests.shift().resolve(found);await settle();h.render();
+ assert.match(h.text(),/摘要已补到/);assert.match(h.text(),/arXiv 预印本/);
+ assert.doesNotMatch(h.text(),/暂不用于评审/);
+});

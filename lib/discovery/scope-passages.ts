@@ -1,3 +1,5 @@
+import { linkedBlockProof, needsBlockProof } from "./algorithm-proof.ts";
+import { hasGraphTestPassage } from "../direct-measurement.ts";
 import { normalizeWorkTitle } from "./arxiv.ts";
 import { cavityExperimentScope, comparableScopeText } from "./scope-concepts.ts";
 import { storageApparatus, storageParameter, storageParameterValue } from "./storage-frequency.ts";
@@ -116,7 +118,7 @@ function* articleBlocks(html:string) {
     if (depth) {
       if (tag.startsWith("<div")) depth++;
       if (tag.startsWith("</div") && !--depth && match.index-start<180_000)
-        yield {fragment,content:html.slice(start,match.index),theorem:true};
+        yield {fragment,content:html.slice(start,match.index),theorem:true,offset:start};
       continue;
     }
     const opening=tag.slice(0,tag.indexOf(">"));
@@ -127,7 +129,7 @@ function* articleBlocks(html:string) {
       fragment=id;
       depth=1;
     } else if (tag.startsWith("<p ") && /\bltx_p\b/.test(opening) && tag.length<=65_000) {
-      yield {fragment:id,content:tag,theorem:false};
+      yield {fragment:id,content:tag,theorem:false,offset:match.index};
     }
   }
 }
@@ -143,6 +145,7 @@ export function passageRank(text:string,theorem:boolean,terms:Set<string>,scope:
   if (/\b(?:we |our |in this (?:paper|work)|here[, ])/.test(s.toLowerCase())) score+=2;
   if (/derived|establish|we (?:show|prove|obtain|demonstrate)|measured|we (?:achieve|report)|reconstruction/iu.test(s)) score+=3;
   if (theorem) { score+=2; kind="theorem"; }
+  if (!theorem && hasGraphTestPassage(scope,s)) { score+=10; kind="graph-test"; }
   if (/误差|收敛|界|证明|bound|prove|error|convergen/iu.test(scope)) {
     if (theorem && /(?:\\leq?|≤|<).{0,100}\(?1\s*\+\s*(?:\\?(?:var)?epsilon|ε)|relative[- ]error|convergence rate/iu.test(s)) score+=9;
     if (theorem && /block|随机块/iu.test(scope) && /block size|initiali[sz]ed with.{0,90}matrix.{0,80}\\times\s*(?!1)|Gaussian matrix/iu.test(s)) score+=5;
@@ -175,6 +178,64 @@ export function passageRank(text:string,theorem:boolean,terms:Set<string>,scope:
   return score>=5 ? {score,kind} : null;
 }
 
+// LaTeXML numbers algorithms in figures. Take the whole figure only when
+// the authors' statement links to that exact number and is immediately
+// followed by the theorem it introduces. No snippets from other sections.
+function linkedPassages(content:string,paragraph:{text:string;html:string;fragment:string},theorem:{text:string;fragment:string}) {
+  if(!/Algorithm\s+\d.{0,8}converges/iu.test(paragraph.text))return;
+  // The link on the actual claim must name the algorithm. Another link
+  // in the same paragraph could point to a baseline or a different step.
+  const refs=[...paragraph.html.matchAll(/<a\b[^>]*\shref="#([^"]+)"[^>]*>[\s\S]*?<\/a>/gi)]
+    .filter(ref=>/^Algorithm\s+\d+(?:\.\d+)?$/iu.test(publicationText(ref[0])) &&
+      /^converges\b/iu.test(publicationText(paragraph.html.slice(ref.index+ref[0].length))));
+  if(refs.length!==1)return;
+  const id=refs[0][1], label=publicationText(refs[0][0]);
+  if(!anchor.test(id) || !paragraph.text.includes(label+" converges"))return;
+  const anchors=new Set([id,paragraph.fragment,theorem.fragment]);
+  const seen=new Set<string>();
+  for(const attr of content.matchAll(/\sid=(["'])([^"']+)\1/gi)) {
+    if(!anchors.has(attr[2]))continue;
+    if(seen.has(attr[2]))return;
+    seen.add(attr[2]);
+  }
+  if(seen.size!==3)return;
+  const matches:Passage[][]=[];
+  for (const figure of content.matchAll(/<figure\b([^>]*\bltx_float_algorithm\b[^>]*)>[\s\S]*?<\/figure>/gi)) {
+    if(figure[1].match(/\sid="([^"]+)"/)?.[1]!==id || figure[0].length>65_000)continue;
+    const method={fragment:id,text:publicationText(figure[0])};
+    if(!method.text.startsWith(label+" "))continue;
+    const parts=[method,paragraph,theorem];
+    if(new Set(parts.map(b=>b.fragment)).size!==3 || parts.some(b=>b.text.length<60||b.text.length>1800) ||
+      parts.reduce((s,b)=>s+b.text.length,0)>3500 || !linkedBlockProof(method.text,paragraph.text,theorem.text))continue;
+    matches.push(parts.map(({text,fragment},i)=>({text,fragment,score:3-i,kind:["algorithm","rate","theorem"][i]})));
+  }
+  return matches.length===1?matches[0]:undefined;
+}
+
+// Match only the converter's back link outside the article. An ordinary
+// citation to another arXiv paper is not an identity assertion.
+function documentTitle(html:string,content:string,canonicalId:string,url:string,expected:string) {
+  const id=url.slice("https://arxiv.org/html/".length);
+  const declared=canonicalId.match(/^(?:arxiv:|(?:doi:)?10\.48550\/arxiv\.)(.+)$/iu)?.[1];
+  if(declared && declared.replace(/v\d+$/iu,"").toLowerCase()!==id)return "";
+  const head=html.slice(0,html.search(/<article\b[^>]*\bltx_document\b/iu))
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>|<!--[\s\S]*?-->/giu,"");
+  const links=[...head.matchAll(/<a\s[^>]*\btitle=["']Back to abstract page["'][^>]*>/giu)];
+  if(links.some(([tag])=>{
+    const href=tag.match(/\shref=["'](?:https:\/\/arxiv\.org)?\/abs\/([^"']+)["']/iu)?.[1];
+    return href?.replace(/v\d+$/iu,"").toLowerCase()!==id;
+  }))return "";
+  const heading=content.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/iu)?.[1].split(/<span\b[^>]*\bltx_pubnotes\b/iu,1)[0];
+  const full=publicationText(heading||html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/iu)?.[1]||"");
+  if(comparableTitle(full)===comparableTitle(expected) || !heading || links.length!==1 || heading.length>4000)return full;
+  // Some LaTeXML headings append a dedication on a separate line.
+  // Require a complete title span, an explicit line break and a plain
+  // dedicatory sentence. Never accept partial titles or free-form suffixes.
+  const span=heading.match(/^\s*<span\b[^>]*\bltx_text\b[^>]*>([\s\S]*?<br\b[^>]*>)\s*<\/span>\s*Dedicated to ([^<>]{4,200})\s*(?:<br\b[^>]*>\s*)*$/iu);
+  if(!span || !/^(?:the memory of [\p{L}\p{M} .’'-]+|[\p{L}\p{M} .’'-]+ on the occasion of (?:his|her|their) \d+(?:st|nd|rd|th) (?:birthday|anniversary))\.?$/iu.test(span[2].trim()))return full;
+  return publicationText(span[1]);
+}
+
 export function extractScopeSource(html:string,paper:{canonicalId:string;title:string},url:string,scope:string):ScopeSource {
   const result:ScopeSource={canonicalId:paper.canonicalId,title:paper.title,url,status:"unavailable",units:[]};
   if (!htmlUrl.test(url) || html.length>2_000_000) return result;
@@ -182,8 +243,7 @@ export function extractScopeSource(html:string,paper:{canonicalId:string;title:s
   if (!article) return result;
   const safe=article.replace(/<(script|style|aside|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi,"");
   const content=safe.split(/<(?:section|div)[^>]*\bltx_bibliography\b/i,1)[0];
-  const title=publicationText(content.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1].split(/<span\b[^>]*\bltx_pubnotes\b/i,1)[0]||
-    html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]||"");
+  const title=documentTitle(html,content,paper.canonicalId,url,paper.title);
   if (!title || comparableTitle(title)!==comparableTitle(paper.title)) return {...result,status:"title_mismatch"};
   const terms=new Set(normalizeWorkTitle(scope+" "+title).split(" ").filter(w=>w.length>4));
   const matches:Passage[]=[];
@@ -191,8 +251,17 @@ export function extractScopeSource(html:string,paper:{canonicalId:string;title:s
     const row=storageTableRow(content+"\n"+verifiedSupplement(safe,title));
     if(row)matches.push(row);
   }
+  const prove=needsBlockProof(scope);
+  let previous:{fragment:string;text:string;html:string;end:number}|undefined;
   for (const block of articleBlocks(content)) {
     const text=publicationText(block.content);
+    if(prove){
+      if(block.theorem && previous && /^(?:\s|<\/div>)*$/iu.test(content.slice(previous.end,block.offset))){
+        const linked=linkedPassages(content,previous,{text,fragment:block.fragment});
+        if(linked)return rankedScopeSource(result,linked);
+      }
+      previous=block.theorem?undefined:{text,fragment:block.fragment,html:block.content,end:block.offset+block.content.length};
+    }
     const rank=passageRank(text,block.theorem,terms,scope);
     if (rank) matches.push({...rank,text,fragment:block.fragment});
   }

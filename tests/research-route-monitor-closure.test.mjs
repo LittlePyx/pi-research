@@ -21,7 +21,7 @@ test("route, gap, synthesis, and citation-network discoveries share the daily qu
   assert.match(networkRoute, /enqueueNetworkReviewCandidates\(database, spaceId, seedRows, candidates, expansionKey\)/);
   assert.match(networkRoute, /sourceKey: "research-route:network"/);
   assert.match(queue, /never marks a paper recommended and never/);
-  assert.match(queue, /WHERE paper_insights\.analysis_source IN \('metadata', 'route-gap'\)/);
+  assert.match(queue, /WHERE paper_insights\.analysis_source IN \('metadata', 'route-gap', 'library'\)/);
   assert.doesNotMatch(queue, /llm_recommended[^\n]+VALUES[^\n]+1/);
   assert.match(mapRoute, /RESEARCH_ROUTE_REVIEW_QUEUE_COUNTS_SQL/);
   assert.match(mapRoute, /RESEARCH_ROUTE_DISCOVERY_EFFECT_SQL/);

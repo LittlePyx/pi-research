@@ -52,7 +52,28 @@ test("the saved key is verified with a real non-thinking completion, then stored
   assert.equal(h.timers.size, 0);
 });
 
-test("only startup can reuse a recent successful probe, a manual failure immediately invalidates it",async()=>{
+test("cold, repeated and legacy startup reads never contact the provider",async()=>{
+  const h=harness([models,chat]);
+  const saved=h.request("GET");
+  for (const query of ["", "?reuse=1", "?verify=1&reuse=1", "?verify=1&reuse=1"]) {
+    const url=new URL(saved.url);
+    url.search=query;
+    const response=await h.route.GET(new Request(url,{headers:saved.headers}));
+    assert.equal(response.status,200);
+    const instance=await response.json();
+    assert.equal(instance.configured,true);
+    assert.equal(instance.verified,false);
+    assert.equal(instance.provider,"deepseek");
+    assert.equal(response.headers.get("set-cookie"),null);
+    assert.equal(JSON.stringify(instance).includes(key),false);
+    assert.equal(h.calls.length,0);
+  }
+  const checked=await h.route.GET(saved);
+  assert.equal((await checked.json()).verified,true);
+  assert.equal(h.calls.length,2);
+});
+
+test("only explicit retries recheck a saved connection after a balance failure",async()=>{
   const h=harness([models,chat,()=>new Response(null,{status:402}),models,chat]);
   const automatic=()=>new Request(h.request("GET").url+"&reuse=1",{headers:h.request("GET").headers});
   assert.equal((await h.route.POST(h.request())).status,200);
@@ -60,18 +81,24 @@ test("only startup can reuse a recent successful probe, a manual failure immedia
   assert.equal(h.calls.length,2);
   const manual=await h.route.GET(h.request("GET"));
   assert.equal((await manual.json()).error,"deepseek_insufficient_balance");
-  assert.equal((await h.route.GET(automatic())).status,200);
+  assert.equal((await (await h.route.GET(automatic())).json()).verified,false);
+  assert.equal(h.calls.length,3);
+  assert.equal((await (await h.route.GET(h.request("GET"))).json()).verified,true);
   assert.equal(h.calls.length,5);
   assert.doesNotMatch(JSON.stringify(h.logs),new RegExp(key));
 });
 
-test("deleting a browser credential clears the startup shortcut",async()=>{
+test("removing the key and a stale tab reading status cannot run inference",async()=>{
   const h=harness([models,chat,()=>new Response(null,{status:401})]);
   await h.route.POST(h.request());
-  await h.route.DELETE(h.request("DELETE"));
+  const removal=await h.route.DELETE(h.request("DELETE"));
+  assert.match(removal.headers.get("set-cookie"),/Max-Age=0/);
   const delayedTab=new Request(h.request("GET").url+"&reuse=1",{headers:h.request("GET").headers});
   const result=await h.route.GET(delayedTab);
-  assert.equal((await result.json()).error,"deepseek_credential_invalid");
+  assert.equal((await result.json()).verified,false);
+  assert.equal(h.calls.length,2);
+  const explicit=await h.route.GET(h.request("GET"));
+  assert.equal((await explicit.json()).error,"deepseek_credential_invalid");
   assert.equal(h.calls.length,3);
 });
 

@@ -2,9 +2,11 @@
 
 import { useId, useRef, useState, type ReactNode } from "react";
 import { archiveQualityStagePresentation, isRecommendationQualityStage } from "../../lib/discovery-archive-semantics.mjs";
+import { LibraryAdd } from "./library-add";
 import { LibraryExport } from "./library-export";
 import { InterfaceIcon } from "./interface-icon";
 import { MathText } from "./math-text";
+import { publicationDateLabel } from "../../lib/workspace-time";
 import type {RouteSelection} from './use-route-selection';
 import {comparisonEligibilityText,type ComparisonEligibility} from '../../lib/comparison-eligibility';
 import {curatedPaperThumbnail,type PaperThumbnail} from "../../lib/paper-thumbnail";
@@ -86,6 +88,10 @@ type PrimaryLibraryProps<Paper extends LibraryPaper> = {
   onTag: (tag: LibraryTag) => void;
   onClearAll: () => void;
   onOpen: (paper: Paper) => void;
+  canAdd:boolean;
+  adding:boolean;
+  onAdding:(open:boolean)=>void;
+  onLibraryAdded:()=>void;
   onExploreGraph: (paper: Paper, mode?: 'similarity') => void;
   onReadingStatus: (paper: Paper, status: ReadingStatus) => void;
   onRelevant: (paper: Paper) => void;
@@ -95,11 +101,6 @@ type PrimaryLibraryProps<Paper extends LibraryPaper> = {
   onShare?: (paper: Paper) => void;
   onLoadMore: () => void;
 };
-
-function formatPaperDate(value: string | null, locale: Locale) {
-  if (!value) return locale === "zh" ? "日期未提供" : "Date unavailable";
-  return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", { year: "numeric", month: "short", day: "numeric" }).format(new Date(value));
-}
 
 function recommendationTierLabel(tier: LibraryPaper["recommendationTier"], locale: Locale) {
   if (tier === "must_read") return locale === "zh" ? "今日必读" : "Must read";
@@ -141,12 +142,20 @@ function LibraryThumbnail({thumbnail,locale,onOpen,onUnavailable}:{thumbnail:Pap
 export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibraryProps<Paper>) {
   const { locale, labels, page } = props;
   const searchInput=useRef<HTMLInputElement>(null);
+  const opener=useRef<HTMLButtonElement>(null),additionId=useId();
+  const canAdd=props.canAdd&&!props.demo&&!!props.spaceId, addingHere=canAdd&&props.adding;
+  const trulyEmpty=canAdd&&!props.collection&&!props.search.trim()&&props.allFilterActive&&props.tag==="all";
+  const openAdd=()=>{
+    props.onAdding(true);
+    if(addingHere)document.getElementById(additionId)?.querySelector("input")?.focus();
+  };
   const zh=locale==="zh",total=props.total,offset=props.demo?page.offset:page.data?.offset??page.offset;
   const start=offset+1,end=Math.min(offset+props.papers.length,total??0);
   const resultCount=total===undefined
     ? page.error?(zh?"全库查询暂未成功":"Library search unavailable"):(zh?"正在查询全库…":"Searching the library…")
     : total===0?(zh?"0 篇论文":"0 papers")
     : !props.papers.length?(zh?`本页无论文 · 共 ${total} 篇`:`No papers on this page · ${total} total`)
+    : total===1?(zh?"1 篇论文":"1 paper")
     : zh?`第 ${start}–${end} 篇 / 共 ${total} 篇`:`${start}–${end} of ${total} papers`;
   // An in-place refresh must not disable a valid page button between
   // pointerdown and click. Lock only while changing the displayed range.
@@ -164,8 +173,17 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
   const {list,thumbnails,recover}=useLibraryThumbnails(props.spaceId,props.visible&&!props.demo,figureRows);
   const rememberReading=useLibraryReturn(props.userId,props.spaceId,props.visible,!page.busy&&!page.error&&Boolean(page.data&&page.data.offset===page.offset),JSON.stringify([props.search,props.filter,props.sort,props.tag,page.offset,props.papers.map(p=>p.id)]));
   return <main hidden={!props.visible} className="v2-page v2-library-page pi-library-workspace">
-    {props.monitorReadNotice}
-    <section className="v2-page-head pi-library-heading"><div><p className="v2-kicker">{props.spaceName}</p><h1>{locale === "zh" ? "论文库" : "Library"}</h1></div><LibraryExport key={props.spaceId} spaceId={props.spaceId} locale={locale} figureAudit={!props.demo}/></section>
+    <section className="v2-page-head pi-library-heading"><div><p className="v2-kicker">{props.spaceName}</p><h1>{locale === "zh" ? "论文库" : "Library"}</h1></div>
+      <div className="pi-library-actions">
+        {canAdd&&<button type="button" className="pi-library-add-trigger" ref={opener} aria-label={zh?"添加论文":"Add paper"}
+          aria-expanded={addingHere} aria-controls={addingHere?additionId:undefined} onClick={openAdd}>
+          <span aria-hidden="true">＋ </span>{zh?"添加":"Add"}<span className="pi-library-add-suffix">{zh?"论文":" paper"}</span></button>}
+        <LibraryExport key={props.spaceId} spaceId={props.spaceId} locale={locale} figureAudit={!props.demo}/>
+      </div>
+    </section>
+    {props.visible&&addingHere&&<LibraryAdd<Paper> key={props.spaceId} id={additionId} spaceId={props.spaceId} locale={locale}
+      query={props.search} onOpen={props.onOpen} onSaved={props.onLibraryAdded}
+      onClose={()=>{props.onAdding(false);opener.current?.focus({preventScroll:true});}}/>}
     {props.collection&&<section className="pi-content-loading" aria-label={locale==='zh'?'补充路线材料':'Add route materials'}>
       <strong>{locale==='zh'?'从论文库补充路线材料':'Add material from the library'}</strong>
       {props.collection.onBack&&<button type="button" onClick={props.collection.onBack}>{locale==='zh'?'返回路线材料':'Back to route materials'}</button>}
@@ -200,6 +218,7 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
         onClick={()=>setComparisonPanel({spaceId:props.spaceId,open:!comparisonOpen})}>{zh?"比较选材":"Compare papers"}</button>}
     </div>
     {props.comparisonControls&&<div id={comparisonPanelId} hidden={!comparisonOpen}>{comparisonOpen&&props.comparisonControls}</div>}
+    {props.monitorReadNotice}
     {!props.demo&&page.error&&<div className="pi-library-query-error" role="alert">{total!==undefined&&(zh?"查询暂未更新，当前显示上次的结果。":"Showing results from the last successful query.")}<button type="button" onClick={page.retry}>{zh?"重试查询":"Retry search"}</button></div>}
     <div className="v2-library-list" ref={list}>
       {props.papers.map((paper) => {
@@ -224,7 +243,7 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
                 onChange={()=>{if(paper.canonicalId)props.comparisonSelection?.toggle({canonicalId:paper.canonicalId,title:paper.title});}}/>
               {compareHint&&<span id={managementId+'-comparison-hint'} className="v2-sr-only">{compareHint}</span>}
             </label>}
-            <button className="v2-library-paper-main" type="button" onClick={openPaper}><h2><MathText inline>{paper.title}</MathText></h2><p className="v2-library-paper-meta">{paper.authors} · {paper.venue} · {formatPaperDate(paper.publishedAt, locale)}</p><div className="v2-library-paper-flags"><span className={`v2-history-state ${paper.userState}`}>{paper.userState === "unseen" ? labels.unseen : paper.userState === "accepted" ? labels.accepted : paper.userState === "dismissed" ? labels.ignored : paper.userState === "snoozed" ? labels.snoozed : labels.seenPending}</span><span className={`v2-tier-badge ${paper.qualityStage === "recommended" ? paper.recommendationTier || "browse" : paper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{props.demo ? (zh ? "演示文献" : "Sample paper") : paper.analysisSource === "manual_editorial" ? (zh ? "人工选编" : "Editorial selection") : paper.qualityStage === "recommended" ? recommendationTierLabel(paper.recommendationTier || "browse", locale) : paper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(paper, locale) : archiveQualityStagePresentation(paper.qualityStage, locale).label}</span><span>{readingStatusLabel(paper.readingStatus || "unread", locale)}</span></div></button>
+            <button className="v2-library-paper-main" type="button" onClick={openPaper}><h2><MathText inline>{paper.title}</MathText></h2><p className="v2-library-paper-meta">{[paper.authors, paper.venue].filter(Boolean).join(" · ")}{(paper.authors || paper.venue) && " · "}<span className="pi-publication-date">{publicationDateLabel(paper.publishedAt, locale)}</span></p><div className="v2-library-paper-flags"><span className={`v2-history-state ${paper.userState}`}>{paper.userState === "unseen" ? labels.unseen : paper.userState === "accepted" ? labels.accepted : paper.userState === "dismissed" ? labels.ignored : paper.userState === "snoozed" ? labels.snoozed : labels.seenPending}</span><span className={`v2-tier-badge ${paper.qualityStage === "recommended" ? paper.recommendationTier || "browse" : paper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{props.demo ? (zh ? "演示文献" : "Sample paper") : paper.analysisSource === "manual_editorial" ? (zh ? "人工选编" : "Editorial selection") : paper.qualityStage === "recommended" ? recommendationTierLabel(paper.recommendationTier || "browse", locale) : paper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(paper, locale) : archiveQualityStagePresentation(paper.analysisSource==="library"?"library":paper.qualityStage, locale).label}</span><span>{readingStatusLabel(paper.readingStatus || "unread", locale)}</span></div></button>
           </div>
           <div className="pi-library-row-actions">
             <button type="button" className="pi-library-manage-button" aria-expanded={managing} aria-controls={managementId}
@@ -259,7 +278,7 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
                   ? (zh ? paper.whyReadZh : paper.whyReadEn) || (props.demo ? (zh ? "演示记录未运行自动评审。" : "No automated review runs in the demo.") : (zh ? "来自预置阅读清单。" : "From the curated reading list."))
                   : isRecommendationQualityStage(paper.qualityStage)
                   ? (zh ? paper.whyReadZh : paper.whyReadEn) || (zh ? "正在共享质量队列中核对，尚未形成正式推荐。" : "This candidate is still being checked in the shared quality queue and is not yet a formal recommendation.")
-                  : archiveQualityStagePresentation(paper.qualityStage, locale).note}</MathText>
+                  : archiveQualityStagePresentation(paper.analysisSource==="library"?"library":paper.qualityStage, locale).note}</MathText>
               </p>
               <LibraryDiscoverySources paper={paper} locale={locale} />
             </div>
@@ -267,8 +286,11 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
         </article>;
       })}
       {props.demo && props.remainingDemoCount > 0 && <button className="v2-library-load-more" type="button" onClick={props.onLoadMore}>{locale === "zh" ? `继续显示（剩余 ${props.remainingDemoCount} 篇）` : `Show more (${props.remainingDemoCount} remaining)`}</button>}
-      {(props.demo || page.data && !page.busy && !page.error) && props.total === 0 && <p className="v2-monitor-empty">{locale === "zh" ? "当前筛选没有匹配论文。可清除搜索并查看全部发现。" : "No papers match these filters. Clear the search and view all discoveries."}<button type="button" onClick={props.onClearAll}>{locale === "zh" ? "查看全部发现" : "View all discoveries"} →</button></p>}
+      {(props.demo || page.data && !page.busy && !page.error) && props.total === 0 && (trulyEmpty ?
+        !addingHere&&<p className="v2-monitor-empty">{zh?"论文库还是空的。可以用 DOI 或 arXiv 编号添加一篇论文，记笔记或导出引文。":"Your library is empty. Add a paper by DOI or arXiv ID to take notes or export a citation."}
+          <button type="button" onClick={openAdd}>{zh?"添加第一篇论文":"Add your first paper"} →</button></p>
+        : <p className="v2-monitor-empty">{locale === "zh" ? "当前筛选没有匹配论文。可清除搜索并查看全部发现。" : "No papers match these filters. Clear the search and view all discoveries."}<button type="button" onClick={props.onClearAll}>{locale === "zh" ? "查看全部发现" : "View all discoveries"} →</button></p>)}
     </div>
-    {!props.demo && page.data && page.data.total > 0 && <nav className="pi-library-pagination" aria-label={locale === "zh" ? "文献分页" : "Library pagination"}><button type="button" disabled={changingPage || page.data.offset === 0} onClick={() => changePage(Math.max(0, page.data!.offset - 60))}>{locale === "zh" ? "上一页" : "Previous"}</button><span>{locale === "zh" ? `第 ${Math.floor(page.data.offset / 60) + 1} 页 · 每页 60 篇` : `Page ${Math.floor(page.data.offset / 60) + 1} · 60 per page`}</span><button type="button" disabled={changingPage || page.data.nextOffset === null} onClick={() => changePage(page.data!.nextOffset!)}>{locale === "zh" ? "下一页" : "Next"}</button></nav>}
+    {!props.demo && page.data && (page.data.offset > 0 || page.data.nextOffset !== null) && <nav className="pi-library-pagination" aria-label={locale === "zh" ? "文献分页" : "Library pagination"}><button type="button" disabled={changingPage || page.data.offset === 0} onClick={() => changePage(Math.max(0, page.data!.offset - 60))}>{locale === "zh" ? "上一页" : "Previous"}</button><span>{locale === "zh" ? `第 ${Math.floor(page.data.offset / 60) + 1} 页 · 每页 60 篇` : `Page ${Math.floor(page.data.offset / 60) + 1} · 60 per page`}</span><button type="button" disabled={changingPage || page.data.nextOffset === null} onClick={() => changePage(page.data!.nextOffset!)}>{locale === "zh" ? "下一页" : "Next"}</button></nav>}
   </main>;
 }

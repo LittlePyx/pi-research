@@ -1,3 +1,5 @@
+import { registeredJournal } from "./discovery/registered-editions.ts";
+import { isAbstractPlaceholder, isPossiblyTruncatedAbstract } from "./abstract-integrity.ts";
 import {verifyPublisherGroups} from "./publisher-identity.ts";
 import { reviewableAbstract } from "./discovery/abstract-audit.ts";
 import { journalIdentityMatches, storedJournalIdentities, type StoredJournalIdentity } from "./registry-identities.ts";
@@ -380,6 +382,9 @@ async function sharedCanonicalId(candidate: MonitorCandidateInput) {
 
 function versionCompatible(a: MonitorCandidateInput, b: MonitorCandidateInput) {
   const left = candidateVersion(a), right = candidateVersion(b);
+  // A specific registered counterpart takes precedence over a title resemblance.
+  if (left.crossrefPeer && right.journalDoi && left.preprintUrl && !left.journalDoi && left.crossrefPeer!==right.journalDoi) return false;
+  if (right.crossrefPeer && left.journalDoi && right.preprintUrl && !right.journalDoi && right.crossrefPeer!==left.journalDoi) return false;
   if (left.journalDoi && right.journalDoi && left.journalDoi !== right.journalDoi) return false;
   if (left.preprintUrl && right.preprintUrl && left.preprintUrl !== right.preprintUrl && !(left.journalDoi && left.journalDoi === right.journalDoi)) return false;
   if (!((left.preprintUrl && right.journalDoi) || (right.preprintUrl && left.journalDoi))) return compatibleResearchWorkMetadata(a,b);
@@ -484,8 +489,18 @@ function reuseExistingWorkIdentities(candidates: MonitorCandidateInput[], existi
         journalPublishedAt:row.journal_published_at,journalPublishedOnline:row.journal_published_online,
         preprintUrl:row.preprint_url,preprintPublishedAt:row.preprint_published_at,
       } : candidateVersion({doi:row.doi,venue:row.venue,url:row.url,publishedAt:row.published_at,source:row.source});
-    const asExisting = (row: ExistingIdentityRow) =>
-      preferredPublicationFields({...candidate,canonicalId:row.canonical_id},mergePublicationVersions(storedVersion(row),version));
+    const asExisting = (row: ExistingIdentityRow) => {
+      const previous = storedVersion(row);
+      // Rediscovering just the manuscript must not rename the stored journal
+      // article or replace its abstract with a longer, older source.
+      const manuscriptOnly = version.preprintUrl && !version.journalDoi &&
+        previous.journalDoi && previous.journalDoi===normalizedDoi(row.doi) &&
+        previous.preprintUrl===version.preprintUrl;
+      const content = manuscriptOnly
+        ? {...candidate,title:row.title,authors:row.authors,abstractText:"",venue:row.venue}
+        : candidate;
+      return preferredPublicationFields({...content,canonicalId:row.canonical_id},mergePublicationVersions(previous,version));
+    };
     const linked = existingRows.filter(row => (!row.journal_doi || !version.journalDoi || row.journal_doi === version.journalDoi) &&
       ((version.journalDoi && row.journal_doi === version.journalDoi) || (version.preprintUrl && row.preprint_url === version.preprintUrl)));
     if (linked.length === 1) return asExisting(linked[0]);
@@ -558,6 +573,39 @@ function reuseRegistryDois<T extends MonitorCandidateInput>(inputs:T[], stored:S
   });
 }
 
+// Map each paired deposit to the journal before the usual DOI merge. Keep
+// both query trails, but never let the length of a preprint select its
+// abstract as the evidence of a different, peer-reviewed edition.
+function pairRegisteredEditions<T extends MonitorCandidateInput & {version:PublicationVersion}>(batch:T[]):T[] {
+  const peers=new Map<string,T>();
+  const conflicts=new Set<string>();
+  for(const candidate of batch){
+    const {doi,version}=candidate;
+    if(!doi || !version.crossrefPeer)continue;
+    const previous=peers.get(doi);
+    if(previous && previous.version.crossrefPeer!==version.crossrefPeer)conflicts.add(doi);
+    if(!previous || candidate.abstractText.length>previous.abstractText.length)peers.set(doi,candidate);
+  }
+  if(!peers.size)return batch;
+  const pairs=new Map<string,T>();
+  for(const journal of peers.values()){
+    const target=journal.version.crossrefPeer;
+    if(!journal.doi || !target || conflicts.has(journal.doi) || conflicts.has(target))continue;
+    const preprint=peers.get(target);
+    if(!journal.version.journalDoi || !preprint)continue;
+    const paired=registeredJournal(journal,preprint);
+    if(paired){
+      pairs.set(target,paired);
+      pairs.set(journal.doi,paired);
+    }
+  }
+  if(!pairs.size)return batch;
+  return batch.map(candidate=>{
+    const primary=candidate.doi && pairs.get(candidate.doi);
+    return primary ? {...primary,provenance:candidate.provenance} : candidate;
+  });
+}
+
 export async function coalesceDiscoveredPublications<T extends MonitorCandidateInput>(inputs: T[]): Promise<T[]> {
   // A contradictory DOI/link pair is not evidence for either article.
   const consistent=inputs.filter(input=>{
@@ -566,9 +614,12 @@ export async function coalesceDiscoveredPublications<T extends MonitorCandidateI
   });
   const normalized = await Promise.all(consistent.map(async candidate => ({
     ...candidate, version:candidateVersion(candidate), canonicalId:await sharedCanonicalId(candidate),
+    // A longer broken registry fragment must not displace a complete abstract.
+    abstractText: isAbstractPlaceholder(candidate.abstractText || "") || isPossiblyTruncatedAbstract(candidate.abstractText || "")
+      ? "" : candidate.abstractText,
   })));
   // Input subtypes carry discovery-channel data through the selected representative.
-  return uniqueCandidates(coalesceBatchWorkIdentities(reuseRegistryDois(normalized,[]))).map(candidate =>
+  return uniqueCandidates(coalesceBatchWorkIdentities(reuseRegistryDois(pairRegisteredEditions(normalized),[]))).map(candidate =>
     preferredPublicationFields(candidate,candidateVersion(candidate))) as T[];
 }
 
@@ -662,11 +713,11 @@ export async function enqueueMonitorCandidates(
          THEN excluded.abstract_text ELSE paper_insights.abstract_text END,
         quality_score = MAX(paper_insights.quality_score, excluded.quality_score),
         priority_venue = MAX(paper_insights.priority_venue, excluded.priority_venue),
-        analysis_source = CASE WHEN paper_insights.analysis_source = 'route-gap' THEN 'metadata' ELSE paper_insights.analysis_source END,
+        analysis_source = CASE WHEN paper_insights.analysis_source IN ('route-gap','library') THEN 'metadata' ELSE paper_insights.analysis_source END,
         analysis_model = CASE WHEN paper_insights.analysis_source = 'route-gap' THEN '' ELSE paper_insights.analysis_model END,
         llm_recommended = CASE WHEN paper_insights.analysis_source = 'route-gap' THEN 0 ELSE paper_insights.llm_recommended END,
         updated_at = CURRENT_TIMESTAMP
-       WHERE paper_insights.analysis_source IN ('metadata', 'route-gap')`,
+       WHERE paper_insights.analysis_source IN ('metadata', 'route-gap', 'library')`,
     ).bind(paperId, spaceId, candidate.abstractText, boundedScore(candidate.qualityScore), candidate.priorityVenue ? 1 : 0),
     // Keep pending reviews intact. Only an evidence hold can be reopened by
     // richer metadata, and it must go through screening from the beginning.

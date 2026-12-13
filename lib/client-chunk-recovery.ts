@@ -15,6 +15,26 @@ export function watchChunkPreloads() {
   };
 }
 
+// Only the initial workspace import can request an automatic reload. Loading
+// a panel must never discard edits or restart the page a user just left.
+export async function loadEntryChunk<T>(load: () => Promise<T>): Promise<T> {
+  if (typeof window === "undefined") return load();
+  const href = window.location.href;
+  let leaving = false;
+  const leave = (event: Event) => { if (!event.defaultPrevented) leaving = true; };
+  window.addEventListener("beforeunload", leave);
+  window.addEventListener("pagehide", leave);
+  try {
+    return await load();
+  } catch (error) {
+    if (!leaving && window.location.href === href) reloadForMissingChunk(error);
+    throw error;
+  } finally {
+    window.removeEventListener("beforeunload", leave);
+    window.removeEventListener("pagehide", leave);
+  }
+}
+
 /** A suspended tab can ask for a hashed asset removed by a later deployment. */
 export function reloadForMissingChunk(error: unknown) {
   const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);

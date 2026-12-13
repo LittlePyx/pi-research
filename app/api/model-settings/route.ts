@@ -11,20 +11,6 @@ import {
   verifyDeepSeekCredential,
 } from "../../../lib/model-credentials";
 
-// A short, isolate-local positive cache prevents a freshly verified browser
-// connection from being billed again on every view reload. No raw credentials,
-// user IDs, response bodies or cross-request promises are retained.
-const verifiedAt=new Map<string,number>();
-async function probeId(key:string,userId:string) {
-  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([userId,key])));
-  return Array.from(new Uint8Array(digest)).map(n=>n.toString(16).padStart(2,"0")).join("");
-}
-function remember(id:string) {
-  for(const [key,stamp] of verifiedAt) if(Date.now()-stamp>=120_000) verifiedAt.delete(key);
-  if(verifiedAt.size>=128) verifiedAt.delete(verifiedAt.keys().next().value!);
-  verifiedAt.set(id,Date.now());
-}
-
 function probeFailure(error: unknown) {
   const code = normalizedDeepSeekProbeError(error);
   const phase = error instanceof DeepSeekProbeError ? error.phase : undefined;
@@ -52,22 +38,19 @@ export async function GET(request: Request) {
   if (!user) return workspaceFailure();
   const credential = resolveDeepSeekCredential(request);
   const params=new URL(request.url).searchParams;
-  if (params.get("verify") === "1" && credential.apiKey) {
-    const id=await probeId(credential.apiKey,user.userId);
-    const recent=verifiedAt.get(id);
+  // A legacy client sends verify + reuse on page load and after key removal.
+  // Those requests must remain local, even on a cold worker.
+  const verify=params.get("verify")==="1" && !params.has("reuse");
+  if (verify && credential.apiKey) {
     try {
-      if (params.get("reuse")!=="1" || !recent || Date.now()-recent>=120_000) {
-        verifiedAt.delete(id);
-        await verifyDeepSeekCredential(credential.apiKey,params.get("reuse")==="1");
-        remember(id);
-      }
+      await verifyDeepSeekCredential(credential.apiKey);
     } catch (error) {
-      verifiedAt.delete(id);
       return probeFailure(error);
     }
   }
   return Response.json({
     configured: Boolean(credential.apiKey),
+    verified: verify && Boolean(credential.apiKey),
     source: credential.source,
     provider: credential.apiKey ? (usesBailian(credential.apiKey)?"bailian-cn":"deepseek") : null,
     model: credential.apiKey ? credential.model : MODEL_NAME,
@@ -89,9 +72,9 @@ export async function POST(request: Request) {
   }
   try {
     const availableModels = await verifyDeepSeekCredential(apiKey);
-    remember(await probeId(apiKey,user.userId));
     return Response.json({
       configured: true,
+      verified: true,
       source: "browser",
       provider,
       model:provider==="bailian-cn"?BAILIAN_FLASH:MODEL_NAME,
@@ -104,7 +87,6 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
-    verifiedAt.delete(await probeId(apiKey,user.userId));
     return probeFailure(error);
   }
 }
@@ -112,8 +94,6 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const user=getApiUser(request);
   if (!user) return workspaceFailure();
-  const credential=resolveDeepSeekCredential(request);
-  if(credential.source==="browser")verifiedAt.delete(await probeId(credential.apiKey,user.userId));
   return Response.json({ configured: false, source: null, browserStored: false }, {
     headers: { "Set-Cookie": clearModelKeyCookie(request), "Cache-Control": "private, no-store" },
   });

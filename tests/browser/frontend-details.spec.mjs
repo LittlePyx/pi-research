@@ -199,3 +199,30 @@ test('Today uses one loading message and keeps the edition changes readable on a
  await expect(meta).toContainText('较上期新增 3 篇，移出 17 篇');
  expect(await meta.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
 });
+
+test.describe('bibliographic dates',()=>{
+ test.use({timezoneId:'America/Los_Angeles'});
+ test('library dates retain source precision across time zones and omit a redundant pager',async({page})=>{
+  const session=await page.request.get('/__acceptance/start',{maxRedirects:0});
+  expect(session.status()).toBe(302);
+  const url='/api/library/search?spaceId=acceptance-library&q=&filter=all&stage=all&inbox=all&sort=priority&tag=all&offset=0';
+  const response=await page.request.get(url);
+  expect(response.ok()).toBe(true);
+  const data=await response.json();
+  const dates=['1979','2024-03','2024-03-01','2026-02-30'];
+  data.papers=data.papers.slice(0,dates.length).map((row,i)=>({...row,publishedAt:dates[i]}));
+  data.total=dates.length;
+  data.nextOffset=null;
+  await page.route(u=>u.pathname+u.search===url,route=>route.fulfill({json:data}));
+  await page.goto('/#library?space=acceptance-library');
+  const library=page.locator('main.pi-library-workspace');
+  const metadata=library.locator('[data-library-paper] .v2-library-paper-meta');
+  await expect(metadata).toHaveCount(4);
+  await expect(metadata.nth(0)).toHaveText(/1979年$/);
+  await expect(metadata.nth(1)).toHaveText(/2024年3月$/);
+  await expect(metadata.nth(2)).toHaveText(/2024年3月1日$/);
+  await expect(metadata.nth(3)).toHaveText(/日期未提供$/);
+  await expect(library.getByRole('navigation',{name:'文献分页'})).toHaveCount(0);
+  await page.unrouteAll({behavior:'wait'});
+ });
+});

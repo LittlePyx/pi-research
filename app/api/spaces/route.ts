@@ -1,5 +1,5 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
-import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
+import { resolveDeepSeekCredential, usesBailian } from "../../../lib/model-credentials";
 import {purgeDeletedSpace} from '../../../lib/purge-space';
 import {spaceDeletionAvailable} from '../../../lib/space-deletion';
 import {workspaceDirectory,workspaceUnavailable} from '../../../lib/workspace-directory';
@@ -49,8 +49,8 @@ export async function GET(request: Request) {
       deletedSpaces:result.results.filter(row=>row.deleted_at).map(toSpace),deletionAvailable,
       user: {displayName:user.displayName},
       modelConfigured,
-      modelConnectionState: modelConfigured ? "checking" : "unconfigured",
-      provider: modelConfigured ? (credential.model==="deepseek-v4.1-flash"?"bailian-cn":"deepseek") : null,
+      modelConnectionState: modelConfigured ? "configured" : "unconfigured",
+      provider: modelConfigured ? (usesBailian(credential.apiKey)?"bailian-cn":"deepseek") : null,
       model: modelConfigured ? credential.model : null,
       modelCredentialSource: credential.source,
     },{headers:{'Cache-Control':'private, no-store'}});

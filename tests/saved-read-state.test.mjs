@@ -21,7 +21,7 @@ function harness(entry='hook',props={scope:'a',url:'/api/preference-signals?spac
   useEffect(fn,deps){const i=index++,old=cells[i];if(!same(old?.deps,deps)){cells[i]={deps,cleanup:old?.cleanup};pending.push(()=>{cells[i].cleanup?.();cells[i].cleanup=fn()})}}
  };
  const timer=(fn,ms)=>{const id=++timerId;timers.set(id,{fn,at:clock+ms});return id};
- const files={'../../lib/saved-read':'lib/saved-read.ts','./saved-read':'lib/saved-read.ts','./use-saved-read':'app/components/use-saved-read.ts','../../lib/saved-memory-response':'lib/saved-memory-response.ts','../../lib/research-memory-view':'lib/research-memory-view.ts','./graph-task.ts':'lib/graph-task.ts','../../lib/workspace-navigation':'lib/workspace-navigation.ts','./research-preferences':'app/components/research-preferences.tsx'};
+ const files={'./workbook-lookup':'lib/workbook-lookup.ts','../../lib/saved-read':'lib/saved-read.ts','./saved-read':'lib/saved-read.ts','./use-saved-read':'app/components/use-saved-read.ts','../../lib/saved-memory-response':'lib/saved-memory-response.ts','../../lib/research-memory-view':'lib/research-memory-view.ts','./graph-task.ts':'lib/graph-task.ts','../../lib/workspace-navigation':'lib/workspace-navigation.ts','./research-preferences':'app/components/research-preferences.tsx'};
  files['../../lib/workspace-time']='lib/workspace-time.ts';
  files['./monitor-automation.mjs']='lib/monitor-automation.mjs';
  function load(file){
@@ -33,7 +33,7 @@ function harness(entry='hook',props={scope:'a',url:'/api/preference-signals?spac
  const component=entry==='hook'?p=>load('app/components/use-saved-read.ts').useSavedRead(p.scope,p.url,decoder):entry==='notes'?load('app/components/research-memory-notebook.tsx').ResearchMemoryNotebook:entry==='resume'?load('app/components/memory-resume.tsx').MemoryResume:load('app/components/research-preferences-panel.tsx').ResearchPreferencesPanel;
  const render=()=>{let passes=0;do{if(++passes>20)throw Error('Unstable render');dirty=false;index=0;tree=component(props);for(const effect of pending.splice(0))effect()}while(dirty);return tree};
  const nodes=()=>{const found=[],visit=node=>{if(Array.isArray(node))node.forEach(visit);else if(node&&typeof node==='object'){found.push(node);visit(node.props?.children)}};visit(tree);return found};
- render();return{read:load('lib/saved-read.ts').readSavedJson,props,requests,render,nodes,tree:()=>tree,text:()=>JSON.stringify(tree),advance(ms){clock+=ms;for(const[id,t]of [...timers])if(t.at<=clock){timers.delete(id);t.fn()}},unmount(){mounted=false;for(const cell of cells)cell?.cleanup?.()},timerCount:()=>timers.size};
+ render();return{comparison:load('lib/saved-read.ts').readComparisonStatus,read:load('lib/saved-read.ts').readSavedJson,props,requests,render,nodes,tree:()=>tree,text:()=>JSON.stringify(tree),advance(ms){clock+=ms;for(const[id,t]of [...timers])if(t.at<=clock){timers.delete(id);t.fn()}},unmount(){mounted=false;for(const cell of cells)cell?.cleanup?.()},timerCount:()=>timers.size};
 }
 
 test('Today saved reads respect Retry-After and cancel an unfinished retry on navigation',async()=>{
@@ -147,4 +147,27 @@ test('comparison route changes clear another route while a failed refresh retain
  h.props.location={memoryTrack:'b',memoryQuery:'updated'};h.render();h.requests.shift().reject(Error('offline'));await settle();h.render();
  assert.match(h.text(),/Saved question B/);assert.match(h.text(),/Previously loaded records/);assert.doesNotMatch(h.nodes().find(n=>n.type==='a').props.href,/updated/);
  h.nodes().find(n=>n.type==='button'&&n.props.children==='Retry').props.onClick();h.render();h.requests.shift().resolve(row('b','Refreshed question B'));await settle();h.render();assert.match(h.text(),/Refreshed question B/);h.unmount();
+});
+
+test('comparison lookups keep the request body private and never retry an access failure or a cancelled route',async()=>{
+ const h=harness();
+ h.unmount();h.requests.length=0;
+ const query={spaceId:'selected',trackId:'current',canonicalIds:['a,b','c'],mode:'intent',focus:'research question'};
+ const controller=new AbortController();
+ const request=h.comparison(query,x=>x,controller.signal);
+ const first=h.requests.shift();
+ assert.equal(first.url,'/api/research-workbook?lookup=1');
+ assert.equal(first.options.method,'POST');
+ assert.deepEqual(JSON.parse(first.options.body),{...query,action:'lookup'});
+ first.resolve({},503,new Headers({'Retry-After':'1'}));await settle();
+ h.advance(999);assert.equal(h.requests.length,0);
+ h.advance(1);await settle();assert.equal(h.requests.length,1);
+ const again=h.requests.shift();
+ assert.equal(again.options.body,first.options.body);
+ again.resolve({},403);await assert.rejects(request,{kind:'access'});
+ h.advance(20000);assert.equal(h.requests.length,0);
+ const other=h.comparison({...query,mode:'eligibility'},x=>x,controller.signal);
+ h.requests.shift().reject(new TypeError('disconnect'));await settle();
+ controller.abort();await assert.rejects(other,{kind:'cancelled'});
+ h.advance(20000);assert.equal(h.requests.length,0);assert.equal(h.timerCount(),0);
 });

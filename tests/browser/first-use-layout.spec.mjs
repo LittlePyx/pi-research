@@ -165,3 +165,62 @@ test('brand, sign-in and language stay legible before first use in both language
   await expect(form).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang','zh-CN');
 });
+
+for (const lang of ['zh','en']) test('reading starts above a missing figure and keeps source controls reachable in '+lang,async({page},testInfo)=>{
+  const widths=testInfo.project.name==='mobile'?[320,390]:[820,1280];
+  const view=page.locator('main.pi-paper-workspace');
+  const more=view.locator('.v2-paper-more-actions');
+  const trigger=more.locator('summary');
+  for(const [paper,doi,preprint] of [['chen-kls','10.1007/s00039-021-00558-4',true],['kls-localization','10.1007/bf02574061',false]]){
+    await page.goto('/demo?lang='+lang+'#paper/'+paper+'?space=demo-mathematics');
+    await expect(view.locator('.v2-original-link')).toHaveAttribute('href','https://doi.org/'+doi);
+    await expect(view.locator('.pi-preprint-link')).toHaveCount(preprint?1:0);
+    await expect(view.locator('.pi-paper-abstract p').first()).toBeVisible();
+    await expect(view.locator('.pi-paper-lead .pi-paper-figure-state')).toBeVisible();
+    await expect(view.locator('.pi-paper-reading-guide + .pi-paper-lead')).toHaveCount(1);
+    await page.evaluate(()=>document.fonts.ready);
+    for(const width of widths){
+      await page.setViewportSize({width,height:780});
+      const layout=await view.evaluate(el=>{
+        const bounds=q=>el.querySelector(q).getBoundingClientRect();
+        const date=document.createRange();
+        date.selectNodeContents(el.querySelector('.pi-paper-date'));
+        const targets=Array.from(el.querySelectorAll('.v2-paper-primary-actions > :is(a,button), .v2-paper-more-actions > summary'));
+        const actions=targets.map(node=>node.getBoundingClientRect());
+        const nav=bounds('.pi-paper-panel-navigation');
+        const title=el.querySelector('h1');
+        return {
+          overflow:document.documentElement.scrollWidth-innerWidth,
+          dateLines:new Set(Array.from(date.getClientRects(),r=>Math.round(r.top))).size,
+          clipped:title.scrollWidth>title.clientWidth+1||title.scrollHeight>title.clientHeight+1,
+          controls:targets.map(target=>[target.offsetWidth,target.offsetHeight]),
+          sameLine:actions.every((r,i)=>Math.abs(r.top-actions[0].top)<2 && (!i||r.left>=actions[i-1].right-1)),
+          ordered:nav.bottom<=actions[0].top+1 || nav.right<=actions[0].left+1,
+          abstract:bounds('.pi-paper-abstract').top+scrollY,
+        };
+      });
+      expect(layout.overflow).toBeLessThanOrEqual(1);
+      expect(layout.dateLines).toBe(1);
+      expect(layout.clipped).toBe(false);
+      expect(layout.sameLine).toBe(true);
+      expect(layout.ordered).toBe(true);
+      expect(layout.controls).toHaveLength(preprint?4:3);
+      for(const [w,h] of layout.controls){
+        expect(w).toBeGreaterThanOrEqual(44);
+        expect(h).toBeGreaterThanOrEqual(44);
+      }
+      expect(layout.abstract).toBeLessThan(680);
+      await trigger.focus();
+      await page.keyboard.press('Enter');
+      const menu=more.locator('.pi-action-list');
+      await expect(menu).toBeVisible();
+      const rect=await menu.boundingBox();
+      expect(rect.x).toBeGreaterThanOrEqual(0);
+      expect(rect.x+rect.width).toBeLessThanOrEqual(width+1);
+      await menu.getByRole('button').first().focus();
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden();
+      await expect(trigger).toBeFocused();
+    }
+  }
+});

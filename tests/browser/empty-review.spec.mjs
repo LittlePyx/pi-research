@@ -1,12 +1,12 @@
 import {test,expect} from '@playwright/test';
 const space='acceptance-library';
 
-async function openEmpty(page,metrics){
+async function openEmpty(page,metrics,windowInfo={}){
  await page.goto('/__acceptance/start');
  const {monitor}=await (await page.request.get('/api/monitor?spaceId='+space)).json();
  const brief={snapshotId:'empty-saved',job:{id:'empty',trigger:'manual'},capturedAt:'2026-12-10T01:00:00Z',
    ...(metrics.checkedQueries?{plan:{days:['observed temperature series'],months:['one-month-term'],years:['older-term']},
-     searchWindows:[{horizon:'days',returned:0,examined:0,eligible:0,retained:0,failedQueries:0}]}:{}),
+     searchWindows:[{horizon:'days',returned:0,examined:0,eligible:0,retained:0,failedQueries:0,...windowInfo}]}:{}),
    scope:{problemId:null},summary:{briefDate:'2026-12-10',metrics},records:[],currentStates:[],
    coverage:{bounded:false,capturedCount:0,candidateCount:0,reviewCount:0}};
  await page.route('**/api/monitor*',route=>route.fulfill({json:{monitor:{...monitor,status:'ready',scanJob:null,automation:{...monitor.automation,userEnabled:false}}}}));
@@ -58,5 +58,29 @@ test('a completed search with no records explains where to inspect the actual qu
  await expect(panel.getByText('observed temperature series',{exact:true})).toBeVisible();
  await expect(panel).not.toContainText('older-term');
  await expect(panel).not.toContainText('one-month-term');
+ await expect.poll(()=>panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBeTruthy();
+});
+
+test('a partial window names only the affected providers and keeps the screening rule visible',async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:740});
+ const counts={completed:0,limited:0,timedOut:0,quota:0,incomplete:0};
+ const sources=[
+   {...counts,source:'Crossref',completed:2},
+   {...counts,source:'arXiv',completed:1,timedOut:1},
+   {...counts,source:'Europe PMC',unavailable:1},
+   {...counts,source:'Semantic Scholar',limited:1,quota:1},
+ ];
+ const result=await openEmpty(page,{checkedQueries:7,failedQueries:4,admissionExamined:0,scanned:0,
+   screened:0,deepReviewed:0,checked:0,newCandidates:0,recommended:0},{failedQueries:4,sources});
+ await expect(result).toContainText('7 条来源查询中有 4 条未完成');
+ await result.getByRole('button',{name:/发现进度/}).click();
+ const panel=page.locator('details.pi-task-brief-evidence');
+ await expect(panel).toHaveAttribute('open','');
+ await expect(panel).toContainText('查询完成 · Crossref 2');
+ await expect(panel).toContainText('Europe PMC 完成 0/1，1 条因服务暂不可用而未完成');
+ await expect(panel).toContainText('arXiv 完成 1/2，1 条超时');
+ await expect(panel).toContainText('Semantic Scholar 完成 0/2，1 条限流，1 条受当日书目查询额度限制');
+ await expect(panel).toContainText('已返回的论文仍按原条件评审');
+ await expect(panel).not.toContainText('OpenAlex');
  await expect.poll(()=>panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBeTruthy();
 });

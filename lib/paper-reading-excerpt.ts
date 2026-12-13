@@ -144,11 +144,11 @@ export function selectReadingExcerpt(paper: ExcerptPaper, recoveredUrl: string, 
   const scoreFocus = (focus: Focus, text: string) => (focus === "result" ? 100 : 0) +
     (explicitResult.test(text) || measuredRange.test(text) ? 12 : /\d/.test(text) ? 4 : 0);
   const sourceLink = abstractSourceLink(paper, recoveredUrl);
-  if (sourceLink && !isAbstractPlaceholder(paper.abstractText)) {
+  if (sourceLink && !isAbstractPlaceholder(paper.abstractText) && !isPossiblyTruncatedAbstract(paper.abstractText)) {
     const anchors = reviewAnchors(paper);
     const sentences = completeSentences(paper.abstractText);
-    for (const [index,text] of sentences.entries()) {
-      if (!validQuote(text) || (index === sentences.length - 1 && isPossiblyTruncatedAbstract(paper.abstractText))) continue;
+    for (const text of sentences) {
+      if (!validQuote(text)) continue;
       const normalized = normalize(text);
       const matches = anchors.filter(a => normalized.includes(a.quote) || a.quote.includes(normalized));
       const focus = classify(text);

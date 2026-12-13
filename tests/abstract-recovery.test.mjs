@@ -92,3 +92,48 @@ test('an indexed no-abstract description cannot be accepted as source evidence',
  const result=await lookupAbstract(paper,async(url,source)=>source==='crossref'&&new URL(url).pathname!=='/works'?Response.json({message:{DOI:paper.doi,abstract:'A stored description. '.repeat(30)+'The abstract is missing.'}}):new Response('',{status:404}));
  assert.equal(result.hit,null);assert.equal(result.diagnostics[0].outcome,'placeholder');
 });
+
+test('a middle initial counts only within an exact normalized author name',()=>{
+  const work={...paper,authors:'Ada M. Lovelace'};
+  const matches=name=>matchesAbstractIdentity(work,{title:paper.title,authors:[name]});
+  assert.equal(matches('Lovelace, Ada M.'),true);
+  for(const author of ['Ada B. Lovelace','Ada Lovelace','M. Lovelace','Lovelace','Other Person'])
+    assert.equal(matches(author),false);
+  assert.equal(matchesAbstractIdentity({...work,authors:'A. M. Lovelace'},{title:paper.title,authors:['A. M. Lovelace']}),false);
+});
+test('a single matching damaged deposit identifies the exact Atom request without authorizing a fragment',async()=>{
+  const id='2306.12345',prefix='We analyze a complete feedback experiment. '.repeat(12)+'Under $H$ at rate $R';
+  const abstract=prefix+'<C$ the bound holds only for finite alphabets.';
+  const record={id:'10.48550/arxiv.'+id,attributes:{titles:[{title:paper.title}],
+    creators:[{name:'Lovelace, Ada'},{name:'Author, Test'}],
+    descriptions:[{description:prefix,descriptionType:'Abstract'}]}};
+  const atom='<feed><entry><id>https://arxiv.org/abs/'+id+'v2</id><title>'+paper.title+'</title>'+
+    '<author><name>Ada Lovelace</name></author><author><name>Test Author</name></author>'+
+    '<summary>'+abstract.replace('<','&lt;')+'</summary></entry></feed>';
+  const find=async(xml,items=[record])=>{
+    const requests=[];
+    const response=await lookupAbstract(paper,async(url,source)=>{
+      if(source==='datacite')return Response.json({data:items});
+      requests.push(new URL(url));
+      return xml?new Response(xml):new Response('',{status:503});
+    },true);
+    return {...response,requests};
+  };
+  const full=await find(atom);
+  assert.equal(full.requests.length,1);
+  assert.equal(full.requests[0].searchParams.get('id_list'),id);
+  assert.equal(full.requests[0].searchParams.has('search_query'),false);
+  assert.deepEqual(full.diagnostics.map(d=>d.outcome),['truncated','found']);
+  assert.equal(full.hit.abstractText,abstract);
+  assert.equal(full.hit.sourceUrl,'https://arxiv.org/abs/'+id);
+  for(const xml of ['',atom.replace(id,'2306.01234'),atom.replace('Ada Lovelace','Ada Jones'),
+    atom.replace('</entry>','<arxiv:doi>10.1234/different</arxiv:doi></entry>'),
+    atom.replace('</entry>','<arxiv:comment>Withdrawn by the authors.</arxiv:comment></entry>')])
+    assert.equal((await find(xml)).hit,null);
+  const notice=structuredClone(record);
+  notice.attributes.descriptions.push({description:'This paper has been withdrawn.',descriptionType:'Other'});
+  const flagged=await find(atom,[notice]);
+  assert.equal(flagged.hit,null);assert.deepEqual(flagged.requests,[]);
+  const multiple=await find(atom,[record,{...record,id:'10.48550/arxiv.2306.00001'}]);
+  assert.equal(multiple.hit,null);assert.deepEqual(multiple.requests,[]);
+});

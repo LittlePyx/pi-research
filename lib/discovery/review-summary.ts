@@ -57,6 +57,9 @@ export function emptyReviewSummary(metrics:Record<string,number|undefined>={},lo
     return result(zh?"本轮没有可供初筛的论文":"No records reached screening",
       zh?"已完成 "+total+" 次来源查询，未获得可供评审的题录。可在发现进度里核对方法名和研究对象的检索词。":
         total+" source queries completed without records for review. Check the method and subject terms in Discovery.","empty");
+  if (n("admissionHeld") && !n("admissionEligible")) return result(zh?"本轮暂无可送审论文":"No papers ready for review",
+    zh?"检索结果中有撤稿、撤回或相关通知标记，已在送审前排除。其余记录未匹配研究范围。":
+      "Retractions, withdrawals and related notices were excluded before screening. No other record matched the scope.","scope");
   if (n("admissionExamined") && !n("admissionEligible")) return result(zh?"本轮未找到切题候选":"No matching candidates found",
     zh?"合并后检查了 "+n("admissionExamined")+" 篇，暂未匹配研究范围。可核对检索词。":
       "Checked "+n("admissionExamined")+" distinct records within the search windows. Review the search terms.","scope");

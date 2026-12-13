@@ -94,3 +94,9 @@ test("the optical-tweezer paper gets a located experimental comparison and speci
 test("curated excerpts also satisfy the shared completeness and contribution gate", () => {
   for (const { doi } of quantumPapers) assert.ok(isCoreReadingExcerpt(quantumEditorial(doi).readingExcerpt.text), doi);
 });
+
+test("an interrupted equation prevents a confident highlight from an earlier sentence",()=>{
+ const fragment=result+" Using $n$ samples, we show the effect only holds when $k";
+ assert.equal(quote(fragment),undefined);
+ assert.equal(quote(fragment+"<n$.").zh,result);
+});

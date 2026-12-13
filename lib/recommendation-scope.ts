@@ -1,104 +1,74 @@
+import { supportsApproximation } from "./discovery/approximation-result.ts";
+import { citedBlockProof } from "./discovery/algorithm-proof.ts";
 import { directMeasurementGaps } from "./direct-measurement.ts";
-import { absentResult, comparisonOfInterest, currentClaim, externalResult, opposingHemisphere, proxyIsInput, reconstructionOutcome } from "./discovery/statement-context.ts";
+import { comparisonOfInterest, currentClaim, established, sentences, usesMethod, opposingHemisphere, proxyIsInput, reconstructionOutcome } from "./discovery/statement-context.ts";
 import { citationContext } from "./discovery/citation-context.ts";
 import { storageApparatus, storageParameterValue } from "./discovery/storage-frequency.ts";
-import { cavityExperimentScope, comparableScopeText, comparesQubit, hasDifferentEncoding, principalScopeMatch, sharedCacheScope, worstCaseEvidence } from "./discovery/scope-concepts.ts";
-import { summerReconstruction } from "./discovery/reconstruction-target.ts";
+import { cavityExperimentScope, comparableScopeText, comparesQubit, hasDifferentEncoding, principalScopeMatch, sharedCacheScope, sharedLinkScope, worstCaseEvidence } from "./discovery/scope-concepts.ts";
+import { summerReconstruction, requestedSummer, seasonalText } from "./discovery/reconstruction-target.ts";
 import { positiveResearchScope, requiredScopeClauses } from "./discovery/scope-language.ts";
-export { requiredScopeClauses };
+import { coversRequestedDates, reconstructionSpan, withoutCalendarYears } from "./discovery/reconstruction-values.ts";
+export { requiredScopeClauses, reconstructionSpan };
 
 type EvidenceUnit = {id:string; text:string;sourceUrl?:string; sourceDoi?:string;tableRow?:true};
 
 export function requiredReconstructionYears(scope:string) {
-  const target=positiveResearchScope(scope);
+  const target=withoutCalendarYears(seasonalText(comparableScopeText(positiveResearchScope(scope))));
   if (!/重建|reconstruct/iu.test(target) || /千年(?:内|间|中)发生|events? (?:in|during|within)/iu.test(target)) return 0;
-  const explicit=target.match(/(?:至少|覆盖|跨越|过去|over the (?:past|last)|spanning|at least|covering)\s*(\d[\d,]*)\s*[- ]?(?:年|years?)/iu);
+  const longer=target.match(/(?:超过|多于|长于|more than|longer than|(?<![=])>(?!=))\s*(\d[\d,]*)\s*[- ]?(?:年|years?)/iu);
+  if(longer && !/(?:不|未)$|(?:no|not)\s*$/iu.test(target.slice(0,longer.index)))return Number(longer[1].replaceAll(",",""))+1;
+  const explicit=target.match(/(?:至少|不低于|不少于|覆盖|跨越|过去|最近|over the (?:past|last)|spanning|at least|covering|minimum of|no (?:fewer|less) than|>=|≥)\s*(\d[\d,]*)\s*[- ]?(?:年|years?)/iu)
+    || target.match(/(?:^|\s)(\d[\d,]{2,})[- ](?:year|yr)[- ](?:(?:long|summer|M?JJ(?:AS?)?|JAS?|temperature|mean|air) ){0,5}reconstruction\b/iu)
+    || target.match(/(\d[\d,]{2,})\s*年的?\s*(?:夏季|M?JJ(?:AS?)?|JAS?)?\s*(?:平均)?(?:气温|温度)重建/iu);
   if (explicit) return Number(explicit[1].replaceAll(",",""));
-  return /(?:过去|近|覆盖|跨越|至少)(?:一|1)?千年|(?:last|past|entire|full|at least a)\s+millennium|millennial[- ]length/iu.test(target)?1000:0;
+  return /(?:过去|近|覆盖|跨越|至少)(?:一|1)?千年|千年\s*(?:夏季|M?JJ(?:AS?)?|JAS?)?\s*(?:平均)?(?:气温|温度)重建|(?:last|past|entire|full|at least a)\s+millennium|millenni(?:um|al)[- ](?:length|long)/iu.test(target)?1000:0;
 }
 
-function sentences(text:string) {
-  return comparableScopeText(text).split(/[;；。!?！？]|\.(?=\s|$)|\b(?:whereas|while)\b/iu).map(currentClaim);
-}
-
-const speculative = /\b(?:prior (?:work|studies)|previous (?:studies|work|reconstructions?)|earlier (?:studies|work)|future (?:work|studies)|could|might|has been proposed|aim to|plan to|hypothetical|potential (?:for|to)|remain(?:s)? (?:unknown|open)|conjecture[sd]?)\b|先前研究|前人|有望|计划|未来工作/iu;
-
-// A verbatim quotation can describe an absent method or an open problem.
-// Keep tested null effects ("no improvement") distinct from missing evidence.
-const absentMethod=/\b(?:(?:not|never) (?:use|employ|apply|assume|adopt|implement|perform|reconstruct|require|consider|involve)\b|(?:was|were|is|are) not (?:used|applied|assumed|implemented|performed|reconstructed)|without (?:using|performing|implementing|assuming|applying)|replace(?:s|d)? .{0,80} (?:by|with) |unlike (?:the |a )?(?:common|shared|single) (?:broadcast |multicast )?(?:link|channel))|(?:未|不|没有)(?:采用|使用|进行|实施|假设|重建)/iu;
-const unresolved=/\b(?:unprov(?:en|ed)|unresolved|unestablished|unclear whether|(?:remains?|is|are) (?:still )?(?:unknown|open|unclear|unproved|needed|desirable|predicted|expected|anticipated|to be (?:proved|proven|shown|demonstrated))|(?:not|never) (?:been )?(?:prov(?:en?|ed)|obtained|shown|established|satisfy|achieve|derived|guaranteed)|yet to (?:be |show|prove)|hypothetical)\b|尚未证明|未能证明|仍未解决|尚不清楚|预测|有待(?:证实|证明)/iu;
-const usesMethod=(s:string)=>!speculative.test(s)&&!absentMethod.test(s)&&!externalResult(s);
-const established=(s:string)=>usesMethod(s)&&!unresolved.test(s)&&!absentResult(s);
-
-// Count dates that belong to a reconstruction. An explicit interval takes
-// precedence over loose descriptions of the era in the same passage.
-export function reconstructionSpan(text:string,summerOnly=false) {
-  let duration=0, interval=0;
-  for (const clause of sentences(text)) {
-    if (!/reconstruct|temperatures? (?:record|series|history|were extended back)|气温(?:序列|记录)|重建/iu.test(clause) ||
-        !established(clause) || /model simulations?|simulated temperatures?|early observations?|no reconstruction|未重建/iu.test(clause)) continue;
-    if (!reconstructionOutcome(clause)) continue;
-    const target=summerOnly ? summerReconstruction(clause) : clause;
-    if (!target) continue;
-    const clean=target.split(/(?:calibrat|instrumental (?:period|record)|(?:earlier|previous|prior) (?:studies|work|reconstruction)|校准|前人)/iu)[0];
-    for (const m of clean.matchAll(/(?:AD\s*|CE\s*)?(\d{3,4})\s*(?:CE|AD|年)?\s*(?:-|to|through|until|至|到)\s*(?:AD\s*|CE\s*)?(\d{3,4})(?:\s*(?:CE|AD|年))?/giu)) {
-      const start=Number(m[1]), end=Number(m[2]);
-      if (start>0 && start<=end && end<=new Date().getUTCFullYear()+1) interval=Math.max(interval,end-start+1);
-    }
-    for (const m of clean.matchAll(/(?:over |past |last |spanning |covers? |length of )(\d[\d,]*)[- ](?:years?|yr)\b|(\d[\d,]*)[- ](?:year|yr)[- ](?:long )?(?:temperature |summer )?reconstruction|(?:过去|覆盖|跨越)(\d{3,5})年/giu))
-      duration=Math.max(duration,Number((m[1]||m[2]||m[3]).replaceAll(",","")));
-    if (/(?:past|last|full|entire) millennium\b|millenni(?:um|al)[- ]long|千年(?:气温|温度)重建/iu.test(clean)) duration=Math.max(duration,1000);
-  }
-  return interval || duration;
-}
-
-function supportsApproximation(scope:string, facts:string) {
-  const relative=/相对误差|relative[- ]error/iu.test(scope);
-  const convergence=/收敛(?:保证|界|率)|convergence (?:guarantee|rate|bound)/iu.test(scope);
-  const evidence=sentences(facts).filter(s=>established(s) &&
-    !/\b(?:lack|without|neither|no|empirical(?:ly)?|observed|experiments? (?:show|suggest)|numerically|not (?:a |any )?(?:prove|establish|guarantee|relative|converg\w*)|cannot|fail(?:s|ed)? to)\b|缺少|没有|未能|数值实验/iu.test(s) &&
-    /\b(?:prov(?:e[sd]?|ing)|establish(?:es|ed)?|deriv(?:e[sd]?|ing)|guarantee[sd]?|obtain(?:s|ed)?|show(?:s|n)?|yield(?:s|ed)?|theorem|bound(?:s|ed)?)\b|证明|给出/iu.test(s));
-  const bound=evidence.some(s=>/relative[- ](?:approximation )?error|(?<!\+\s*\(?)1\s*\+\s*(?:\\?(?:var)?epsilon|ε|ϵ)|相对误差/iu.test(s)) ||
-    sentences(facts).some(s=>/\\leq?\s*\(?1\s*\+\s*\\(?:var)?epsilon\)?.{0,55}(?:\\\||norm)/iu.test(s) && established(s));
-  const rate=evidence.some(s=>/converg(?:es? (?:linearly|quadratically|geometrically|at (?:the )?rate)|ence (?:bound|rate|guarantee))|收敛(?:界|率|保证)/iu.test(s));
-  if (relative && convergence && /(?:相对误差|relative[- ]error).{0,26}(?:或|\bor\b).{0,26}(?:收敛|convergence)|(?:收敛|convergence).{0,26}(?:或|\bor\b).{0,26}(?:相对误差|relative[- ]error)/iu.test(scope)) return bound || rate;
-  return (!relative || bound) && (!convergence || rate);
-}
-
-function supportsCavityExperiment(scope:string,facts:string,abstract:string,storageFrequency:boolean) {
+function supportsCavityExperiment(scope:string,facts:string,abstract:string,storageFrequency:boolean,criterion?:string) {
+  const request=criterion || scope;
   const measured = sentences(facts).filter(s=>usesMethod(s) &&
     !/\bsimulat|\bnumerical|post[- ]?select|conditioned on|theoretical|仿真|模拟|后选择|理论预测/iu.test(s)).join(". ");
   // Attributes of a transmon, readout circuit or control pulse are not
   // attributes of the oscillator storing the logical state.
   const hardware=sentences(measured).map(storageApparatus);
-  const apparatus = !/superconduct|超导/iu.test(scope) || hardware.some(v=>v.superconducting);
-  const microwave = !/microwave|微波/iu.test(scope) || storageFrequency || hardware.some(v=>v.microwave);
+  const apparatus = !/superconduct|超导/iu.test(request) || hardware.some(v=>v.superconducting);
+  const microwave = !/microwave|微波/iu.test(request) || storageFrequency || hardware.some(v=>v.microwave);
   const encoding = /(?:bosonic|binomial|GKP|Gottesman|cat[- ]code|Fock|photon.number|oscillator|玻色|二项码|猫码|光子数)/iu.test(measured);
   const experiment=/\b(?:implemented|implement|experimentally|measured|experiment|realized|realization|in our device|we demonstrate|our device)\b|实测|实验|实现了/iu.test(measured);
   const corrected=sentences(measured).some(s=>/error[- ]correct(?:ion|ing)|\bQEC\b|纠错/iu.test(s) &&
     !/\b(?:toward[s]?|(?:enable|for) future|(?:for |of )?potential|without|propos\w*|plan\w*).{0,55}(?:error[- ]correct|QEC)|(?:未来|尚未|未做|未执行|未实施|不做).{0,10}纠错/iu.test(s));
   const mixed=hasDifferentEncoding(scope,facts+" "+abstract);
   const comparison=sentences(facts).some(s=>established(s) && comparisonOfInterest(s) && (!mixed || comparesQubit(s)) &&
-    !/simulat|numerical|post[- ]?select|conditioned on|projected|expected|hypothetical|predicted|anticipated|can be extended|would|模拟|仿真|后选择/iu.test(s) &&
+    !/simulat|numerical|post[- ]?select|conditioned on|projected|expected|hypothetical|forecast|predicted|anticipated|can be extended|would|模拟|仿真|后选择/iu.test(s) &&
+    !/\b(?:without (?:ever |directly )?(?:measuring|comparing|assessing)|discard(?:ing|ed)? (?:runs|trials|events)|(?:only|solely) (?:in|for|on) (?:the )?selected (?:runs|trials|shots)|(?:ancillary|ancilla|auxiliary) qubit (?:shows?|achieves?|has)|for (?:the )?(?:bare|physical) (?:oscillator|qubit) (?:alone|only))\b|仅在筛选后|剔除.{0,12}试次/iu.test(s) &&
     !/(?:physical|ancilla|auxiliary|transmon|readout|control) (?:qubit )?(?:lifetime|error rate) (?:gain|improve|increase|reduc|decrease|extend)|辅助比特寿命提升/iu.test(s) &&
     /lifetime|logical (?:error|relaxation)|error rate|coherence time|寿命|错误率/iu.test(s) &&
-    /\b(?:surpass|beyond|exceed|longer|lower|gain|reduc|improv|extend|compar|increase|decrease|break[- ]?even)|\d\s*(?:%|times|fold|×)|提高|降低|超过|延长|相比/iu.test(s));
+    /\b(?:surpass|beyond|exceed|longer|shorter than|higher (?:logical )?error rate|(?:logical )?error rate (?:was |is )?higher than|lower|gain|reduc|improv|extend|compar|increase|decrease|break[- ]?even)|\d\s*(?:%|times|fold|×)|提高|降低|超过|延长|相比/iu.test(s));
+  // A storage parameter cannot be used in place of an experimental outcome.
+  // Split criteria can cite the setup and the comparison separately.
+  if (criterion) return apparatus && microwave &&
+    (!/bosonic|encoding|encoded|玻色|编码/iu.test(criterion) || encoding) &&
+    (!/error[- ]correct|\bQEC\b|纠错/iu.test(criterion) || corrected) &&
+    (!/lifetime|error rate|logical error|coherence time|break[- ]?even|寿命|错误率/iu.test(criterion) || comparison);
   if (/simulat|numerical|post[- ]?select|模拟|仿真|后选择/iu.test(facts+" "+abstract) &&
       !/experimentally (?:measure|demonstrate|implement|achieve)|(?:measured|unconditional) (?:logical )?(?:error|lifetime|gain)|实测(?:逻辑|寿命)|无条件纠错/iu.test(measured)) return false;
   return apparatus && microwave && encoding && experiment && corrected && comparison &&
     /logical (?:qubit|state|error|lifetime)|encoded (?:qubit|state)|逻辑(?:量子)?(?:比特|态|错误|寿命)/iu.test(measured);
 }
 
-function supportsSharedDelivery(facts:string) {
+function supportsSharedDelivery(facts:string,criterion?:string) {
   const current=sentences(facts).filter(usesMethod).join(". ");
-  const link=/(?:common|shared|single|one|same) (?:noiseless |error-free |broadcast |multicast |shared ){0,3}(?:link|message|channel|broadcast)|(?:server|transmitter) (?:sends|broadcasts) (?:one|a single|a common)|(?:let .{1,44}denote the broadcast.{0,100}the server uses a delivery function)|共享(?:广播)?(?:链路|信道)|一条广播/iu.test(current);
+  const linkStatements=current.split(/\b(?:instead of|rather than|without|not|no)\s+(?=(?:one |a |the )?(?:common|shared|single) (?:broadcast |multicast )?(?:link|channel))|(?:并非|而非|不含|没有)(?=一条|共享)/iu)[0];
+  const link=/(?:common|shared|single|one|same) (?:noiseless |error-free |broadcast |multicast |shared ){0,3}(?:link|message|channel|broadcast)|(?:server|transmitter) (?:sends|broadcasts) (?:one|a single|a common)|(?:let .{1,44}denote the broadcast.{0,100}the server uses a delivery function)|共享(?:广播)?(?:链路|信道)|一条广播/iu.test(linkStatements);
   const eligible=comparableScopeText(facts).split(/[;；。!?！？]|\.(?=\s|$)/u).map(currentClaim)
     .filter(s=>established(s) && !/\b(?:average|empirical|simulation\w*|no bound|no guarantee|without (?:a |any )?(?:bound|proof|guarantee)|(?:was|is|has been) (?:shown|proved|established) in|known to|do(?:es)? not (?:provide|prove|establish|achieve)|left open)\b|\bexpected (?:delivery |transmission )?(?:load|rate)|平均|仿真|已有研究/iu.test(s));
   const result=eligible.some(s=>!/\b(?:experiments?|simulations?|numerical (?:results|studies)|data) (?:suggest|indicate|support)|(?:数值结果|实验)表明/iu.test(s) &&
     /(?:achiev|bound|converse|order[- ]optimal|optimal (?:scheme|rate|load)|at most|at least|可达|上界|下界|逆界)/iu.test(s) &&
     /(?:\brate\b|load|delivery|trade[- ]?off|scheme|传输|负载|速率|方案)/iu.test(s) &&
     !/cache (?:at most|at least) .{0,20}files|(?:goal|objective) is to|aims? (?:at|to)|remain(?:s)? (?:open|unknown)/iu.test(s));
-  return link && result && eligible.some(s=>worstCaseEvidence(s) && /rate|load|delivery|transmission|transmitted (?:files|packets|bits)|demand|负载|速率|传输/iu.test(s)) &&
+  const bound=result && eligible.some(s=>worstCaseEvidence(s) && /rate|load|delivery|transmission|transmitted (?:files|packets|bits)|demand|负载|速率|传输/iu.test(s));
+  if (criterion) return (!sharedLinkScope(criterion)||link) && (!worstCaseEvidence(criterion)||bound);
+  return link && bound &&
     /(?:memory|cache (?:size|capacity)|cache.{0,28}files|缓存|内存)/iu.test(current)
     && !/no server transmission|without (?:any )?server transmission|orthogonal local broadcasts?|无服务器传输/iu.test(facts);
 }
@@ -122,10 +92,19 @@ function checkedCitation(value:unknown,units:EvidenceUnit[]):Citation|null {
 // first sentence cannot stand for a result several sentences further down.
 function citedSentence(citation:Citation,units:EvidenceUnit[]) {
   const unit=units.find(u=>u.id===citation.evidenceId)!;
-  // A numbered theorem includes hypotheses, a conclusion and sometimes a
-  // displayed equation. Keep them together, but never accept just its number.
-  if (unit.sourceUrl && /^(?:Theorem|Corollary|Proposition)\s/iu.test(unit.text) &&
-      /\\leq?|\\(?:var)?epsilon|\\times|bound|guarantee|converg|initiali[sz]|with probability/iu.test(citation.quote)) return unit.text;
+  // Do not grant an entire theorem for a short quote. Restrict it to the
+  // sentence it actually anchors and an immediately adjacent display.
+  if (unit.sourceUrl && /^(?:Theorem|Corollary|Proposition)\s/iu.test(unit.text)) {
+    if (!/\\leq?|\\(?:var)?epsilon|\\times|bound|guarantee|converg|initiali[sz]|with probability/iu.test(citation.quote))
+      return citation.quote;
+    const offset=unit.text.indexOf(citation.quote);
+    const before=unit.text.slice(0,offset).split(/(?<!\bi\.i\.d)\.(?=\s|$)/iu).at(-1) || "";
+    const rest=unit.text.slice(offset+citation.quote.length);
+    const end=/(?<!\bi\.i\.d)\.(?:\\[)\]])?(?=\s|$)/iu.exec(rest);
+    const after=end?rest.slice(0,end.index+end[0].length):rest;
+    const equation=rest.slice(after.length).match(/^\s+(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/u)?.[1];
+    return before+citation.quote+(equation?after.slice(0,end?.index)+" "+equation:after);
+  }
   const offset=unit.text.indexOf(citation.quote);
   const boundary=/[;；。!?！？]|\.(?!\d)(?=\s|$)/u;
   const left=unit.text.slice(0,offset).split(boundary).at(-1) || "";
@@ -133,11 +112,66 @@ function citedSentence(citation:Citation,units:EvidenceUnit[]) {
   return left+ citation.quote +right;
 }
 
+type CheckedCondition = Citation & {criterion:number;additionalEvidence?:Citation[]};
+
+// Apply the same tests to the whole request and to each numbered
+// condition. One condition can legitimately need several excerpts.
+function evidenceGaps(scope:string,checks:CheckedCondition[],units:EvidenceUnit[],all:string,criterion?:string) {
+  const failures:string[]=[];
+  const positive=criterion || scope;
+  const citations=checks.flatMap(c=>[c,...(c.additionalEvidence || [])]);
+  const facts=comparableScopeText([...new Set(citations.map(c=>citedSentence(c,units)))].join(". "));
+  if (/krylov|克雷洛夫/iu.test(scope)) {
+    const linked=citedBlockProof(scope,units,citations);
+    if (linked?.invalid) failures.push("The cited algorithm and its bound do not establish this request");
+    if (/随机块|randomi[sz]ed[- ]block/iu.test(positive) && !linked?.block &&
+        !/initiali[sz]ed with i\.i\.d\..{0,50}(?:mathcal\{N\}|Gaussian).{0,25}matrix.{0,50}\\times\s*[a-z\\]/iu.test(facts) &&
+        !sentences(facts).some(s=>usesMethod(s) &&
+          /randomi[sz]ed block[- ]krylov|random (?:starting |initial )?block|(?:Gaussian|random) (?:matrix|block|vectors).{0,65}(?:start|initial|krylov)|(?:start|initial|block krylov).{0,65}(?:Gaussian|random) (?:matrix|block|vectors)|随机块/iu.test(s)))
+      failures.push("No evidence for randomized block iteration");
+    if (!supportsApproximation(positive,sentences(facts).filter(established),linked?.rate)) failures.push("Missing a demonstrated relative error bound or convergence result");
+  }
+  const minimum=requiredReconstructionYears(positive);
+  const summer=requestedSummer(positive);
+  if (/重建|reconstruct/iu.test(scope)) {
+    const width=/树轮宽度|ring[- ]width/iu.test(positive), density=/木材密度|晚材密度|wood density/iu.test(positive);
+    const evidence=sentences(facts).filter(s=>usesMethod(s)&&reconstructionOutcome(s));
+    if (opposingHemisphere(positive,evidence)) failures.push("The reconstruction covers a different hemisphere");
+    const proxies=evidence.filter(proxyIsInput).filter(s=>!/\b(?:simulated|synthetic|artificial) (?:tree[- ]ring|ring[- ]width|wood density)|模拟(?:的)?树轮/iu.test(s)).map(s=>s.split(/\b(?:not|instead of|rather than|without)\s+(?:using |the )?(?=(?:tree[- ]|ring[- ]|latewood|wood density|earlywood|TRW|MXD))|(?:而非|不含|并非)(?=树轮|木材密度|晚材密度)/iu)[0]).join(" ");
+    const hasWidth=/ring[- ]width|\bTRW\b|树轮宽度/iu.test(proxies);
+    const hasDensity=/(?:wood|latewood|earlywood) densit|\bMXD\b|木材密度|晚材密度/iu.test(proxies);
+    const alternative=width && density && /(?:或|\bor\b)/iu.test(positive);
+    if (alternative ? !(hasWidth || hasDensity) : (width && !hasWidth || density && !hasDensity))
+      failures.push("No evidence for the requested tree-ring proxy");
+    if (summer && !evidence.some(s=>established(s)&&summerReconstruction(s,summer)))
+      failures.push(summer==="summer" ? "No evidence for reconstructed summer temperatures" :
+        "No evidence for the requested reconstruction months");
+    if (/temperatures?|气温|温度|夏温/iu.test(scope) && !coversRequestedDates(positive,facts,summer))
+      failures.push("Missing evidence for the requested reconstruction interval");
+    if (minimum) {
+      const abstractSpan=reconstructionSpan(all);
+      if (reconstructionSpan(facts,summer)<minimum || (abstractSpan>0 && abstractSpan<minimum))
+        failures.push("Missing evidence for a reconstruction spanning "+minimum+" years");
+    }
+  }
+  if (cavityExperimentScope(scope)) {
+    const frequency=citations.some(c=>{
+      const row=units.find(u=>u.id===c.evidenceId&&u.sourceUrl&&u.tableRow);
+      const value=row&&storageParameterValue(row.text);
+      return value&&c.quote.includes(value);
+    });
+    if (!supportsCavityExperiment(scope,facts,all,frequency,criterion)) failures.push("Missing a measured comparison after physical error correction");
+  }
+  if (sharedCacheScope(scope) && !supportsSharedDelivery(facts,criterion)) failures.push("Missing a shared-link worst-case delivery guarantee");
+  failures.push(...directMeasurementGaps(positive,facts,all));
+  return failures;
+}
+
 export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[], title="") {
   const clauses=requiredScopeClauses(scope);
   const checks=Array.isArray(data)?data:[];
   const failures:string[]=[];
-  const accepted:({criterion:number;additionalEvidence?:Citation[]}&Citation)[]=[];
+  const accepted:CheckedCondition[]=[];
   for (const [index,clause] of clauses.entries()) {
     const matches=checks.filter(c=>c?.criterion===index+1);
     const c=matches[0];
@@ -151,43 +185,15 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
   const focus=positiveResearchScope(scope);
   const positive=clauses.length ? comparableScopeText(focus) : "";
   const all=comparableScopeText(units.filter(u=>!u.sourceUrl).map(u=>u.text).join(" "));
-  const citations=accepted.flatMap(c=>[c,...(c.additionalEvidence || [])]);
-  const facts=comparableScopeText([...new Set(citations.map(c=>citedSentence(c,units)))].join(". "));
-  if (/krylov|克雷洛夫/iu.test(positive)) {
-    if (/随机块|randomi[sz]ed block/iu.test(positive) &&
-        !/initiali[sz]ed with i\.i\.d\..{0,50}(?:mathcal\{N\}|Gaussian).{0,25}matrix.{0,50}\\times\s*[a-z\\]/iu.test(facts) &&
-        !sentences(facts).some(s=>usesMethod(s) &&
-          /randomi[sz]ed block[- ]krylov|random (?:starting |initial )?block|(?:Gaussian|random) (?:matrix|block|vectors).{0,65}(?:start|initial|krylov)|(?:start|initial|block krylov).{0,65}(?:Gaussian|random) (?:matrix|block|vectors)|随机块/iu.test(s)))
-      failures.push("No evidence for randomized block iteration");
-    if (!supportsApproximation(positive,facts)) failures.push("Missing a demonstrated relative error bound or convergence result");
-  }
   if (principalScopeMatch(focus,title,all)===false) failures.push("Evidence does not establish the requested method and primary outcome");
-  const minimum=requiredReconstructionYears(scope);
-  const summer=/(?:夏季|夏天|summer).{0,15}(?:气温|温度|temperature)/iu.test(positive);
-  if (minimum && (reconstructionSpan(facts,summer)<minimum || (reconstructionSpan(all)>0 && reconstructionSpan(all)<minimum)))
-    failures.push("Missing evidence for a reconstruction spanning "+minimum+" years");
-  if (/重建|reconstruct/iu.test(positive)) {
-    const width=/树轮宽度|ring[- ]width/iu.test(positive), density=/木材密度|晚材密度|wood density/iu.test(positive);
-    const evidence=sentences(facts).filter(s=>usesMethod(s)&&reconstructionOutcome(s));
-    if (opposingHemisphere(positive,evidence)) failures.push("The reconstruction covers a different hemisphere");
-    const proxies=evidence.filter(proxyIsInput).map(s=>s.split(/\b(?:not|instead of|rather than|without)\s+(?:using |the )?(?=(?:tree[- ]|ring[- ]|latewood|wood density|earlywood|TRW|MXD))|(?:而非|不含|并非)(?=树轮|木材密度|晚材密度)/iu)[0]).join(" ");
-    const hasWidth=/ring[- ]width|\bTRW\b|树轮宽度/iu.test(proxies);
-    const hasDensity=/(?:wood|latewood|earlywood) densit|\bMXD\b|木材密度|晚材密度/iu.test(proxies);
-    const alternative=width && density && /(?:或|\bor\b)/iu.test(positive);
-    if (alternative ? !(hasWidth || hasDensity) : (width && !hasWidth || density && !hasDensity))
-      failures.push("No evidence for the requested tree-ring proxy");
-    if (summer && !evidence.some(s=>established(s)&&summerReconstruction(s)))
-      failures.push("No evidence for reconstructed summer temperatures");
+  if (positive) failures.push(...evidenceGaps(positive,accepted,units,all));
+  if (clauses.length>1 && !failures.length) {
+    for (const check of accepted) {
+      const clause=comparableScopeText(positiveResearchScope(clauses[check.criterion-1]));
+      if (!clause) continue; // Exclusions still need their own verified quotations.
+      const gaps=evidenceGaps(positive,[check],units,all,clause);
+      for (const gap of gaps) failures.push("Criterion "+check.criterion+": "+gap);
+    }
   }
-  if (cavityExperimentScope(positive)) {
-    const frequency=citations.some(c=>{
-      const row=units.find(u=>u.id===c.evidenceId&&u.sourceUrl&&u.tableRow);
-      const value=row&&storageParameterValue(row.text);
-      return value&&c.quote.includes(value);
-    });
-    if (!supportsCavityExperiment(positive,facts,all,frequency)) failures.push("Missing a measured comparison after physical error correction");
-  }
-  if (sharedCacheScope(positive) && !supportsSharedDelivery(facts)) failures.push("Missing a shared-link worst-case delivery guarantee");
-  failures.push(...directMeasurementGaps(positive,facts,all));
   return {passed:failures.length===0,criteria:clauses,checks:accepted,failures};
 }

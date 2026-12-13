@@ -216,3 +216,33 @@ test('reading context preserves complete formulas and cannot cite a neighboring 
  assert.equal(citationContext(text+text,quote),undefined);
  assert.equal(citationContext(text,'another expression'),undefined);
 });
+
+test('only a separate dedication with matching converter identity can be excluded from the title',()=>{
+ const scope='Find evaluations on graphs not seen during training.';
+ const title='Transfer between independent training and evaluation graphs';
+ const paper={title,canonicalId:'arxiv:2412.01123'};
+ const back=(id='2412.01123v4')=>'<a href="/abs/'+id+'" title="Back to abstract page">Abstract</a>';
+ const dedication='Dedicated to N. Example on the occasion of her 70th birthday.';
+ const heading='<span class="ltx_text">Transfer between independent training<br>and evaluation graphs<br></span>'+dedication;
+ const render=(header,link,subject=paper)=>extractScopeSource(
+    link+'<article class="ltx_document"><h1 class="ltx_title ltx_title_document">'+header+'</h1>'+
+    '<p id="s1" class="ltx_p">In our experiments we evaluate our classifier on entirely unseen graphs, which are not present during training.</p></article>',
+    subject,documentUrl,scope);
+ const ok=render(heading,back());
+ assert.equal(ok.status,'ready');
+ assert.equal(ok.units[0].sourceUrl,documentUrl+'#s1');
+ assert.equal(render(title,'').status,'ready');
+ assert.equal(render(heading,back(),{title,canonicalId:'doi:10.48550/arXiv.2412.01123'}).status,'ready');
+ for(const attempted of [
+   render(heading,''),render(heading,back('2412.01124')),render(title,back('2412.01124')),
+   render(heading,back()+back('2412.01124')),render(heading,'<script>'+back()+'</script>'),
+   render(heading,back(),{title,canonicalId:'arxiv:2412.01125'}),
+   render(heading.replace('training','validation'),back()),render(heading.replace('<br></span>','</span>'),back()),
+   render(heading.replace(dedication,'A tutorial and survey'),back()),
+   render(heading.replace(dedication,'Dedicated to Graph Methods: A Tutorial'),back()),
+   render(heading+' Supplement',back()),render(title+' '+dedication,back())
+ ]){
+  assert.equal(attempted.status,'title_mismatch');
+  assert.equal(attempted.units.length,0);
+ }
+});

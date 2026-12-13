@@ -1,3 +1,4 @@
+import {publicationText} from '../lib/publication-text.ts';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -14,7 +15,7 @@ const constants = ['GENERIC_TERMS', 'HORIZON_REVIEW_LIMITS', 'VERIFICATION_BATCH
 const declarations = [...functions.map(name => ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === name)),
   ...constants.map(name => ast.statements.find(n => ts.isVariableStatement(n) && n.declarationList.declarations.some(d => d.name.getText(ast) === name)))];
 assert.ok(declarations.every(Boolean));
-const deps = { selectBalancedByGroup, selectAgedProvenanceFairCandidates, isMonitorRouteProvenance, monitorRouteOriginKind, firstArrivalPriority };
+const deps = { publicationText, selectBalancedByGroup, selectAgedProvenanceFairCandidates, isMonitorRouteProvenance, monitorRouteOriginKind, firstArrivalPriority };
 const compiled = ts.transpileModule(declarations.map(n => n.getText(ast)).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const select = new Function(...Object.keys(deps), compiled + '; return selectCurrentAndBacklogReviewBatch;')(...Object.values(deps));
 function candidate(id, horizon, pending = false, route = false) {

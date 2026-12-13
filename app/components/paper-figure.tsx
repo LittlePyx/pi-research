@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
 import {MathText} from './math-text';
 import {currentFigureView,readPrivateCrop,removePrivateCrop,savePrivateCrop,type LocalCrop} from '../../lib/private-figure-store';
@@ -68,6 +68,26 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  const [decodedOriginal,setDecodedOriginal]=useState<string>();
  const [failedOriginal,setFailedOriginal]=useState<string>();
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
+ const viewport=useRef<HTMLDivElement>(null);
+ const [zoom,setZoom]=useState(1);
+ const focusPoint=useRef<{x:number;y:number}|null>(null);
+ const drag=useRef<{x:number;y:number;left:number;top:number;id:number}|null>(null);
+ const resize=(scale:number)=>{
+  const next=Math.max(1,Math.min(4,scale)),box=viewport.current;
+  if(!box||next===zoom)return;
+  focusPoint.current={
+   x:(box.scrollLeft+box.clientWidth/2)/Math.max(1,box.scrollWidth),
+   y:(box.scrollTop+box.clientHeight/2)/Math.max(1,box.scrollHeight),
+  };
+  setZoom(next);
+ };
+ useLayoutEffect(()=>{
+  const point=focusPoint.current,box=viewport.current;
+  focusPoint.current=null;
+  if(!point||!box)return;
+  box.scrollTo(zoom===1?0:point.x*box.scrollWidth-box.clientWidth/2,
+               zoom===1?0:point.y*box.scrollHeight-box.clientHeight/2);
+ },[zoom]);
  const backdropPointer=useRef<number|null>(null);
  const isBackdrop=(event:React.PointerEvent<HTMLDialogElement>)=>{
   if(event.target!==event.currentTarget||'closedBy' in event.currentTarget)return false;
@@ -153,15 +173,58 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
    {links?.map(item=><small key={item.sourceUrl}><FigureSourceLink item={item} zh={zh}/></small>)}
   </figcaption>}
   <dialog ref={dialog} className="pi-figure-dialog" aria-label={title}
+   onTouchStart={event=>event.stopPropagation()}
+   onTouchEnd={event=>event.stopPropagation()}
+   onKeyDown={event=>{
+    if(event.ctrlKey||event.metaKey||event.altKey)return;
+    if(event.key==='+'||event.key==='=')resize(zoom+1);
+    else if(event.key==='-')resize(zoom-1);
+    else if(event.key==='0')resize(1);
+    else if(zoom>1&&event.key.startsWith("Arrow")){
+     const dx=event.key==='ArrowLeft'?-60:event.key==='ArrowRight'?60:0;
+     const dy=event.key==='ArrowUp'?-60:event.key==='ArrowDown'?60:0;
+     viewport.current?.scrollBy(dx,dy);
+    }else return;
+    event.stopPropagation();
+    event.preventDefault();
+   }}
    onPointerDown={event=>{backdropPointer.current=event.button===0&&isBackdrop(event)?event.pointerId:null}}
    onPointerCancel={()=>{backdropPointer.current=null}}
    onPointerUp={event=>{
     if(backdropPointer.current===event.pointerId&&isBackdrop(event))event.currentTarget.close();
     backdropPointer.current=null;
    }}
-   onClose={()=>{backdropPointer.current=null;setEnlarged(false)}}>
-   <button ref={closeButton} className="pi-figure-close" type="button" onClick={()=>dialog.current?.close()} aria-label={zh?'关闭图片':'Close figure'}>×</button>
-   {enlarged&&imagePanels(true)}
+   onClose={()=>{backdropPointer.current=null;drag.current=null;setZoom(1);setEnlarged(false)}}>
+   <div className="pi-figure-controls">
+    <div role="group" aria-label={zh?'图片缩放':'Figure zoom'}>
+     <button type="button" onClick={()=>resize(zoom-1)} disabled={zoom===1} aria-label={zh?'缩小图片':'Zoom out'}>−</button>
+     <button type="button" onClick={()=>resize(1)} aria-label={zh?'恢复适合窗口':'Fit to window'}
+       title={zh?'恢复适合窗口 (0)':'Fit to window (0)'}><span aria-live="polite">{zoom*100}%</span></button>
+     <button type="button" onClick={()=>resize(zoom+1)} disabled={zoom>=4} aria-label={zh?'放大图片':'Zoom in'}>+</button>
+    </div>
+    <button ref={closeButton} className="pi-figure-close" type="button" onClick={()=>dialog.current?.close()} aria-label={zh?'关闭图片':'Close figure'}>×</button>
+   </div>
+   {enlarged&&<>
+    <div className="pi-figure-pan" ref={viewport} role="region" aria-label={zh?'图片，放大后可拖动或用方向键移动':'Figure. Drag or use arrow keys to pan when zoomed.'}
+     tabIndex={zoom>1?0:undefined} data-zoomed={zoom>1} style={{'--pi-zoom':zoom} as React.CSSProperties}
+     onPointerDown={event=>{
+      if(zoom===1||event.pointerType!=='mouse'||event.button!==0)return;
+      const box=event.currentTarget;
+      if(event.clientX>=box.getBoundingClientRect().left+box.clientWidth||
+         event.clientY>=box.getBoundingClientRect().top+box.clientHeight)return;
+      box.setPointerCapture(event.pointerId);
+      drag.current={x:event.clientX,y:event.clientY,left:box.scrollLeft,top:box.scrollTop,id:event.pointerId};
+     }}
+     onPointerMove={event=>{
+      const start=drag.current;
+      if(!start||start.id!==event.pointerId)return;
+      event.currentTarget.scrollTo(start.left+start.x-event.clientX,start.top+start.y-event.clientY);
+     }}
+     onDragStart={event=>event.preventDefault()}
+     onLostPointerCapture={()=>{drag.current=null}}
+    >{imagePanels(true)}</div>
+    {zoom>1&&<div className="pi-figure-tip">{zh?'拖动或用方向键移动，点百分比还原':'Drag or use arrow keys to pan. Tap the percentage to reset.'}</div>}
+   </>}
    <p><MathText>{caption}</MathText></p>
    {(thumbnail||optica)&&<p>{[title,figure.credit,version,figure.method==='pdf_crop'?(zh?'原文 PDF 裁图':'Cropped from the source PDF'):undefined,license].filter(Boolean).join(' · ')}</p>}
    {figure.sourceUrl&&<a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原论文图注':'View original figure caption')}</a>}

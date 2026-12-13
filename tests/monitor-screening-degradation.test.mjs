@@ -1,3 +1,4 @@
+import {publicationText} from '../lib/publication-text.ts';
 import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
 import { isFatalModelFailure, modelFailureCode } from '../lib/monitor-fault-policy.mjs';
 import assert from 'node:assert/strict';
@@ -14,7 +15,7 @@ const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true
 function load(name, dependencies) {
   const scopeRule = ast.statements.filter(ts.isVariableStatement)
     .flatMap(statement => [...statement.declarationList.declarations]).find(item => item.name.getText(ast) === 'SCOPE_EVIDENCE_RULE');
-  dependencies={deepSeekFetch,SCOPE_EVIDENCE_RULE:scopeRule.initializer.text,...dependencies};
+  dependencies={publicationText,deepSeekFetch,SCOPE_EVIDENCE_RULE:scopeRule.initializer.text,...dependencies};
   dependencies = {
     matchScreeningRecords,
     createScreeningRequestTrace: input => createScreeningRequestTrace(input, { emit: () => {} }),
@@ -82,7 +83,7 @@ test('screening timeout retries are bounded and never produce synthetic scores o
     recordReliabilityEvent: async (_database, event) => { diagnostics.push(event); },
     loadRouteReviewTitles: async () => [],
     inferDomainProfile: () => ({ key: 'applied_mathematics' }),
-    benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture-model',
+    domainCoveragePrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture-model',
     QUICK_SCREEN_FAST_TIMEOUT_MS: constant('QUICK_SCREEN_FAST_TIMEOUT_MS'),
     QUICK_SCREEN_RESCUE_TIMEOUT_MS: constant('QUICK_SCREEN_RESCUE_TIMEOUT_MS'),
     QUICK_SCREEN_RETRY_TIMEOUT_MS: constant('QUICK_SCREEN_RETRY_TIMEOUT_MS'),
@@ -112,7 +113,7 @@ test('smaller timeout retry returns only evaluated IDs; rescue and non-timeout r
     let usageWrites = 0;
     const inputs = [];
     const run = load('quickScreenBatch', {
-      loadRouteReviewTitles: async () => [], benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [],
+      loadRouteReviewTitles: async () => [], domainCoveragePrompt: () => '', routeReviewOrigins: () => [],
       MONITOR_MODEL: 'fixture-model',
       QUICK_SCREEN_FAST_TIMEOUT_MS: constant('QUICK_SCREEN_FAST_TIMEOUT_MS'),
       QUICK_SCREEN_RESCUE_TIMEOUT_MS: constant('QUICK_SCREEN_RESCUE_TIMEOUT_MS'),
@@ -168,7 +169,7 @@ test('real HTTP keep-alive without a model result is diagnosed as body timeout, 
     createScreeningRequestTrace: input => createScreeningRequestTrace(input, { emit: event => events.push(event) }),
     recordReliabilityEvent: async (_db, event) => { diagnostics.push(event); },
     loadRouteReviewTitles: async () => [], inferDomainProfile: () => ({ key: 'applied_mathematics' }),
-    benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture-model',
+    domainCoveragePrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture-model',
     QUICK_SCREEN_FAST_TIMEOUT_MS: 1000, QUICK_SCREEN_RESCUE_TIMEOUT_MS: 1000, QUICK_SCREEN_RETRY_TIMEOUT_MS: 500,
     AbortSignal, fetch: (_url, request) => fetch(`http://127.0.0.1:${server.address().port}`, request),
     isNonRetryableDeepSeekError: () => false, monitorErrorCode: () => 'timeout', setTimeout: callback => callback(),
@@ -198,7 +199,7 @@ test('fast screening retains thirteen valid papers after one identity mismatch a
     const requests = [];
     const diagnostics = [];
     const run = load('quickScreenBatch', {
-      loadRouteReviewTitles: async () => [], benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [],
+      loadRouteReviewTitles: async () => [], domainCoveragePrompt: () => '', routeReviewOrigins: () => [],
       MONITOR_MODEL: 'fixture-model', QUICK_SCREEN_FAST_TIMEOUT_MS: 24000,
       QUICK_SCREEN_RESCUE_TIMEOUT_MS: 28000, QUICK_SCREEN_RETRY_TIMEOUT_MS: 12000,
       AbortSignal: { timeout: () => undefined },
@@ -245,7 +246,7 @@ test('rescue screening maps short request IDs back to exact stored IDs and requi
     const traces = [];
     let calls = 0;
     const realBatch = load('quickScreenBatch', {
-      loadRouteReviewTitles: async () => [], benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [],
+      loadRouteReviewTitles: async () => [], domainCoveragePrompt: () => '', routeReviewOrigins: () => [],
       MONITOR_MODEL:'fixture', QUICK_SCREEN_FAST_TIMEOUT_MS:1000, QUICK_SCREEN_RESCUE_TIMEOUT_MS:1000, QUICK_SCREEN_RETRY_TIMEOUT_MS:1000,
       monitorErrorCode: () => 'invalid_response', isNonRetryableDeepSeekError: () => false, setTimeout: cb => cb(),
       parseQuickScreenPayload: load('parseQuickScreenPayload',{parseJsonObject:JSON.parse}),
@@ -298,7 +299,7 @@ test('an HTTP 402 with a non-JSON body stops the screening batch on its first ca
   const diagnostics = [];
   const run = load('quickScreenBatch', {
     loadRouteReviewTitles: async () => [], inferDomainProfile: () => ({ key: 'general_research' }),
-    benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture',
+    domainCoveragePrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture',
     QUICK_SCREEN_FAST_TIMEOUT_MS: 1000, QUICK_SCREEN_RESCUE_TIMEOUT_MS: 1000, QUICK_SCREEN_RETRY_TIMEOUT_MS: 1000,
     DEEPSEEK_BALANCE_ERROR: 'deepseek_insufficient_balance',
     isNonRetryableDeepSeekError: isFatalModelFailure, monitorErrorCode: modelFailureCode,

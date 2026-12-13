@@ -1,4 +1,7 @@
+import {crossrefEditionPeer} from "../lib/discovery/registered-editions.ts";
+import {partitionPreprintNotices} from '../lib/discovery/preprint-integrity.ts';
 import {discoveryAdmission,promisingTitle} from "../lib/discovery/admission.ts";
+import { domainPriority } from "../lib/discovery/domain-coverage.mjs";
 import {discoveryReceipts} from "../lib/discovery/receipts.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -29,13 +32,13 @@ test("an eligible first arrival starts while the directory is still pending and 
   const ineligible = {...candidate("no abstract"), abstractText: ""};
   const deps = {
     coalesceDiscoveredPublications: async items => [...new Map(items.map(item=>[item.canonicalId,item])).values()],
-    discoveryAdmission, promisingTitle, discoveryReceipts, createFirstArrivalQueue, firstArrivalPriority, createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
+    partitionPreprintNotices, discoveryAdmission, promisingTitle, discoveryReceipts, createFirstArrivalQueue, firstArrivalPriority, createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
     setScanSource: async () => {}, routeDiscoveryQueries: async () => [], discoveryQueries: () => [],
     prioritizeDiscoveryPlans: async () => [], fetchOnlineJournalCandidates: () => directory.promise,
     fetchSemanticScholarHorizon: async () => [ineligible], fetchOpenAlexHorizon: () => openAlex.promise,
     fetchArxivHorizon: async () => [], fetchDataCiteArxivHorizon: async () => [],
     fetchCitationFrontier: async () => [], recentInEdition: () => true, shanghaiDateKey: () => "2026-12-09",
-    relevanceSignals: () => ({score: 1}), discoveryCalibrationSignals: () => ({priorityBoost: 0}),
+    domainPriority, relevanceSignals: () => ({score: 1}), discoveryCalibrationSignals: () => ({priorityBoost: 0}),
     scoreCandidate: x => ({...x, qualityScore: 82}), candidateHasReviewableEvidence: x => Boolean(x.abstractText),
     candidateScreeningPriority: x => x.qualityScore, shortlistByQueryEvidence: (items, _queries, n) => items.slice(0, n),
     normalizeWorkTitle: title => title, HORIZON_POOL_LIMITS: {days: 80}
@@ -47,13 +50,15 @@ test("an eligible first arrival starts while the directory is still pending and 
     async (paper, timing) => { offers.push(paper.canonicalId); assert.ok(timing.firstAnyCandidateArrivalMs <= timing.firstCandidateArrivalMs); published.resolve(); }
   ).then(result => { complete = true; return result; });
   await new Promise(resolve => setImmediate(resolve));
-  openAlex.resolve([first, other]);
+  const withdrawal={...candidate("held"),title:"WITHDRAWN: Improved polymer conductivity"};
+  openAlex.resolve([withdrawal, first, other]);
   await published.promise;
   assert.equal(complete, false);
   directory.resolve([late, first]);
   const result = await pending;
   assert.deepEqual(offers, ["first"]);
-  assert.equal(result.rawCount, 5);
+  assert.equal(result.rawCount, 6);
+  assert.ok(result.receipts.rows.some(row=>row[3]==="publication_hold" && row[5]==="held"));
   assert.deepEqual(result.candidates.map(x => x.canonicalId).sort(), ["first","late","other"]);
   assert.ok(result.sourceTiming.allSourcesSettledMs >= result.sourceTiming.firstCandidateArrivalMs);
 });
@@ -147,7 +152,7 @@ test("frozen query terms in future plans alone cannot occupy the early review sl
 });
 
 test("Crossref records keep an explicit online date and a repository DOI remains a preprint", async () => {
-  const normalize = realFunction("normalizeItem", {cleanText: s=>s, PAPER_TYPES:new Set(["journal-article","posted-content"]),
+  const normalize = realFunction("normalizeItem", {crossrefEditionPeer,cleanText: s=>s, PAPER_TYPES:new Set(["journal-article","posted-content"]),
     isResearchPaper:()=>true, publicationDate:crossrefPublicationDate, crossrefOnlineDate, preprintDoi, arxivPublicationUrl, crossrefJournalIdentity,isConferenceChapter});
   const item = {title:["Work"], DOI:"10.1234/published", type:"journal-article", "container-title":["Journal"],
     "published-print":{"date-parts":[[2026,10,1]]}, "published-online":{"date-parts":[[2026,12,8]]}};

@@ -1,3 +1,4 @@
+import { publicationText } from "../../../lib/publication-text";
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { learningGoal, learningGoalPrompt, type LearningGoal, type LearningPlanPreview } from "../../../lib/learning-goal";
 import { ensureSchema, getApiUser, getDatabase, getRuntimeEnv } from "../../../db/repository";
@@ -95,7 +96,7 @@ const LEARNING_PATH_STAGE_ROUTE_SIGNAL_SQL = `UPDATE research_tracks SET interac
  )`;
 
 function cleanText(value: unknown, max = 900) {
-  return String(value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  return publicationText(String(value || "")).slice(0, max);
 }
 
 function boundedMinutes(value: unknown) {

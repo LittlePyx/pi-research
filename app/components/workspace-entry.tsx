@@ -1,7 +1,8 @@
 "use client";
 
 import {lazy, Suspense, useEffect, useState} from "react";
-import {watchChunkPreloads} from "../../lib/client-chunk-recovery";
+import {watchWorkspaceReads} from "../../lib/workspace-request";
+import {loadEntryChunk, watchChunkPreloads} from "../../lib/client-chunk-recovery";
 import {readWorkspaceStartup, type WorkspaceSpace, type WorkspaceStartup} from "../../lib/workspace-startup";
 import {readWorkspaceLocation, workspaceHash} from "../../lib/workspace-navigation";
 import {WorkspaceLoading} from "./workspace-loading";
@@ -11,18 +12,20 @@ import "../workspace-access.css";
 import "../space-management.css";
 
 const loadWorkspace = () => import("../research-app");
-const ResearchApp = lazy(loadWorkspace);
+const ResearchApp = lazy(() => loadEntryChunk(loadWorkspace));
 const user = {userId: "anonymous-browser", displayName: "Researcher", email: "", fullName: null};
 type Language = "zh" | "en";
 
 export function WorkspaceEntry() {
   useEffect(watchChunkPreloads, []);
   const [start, setStart] = useState<WorkspaceStartup>();
+  const hasSpaces = Boolean(start?.data.spaces.length);
+  useEffect(() => hasSpaces ? watchWorkspaceReads() : undefined, [hasSpaces]);
   const [failed, setFailed] = useState(false);
   const [locale, setLocale] = useState<Language>("zh");
   useEffect(() => {
     const abort = new AbortController();
-    const warm = () => { void loadWorkspace().catch(() => { /* The workspace boundary handles a failed load. */ }); };
+    const warm = () => { void loadWorkspace().catch(() => { /* Only a mounted workspace can request recovery. */ }); };
     // Returning researchers can download their tools while the space list loads.
     // The welcome form and account recovery do not depend on that download.
     void readWorkspaceStartup(false, abort.signal, warm).then(snapshot => {
@@ -38,7 +41,7 @@ export function WorkspaceEntry() {
 
   if (!start) return <WorkspaceLoading locale={locale} failed={failed}/>;
   if (start.data.spaces.length) {
-    return <WorkspacePanelBoundary locale={locale}>
+    return <WorkspacePanelBoundary locale={locale} initial>
       <Suspense fallback={<WorkspaceLoading locale={locale} opening/>}>
         <ResearchApp user={user} startup={start} initialLocale={locale}/>
       </Suspense>

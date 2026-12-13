@@ -1,8 +1,9 @@
+import {validatedSources,type SourceCounts} from "./discovery/query-coverage.ts";
 type Candidate={canonicalId:string;title:string;authors:string;venue:string;doi:string|null;url:string;publishedAt:string|null;abstractText:string;source:string;horizon:string;provenance?:{channel:string;queryText?:string;sourceKey:string}[]};
 type Review={canonicalId:string;recommended:boolean;isPaper:boolean;verificationStatus:string;verificationRetryable?:boolean;verificationCoverageScore:number;screeningReason:string;researchProblemId:string;summaryZh:string;summaryEn:string;contributionZh:string;contributionEn:string;whyReadZh:string;whyReadEn:string;readingFocusZh:string;readingFocusEn:string;limitationsZh:string;limitationsEn:string};
 export type TaskBriefSummary={briefDate:string;status:string;headlineZh:string;headlineEn:string;overviewZh:string;overviewEn:string;signalsZh:string[];signalsEn:string[];readingPlanZh:string[];readingPlanEn:string[];metrics:Record<string,number>;model:string;error?:string|null};
 export type TaskBriefRecord={paperId:string|null;canonicalId:string;title:string;authors:string;venue:string;doi:string|null;url:string;publishedAt:string|null;journalDoi?:string;journalPublishedOnline?:string;preprintUrl?:string;preprintPublishedAt?:string;discoveredAt:string|null;source:string;horizon:string;queries:{channel:string;query:string}[];abstractText:string;abstractHash:string|null;abstractTruncated:boolean;selected:boolean;signalZh:string;signalEn:string;actionZh:string;actionEn:string;review:Review|null};
-type SearchWindow={horizon:'days'|'months'|'years';returned:number;examined?:number;eligible?:number;retained:number;failedQueries?:number};
+type SearchWindow={horizon:'days'|'months'|'years';returned:number;examined?:number;eligible?:number;retained:number;failedQueries?:number;sources?:SourceCounts[]};
 export type TaskBriefPayload={version:1;job:{id:string;startedAt:string;trigger:string;resumeOfJobId:string|null};scope:{description:string;problemId:string|null};plan:{days:string[];months:string[];years:string[]}|null;searchWindows?:SearchWindow[];summary:TaskBriefSummary;records:TaskBriefRecord[];coverage:{candidateCount:number;reviewCount:number;capturedCount:number;bounded:boolean}};
 export type TaskBriefView=TaskBriefPayload & {snapshotId:string;capturedAt:string;covers?:Record<string,import('./paper-figure').PaperFigure>;currentStates:{paperId:string;readingStatus:string;feedback:string|null;saved:boolean;recommended:boolean;snoozed:boolean}[]};
 export type TodayEdition={id:string;date:string;publishedAt:string;trigger:string};
@@ -16,7 +17,7 @@ async function hash(text:string){const bytes=await crypto.subtle.digest('SHA-256
 export function briefSearchWindows(work:Record<string,unknown>) {
  const saved=work.horizonStats as Record<string,{completed?:boolean;rawCandidates?:number;candidates?:number;
    sourceTiming?:{admissionExamined?:number;admissionEligible?:number}}>|undefined;
- const receipts=work.receipts as Record<string,{total?:number;failedQueries?:number}>|undefined;
+ const receipts=work.receipts as Record<string,{total?:number;failedQueries?:number;checkedQueries?:number;sources?:unknown}>|undefined;
  const count=(n?:number)=>typeof n==="number" && Number.isSafeInteger(n) && n>=0?n:undefined;
  const windows:SearchWindow[]=[];
  if (work.scanMode==="quality_queue") return windows;
@@ -27,6 +28,7 @@ export function briefSearchWindows(work:Record<string,unknown>) {
   if(returned===undefined || retained===undefined)continue;
   windows.push({horizon,returned,retained,
    examined:count(receipt?.total)??count(h.sourceTiming?.admissionExamined),
+   ...validatedSources(receipt?.sources,receipt?.checkedQueries,receipt?.failedQueries),
    eligible:count(h.sourceTiming?.admissionEligible),failedQueries:count(receipt?.failedQueries)});
  }
  return windows;

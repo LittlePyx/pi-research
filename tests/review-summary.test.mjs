@@ -1,3 +1,4 @@
+import { discoveryAdmission, promisingTitle } from '../lib/discovery/admission.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { discoveryReceipts,parseReceipts,parseDispositions,reviewEvidenceCounts,projectDiscoveryAudit } from '../lib/discovery/receipts.ts';
@@ -66,4 +67,27 @@ test('bounded discovery records explicitly signal an incomplete history',()=>{
  assert.equal(result.rows[0][5],'title:799');
  assert.equal(parseReceipts({years:result}).years.rows.length,450);
  assert.deepEqual(parseReceipts(null),{});
+});
+
+test('a withdrawal flag blocks early review and late recovered abstracts without hiding the reason',()=>{
+ const scope="exoplanet transmission spectrum";
+ const rule=[{subject:["exoplanet"],focus:["transmission spectrum"]}];
+ const allowed=discoveryAdmission("Exoplanets",scope,[scope],rule);
+ const title="An exoplanet transmission spectrum with JWST";
+ const record={canonicalId:"doi:10.1000/withdrawn",doi:"10.1000/withdrawn",url:"",source:"crossref",title,abstractText:"",provenance:[]};
+ assert.equal(allowed({...record,title:"WITHDRAWN: "+title}),false);
+ assert.equal(promisingTitle("WITHDRAWN: "+title,[scope],rule),false);
+ assert.equal(allowed({...record,abstractText:"We cite a withdrawn preprint in this analysis of the exoplanet transmission spectrum."}),true);
+ const held={...record,abstractText:"This paper has been withdrawn. We had analyzed an exoplanet transmission spectrum."};
+ assert.equal(allowed(held),false);
+ const receipt=discoveryReceipts([held],[],[]);
+ const work={receipts:parseReceipts({days:receipt,months:receipt}),screens:[],verificationCompletedIds:[],deepCompletedIds:[]};
+ const counts=reviewEvidenceCounts(work);
+ assert.equal(counts.admissionEligible,0);
+ assert.equal(counts.admissionHeld,1);
+ assert.equal(counts.publicationHeld,0);
+ assert.equal(counts.checked,0);
+ assert.equal(work.receipts.days.rows[0][3],"publication_hold");
+ assert.match(emptyReviewSummary(counts,"zh").detail,/送审前排除/);
+ assert.match(emptyReviewSummary(counts,"en").detail,/before screening/);
 });

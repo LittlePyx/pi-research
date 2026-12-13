@@ -149,3 +149,36 @@ test('an existing workspace initializes only once and keeps the selected locatio
   expect(identity).toBe(1);
   await expect(page).toHaveURL(/#library\?.*space=acceptance-library/);
 });
+
+test('a missing panel keeps the loaded workspace usable and never reloads a page on the way out',async({page})=>{
+  const loads=[],foreign=[];
+  let fail=true,attempts=0;
+  await page.request.get('/__acceptance/start',{maxRedirects:0});
+  page.on('request',request=>{
+    const url=new URL(request.url());
+    if(request.isNavigationRequest()&&request.frame()===page.mainFrame())loads.push(url.search);
+    if(url.pathname.startsWith('/api/')&&url.searchParams.get('spaceId')==='acceptance-unavailable-space')foreign.push(url.pathname);
+  });
+  await page.route(url=>/\/research-entry[.-][^/]*\.css$/.test(url.pathname),route=>{
+    if(route.request().method()!=='GET'||!fail)return route.continue();
+    attempts++;
+    return route.fulfill({status:503,contentType:'text/css',body:''});
+  });
+  await page.goto('/?test=panel#today?space=acceptance-library');
+  const warning=page.getByRole('alert').filter({hasText:'这部分暂未载入'});
+  await expect(warning.first()).toBeVisible();
+  const menu=page.getByRole('button',{name:'菜单',exact:true});
+  if(await menu.isVisible())await menu.click();
+  await expect(page.locator('.v2-space-switch')).toBeVisible();
+  expect(attempts).toBeGreaterThan(0);
+  expect(loads).toEqual(['?test=panel']);
+  const guard=()=>page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('pi:chunk-recovery:')));
+  expect(await guard()).toEqual([]);
+  fail=false;
+  await page.goto('/?test=next#today?space=acceptance-unavailable-space');
+  await expect(page.getByRole('alert').filter({hasText:'当前工作区无法访问这个链接'})).toBeVisible();
+  await expect(page.locator('main.v2-today,.v2-sidebar,.v2-topbar')).toHaveCount(0);
+  expect(loads).toEqual(['?test=panel','?test=next']);
+  expect(foreign).toEqual([]);
+  expect(await guard()).toEqual([]);
+});

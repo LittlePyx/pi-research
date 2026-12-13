@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { crossrefPublicationDate } from "../lib/discovery/crossref.ts";
+import {createCrossrefReader} from "../lib/discovery/crossref-reader.ts";
 import { hasNamedResearchClassicQuery, learningClassicSearchQuery, matchesResearchClassicRecord, selectResearchClassicSeeds } from "../lib/research-classic-seeds.ts";
 
 const shannon = selectResearchClassicSeeds({ titleEn: "Shannon maximum entropy theorem Gaussian distribution covariance constraint", searchQueries: [] })[0];
@@ -61,6 +62,7 @@ async function routeFunctions(dependencies = {}) {
   const section = source.slice(source.indexOf("function roleDates("), source.indexOf("async function discoverCandidates("));
   const compiled = ts.transpileModule(section, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
   const injected = {
+    createCrossrefReader: request=>createCrossrefReader(request),
     cleanText: (value) => String(value || "").replace(/\s+/g, " ").trim(),
     selectResearchClassicSeeds, matchesResearchClassicRecord,
     NON_PAPER_PHRASES: /^(?:erratum|correction)\b/i,
@@ -75,7 +77,7 @@ test("real classic URL builders never apply rolling role dates to 1948 or old mi
   const capture = async (url) => { urls.push(url); return Response.json({ message: { items: [] }, results: [] }); };
   const functions = await routeFunctions({ fetch: capture, fetchExternalSource: capture });
   assert.ok(functions.roleDates("foundation").from < "1948-01-01");
-  await functions.fetchCrossrefClassic(shannon.title);
+  await functions.fetchCrossrefClassic({}, shannon.title);
   await functions.fetchOpenAlexClassic({}, "Mutual Information and Minimum Mean-Square Error in Gaussian Channels");
   assert.equal(urls[0].searchParams.get("query.title"), shannon.title);
   assert.equal(urls[0].searchParams.has("filter"), false);

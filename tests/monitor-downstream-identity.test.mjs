@@ -1,3 +1,5 @@
+import {publicationText} from '../lib/publication-text.ts';
+import {modelFailureCode} from '../lib/monitor-fault-policy.mjs';
 import {checkScopeEvidence,requiredScopeClauses} from "../lib/recommendation-scope.ts";
 import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
 import assert from 'node:assert/strict';
@@ -23,7 +25,7 @@ function load(name, dependencies) {
     assert.ok(node, key);
     return node.getText(ast);
   });
-  const deps = { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
+  const deps = { publicationText, modelFailureCode, ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
     publicationHolds:async()=>new Map(),
     MONITOR_MODEL: 'fixture', VERIFICATION_TIMEOUT_MS: 1000, VERIFICATION_CORRECTION_TIMEOUT_MS: 1000,
     recordUsage: async () => {}, traceVerificationResponse: () => {}, ...dependencies };
@@ -46,12 +48,12 @@ const verdict = { verdict: 'verified', coverageScore: 95, supportedFields: ['sum
     evidenceId: 'abstract-1', verdict: 'supported', reason: 'Within supplied evidence.' })), reason: 'Grounded in the supplied abstract.' };
 const response = payload => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(payload) } }],
   usage: { prompt_tokens: 20, completion_tokens: 10 } }) });
-async function verify(records, correction = false) {
+async function verify(records, correction = false, draftFields = {}) {
   const run = load('verifyRecommendationBatch', {
     recommendationVerificationEvidence: async () => ({ source: 'abstract', units: [{ id: 'abstract-1', text: sentence }] }),
     fetch: async () => response(correction ? { corrections: records } : { verifications: records }),
   });
-  const inputReview = structuredClone(review);
+  const inputReview = { ...structuredClone(review), ...draftFields };
   if (correction) inputReview.verificationReport = { correctionRequested: true, audit: { ...verdict, verdict: 'revise' } };
   const before = structuredClone(inputReview);
   try {
@@ -242,4 +244,30 @@ test('an audit that omits populated limitations cannot publish a recommendation'
  const result=(await verify([{canonicalId:id,...incomplete}]))[0];
  assert.notEqual(result.verificationStatus,'verified');
  assert.equal(result.verificationRetryable,true);
+});
+
+test('both visible languages must pass the evidence gate independently of an optimistic reviewer', async()=>{
+  for (const [field,text] of [['summaryZh',review.summaryZh+'准确率提高了97.5%。'],
+                              ['contributionEn',sentence+' The error dropped by 97.5%.']]) {
+    const [pending]=await verify([{canonicalId:id,...verdict}],false,{[field]:text});
+    assert.equal(pending.verificationStatus,'pending');
+    assert.equal(pending.verificationReport.correctionRequested,true);
+    assert.match(pending.verificationReport.audit.gateFailures.join(' '),/measurement/);
+    const [missed]=await verify([{canonicalId:id,corrected:{methodZh:review.methodZh,methodEn:review.methodEn},
+      verification:verdict}],true,{[field]:text});
+    assert.equal(missed.recommended,false);
+    assert.equal(missed.verificationStatus,'degraded');
+    const [fixed]=await verify([{canonicalId:id,corrected:{summaryZh:review.summaryZh,summaryEn:sentence,
+      contributionZh:review.contributionZh,contributionEn:sentence},verification:verdict}],true,{[field]:text});
+    assert.equal(fixed.verificationStatus,'revised');
+    assert.equal(fixed.recommended,true);
+    assert.equal(fixed[field],review[field]);
+  }
+});
+
+test('a verified correction cannot introduce an unsupported numerical claim',async()=>{
+  const [injected]=await verify([{canonicalId:id,corrected:{summaryZh:review.summaryZh+'提高了98%。',
+    summaryEn:sentence+' We observed a gain of 98%.'},verification:verdict}],true);
+  assert.equal(injected.recommended,false);
+  assert.equal(injected.verificationStatus,'degraded');
 });
