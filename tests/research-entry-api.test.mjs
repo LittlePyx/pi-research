@@ -20,7 +20,14 @@ test('Question entry persists an owned idempotent problem and exposes only verif
   await request('/api/research-entry',{spaceId:'entry',question:'short'},400);
   const body={spaceId:'entry',question:'How does stochastic localization control the spectral gap?',seed:'Unverified starting title',locale:'en'};
   await request('/api/research-entry',body,404,'question-entry-other-owner-002');
-  const first=await request('/api/research-entry',body),again=await request('/api/research-entry',body);
+  const saveCurrent={sql:"INSERT INTO monitor_query_plans(id,space_id,plan_date,exploration_mode) VALUES ('today','entry',date('now','+8 hours'),'balanced')"};
+  const planIds=async()=>(await sql([{sql:"SELECT id FROM monitor_query_plans WHERE space_id='entry' ORDER BY id"}]))[0].results.map(row=>row.id);
+  await sql([saveCurrent,{sql:"INSERT INTO monitor_query_plans(id,space_id,plan_date,exploration_mode) VALUES ('yesterday','entry',date('now','+8 hours','-1 day'),'balanced')"}]);
+  const first=await request('/api/research-entry',body);
+  assert.deepEqual(await planIds(),['yesterday'],'only the current Beijing day changes');
+  await sql([saveCurrent]);
+  const again=await request('/api/research-entry',body);
+  assert.deepEqual(await planIds(),['today','yesterday'],'idempotent retries preserve the rebuilt plan');
   assert.equal(first.created,true);assert.equal(again.created,false);assert.equal(first.goal.id,again.goal.id);assert.deepEqual(first.papers,[]);
   const rows=await sql([{sql:'SELECT status,question,scope,model FROM research_problems'},{sql:'SELECT COUNT(*) n FROM research_tracks'},{sql:'SELECT COUNT(*) n FROM research_track_papers'},{sql:'SELECT COUNT(*) n FROM paper_reading_progress'}]);
   assert.equal(rows[0].results[0].status,'active');assert.equal(rows[0].results[0].question,body.question);assert.match(rows[0].results[0].scope,/unverified.*Unverified starting title/);assert.equal(rows[0].results[0].model,'user-entry-v1');

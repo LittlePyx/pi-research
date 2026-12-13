@@ -1,5 +1,55 @@
 import { test, expect } from '@playwright/test';
 
+for (const en of [false,true]) test('hosted DeepSeek points guests to account access without initiating sign-in or a scan '+(en?'EN':'ZH'),async({page,isMobile})=>{
+  if(isMobile)await page.setViewportSize({width:320,height:620});
+  const writes=[];
+  await page.route(url=>url.pathname==='/api/model-settings'||url.pathname==='/api/monitor',route=>{
+    const req=route.request();
+    if(req.method()!=='GET'||new URL(req.url()).searchParams.has('verify')){
+      writes.push(req.method()+' '+new URL(req.url()).pathname);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  // Use the real guest path in the built Worker. Only the test preview normally
+  // supplies a synthetic personal credential for the other browser fixtures.
+  await page.setExtraHTTPHeaders({'X-Acceptance-Credential':'none'});
+  const directory=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/spaces'&&r.request().method()==='GET');
+  await page.goto('/');
+  const session=await (await directory).json();
+  expect(session.modelConfigured).toBe(false);
+  expect(session.modelCredentialSource).toBeNull();
+  await page.getByRole('textbox',{name:'空间名称'}).fill('DeepSeek entry');
+  if(en)await page.getByRole('button',{name:'EN',exact:true}).click();
+  await page.getByRole('button',{name:en?'Create & enter space':'创建并进入空间',exact:true}).click();
+  const prompt=page.locator('.pi-first-scan');
+  await expect(prompt).toContainText(/ChatGPT.*DeepSeek/);
+  await prompt.getByRole('button',{name:en?'Set up a model':'设置扫描模型'}).click();
+  const dialog=page.locator('.pi-model-panel');
+  const connect=dialog.getByRole('button',{name:/ChatGPT.*DeepSeek/});
+  await expect(connect).toBeInViewport();
+  await expect(dialog).toContainText(en?'No personal key needed':'无需填写个人密钥');
+  await expect(dialog.locator('#pi-model-hint')).toContainText(en?'may incur a charge':'可能产生费用');
+  await expect(dialog.getByRole('combobox')).toHaveValue('deepseek');
+  await expect(dialog.locator('#pi-model-key')).toHaveValue('');
+  await expect(dialog.getByRole('button',{name:en?'Verify & save':'验证并保存'})).toBeDisabled();
+  expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.route(url=>url.pathname==='/signin-with-chatgpt'||url.pathname==='/api/workspace-session',route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(url.pathname==='/signin-with-chatgpt'||(req.method()!=='GET'&&req.postDataJSON()?.action!=='initialize')){
+      writes.push(url.pathname);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await connect.click();
+  await expect(dialog).toHaveCount(0);
+  const signIn=page.locator('.pi-workspace-access').getByRole('link',{name:en?'Sign in with ChatGPT':'登录 ChatGPT',exact:true});
+  await expect(signIn).toHaveAttribute('href',/^\/signin-with-chatgpt\?/);
+  await expect(signIn).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
 test('new visitors can verify their model, choose when to scan, and read the result without the creation notice', async ({page})=>{
   let connected=false, settings=0;
   const starts=[],otherWrites=[];

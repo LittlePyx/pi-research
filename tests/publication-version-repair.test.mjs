@@ -50,6 +50,7 @@ test('ambiguous, unrelated or unverified public metadata cannot change the earli
     [deposit(),publication({DOI:'10.9999/conflicting'})],
     [deposit(),publication({'published-online':{'date-parts':[[2026,12]]}})],
     [deposit(),publication({'published-online':{'date-parts':[[2026,2,30]]}})],
+    [deposit(),publication({'published-print':{'date-parts':[[1959]]}})],
   ]){
     const {db,sql,paper}=fixture();let calls=0;
     const read=async u=>{calls++;return u.includes('datacite.org')?source:work};

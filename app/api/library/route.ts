@@ -1,6 +1,7 @@
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { shanghaiDateKey } from "../../../lib/monitor-automation.mjs";
 import {libraryExportRows} from '../monitor/route';
+import {exportCitation} from "../../../lib/citation-export";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
 import { preferenceSignalStatement } from "../../../lib/preference-memory";
@@ -212,17 +213,6 @@ async function analyzeReadingNote(database: D1Database, space: { id: string; nam
   }
 }
 
-function bibValue(value: string) {
-  return value.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
-}
-
-function citationKey(authors: string, publishedAt: string | null, title: string, index: number) {
-  const family = authors.split(",")[0]?.trim().split(/\s+/).at(-1)?.replace(/[^a-zA-Z0-9]/g, "") || "PiResearch";
-  const year = publishedAt?.slice(0, 4).replace(/\D/g, "") || "nd";
-  const word = title.split(/\s+/).find((item) => item.length >= 4)?.replace(/[^a-zA-Z0-9]/g, "") || "paper";
-  return `${family}${year}${word}${index + 1}`;
-}
-
 export async function GET(request: Request) {
  const params=new URL(request.url).searchParams,spaceId=params.get('spaceId')?.trim()||'';
  if(!spaceId)return Response.json({error:'spaceId is required'},{status:400});
@@ -257,11 +247,7 @@ export async function GET(request: Request) {
    if(!rows.length)break;
    for(const p of rows) {
     if(format==='json')yield (index?',':'')+JSON.stringify(p);
-    else if(format==='ris')yield ['TY  - JOUR',`TI  - ${p.title}`,...p.authors.split(',').map(author=>author.trim()).filter(Boolean).map(author=>`AU  - ${author}`),p.venue?`JO  - ${p.venue}`:'',p.publishedAt?`PY  - ${p.publishedAt.slice(0,4)}`:'',p.doi?`DO  - ${p.doi}`:'',p.url?`UR  - ${p.url}`:'','ER  -',''].filter(Boolean).join('\r\n')+'\r\n\r\n';
-    else {
-     const fields=[`  title = {${bibValue(p.title)}}`,p.authors?`  author = {${p.authors.split(',').map(author=>bibValue(author)).join(' and ')}}`:'',p.venue?`  journal = {${bibValue(p.venue)}}`:'',p.publishedAt?`  year = {${p.publishedAt.slice(0,4)}}`:'',p.doi?`  doi = {${bibValue(p.doi)}}`:'',p.url?`  url = {${bibValue(p.url)}}`:''].filter(Boolean).join(',\n');
-     yield `@article{${citationKey(p.authors,p.publishedAt,p.title,index)},\n${fields}\n}\n\n`;
-    }
+    else yield exportCitation(p,format);
     index++;
    }
    after=rows.at(-1)!.id;

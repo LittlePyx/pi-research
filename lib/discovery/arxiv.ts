@@ -97,3 +97,24 @@ export function buildArxivSearchQuery(focus: string, from: Date, until: Date) {
   const topic = terms.length > 1 ? `(${terms[0]} AND (${terms.slice(1).join(" OR ")}))` : terms[0] || "all:research";
   return `${topic} AND submittedDate:[${arxivTimestamp(from)} TO ${arxivTimestamp(until, true)}]`;
 }
+
+// A mandatory leading word can omit another name for the same research
+// object. Use a second, bounded page only when the first one filled up.
+// This query must preserve the concept groups of a single planned rule.
+export function alternativeArxivQuery(focus:string,from:Date,until:Date,
+  rules:{subject:string[];focus:string[];context?:string[]}[]) {
+  const lead=discoverySearchTerms(focus)[0];
+  if(!lead)return "";
+  const aliases=(terms:string[])=>[...new Set(terms.filter(t=>t.length>=3&&t.length<=45&&
+    /^[a-z][a-z0-9]*(?: [a-z0-9]+){0,4}$/.test(t)&&!/\d{5}/.test(t)&&!SEARCH_STOP_WORDS.has(t)&&!/\b(?:password|token|api key|email|secret)\b/i.test(t)))].slice(0,3);
+  const group=(terms:string[])=>"("+terms.map(t=>'all:"'+t+'"').join(" OR ")+")";
+  for(const rule of rules){
+    const subjects=aliases(rule.subject), targets=aliases(rule.focus), context=aliases(rule.context||[]);
+    if(!subjects.includes(lead)||!subjects.some(t=>!t.split(" ").includes(lead))||
+       !targets.length||targets.some(t=>t.split(" ").includes(lead)||subjects.includes(t))||
+       rule.context?.length&&!context.length)continue;
+    const topic=[subjects,targets,context].filter(g=>g.length).map(group).join(" AND ");
+    return "("+topic+") AND submittedDate:["+arxivTimestamp(from)+" TO "+arxivTimestamp(until,true)+"]";
+  }
+  return "";
+}

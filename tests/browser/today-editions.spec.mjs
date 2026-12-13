@@ -601,6 +601,7 @@ test('Today keeps the tools in place while discovery waits, runs, or needs recov
  await expect(scan).toHaveAccessibleDescription('正在核对推荐依据 · 自动接续已有候选');
  await expect(scan).toHaveAccessibleName('扫描进行中');
  await expect(scan).toBeDisabled();
+  await expect(scan.locator('.pi-today-tool-caption')).toHaveText('进行中');
  expect(await geometry()).toEqual(before);
  expect((await toolbar.boundingBox()).height).toBe(idleHeight);
  await expect(toolbar.getByText(/218|每日首次/)).toHaveCount(0);
@@ -612,6 +613,7 @@ test('Today keeps the tools in place while discovery waits, runs, or needs recov
  await expect(toolbar.locator('.pi-today-scan-status')).toBeVisible();
  await expect(scan).toHaveAccessibleName('从断点继续');
  await expect(discovery).toHaveAttribute('href',/focus=recovery/);
+  await expect(scan.locator('.pi-today-tool-caption')).toHaveText('继续');
  expect(await geometry()).toEqual(before);
  scanState='deep_reviewing';
  await page.reload();
@@ -678,6 +680,37 @@ test('Today retries the question independently and recovers after a connection r
  await expect(warning).toBeVisible();await expect(question).toBeVisible();
  mode='healthy';await page.evaluate(()=>window.dispatchEvent(new Event('online')));
  await expect(warning).toHaveCount(0);await expect(question).toBeVisible();
+});
+
+test('Today labels distinguish scan from navigation without hiding or moving a tool on a small screen',async({page})=>{
+ for(const locale of ['zh','en']){
+  await page.goto('/demo?lang='+locale+'#today?space=demo-mathematics');
+  const bar=page.locator('.pi-today-home .pi-home-heading');
+  await expect(bar.locator('h1')).toHaveText(locale==='zh'?'今日快报':'Today’s brief');
+  const captions=bar.locator('.pi-today-tool-caption');
+  await expect(captions).toHaveText(locale==='zh'?['更多','进度','设置','分享','扫描']:['More','Progress','Settings','Share','Scan']);
+  await page.evaluate(()=>document.fonts.ready);
+  for(const width of [320,390,690,820,1280]){
+   await page.setViewportSize({width,height:800});
+   const layout=await bar.evaluate(node=>{
+    const tools=[...node.querySelectorAll('.pi-today-tool')];
+    const boxes=tools.map(button=>button.getBoundingClientRect());
+    const title=node.querySelector('h1').getBoundingClientRect();
+    const edition=node.querySelector('.pi-edition-trigger').getBoundingClientRect();
+    const overlap=(a,b)=>a.left<b.right-1&&a.right>b.left+1&&a.top<b.bottom-1&&a.bottom>b.top+1;
+    return {
+     titleOverlaps:overlap(title,edition),horizontal:document.documentElement.scrollWidth-innerWidth,
+     row:boxes.every(b=>Math.abs(b.top-boxes[0].top)<1&&!overlap(edition,b)),
+     interactive:tools.every((t,i)=>{
+       const r=boxes[i],label=t.querySelector('.pi-today-tool-caption').getBoundingClientRect();
+       return r.width>=44&&r.height>=44&&r.left>=0&&r.right<=innerWidth+1&&label.width>0&&label.height>0&&
+        label.left>=r.left-1&&label.right<=r.right+1&&label.bottom<=r.bottom+1&&label.top>=t.querySelector('svg').getBoundingClientRect().bottom-1;
+     })
+    };
+   });
+   expect(layout,locale+' '+width).toEqual({titleOverlaps:false,horizontal:0,row:true,interactive:true});
+  }
+ }
 });
 
 test('Today offers direct recovery for a model hold and only enables it after success',async({page})=>{

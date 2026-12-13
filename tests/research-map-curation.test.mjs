@@ -134,7 +134,7 @@ function createCurationFixture() {
     INSERT INTO research_tracks(id, space_id, title_zh, title_en) VALUES ('track-a', 'space-a', '强逆定理', 'Strong converses');
     INSERT INTO research_track_papers(id, track_id, space_id, canonical_id, title, rationale_en)
       VALUES ('paper-a', 'track-a', 'space-a', 'doi:paper-a', 'A direct paper', 'A direct route contribution.');
-    INSERT INTO monitor_query_plans VALUES ('plan-a', 'space-a', date('now'));
+    INSERT INTO monitor_query_plans VALUES ('plan-a', 'space-a', date('now','+8 hours'));
     INSERT INTO research_paper_network_states VALUES ('space-a', 'ready', 1, 'model', '[]', NULL, CURRENT_TIMESTAMP);
   `);
   return { sqlite, database: d1Database(sqlite) };

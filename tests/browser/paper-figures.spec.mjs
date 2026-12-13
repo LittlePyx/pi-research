@@ -1,4 +1,5 @@
 import {expectCenteredDialog} from './assert-centered-dialog.mjs';
+import {reloadInPlace} from './reload-in-place.mjs';
 import {test,expect} from '@playwright/test';
 import {fileURLToPath} from 'node:url';
 import sample from '../fixtures/library-comparison.json' with {type:'json'};
@@ -8,6 +9,48 @@ const images='https://figures.example.test/';
 const svg='<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rect width="480" height="240" fill="teal"/></svg>';
 const figure=(label,caption)=>({label,caption,url:images+label+'.svg',sourceUrl:paper.url+'#figure-'+label});
 const galleryResult={status:'available',figure:figure('2','Experimental setup'),moreFigures:[figure('1','Main result'),figure('S1','Instrument workflow')]};
+
+// WebKit reports an SVG's fitted width (58px in a library row). Verify
+// that the real element loaded and is visible, then decode this same
+// synthetic image outside the CSS layout to check its intrinsic size.
+async function expectFigureWidth(locator,width,syntheticSvg=false){
+ await expect(locator).toBeVisible();
+ await expect.poll(()=>locator.evaluate(async (element,isSvg)=>{
+  if(!element.complete||!element.naturalWidth)return 0;
+  if(!isSvg)return element.naturalWidth;
+  const source=new Image();
+  source.src=element.currentSrc;
+  await source.decode();
+  return source.naturalWidth;
+ },syntheticSvg)).toBe(width);
+}
+
+
+test('a publication DOI alone must not label the preprint submission as the journal date',async({page})=>{
+  const doi='10.1234/sample',archive='https://arxiv.org/abs/2510.12345';
+  const update=item=>item?.id===paper.id?{...item,venue:'arXiv · math',title:'A study with two editions',
+    doi,journalDoi:doi,journalPublishedOnline:null,url:'https://doi.org/'+doi,publishedAt:'2025-10-22',
+    preprintUrl:archive,preprintPublishedAt:'2025-10-22'}:item;
+  await page.route(url=>url.pathname==='/api/monitor'&&url.searchParams.get('paperId')===paper.id,async route=>{
+    const response=await route.fetch(),body=await response.json();
+    return route.fulfill({response,json:{...body,paper:update(body.paper),monitor:{...body.monitor,
+      papers:body.monitor.papers?.map(update),historyPapers:body.monitor.historyPapers?.map(update)}}});
+  });
+  await page.route(url=>url.pathname==='/api/publication-versions',route=>route.fulfill({status:503}));
+  await page.goto('/__acceptance/start');
+  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=today');
+  await expect(page.getByRole('heading',{name:'A study with two editions',exact:true})).toBeVisible();
+  await expect(page.locator('a.v2-original-link')).toHaveAttribute('href','https://doi.org/'+doi);
+  await expect(page.getByRole('link',{name:'arXiv 预印本'})).toHaveAttribute('href',archive);
+  await page.getByRole('navigation',{name:'论文内容'}).getByRole('button',{name:'依据',exact:true}).click();
+  const info=page.locator('.pi-paper-evidence-details');
+  await info.locator('summary').click();
+  await expect(info.getByText('预印本提交',{exact:true})).toBeVisible();
+  await expect(info.getByText('2025年10月22日',{exact:true})).toHaveCount(1);
+  await expect(info.getByText('发表日期',{exact:true})).toHaveCount(0);
+  await expect(info.getByText('期刊上线',{exact:true})).toHaveCount(0);
+  await expect(page.locator('.v2-paper-head small')).toContainText('预印本');
+});
 
 test('a checked theory paper displays the verified no-figure state even when figure lookup is offline',async({page})=>{
  const title='How Much Entanglement Is Needed for Quantum Error Correction?';
@@ -30,7 +73,7 @@ test('a checked theory paper displays the verified no-figure state even when fig
 
 test('the library retries a temporary failure and replaces a dead image with an open figure',async({page,request})=>{
  const calls=[];
- let useSavedPreview=false;
+ let useSavedPreview=false,savedLookup;
  const auditUrl='/api/library?format=figure-audit&spaceId=acceptance-library';
  // Only the page receives the simulated previews. Snapshot the actual
  // publication record first, including any prior definitive source miss.
@@ -40,7 +83,8 @@ test('the library retries a temporary failure and replaces a dead image with an 
  expect(stored.sourceUrl).toBe(paper.url);
  expect(['unchecked','temporary_failure','unresolved']).toContain(stored.outcome);
  await page.route(url=>url.pathname==='/api/library/search',async route=>{
-  if(!useSavedPreview||route.request().method()!=='GET')return route.continue();
+  if(!useSavedPreview||route.request().method()!=='POST'||new URL(route.request().url()).search!=='?lookup=1')return route.continue();
+  savedLookup=route.request().postDataJSON();
   const response=await route.fetch({maxRetries:1}),body=await response.json();
   const thumbnail={...figure('1','Stored publisher image'),url:images+'missing.svg'};
   return route.fulfill({response,json:{...body,papers:body.papers.map(item=>item.id===paper.id?{...item,thumbnail}:item)}});
@@ -61,14 +105,15 @@ test('the library retries a temporary failure and replaces a dead image with an 
  await row.scrollIntoViewIfNeeded();
  const image=row.locator('.pi-library-thumbnail img');
  await expect(image).toHaveAttribute('src',images+'2.svg');
- await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBe(480);
+ await expectFigureWidth(image,480,true);
  expect(calls).toEqual(['initial','retry','alternate']);
  useSavedPreview=true;
  calls.length=0;
  await page.reload();
  await row.scrollIntoViewIfNeeded();
  await expect(image).toHaveAttribute('src',images+'2.svg');
- await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBe(480);
+ await expectFigureWidth(image,480,true);
+ expect(savedLookup).toMatchObject({action:'lookup',fields:{spaceId:'acceptance-library',q:'erasure'}});
  expect(calls).toEqual(['alternate']);
 
  expect((await request.get(auditUrl)).status()).toBe(404);
@@ -270,11 +315,15 @@ for(const [title,cases] of originalFigureCases)test(title+' show the lead figure
   const card=page.getByRole('region',{name:'本期主推',exact:true}).getByRole('article').filter({hasText:source.title});
   const cover=card.getByRole('img');
   if(source.verifyPreviewFallback)await expect(cover).toHaveAttribute('src',fullSizePath);
-  await expect.poll(()=>cover.evaluate(img=>img.naturalWidth)).toBe(source.width);
+  // A trip back from paper one can restore the top of the list. Bring
+  // each subsequent cover into view before checking the decoded original.
+  await cover.scrollIntoViewIfNeeded();
+  await expect(cover).toBeInViewport();
+  await expectFigureWidth(cover,source.width,Boolean(source.arxiv));
   if(!source.arxiv){
    await card.getByRole('button',{name:'放大原文图 '+(source.lead||'1'),exact:true}).click();
    const original=page.getByRole('dialog',{name:'原文图 '+(source.lead||'1'),exact:true});
-   await expect.poll(()=>original.getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
+   await expectFigureWidth(original.getByRole('img'),source.width,Boolean(source.arxiv));
    await expect.poll(()=>original.evaluate(dialog=>{
     const bounds=dialog.getBoundingClientRect();
     return Math.max(Math.abs((bounds.left+bounds.right-innerWidth)/2),Math.abs((bounds.top+bounds.bottom-innerHeight)/2));
@@ -286,7 +335,7 @@ for(const [title,cases] of originalFigureCases)test(title+' show the lead figure
   const gallery=page.getByRole('region',{name:'论文原图'});
   await expect(gallery.locator('.pi-figure-gallery-position')).toHaveText('1 / '+source.figures);
   await expect(gallery.getByRole('button',{name:'图 '+(source.lead||'1'),exact:true})).toHaveAttribute('aria-current','true');
-  await expect.poll(()=>gallery.locator('.pi-figure-slide').first().getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
+  await expectFigureWidth(gallery.locator('.pi-figure-slide').first().getByRole('img'),source.width,Boolean(source.arxiv));
   await expect(gallery.locator('.pi-figure-slide').first().locator('figcaption')).toContainText(source.version);
   if(source.setup){
    const setup=gallery.getByRole('button',{name:'图 '+source.setup,exact:true});
@@ -295,9 +344,9 @@ for(const [title,cases] of originalFigureCases)test(title+' show the lead figure
    await expect(gallery.getByRole('img',{name:new RegExp(source.setupCaption)})).toBeInViewport();
   }
   if(source.verifyReload){
-   await page.reload();
+   await reloadInPlace(page);
    await expect(gallery.locator('.pi-figure-slide').first().getByRole('img')).toHaveAttribute('src',/^\/brief-demo\/rahmouni-fiber-coexistence-figure-1\.png$/);
-   await expect.poll(()=>gallery.locator('.pi-figure-slide').first().getByRole('img').evaluate(img=>img.naturalWidth)).toBe(source.width);
+   await expectFigureWidth(gallery.locator('.pi-figure-slide').first().getByRole('img'),source.width,Boolean(source.arxiv));
   }
   await page.goBack();
   await expect(page).toHaveURL(/#today/);
@@ -424,6 +473,47 @@ test('a library record saved from an arXiv preprint displays verified journal PD
  await expect(gallery.getByRole('img',{name:/串接码的三个层次/})).toBeInViewport();
 });
 
+test('changing figures during the transition to the saved abstract keeps the control under the pointer',async({page})=>{
+ let allowReader,allowText;
+ const readerReady=new Promise(resolve=>{allowReader=resolve});
+ const dataReady=new Promise(resolve=>{allowText=resolve});
+ await page.route(url=>url.pathname==='/api/paper-figure',route=>route.fulfill({json:galleryResult}));
+ await page.route(url=>url.hostname==='figures.example.test',route=>route.fulfill({contentType:'image/svg+xml',body:svg}));
+ await page.route(url=>/\/paper-reading-content[-.][^/]*\.js$/u.test(url.pathname),async route=>{
+   await readerReady;
+   await route.continue();
+ });
+ await page.route(url=>url.pathname==='/api/paper-reading',async route=>{
+   await dataReady;
+   await route.continue();
+ });
+ try{
+  await page.goto('/__acceptance/start');
+  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=today',{waitUntil:'domcontentloaded'});
+  const guide=page.locator('.pi-paper-reading-guide');
+  const button=page.getByRole('region',{name:'论文原图'}).getByRole('button',{name:'图 1',exact:true});
+  await expect(button).toBeVisible();
+  await expect(guide.locator('.pi-deferred-surface')).toBeVisible();
+  await page.evaluate(async()=>{
+   await document.fonts.ready;
+   window.scrollTo(0,document.documentElement.scrollHeight);
+   await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+  });
+  const before=await button.boundingBox();
+  const x=before.x+before.width/2,y=before.y+before.height/2;
+  expect(y).toBeGreaterThan(0);
+  expect(y).toBeLessThan(page.viewportSize().height);
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  allowReader();
+  await expect(guide.getByText('正在读取已保存摘要…')).toBeVisible();
+  const after=await button.boundingBox();
+  await page.mouse.up();
+  expect(Math.abs(after.y-before.y)).toBeLessThan(2);
+  await expect(button).toHaveAttribute('aria-current','true');
+ }finally{allowReader();allowText()}
+});
+
 test('an uncurated paper recovers its cover and keeps gallery position when switching reading tabs',async({page,isMobile})=>{
   let rejectCover=true;
   const lookups=[];
@@ -455,7 +545,7 @@ test('an uncurated paper recovers its cover and keeps gallery position when swit
   const card=page.getByRole('region',{name:'本期主推',exact:true}).getByRole('article').filter({hasText:paper.title});
   const cover=card.getByRole('img',{name:'Main result'});
   await expect(cover).toBeVisible();
-  await expect.poll(()=>cover.evaluate(image=>image.naturalWidth)).toBe(480);
+  await expectFigureWidth(cover,480,true);
   rejectCover=false;
   await card.getByRole('heading').getByRole('button').click();
   const gallery=page.getByRole('region',{name:'论文原图'});
@@ -541,7 +631,7 @@ test('a temporary source failure retries once and displays an inline original wi
   await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
   const image=page.getByRole('img',{name:'Original protocol diagram'});
   await expect(image).toBeVisible();
-  await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBe(480);
+  await expectFigureWidth(image,480,true);
   expect(attempts).toEqual([false,true]);
 });
 
@@ -563,7 +653,7 @@ test('a journal figure that fails to load falls back to the checked open version
  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
  const found=page.getByRole('img',{name:'Open original diagram'});
  await expect(found).toBeVisible();
- await expect.poll(()=>found.evaluate(image=>image.naturalWidth)).toBe(480);
+ await expectFigureWidth(found,480,true);
  await expect(page.getByText('预印本图版',{exact:false})).toBeVisible();
  expect(tiers).toEqual(['publisher','open']);
 });
@@ -598,7 +688,8 @@ test('a temporary PDF download failure recovers with the bundled PDF renderer',a
  const fixture=fileURLToPath(new URL('../fixtures/paper-figure-recovery.pdf',import.meta.url));
  const url='https://arxiv.org/pdf/2610.00440v2';
  let downloads=0;
- let savedOriginal;
+ let savedOriginal,split;
+ const receipt='/__acceptance/figure-bytes?id='+crypto.randomUUID();
  const originalUrl='/api/library-thumbnail?spaceId=acceptance-library&paperId='+paper.id+'&variant=pdf';
  await page.route(target=>target.pathname==='/api/library-thumbnail'&&target.searchParams.get('variant')==='pdf',route=>
   route.fulfill({body:savedOriginal,contentType:'image/png'}));
@@ -606,14 +697,11 @@ test('a temporary PDF download failure recovers with the bundled PDF renderer',a
  await page.route(target=>target.pathname==='/api/paper-figure'&&target.searchParams.get('paperId')===paper.id,route=>{
   const query=new URL(route.request().url()).searchParams;
   if(route.request().method()==='POST'){
-   const bytes=route.request().postDataBuffer(), split=Number(query.get('thumbBytes'));
+   split=Number(query.get('thumbBytes'));
    expect(query.get('pdfSource')).toBe(url);
    expect(query.get('label')).toBe('1');
    expect(query.get('page')).toBe('1');
-   expect(bytes.subarray(8,12).toString()).toBe('WEBP');
-   savedOriginal=bytes.subarray(split);
-   expect(savedOriginal.subarray(0,8).toString('hex')).toBe('89504e470d0a1a0a');
-   return route.fulfill({status:204});
+   return route.continue({url:new URL(receipt,route.request().url()).href});
   }
   if(query.has('pdf'))return ++downloads===1?route.fulfill({status:502}):route.fulfill({path:fixture,contentType:'application/pdf'});
   if(savedOriginal&&query.has('gallery'))return route.fulfill({json:{status:'available',figure:{url:originalUrl,
@@ -623,6 +711,8 @@ test('a temporary PDF download failure recovers with the bundled PDF renderer',a
  });
  await page.goto('/__acceptance/start');
  const worker=page.waitForResponse(response=>/\/pdf\.worker\.min[-.]/.test(new URL(response.url()).pathname));
+ const uploaded=page.waitForResponse(response=>new URL(response.url()).pathname==='/__acceptance/figure-bytes'||
+  response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/paper-figure');
  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
  const image=page.getByRole('img',{name:'Circuit layout for robust verification.'});
  await expect(image).toBeVisible();
@@ -630,7 +720,14 @@ test('a temporary PDF download failure recovers with the bundled PDF renderer',a
  await expect(page.getByRole('link',{name:'查看 PDF 原页'})).toHaveAttribute('href',url+'#page=1');
  expect(downloads).toBe(2);
  expect(new URL((await worker).url()).origin).toBe(new URL(page.url()).origin);
- await expect.poll(()=>savedOriginal?.length||0).toBeGreaterThan(0);
+ expect((await uploaded).status()).toBe(204);
+ const record=await page.request.get(receipt);
+ expect(record.status()).toBe(200);
+ const bytes=await record.body();
+ expect(bytes.subarray(0,4).toString()).toBe('RIFF');
+ expect(bytes.subarray(8,12).toString()).toBe('WEBP');
+ savedOriginal=bytes.subarray(split);
+ expect(savedOriginal.subarray(0,8).toString('hex')).toBe('89504e470d0a1a0a');
  await page.evaluate(async()=>{for(const key of await caches.keys())await caches.delete(key)});
  await page.reload();
  await expect(image).toBeVisible();
@@ -656,7 +753,7 @@ test('a publisher PDF link remains available while an alternate figure can be re
  await expect(page.getByRole('link',{name:'打开公开全文 PDF'})).toHaveAttribute('href',pdfUrl);
  await page.getByRole('button',{name:'重新查找',exact:true}).click();
  const image=page.getByRole('img',{name:'Verified alternate diagram'});
- await expect.poll(()=>image.evaluate(element=>element.naturalWidth)).toBe(480);
+ await expectFigureWidth(image,480,true);
  expect(attempts).toEqual([false,true]);
 });
 
@@ -710,5 +807,147 @@ test('a private PDF restores its complete full-width figure on this device and n
  await page.reload();
  await expect(panel.getByRole('button',{name:/从我的 PDF 取图/})).toBeVisible();
  await expect(picture).toHaveCount(0);
+ await expect.poll(()=>storedCropCount(page)).toBe(0);
  expect(uploads).toBe(0);
+});
+
+// The browser uses a synthetic PDF in the local fixture.
+async function localPaper(page){
+ const writes=[];
+ await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===paper.id,route=>
+  route.fulfill({json:{status:'source_only',sourceNote:'subscription',sourceUrl:paper.url,figure:null}}));
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ const panel=page.locator('.pi-private-figure');
+ await expect(panel).toBeVisible();
+ page.on('request',request=>{
+  const path=new URL(request.url()).pathname;
+  if(request.method()!=='GET'&&(
+    path.includes('figure')||path.includes('thumbnail')||
+    /octet-stream|application\/pdf|multipart/.test(request.headers()['content-type']||'')||
+    /Three stations connected by fiber|%PDF-|data:image\/png;base64,/.test(request.postData()||'')
+  ))writes.push(path);
+ });
+ const load=()=>panel.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('../fixtures/private-full-width-figure.pdf',import.meta.url)));
+ return {panel,writes,load};
+}
+
+async function storedCropCount(page){
+ return page.evaluate(()=>new Promise((resolve,reject)=>{
+  const open=indexedDB.open('pi-private-paper-figures-v2');
+  open.onupgradeneeded=()=>{open.transaction.abort();resolve(0)};
+  open.onerror=()=>reject(open.error);
+  open.onsuccess=()=>{
+   const db=open.result;
+   const all=db.transaction('crops').objectStore('crops').getAll();
+   all.onsuccess=()=>{
+    for(const item of all.result){
+     if(Object.keys(item).sort().join(',')!=='crop,title'||
+        Object.keys(item.crop).sort().join(',')!=='caption,label,pageNumber,url'||
+        !item.crop.url.startsWith('data:image/png;base64,'))return reject(Error('unexpected private storage fields'));
+    }
+    resolve(all.result.length);
+   };
+   all.onerror=()=>reject(all.error);
+   db.close();
+  };
+ }));
+}
+
+test('a private crop is device-only and cleared when the browser signs out',async({page})=>{
+ const {panel,writes,load}=await localPaper(page);
+ await load();
+ await expect(panel.getByRole('button',{name:'移除本机存图'})).toBeVisible();
+ await expect.poll(()=>storedCropCount(page)).toBe(1);
+ await page.evaluate(()=>{
+  const form=document.createElement('form');
+  form.method='post';form.action='/api/workspace-session?action=logout';
+  document.body.append(form);form.submit();
+ });
+ await expect(page).toHaveURL(/\/signed-out/);
+ await expect(page.getByRole('heading',{level:1})).toHaveText('已退出 Pi Research');
+ await expect.poll(()=>storedCropCount(page)).toBe(0);
+ expect(writes).toEqual([]);
+});
+
+test('interrupted private crop removal survives a reload and can be retried while storage is blocked',async({page})=>{
+ // Override the factory prototype before navigation. A temporary wrapper
+ // for window.indexedDB may not survive until a later open in WebKit.
+ await page.addInitScript(()=>{
+  const open=IDBFactory.prototype.open;
+  const blocked=sessionStorage.getItem('qa-block-figure-delete')==='yes';
+  window.privateCropTest=blocked?'blocked':'available';
+  IDBFactory.prototype.open=function(name,...args){
+   if(name==='pi-private-paper-figures-v2'){
+    if(window.holdDelete)return {};
+    if(blocked&&!window.allowDelete){
+     window.deniedPrivateRemoval=true;
+     throw new DOMException('Storage unavailable','SecurityError');
+    }
+   }
+   return open.call(this,name,...args);
+  };
+ });
+ const {panel,writes,load}=await localPaper(page);
+ await load();
+ const remove=panel.getByRole('button',{name:'移除本机存图'});
+ await expect(remove).toBeVisible();
+ await expect.poll(()=>storedCropCount(page)).toBe(1);
+ expect(await page.evaluate(()=>window.privateCropTest)).toBe('available');
+ await page.evaluate(()=>{
+  window.holdDelete=true;
+  sessionStorage.setItem('qa-block-figure-delete','yes');
+ });
+ await remove.click();
+ await page.reload();
+ expect(await page.evaluate(()=>window.privateCropTest)).toBe('blocked');
+ const retry=panel.getByRole('button',{name:'重试移除本机存图'});
+ await expect.poll(()=>page.evaluate(()=>window.deniedPrivateRemoval)).toBe(true);
+ await expect(retry).toBeVisible();
+ await expect(panel).toContainText('上次移除尚未完成');
+ await expect(panel.getByRole('img')).toHaveCount(0);
+ await page.evaluate(()=>{window.allowDelete=true});
+ await expect.poll(()=>storedCropCount(page)).toBe(1);
+ await retry.click();
+ await expect(panel.getByRole('button',{name:/从我的 PDF 取图/})).toBeVisible();
+ await expect.poll(()=>storedCropCount(page)).toBe(0);
+ expect(await page.evaluate(()=>[...Object.keys(localStorage),...Object.keys(sessionStorage)].filter(key=>key.startsWith('pi-figure-removal:')))).toEqual([]);
+ expect(writes).toEqual([]);
+});
+
+test('a private crop first saved by an earlier release can still be viewed and removed',async({page})=>{
+ const {panel,writes}=await localPaper(page);
+ const path='/__local-paper-figure/acceptance-library/'+encodeURIComponent(paper.id);
+ const direct=page.url();
+ // Stay within this document because temporary WebKit profiles can lose
+ // old CacheStorage entries during navigation. Exercise the actual v1 API.
+ await page.evaluate(()=>{location.hash='memory?space=acceptance-library'});
+ await expect(panel).toHaveCount(0);
+ await page.evaluate(async({path,title})=>{
+  const canvas=document.createElement('canvas');
+  const crop={url:canvas.toDataURL('image/png'),label:'1',pageNumber:2,caption:'Saved with a previous reader.'};
+  const cache=await caches.open('pi-private-paper-figures-v1');
+  await cache.put(path,Response.json({title,crop}));
+ },{path,title:paper.title});
+ const exists=()=>page.evaluate(async path=>!!(await caches.match(path,{cacheName:'pi-private-paper-figures-v1'})),path);
+ expect(await exists()).toBe(true);
+ await page.evaluate(url=>{location.hash=new URL(url).hash},direct);
+ await expect(panel.getByRole('img',{name:'Saved with a previous reader.'})).toBeVisible();
+ expect(await storedCropCount(page)).toBe(0);
+ await panel.getByRole('button',{name:'移除本机存图'}).click();
+ await expect(panel.getByRole('button',{name:/从我的 PDF 取图/})).toBeVisible();
+ await expect.poll(exists).toBe(false);
+ expect(writes).toEqual([]);
+});
+
+test('private PDF stays readable without local storage and explains the reload limit',async({page})=>{
+ await page.addInitScript(()=>Object.defineProperty(window,'indexedDB',{get(){throw new DOMException('Unavailable','SecurityError')}}));
+ const {panel,writes,load}=await localPaper(page);
+ await load();
+ await expect(panel.getByRole('img',{name:'Three stations connected by fiber.'})).toBeVisible();
+ await expect(panel).toContainText('刷新后需重新选择 PDF');
+ await expect(panel.getByRole('button',{name:'移除本机存图'})).toHaveCount(0);
+ await panel.getByRole('button',{name:'关闭图片'}).click();
+ await expect(panel.getByRole('button',{name:/从我的 PDF 取图/})).toBeVisible();
+ expect(writes).toEqual([]);
 });

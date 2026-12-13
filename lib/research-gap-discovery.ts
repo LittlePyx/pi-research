@@ -143,7 +143,6 @@ export async function enqueueResearchGapDiscovery(database: D1Database, input: {
   if (existing) return { queued: false, reason: "already_recorded" as const, id: existing.id, signalRevision };
 
   const id = crypto.randomUUID();
-  const today = new Date().toISOString().slice(0, 10);
   await database.batch([
     database.prepare(
       `UPDATE research_gap_discovery_jobs SET status = 'superseded', completed_at = CURRENT_TIMESTAMP,
@@ -155,7 +154,7 @@ export async function enqueueResearchGapDiscovery(database: D1Database, input: {
        (id, space_id, track_id, purpose, origin, signal_revision, query_text, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
     ).bind(id, input.spaceId, input.trackId, input.purpose || "route", input.origin, signalRevision, queryText),
-    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = ?").bind(input.spaceId, today),
+    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = date('now','+8 hours')").bind(input.spaceId),
   ]);
   return { queued: true, id, signalRevision };
 }

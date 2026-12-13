@@ -189,7 +189,7 @@
 .pi-review-result button:hover { text-decoration: underline; text-underline-offset:4px; }
 .pi-first-return button.pi-first-primary { background:#285079; color:#fff; padding:0 1rem; margin-top:.5rem; border-radius:8px; }
 .pi-first-return button.pi-first-primary:disabled { background:#58728c; cursor:default; }
-.pi-field-resume small { display:block; margin-top:8px; font-size:13px !important; color:#758594; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pi-field-resume small { display:block; margin-top:8px; font-size:13px !important; color:var(--pi-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media(max-width:700px) {
  .pi-home-next-action { flex-direction:column; align-items:stretch; gap:14px; }
  .pi-home-next-action>button { width:100%; }
@@ -256,21 +256,30 @@
 }
 @container today-masthead (max-width:40rem) {
   .v2-app.pi-workspace.pi-product .pi-today-home .pi-home-heading {
-    grid-template-columns:minmax(0,1fr); grid-template-areas:"heading" "tools" "status";
+    grid-template-columns:minmax(0,1fr); grid-template-areas:"heading" "tools" "edition" "status";
   }
+  /* Variable issue dates and change counts should never move a touch target. */
+  .pi-today-home .pi-today-heading-copy { display:contents; }
+  .pi-today-home .pi-today-heading-copy > h1 { grid-area:heading; }
+  .pi-today-home .pi-today-heading-copy > p { grid-area:edition; }
 }
-.pi-today-tool-buttons { display:grid; grid-template-columns:repeat(5,44px); gap:2px; }
+.pi-today-tool-buttons {
+  display:grid; grid-template-columns:repeat(5,minmax(44px,1fr)); gap:2px;
+  width:288px; max-width:100%;
+}
 .v2-app.pi-workspace .pi-today-navigation .pi-today-tool {
-  position:relative; display:grid; place-items:center; width:44px; height:44px; padding:0;
+  position:relative; display:grid; place-items:center; align-content:center; gap:3px;
+  width:100%; min-height:52px; padding:4px 0; height:auto;
   border:0; border-radius:6px; background:transparent; color:#345778; text-decoration:none;
 }
-.pi-today-tool svg { width:19px; height:19px; }
+.pi-today-tool svg { width:18px; height:18px; }
+.pi-today-tool-caption { font-size:clamp(12px, .75rem, 14px); line-height:1.35; font-weight:500; white-space:nowrap; }
 .v2-app.pi-workspace .pi-today-navigation .pi-today-tool:not(:disabled):not([aria-disabled]):hover { background:#edf3fa; }
 .v2-app.pi-workspace .pi-today-navigation .pi-today-tool:focus-visible { outline:2px solid #365e7b; outline-offset:-3px; }
-.v2-app.pi-workspace .pi-today-navigation .pi-today-tool:is(:disabled,[aria-disabled]) { color:#6c7887; opacity:.58; cursor:default; }
+.v2-app.pi-workspace .pi-today-navigation .pi-today-tool:is(:disabled,[aria-disabled]) { color:#65758a; opacity:.82; cursor:default; }
 .v2-app.pi-workspace .pi-today-navigation .pi-today-tool[data-running] { background:#edf3fa; color:#234e7c; opacity:1; }
 .pi-today-more-count {
-  position:absolute; inset:3px 1px auto auto; min-width:17px; padding:0 3px; border:1px solid #fff;
+  position:absolute; inset:1px -1px auto auto; min-width:17px; padding:0 3px; border:1px solid #fff;
   border-radius:8px; color:#345778; background:#e9f0f8; font-size:10px; line-height:15px; text-align:center;
   font-variant-numeric:tabular-nums; pointer-events:none;
 }
@@ -285,6 +294,14 @@
 }
 .pi-today-home .pi-edition-picker { flex:0 0 6.6rem; }
 .v2-app.pi-workspace .pi-today-home .pi-edition-trigger { width:100%; justify-content:space-between; }
+@container today-masthead (min-width:17.5rem) and (max-width:40rem) {
+  .pi-today-home .pi-home-heading { position:relative; }
+  .v2-app.pi-workspace.pi-product .pi-today-home .pi-home-heading h1 {
+    display:flex; align-items:center; min-height:44px; margin-right:7.4rem;
+  }
+  .pi-today-home .pi-today-navigation .pi-edition-picker { position:absolute; top:0; right:0; width:6.6rem; }
+  .pi-today-home .pi-today-tool-buttons { width:min(100%,22rem); }
+}
 .pi-edition-label { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .pi-edition-trigger:disabled { opacity:.58; cursor:default; }
 .pi-edition-chevron { width:7px; height:7px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:translateY(-2px) rotate(45deg); }

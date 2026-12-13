@@ -12,12 +12,14 @@ test('workspace dialogs open centered and restore keyboard focus on dismissal',a
   await expectCenteredDialog(dialog.locator(':scope > div'));
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  const source=await trigger.isVisible()?trigger:page.getByRole('button',{name:'菜单',exact:true});
+  if(id!=='feedback')await expect(source).toBeFocused();
  };
  const ask=page.getByRole('button',{name:'询问 Pi',exact:true});
  await openAndClose(ask,'ask');
  await expect(ask).toBeFocused();
 
- const menu=page.getByRole('button',{name:'Menu',exact:true}),sidebar=page.locator('.v2-sidebar');
+ const menu=page.getByRole('button',{name:'菜单',exact:true}),sidebar=page.locator('.v2-sidebar');
  if(await menu.isVisible())await menu.click();
  await openAndClose(sidebar.getByRole('button',{name:'打开 AI 模型设置',exact:true}),'model');
  if(await menu.isVisible())await menu.click();
@@ -89,9 +91,9 @@ test('a fresh browser opening a Today link reaches account recovery with the ori
 
 async function research(page) {
   await page.locator('.v2-app.pi-workspace').waitFor();
-  const menu=page.getByRole('button',{name:'Menu',exact:true});
+  const menu=page.getByRole('button',{name:'菜单',exact:true});
   if(await menu.isVisible())await menu.click();
-  await page.getByRole('navigation',{name:'Primary navigation'}).getByRole('button',{name:'研究',exact:true}).click();
+  await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'研究',exact:true}).click();
 }
 
 test('a new visitor can enter Research with an empty space and recover from busy storage',async({page})=>{
@@ -175,9 +177,10 @@ test('a missing old research script reloads once while preserving the selected l
   const choice=page.getByRole('checkbox',{name:/^选择比较 Finite-blocklength/});
   await choice.check();
   const sessionURL=page.url();
-  let missing=0, reloads=0;
+  let missing=0, reloads=0, revalidations=0;
   page.on('request',request=>{if(request.isNavigationRequest()&&request.frame()===page.mainFrame())reloads++;});
   await page.route(/research-leads-[^/]+\.js$/,route=>{
+    if(route.request().method()==='HEAD'){revalidations++;return route.continue()}
     if(missing++)return route.continue();
     return route.fulfill({status:404,body:'old asset removed'});
   });
@@ -185,6 +188,7 @@ test('a missing old research script reloads once while preserving the selected l
   await expect(page.getByRole('region',{name:'研究线索'})).toBeVisible();
   await expect(page).toHaveURL(/#threads\?/);
   expect(missing).toBe(2);
+  expect(revalidations).toBeLessThanOrEqual(1);
   expect(reloads).toBe(1);
   await page.goto(sessionURL);
   await expect(compareRoute).toHaveValue('acceptance-quantum');
@@ -208,7 +212,7 @@ test('legacy search and Today links reach the consolidated screens',async({page}
   await expect(page.getByRole('heading',{name:'研究提醒',exact:true})).toBeVisible();
   await expect(page.getByRole('region',{name:'本期主推'})).toHaveCount(0);
   await page.getByRole('link',{name:'返回今日',exact:true}).click();
-  const menu=page.getByRole('button',{name:'Menu',exact:true});
+  const menu=page.getByRole('button',{name:'菜单',exact:true});
   if(await menu.isVisible())await menu.click();
   await page.locator('.v2-sidebar').getByRole('button',{name:'研究记忆',exact:true}).click();
   await page.getByRole('navigation',{name:'研究记忆分类'}).getByRole('button',{name:'阅读笔记',exact:true}).click();
@@ -626,8 +630,54 @@ test('old comparison suggestions stay folded behind the current route on both sc
   await expect(comparison).toBeVisible();
 });
 
+test('opening add papers survives the current task loading between press and release',async({page})=>{
+ let settle;
+ const held=new Promise(resolve=>{settle=resolve});
+ let loading=false;
+ await page.route(/\/route-start-[^/?]+\.js(?:\?|$)/,async route=>{
+   loading=true;
+   await held;
+   return route.continue();
+ });
+ try{
+   await page.goto('/__acceptance/start');
+   await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library',{waitUntil:'domcontentloaded'});
+   const toggle=page.getByRole('button',{name:'补充论文',exact:true});
+   await expect(toggle).toBeVisible();
+   await expect.poll(()=>loading).toBeTruthy();
+   await page.evaluate(()=>document.fonts.ready);
+   await toggle.scrollIntoViewIfNeeded();
+   const before=await toggle.boundingBox();
+   await page.mouse.move(before.x+before.width/2,before.y+before.height/2);
+   await page.mouse.down();
+   try{
+     settle();
+     await expect(page.getByRole('region',{name:'当前任务',exact:true})).toBeVisible();
+     await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
+   }finally{await page.mouse.up()}
+   const after=await toggle.boundingBox();
+   expect(Math.abs(after.y-before.y)).toBeLessThan(1);
+   await expect(toggle).toHaveAttribute('aria-expanded','true');
+   await expect(page.getByRole('button',{name:'按路线查找一次'})).toBeEnabled();
+ }finally{
+   settle();
+ }
+});
+
+// A failed interaction can leave the shared local fixture paused. Each
+// independent test that expects an active route establishes it first.
+async function prepareActiveTestRoute(page){
+  const response=await page.request.patch('/api/research-map',{data:{
+    spaceId:'acceptance-library',trackId:'acceptance-quantum',monitoringStatus:'active'
+  }});
+  expect(response.ok()).toBeTruthy();
+  const state=await response.json();
+  expect(state.tracks.find(row=>row.id==='acceptance-quantum')?.monitoringStatus).toBe('active');
+}
+
 test('the route list toggles discovery in place and stays in sync with route materials',async({page},info)=>{
   await page.goto('/__acceptance/start');
+  await prepareActiveTestRoute(page);
   await page.goto('/#threads?space=acceptance-library');
   const list=page.getByRole('region',{name:'研究线索'});
   const heading=page.locator('.pi-route-list-heading');
@@ -724,6 +774,7 @@ test('the route list toggles discovery in place and stays in sync with route mat
 
 test('discovery is directly controllable and activity stays secondary to route adjustments',async({page},info)=>{
   await page.goto('/__acceptance/start');
+  await prepareActiveTestRoute(page);
   await page.goto('/#thread/acceptance-quantum/evidence?space=acceptance-library&materialQuery=erasure');
   const toggle=page.getByRole('switch',{name:'每日扫描'});
   await expect(toggle).toBeChecked();
@@ -764,9 +815,10 @@ test('discovery is directly controllable and activity stays secondary to route a
 
 test('check results keep the conclusion visible and reveal supporting detail on demand',async({page},info)=>{
   await page.route(url=>url.pathname==='/api/research-problem',async route=>{
-    const response=await route.fetch();
+    if(route.request().method()!=='GET')return route.continue();
+    const response=await route.fetch({maxRetries:1});
     const data=await response.json();
-    if(route.request().method()==='GET'&&data.problemState?.actions?.length){
+    if(data.problemState?.actions?.length){
       data.problemState.actions[0].run={
         status:'ready',headlineZh:'反馈条件核查',verificationStatus:'verified',
         resultZh:'比较过程说明。',decisionZh:'需区分理想反馈和实际反馈。',
@@ -815,6 +867,7 @@ test('the next research action is styled on first visit and keeps route maintena
       ...(track.id==='acceptance-quantum'?{titleZh:title}:{}),automaticEvidencePendingCount:0};
   }
   await page.goto('/__acceptance/start');
+  await prepareActiveTestRoute(page);
   await page.goto('/#threads?space=acceptance-library');
   const next=page.getByRole('region',{name:'下一步研究',exact:true});
   const heading=next.getByRole('heading',{name:title,exact:true});

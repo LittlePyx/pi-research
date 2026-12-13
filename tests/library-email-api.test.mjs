@@ -41,6 +41,12 @@ test('library, route collections, graph checks and opted-in email delivery isola
     await call('/api/research-maintenance?spaceId=other',null,404); const maintenance=await call('/api/research-maintenance?spaceId=mine');assert.equal(maintenance.graph.total,27);assert.equal(maintenance.routes.total,27);
     const catalog=await call('/api/library-catalog?spaceId=mine');assert.equal(catalog.total,27);assert.equal(catalog.items.length,24);assert.equal(catalog.coverage.checked,0);assert.equal((await call('/api/library-catalog?spaceId=mine&offset=24')).items.length,3);
     assert.equal((await call('/api/library-catalog?spaceId=mine&q=100%25')).total,1);
+    const queryPath='/api/library-catalog?lookup=1';
+    const lookup={action:'lookup',fields:{spaceId:'mine',q:'100%'}};
+    assert.equal((await call(queryPath,lookup)).total,1);
+    await call(queryPath,{...lookup,fields:{spaceId:'other',q:'100%'}},404);
+    await call(queryPath,{spaceId:'mine',trackId:'route',paperId:'p0',status:'included',category:'related'},400);
+    await call(queryPath,{...lookup,fields:{...lookup.fields,decision:'exclude'}},400);
     await call('/api/library-catalog?spaceId=other',null,404);await call('/api/library-graph?spaceId=other&paperId=p0',null,404);
     assert.equal((await call('/api/library-catalog?spaceId=mine&trackId=route')).total,0,'keyword-only candidates stay outside the default route');
     await call('/api/library-catalog',{spaceId:'mine',trackId:'route',paperId:'p0',status:'excluded',category:'related'});

@@ -1,6 +1,7 @@
 'use client';
 
 import {plainMathText} from "../../lib/math-text";
+import { activityDay } from "../../lib/workspace-time";
 import { useEffect, useRef } from 'react';
 import { SAVED_COMPARISON_PAGE_SIZE } from '../../lib/research-memory-view';
 import { comparisonMemoryResponse } from '../../lib/saved-memory-response';
@@ -67,7 +68,7 @@ export function MemoryResume({ spaceId, routes, locale, location, onLocationChan
         const returnTo = workspaceHash({ view: 'memory', space: spaceId, ...location, memoryQuery: shownQuery, memoryPage: shownPage, memoryFocus: item.workbookId });
         const href = workspaceHash({ view: 'workbook', id: item.trackId, space: spaceId, workbookId: item.workbookId, from: 'memory', returnTo });
         return <article key={item.workbookId}>
-          <p className="pi-memory-comparison-meta"><span>{zh ? item.routeZh : item.routeEn}</span><time dateTime={item.savedAt.replace(' ', 'T')}>{item.savedAt.slice(0, 10)}</time></p>
+          <p className="pi-memory-comparison-meta"><span>{zh ? item.routeZh : item.routeEn}</span><time dateTime={activityDay(item.savedAt) || undefined}>{activityDay(item.savedAt) || "—"}</time></p>
           <h3><a href={href} data-saved-comparison={item.workbookId}><MathText inline>{zh ? item.questionZh : item.questionEn}</MathText></a></h3>
           {(item.decision || item.unresolved) && <details><summary>{zh ? '查看判断与待查问题' : 'Judgment and open questions'}</summary>
             {item.decision && <div><h4>{zh ? '已保存判断' : 'Saved judgment'}</h4><p className="pi-memory-comparison-text"><MathText>{item.decision}</MathText></p></div>}

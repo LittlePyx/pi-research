@@ -1,7 +1,8 @@
 import {verifyPublisherGroups} from "./publisher-identity.ts";
 import { reviewableAbstract } from "./discovery/abstract-audit.ts";
 import { journalIdentityMatches, storedJournalIdentities, type StoredJournalIdentity } from "./registry-identities.ts";
-import { candidateVersion, ensurePublicationVersions, mergePublicationVersions, preferredPublicationFields, preprintDoi, publicationVersionStatements, type PublicationVersion } from "./publication-versions.ts";
+import { arxivPublicationUrl, candidateVersion, ensurePublicationVersions, mergePublicationVersions, preferredPublicationFields, preprintDoi, publicationVersionStatements, type PublicationVersion } from "./publication-versions.ts";
+import { bylineSignature, compatibleBylines } from "./discovery/work-byline.ts";
 export type MonitorCandidateHorizon = "days" | "months" | "years";
 export type MonitorCandidateChannel = "topic" | "journal" | "author" | "semantic" | "preprint" | "citation";
 
@@ -298,11 +299,6 @@ function boundedTitleLookupTokens(value: string) {
     .map((token) => token.slice(0, TITLE_IDENTITY_LOOKUP_TOKEN_LIMIT));
 }
 
-function normalizedAuthorTokens(value: string) {
-  return Array.from(new Set(value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").split(/\s+/)
-    .filter((token) => token.length >= 3))).sort();
-}
-
 function publicationYear(value: string | null | undefined) {
   return value?.match(/\b(19|20)\d{2}\b/)?.[0] || "";
 }
@@ -315,10 +311,7 @@ export function compatibleResearchWorkMetadata(
   const leftYear = publicationYear(left.publishedAt);
   const rightYear = publicationYear(right.publishedAt);
   if (leftYear && rightYear && leftYear !== rightYear) return false;
-  const leftAuthors = normalizedAuthorTokens(left.authors);
-  const rightAuthors = normalizedAuthorTokens(right.authors);
-  if (leftAuthors.length && rightAuthors.length && !leftAuthors.some((token) => rightAuthors.includes(token))) return false;
-  return true;
+  return compatibleBylines(left.authors,right.authors);
 }
 
 function researchTitleFamilyToken(value: string) {
@@ -352,9 +345,7 @@ export function likelySameResearchWork(
   const leftYear = publicationYear(left.publishedAt);
   const rightYear = publicationYear(right.publishedAt);
   if (leftYear && rightYear && Math.abs(Number(leftYear) - Number(rightYear)) > 1) return false;
-  const leftAuthors = normalizedAuthorTokens(left.authors);
-  const rightAuthors = normalizedAuthorTokens(right.authors);
-  if (leftAuthors.length && rightAuthors.length && !leftAuthors.some((token) => rightAuthors.includes(token))) return false;
+  if (!compatibleBylines(left.authors,right.authors)) return false;
 
   const leftTokens = researchTitleFamilyTokens(left.title);
   const rightTokens = researchTitleFamilyTokens(right.title);
@@ -369,17 +360,21 @@ export function likelySameResearchWork(
 
 export function researchWorkIdentitySignature(candidate: Pick<MonitorCandidateInput, "title" | "authors" | "publishedAt">) {
   const title = normalizedTitleKey(candidate.title);
-  const authors = normalizedAuthorTokens(candidate.authors).slice(0, 3).join("-") || "unknown-author";
+  const authors = bylineSignature(candidate.authors);
   return `${title}\u001f${authors}\u001f${publicationYear(candidate.publishedAt) || "unknown-year"}`;
 }
 
 async function sharedCanonicalId(candidate: MonitorCandidateInput) {
   const doi = normalizedDoi(candidate.doi);
+  if (doi && !preprintDoi(doi)) return `doi:${doi}`;
+  // Distinct arXiv records can have identical titles, authors and years.
+  // A matched historical row still keeps its original ID and reading state.
+  const preprint=arxivPublicationUrl(candidateVersion(candidate).preprintUrl) || arxivPublicationUrl(doi);
+  if (preprint) return "arxiv:"+preprint.slice("https://arxiv.org/abs/".length);
   if (doi) return `doi:${doi}`;
-  // Provider IDs are discovery provenance, not a durable work identity. Title,
-  // author, and year metadata keep same-title works separate; compatibility
-  // checks below still merge provider records when one source omits a field.
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(researchWorkIdentitySignature(candidate)));
+  const fallback=bylineSignature(candidate.authors)==="unknown-author" ? candidate.url || candidate.canonicalId : "";
+  const signature=researchWorkIdentitySignature(candidate)+(fallback?"\u001f"+fallback:"");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signature));
   return "title:" + Array.from(new Uint8Array(digest)).map((value) => value.toString(16).padStart(2, "0")).join("");
 }
 
@@ -390,8 +385,8 @@ function versionCompatible(a: MonitorCandidateInput, b: MonitorCandidateInput) {
   if (!((left.preprintUrl && right.journalDoi) || (right.preprintUrl && left.journalDoi))) return compatibleResearchWorkMetadata(a,b);
   if (left.journalDoi && left.journalDoi === right.journalDoi) return true;
   const aYear = Number(publicationYear(a.publishedAt)), bYear = Number(publicationYear(b.publishedAt));
-  return normalizedTitleKey(a.title) === normalizedTitleKey(b.title) && aYear && bYear && Math.abs(aYear-bYear) <= 2 &&
-    normalizedAuthorTokens(a.authors).some(token => normalizedAuthorTokens(b.authors).includes(token));
+  return normalizedTitleKey(a.title) === normalizedTitleKey(b.title) && aYear>0 && bYear>0 && Math.abs(aYear-bYear) <= 2 &&
+    compatibleBylines(a.authors,b.authors);
 }
 
 function coalesceBatchWorkIdentities(candidates: MonitorCandidateInput[]) {
@@ -410,6 +405,15 @@ function coalesceBatchWorkIdentities(candidates: MonitorCandidateInput[]) {
     group.push(candidate);
     byTitle.set(titleKey, group);
   }
+  const groups = new Map<MonitorCandidateInput,Set<MonitorCandidateInput>>();
+  function peers(item:MonitorCandidateInput) {
+    const cached=groups.get(item);
+    if (cached) return cached;
+    const group=byTitle.get(normalizedTitleKey(item.title)) || [];
+    const matches=new Set(group.filter(peer=>peer===item || versionCompatible(item,peer)));
+    groups.set(item,matches);
+    return matches;
+  }
   return candidates.map((candidate) => {
     const version = candidateVersion(candidate);
     if (version.preprintUrl && !version.journalDoi) {
@@ -417,8 +421,13 @@ function coalesceBatchWorkIdentities(candidates: MonitorCandidateInput[]) {
       if (linked?.size === 1) return {...candidate, canonicalId:"doi:"+[...linked][0]};
     }
     if (candidate.doi && (!version.preprintUrl || version.journalDoi)) return candidate;
-    const compatible = (byTitle.get(normalizedTitleKey(candidate.title)) || [])
-      .filter((entry) => versionCompatible(candidate, entry));
+    const matches=peers(candidate);
+    if (matches.size===1) return candidate;
+    const compatible=Array.from(matches);
+    // A third, less specific record must never join conflicting bylines,
+    // distinct preprints or competing DOIs through a chain of title matches.
+    if (compatible.some(entry=>peers(entry).size!==matches.size ||
+      compatible.some(peer=>!peers(entry).has(peer)))) return candidate;
     const doiCanonicals = Array.from(new Set(compatible
       .map(entry => candidateVersion(entry).journalDoi || (!candidateVersion(entry).preprintUrl && normalizedDoi(entry.doi))).filter(Boolean).map(doi => `doi:${doi}`)));
     // A unique DOI discovered in the same batch is the strongest identity. If
@@ -427,9 +436,7 @@ function coalesceBatchWorkIdentities(candidates: MonitorCandidateInput[]) {
     if (doiCanonicals.length === 1 && new Set(compatible.map(entry=>candidateVersion(entry).preprintUrl).filter(Boolean)).size <= 1) return { ...candidate, canonicalId: doiCanonicals[0] };
     if (candidate.doi) return candidate;
     const providerCanonicals = Array.from(new Set(compatible.filter((entry) => !entry.doi).map((entry) => entry.canonicalId))).sort();
-    const singleCompatibleCluster = compatible.every((left, index) => compatible.slice(index + 1)
-      .every((right) => compatibleResearchWorkMetadata(left, right)));
-    return providerCanonicals.length && singleCompatibleCluster ? { ...candidate, canonicalId: providerCanonicals[0] } : candidate;
+    return providerCanonicals.length ? { ...candidate, canonicalId: providerCanonicals[0] } : candidate;
   });
 }
 
@@ -472,21 +479,24 @@ function reuseExistingWorkIdentities(candidates: MonitorCandidateInput[], existi
   }
   return candidates.map((candidate) => {
     const version = candidateVersion(candidate);
-    const asExisting = (row: ExistingIdentityRow) => {
-      const prior = row.journal_doi || row.preprint_url ? {
+    const storedVersion = (row: ExistingIdentityRow) => row.journal_doi || row.preprint_url ? {
         journalDoi:row.journal_doi,journalVenue:row.journal_venue,journalUrl:row.journal_url,
         journalPublishedAt:row.journal_published_at,journalPublishedOnline:row.journal_published_online,
         preprintUrl:row.preprint_url,preprintPublishedAt:row.preprint_published_at,
       } : candidateVersion({doi:row.doi,venue:row.venue,url:row.url,publishedAt:row.published_at,source:row.source});
-      return preferredPublicationFields({...candidate,canonicalId:row.canonical_id},mergePublicationVersions(prior,version));
-    };
+    const asExisting = (row: ExistingIdentityRow) =>
+      preferredPublicationFields({...candidate,canonicalId:row.canonical_id},mergePublicationVersions(storedVersion(row),version));
     const linked = existingRows.filter(row => (!row.journal_doi || !version.journalDoi || row.journal_doi === version.journalDoi) &&
       ((version.journalDoi && row.journal_doi === version.journalDoi) || (version.preprintUrl && row.preprint_url === version.preprintUrl)));
     if (linked.length === 1) return asExisting(linked[0]);
-    const rows = (rowsByTitle.get(normalizedTitleKey(candidate.title)) || []).filter(row => versionCompatible(candidate, {
-      ...candidate, doi:row.doi,version:undefined, url:row.url,venue:row.venue,source:row.source,
-      title:row.title,authors:row.authors,publishedAt:row.published_at,
-    }));
+    const rows = (rowsByTitle.get(normalizedTitleKey(candidate.title)) || []).filter(row => {
+      const stored={...candidate, doi:row.doi,version:storedVersion(row),url:row.url,venue:row.venue,source:row.source,
+        title:row.title,authors:row.authors,publishedAt:row.published_at};
+      if (!versionCompatible(candidate,stored)) return false;
+      if (row.canonical_id===candidate.canonicalId || (candidate.doi && normalizedDoi(row.doi)===normalizedDoi(candidate.doi))) return true;
+      return !candidates.some(peer=>peer!==candidate && normalizedTitleKey(peer.title)===normalizedTitleKey(candidate.title)
+        && versionCompatible(peer,stored) && !versionCompatible(peer,candidate));
+    });
     const exact = rows.find((row) => row.canonical_id === candidate.canonicalId);
     if (exact) return asExisting(exact);
     const candidateDoi = normalizedDoi(candidate.doi);
@@ -549,7 +559,12 @@ function reuseRegistryDois<T extends MonitorCandidateInput>(inputs:T[], stored:S
 }
 
 export async function coalesceDiscoveredPublications<T extends MonitorCandidateInput>(inputs: T[]): Promise<T[]> {
-  const normalized = await Promise.all(inputs.map(async candidate => ({
+  // A contradictory DOI/link pair is not evidence for either article.
+  const consistent=inputs.filter(input=>{
+    const archiveIds=[input.doi,input.url,input.version?.preprintUrl].map(arxivPublicationUrl).filter(Boolean);
+    return new Set(archiveIds).size<=1;
+  });
+  const normalized = await Promise.all(consistent.map(async candidate => ({
     ...candidate, version:candidateVersion(candidate), canonicalId:await sharedCanonicalId(candidate),
   })));
   // Input subtypes carry discovery-channel data through the selected representative.

@@ -11,6 +11,16 @@ test("DataCite uses structured names and never promotes comments, methods or oth
   assert.deepEqual(parse([note,{descriptionType:"Abstract",description:"Results."}])[0].authors,["Marie Curie","Emmy Noether"]);
 });
 
+test("DataCite preserves incomplete dates and rejects impossible dates",()=>{
+  const parse=published=>parseDataCiteArxivRecords({data:[{id:"10.48550/arxiv.2509.12345",attributes:{
+    titles:[{title:"Structured metadata"}],creators:[{name:"Curie, Marie"}],published,
+    descriptions:[{descriptionType:"Abstract",description:"Results."}]}}]})[0].publishedAt;
+  assert.equal(parse(2026),"2026");
+  assert.equal(parse("2026-02"),"2026-02");
+  assert.equal(parse("2026-02-29"),null);
+  assert.equal(parse("2026-01-01T00:00:00Z"),"2026-01-01");
+});
+
 test("DataCite arXiv fallback builds a bounded fielded year-window query", () => {
   const query = buildDataCiteArxivQuery(
     "information theory research using modern coding methods",

@@ -304,8 +304,8 @@ export async function POST(request: Request) {
         ).bind(crypto.randomUUID(), problemId, spaceId, trackId, item.statement, item.rationale, item.confidence, JSON.stringify(item.sourceStatementIds), position)),
       ];
       await context.database.batch(writes);
-      await context.database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = ?")
-        .bind(spaceId, new Date().toISOString().slice(0, 10)).run();
+      await context.database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = date('now','+8 hours')")
+        .bind(spaceId).run();
       const saved = await readState(context.database, spaceId, trackId);
       return Response.json({ problemState: { problem: saved.problem, hypotheses: saved.hypotheses, assessment: saved.assessment, actions: saved.actions, evidence: saved.evidence } });
     }
@@ -418,8 +418,8 @@ export async function POST(request: Request) {
         sourceRevision: current.revision,
         queryText: assessment.nextSearchQuery,
       });
-      await context.database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = ?")
-        .bind(spaceId, new Date().toISOString().slice(0, 10)).run();
+      await context.database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = date('now','+8 hours')")
+        .bind(spaceId).run();
       await Promise.all([
         recordUsage(context.database, "research-problem:global", budget.date, llm.usage?.prompt_tokens || 0, llm.usage?.completion_tokens || 0),
         recordUsage(context.database, budget.workspaceScope, budget.date, llm.usage?.prompt_tokens || 0, llm.usage?.completion_tokens || 0),

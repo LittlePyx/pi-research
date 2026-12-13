@@ -1,3 +1,4 @@
+import "../workspace-theme.css";
 import {redirect} from 'next/navigation';
 import type {Metadata} from 'next';
 import PilotConsole from './pilot-console';

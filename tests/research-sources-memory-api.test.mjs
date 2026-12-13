@@ -63,6 +63,11 @@ test('source and notebook APIs isolate owners, paginate raw notes, expose real s
     assert.ok(!saved.items.some(item=>item.workbookId==='new-draft'));
     const later=await request(comparisons+'&offset=12');assert.equal(later.items.length,2);assert.equal(later.nextOffset,null);
     const found=await request(comparisons+'&q=100%25');assert.deepEqual(found.items.map(item=>item.workbookId),['record-0']);
+    const privatePath='/api/research-memory?lookup=1';
+    const searchBody={action:'lookup',fields:{spaceId:'mine',kind:'comparisons',q:'100%'}};
+    assert.deepEqual(await request(privatePath,searchBody),found);
+    await request(privatePath,searchBody,404,'another-owner-fixture-00002');
+    await request(privatePath,{...searchBody,fields:{...searchBody.fields,q:{}}},400);
     const filtered=await request(comparisons+'&trackId=route-b');assert.deepEqual(filtered.items.map(item=>item.workbookId),['record-13']);
     await request(comparisons,null,404,'another-owner-fixture-00002');
     const sources=await request('/api/research-sources?spaceId=mine');assert.equal(sources.plan.directionKey,'quantum_timing');
@@ -75,6 +80,16 @@ test('source and notebook APIs isolate owners, paginate raw notes, expose real s
     const rows=await sql([{sql:"SELECT analysis_model FROM paper_insights WHERE paper_id='p0'"},{sql:"SELECT last_run_at,next_run_at FROM monitor_runs WHERE space_id='mine'"}]);
     assert.equal(rows[0].results[0].analysis_model,'preserved-model');assert.equal(rows[1].results[0].next_run_at,'2026-09-17T00:00:00Z');
     const customized=await request('/api/monitor?spaceId=mine');assert.deepEqual(customized.monitor.preferences.priorityVenues,['Optics Letters']);
+    // A legacy Save-and-scan request may be interrupted before the manual
+    // start. Saving alone must never erase the previous scan or its schedule.
+    const beforeSave=await sql([
+      {sql:"SELECT last_run_at,next_run_at,active_job_id,automation_pause_reason FROM monitor_runs WHERE space_id='mine'"},
+      {sql:"SELECT COUNT(*) AS n FROM monitor_scan_jobs WHERE space_id='mine'"}]);
+    await request('/api/monitor',{...payload,rescan:true},200,'memory-fixture-owner-00001','PATCH');
+    const afterSave=await sql([
+      {sql:"SELECT last_run_at,next_run_at,active_job_id,automation_pause_reason FROM monitor_runs WHERE space_id='mine'"},
+      {sql:"SELECT COUNT(*) AS n FROM monitor_scan_jobs WHERE space_id='mine'"}]);
+    assert.deepEqual(afterSave.map(r=>r.results),beforeSave.map(r=>r.results));
     const reset=await request('/api/monitor',{spaceId:'mine',reset:true},200,'memory-fixture-owner-00001','PATCH');assert.deepEqual(reset.monitor.preferences.trackedAuthors,['Preserved Author']);assert.equal(reset.monitor.preferences.explorationMode,'focused');
 
     const quantum={owner_user_id:'anonymous:memory-fixture-owner-00001',name:'量子物理实验',member_name:'QA',description:'量子网络、量子存储、节点互联、纠缠分发与时钟同步'};

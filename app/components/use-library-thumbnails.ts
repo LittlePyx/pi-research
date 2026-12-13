@@ -32,6 +32,7 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
   const running=new Set<string>();
   const pending=new Map<string,ThumbnailJob>();
   const timers=new Set<ReturnType<typeof setTimeout>>();
+  let offline=false;
 
   const request=async(paperId:string,job:ThumbnailJob)=>{
    const {failedUrl}=job;
@@ -53,7 +54,17 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
    return {thumbnail:thumbnailFor(crop??undefined,failedUrl)};
   };
 
+  // Let the browser finish navigation, layout and visibility changes
+  // before spending another request on a row that may already be gone.
+  let frame:number|undefined;
+  let away=false;
+  const canRead=()=>!offline&&!abort.signal.aborted&&!away&&!document.hidden;
   const next=()=>{
+   if(frame===undefined&&pending.size&&running.size<2&&canRead())frame=requestAnimationFrame(pump);
+  };
+  function pump(){
+   frame=undefined;
+   if(!canRead())return;
    for(const [paperId,job] of pending){
     if(abort.signal.aborted||running.size>=2)break;
     if(!nearby.has(paperId)||running.has(paperId))continue;
@@ -76,9 +87,29 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
       thumbnails.set(paperId,{thumbnail,replaces:job.failedUrl});
       return {spaceId,thumbnails};
      });
-    }).catch(()=>retry(1500)).finally(()=>{running.delete(paperId);next()});
+    }).catch(()=>{
+     if(abort.signal.aborted)return;
+     // A lost connection also cancels both active reads on page reload.
+     // Avoid running through every nearby cover while the network is down.
+     if(!offline){
+      offline=true;
+      const resume=setTimeout(()=>{timers.delete(resume);offline=false;next()},1500);
+      timers.add(resume);
+     }
+     retry(1500);
+    }).finally(()=>{running.delete(paperId);next()});
    }
+  }
+  const pause=()=>{
+   if(frame!==undefined)cancelAnimationFrame(frame);
+   frame=undefined;
   };
+  const hide=()=>{away=true;pause()};
+  const resume=()=>{away=false;next()};
+  const visibility=()=>{if(document.hidden)pause();else next()};
+  window.addEventListener('pagehide',hide);
+  window.addEventListener('pageshow',resume);
+  document.addEventListener('visibilitychange',visibility);
   const observer=new IntersectionObserver(entries=>{
    for(const {target,isIntersecting} of entries){
     const paperId=target.getAttribute('data-library-paper');
@@ -101,6 +132,10 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
   };
   list.current.querySelectorAll('[data-library-paper]').forEach(row=>observer.observe(row));
   return()=>{
+   window.removeEventListener('pagehide',hide);
+   window.removeEventListener('pageshow',resume);
+   document.removeEventListener('visibilitychange',visibility);
+   pause();
    abort.abort();
    observer.disconnect();
    recover.current=null;

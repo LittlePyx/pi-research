@@ -11,14 +11,19 @@ const code=ts.transpileModule(readFileSync(new URL('../app/components/research-w
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
 }).outputText;
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-function harness(extra={}){
+function harness(extra={},draft){
+ const session=require('../lib/session-draft.ts');
+ const notes=draft?{...session,
+  readSessionDraft:key=>key===draft.key?draft:null,
+  writeSessionDraft:(key,base,value)=>{Object.assign(draft,{key,base,value});return true;}
+ }:session;
  const cells=[],effects=[],requests=[],versions=[],views=[];let index=0,tree;
  const hooks={useState(initial){const i=index++;cells[i]??={value:typeof initial==='function'?initial():initial};return[cells[i].value,v=>{cells[i].value=typeof v==='function'?v(cells[i].value):v}]},
   useRef(initial){const i=index++;cells[i]??={current:initial};return cells[i]},
   useEffectEvent(fn){const i=index++;cells[i]=fn;return (...args)=>cells[i](...args)},
   useEffect(fn,deps){const i=index++,old=cells[i];if(!old||!deps||deps.some((v,n)=>v!==old.deps?.[n]))effects.push(()=>{old?.cleanup?.();cells[i]={deps,cleanup:fn()}})}};
  const mod={exports:{}};
- new Function('require','exports',code)(name=>name==='react'?hooks:name.includes('workspace-request')?{workspaceFetch:(url,init)=>new Promise(resolve=>requests.push({url,init,resolve:(data,ok=true,status=ok?200:422)=>resolve({ok,status,json:async()=>data})}))}:name.endsWith('.css')?{}:name==='./math-text'?{MathText:({children})=>children}:name==='./draft-recovery'?{DraftRecovery:()=>null}:name==='./workbook-followup'?{WorkbookFollowup:()=>null}:name==='./workbook-evidence-links'?{WorkbookEvidenceLinks:()=>null}:name==='./workbook-task-panel'?{WorkbookTaskPanel:()=>null}:name==='./workbook-comparison'?comparison:name==='./workbook-evidence-context'?{WorkbookEvidenceContext:()=>null}:name==='./workbook-linked-results'?{WorkbookLinkedResults:()=>null}:name==='./workbook-overview'?{WorkbookOverview:()=>null}:name==='./workbook-evidence-navigation'?{WorkbookEvidenceNavigation:()=>null}:name.startsWith('../../lib/')?require('../lib/'+name.split('/').at(-1)+'.ts'):require(name),mod.exports);
+ new Function('require','exports',code)(name=>name==='react'?hooks:name.endsWith('/session-draft')?notes:name.includes('workspace-request')?{workspaceFetch:(url,init)=>new Promise(resolve=>requests.push({url,init,resolve:(data,ok=true,status=ok?200:422)=>resolve({ok,status,json:async()=>data})}))}:name.endsWith('.css')?{}:name==='./math-text'?{MathText:({children})=>children}:name==='./draft-recovery'?{DraftRecovery:()=>null}:name==='./workbook-followup'?{WorkbookFollowup:()=>null}:name==='./workbook-evidence-links'?{WorkbookEvidenceLinks:()=>null}:name==='./workbook-task-panel'?{WorkbookTaskPanel:()=>null}:name==='./workbook-comparison'?comparison:name==='./workbook-evidence-context'?{WorkbookEvidenceContext:()=>null}:name==='./workbook-linked-results'?{WorkbookLinkedResults:()=>null}:name==='./workbook-overview'?{WorkbookOverview:()=>null}:name==='./workbook-evidence-navigation'?{WorkbookEvidenceNavigation:()=>null}:name.startsWith('../../lib/')?require('../lib/'+name.split('/').at(-1)+'.ts'):require(name),mod.exports);
  const props={userId:'u',spaceId:'s',trackId:'t',locale:'en',onBack(){},onOpenPaper(){},onWorkbookChange:id=>versions.push(id),onViewChange:(...v)=>views.push(v),...extra};
  const render=()=>{index=0;tree=mod.exports.ResearchWorkbook(props);effects.splice(0).forEach(fn=>fn());return tree};
  const nodes=()=>{const list=[];function walk(n){if(Array.isArray(n))n.forEach(walk);else if(n&&typeof n==='object'){list.push(n);if(n.type===comparison.WorkbookComparison)walk(n.type(n.props));else walk(n.props?.children)}}walk(tree);return list};
@@ -33,21 +38,28 @@ test('evidence uses a modal below 1400px, returns focus to its cell and preserve
    const calls=[],listeners=new Set(),media={matches:width<1400,addEventListener:(_,fn)=>listeners.add(fn),removeEventListener:(_,fn)=>listeners.delete(fn)};
    const trigger={isConnected:true,focus:()=>calls.push('trigger-focus'),scrollIntoView:()=>calls.push('trigger-scroll')};
    const dialog={open:false,close(){this.open=false},showModal(){this.open=true;calls.push('modal')},show(){this.open=true;calls.push('inline')},focus:()=>calls.push('dialog-focus')};
-   globalThis.window={matchMedia:()=>media};globalThis.document={activeElement:trigger,body:{style:{overflow:''}},getElementById:()=>dialog};globalThis.requestAnimationFrame=fn=>fn();
-   const h=harness();h.requests.shift().resolve(ready('exact'));await settle();h.render();
-   const cell=h.nodes().find(n=>n.type==='button'&&n.props['data-evidence-id']);cell.props.onClick();h.render();h.render();
+   globalThis.window={matchMedia:()=>media};globalThis.document={activeElement:null,body:{style:{overflow:''}},getElementById:()=>dialog};globalThis.requestAnimationFrame=fn=>fn();
+   const saved=ready('exact');
+   const draft={key:require('../lib/session-draft.ts').sessionDraftKey('u','s','workbook:t:exact:rev'),
+    base:JSON.stringify(saved.workbook.artifact.value),value:JSON.stringify({...saved.workbook.artifact.value,decision:'Unsaved earlier thought'})};
+   const h=harness({},draft);h.requests.shift().resolve(saved);await settle();h.render();
+   const cell=h.nodes().find(n=>n.type==='button'&&n.props['data-evidence-id']);cell.props.onClick({currentTarget:trigger});h.render();h.render();
    assert.equal(calls.at(-2),width<1400?'modal':'inline');assert.equal(dialog.open,true);
    assert.equal(globalThis.document.body.style.overflow,width<1400?'hidden':'');
    assert.equal(h.nodes().find(n=>n.type==='dialog').props['aria-modal'],width<1400?true:undefined);
    const recoveryInDialog=JSON.stringify(h.nodes().find(n=>n.type==='dialog')).includes('"storageKey"');
    assert.equal(recoveryInDialog,true,'draft recovery stays beside the current note in both the drawer and the wide inspector');
+   const recovery=h.nodes().find(n=>n.props?.storageKey===draft.key);
+   assert.equal(h.nodes().find(n=>n.type==='textarea'&&n.props.maxLength===2500).props.readOnly,true);
+   recovery.props.onRestore(draft.value,draft.base);h.render();
+   assert.equal(h.nodes().find(n=>n.type==='textarea'&&n.props.maxLength===2500).props.readOnly,false);
    h.nodes().find(n=>n.type==='textarea'&&n.props.maxLength===2500).props.onChange({target:{value:'Exact quote check, not yet saved'}});h.render();
    h.props.active=false;h.render();assert.equal(dialog.open,false);assert.equal(globalThis.document.body.style.overflow,'');assert.match(h.text(),/Exact quote check, not yet saved/);
    h.props.active=true;h.render();assert.equal(dialog.open,true);
    let prevented=false;h.nodes().find(n=>n.type==='dialog').props.onCancel({preventDefault:()=>{prevented=true}});h.render();h.render();
    assert.equal(prevented,true);assert.deepEqual(calls.filter(c=>c.startsWith('trigger-')).slice(-2),['trigger-focus','trigger-scroll']);assert.equal(h.views.at(-1)[1],'');
    assert.equal(dialog.open,false,'closing evidence also removes the empty inspector on a wide screen');
-   h.nodes().find(n=>n.type==='button'&&n.props['data-evidence-id']).props.onClick();h.render();h.render();
+   h.nodes().find(n=>n.type==='button'&&n.props['data-evidence-id']).props.onClick({currentTarget:trigger});h.render();h.render();
    assert.equal(h.nodes().find(n=>n.type==='textarea'&&n.props.maxLength===2500).props.value,'Exact quote check, not yet saved');
    assert.equal(JSON.stringify(h.nodes().find(n=>n.type==='dialog')).includes('"storageKey"'),false,'an older recovery choice must not reappear during live editing');
   }
@@ -73,8 +85,8 @@ test('switching evidence inside an open inspector does not close it or replace t
   const calls=[],trigger={isConnected:true,focus:()=>calls.push('return'),scrollIntoView(){}};
   const dialog={open:false,close(){this.open=false;calls.push('close')},showModal(){this.open=true;calls.push('open')},focus(){}};
   globalThis.window={matchMedia:()=>({matches:true,addEventListener(){},removeEventListener(){}})};
-  globalThis.document={activeElement:trigger,body:{style:{overflow:''}},getElementById:()=>dialog};globalThis.requestAnimationFrame=fn=>fn();
-  const h=harness();h.requests.shift().resolve(ready('same'));await settle();h.render();h.nodes().find(n=>n.type==='button'&&n.props['data-evidence-id']).props.onClick();h.render();h.render();
+  globalThis.document={activeElement:null,body:{style:{overflow:''}},getElementById:()=>dialog};globalThis.requestAnimationFrame=fn=>fn();
+  const h=harness();h.requests.shift().resolve(ready('same'));await settle();h.render();h.nodes().find(n=>n.type==='button'&&n.props['data-evidence-id']).props.onClick({currentTarget:trigger});h.render();h.render();
   const opened=calls.filter(x=>x==='open').length,closed=calls.filter(x=>x==='close').length;
   const nav=()=>h.nodes().find(n=>n.props.sources&&n.props.focus&&n.props.onChange);
   nav().props.onChange(`${workbookSample().dimensions[0].id}:${workbookSources[1].id}`);h.render();h.render();
@@ -92,7 +104,13 @@ test('only field-patch checkpoints claim that approved fields were preserved',as
 
 test('a graph comparison resumes reviewed content and saved notes instead of erasing them',async()=>{
  const taskContext={spaceId:'s',question:'My precise question',papers:workbookSources.map(s=>({canonicalId:s.canonicalId,title:s.title}))};
- const h=harness({taskContext});assert.match(h.requests[0].url,/selection=1/);
+ const h=harness({taskContext});
+ assert.equal(h.requests[0].url,'/api/research-workbook?lookup=1');
+ assert.equal(h.requests[0].init.method,'POST');
+ const read=JSON.parse(h.requests[0].init.body);
+ assert.equal(read.mode,'selection');
+ assert.equal(read.focus,taskContext.question);
+ assert.deepEqual(read.canonicalIds,workbookSources.map(s=>s.canonicalId));
  h.requests.shift().resolve(ready('s:t:exact'));await settle();h.render();
  assert.match(h.text(),/Saved decision/);assert.match(h.text(),/Condition comparison/);
  assert.deepEqual(h.versions,['s:t:exact']);

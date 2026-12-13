@@ -1,19 +1,16 @@
 import { directMeasurementGaps } from "./direct-measurement.ts";
 import { absentResult, comparisonOfInterest, currentClaim, externalResult, opposingHemisphere, proxyIsInput, reconstructionOutcome } from "./discovery/statement-context.ts";
 import { citationContext } from "./discovery/citation-context.ts";
-import { microwaveFrequencyInText, storageParameterValue } from "./discovery/storage-frequency.ts";
-import { cavityExperimentScope, comparableScopeText, principalScopeMatch, sharedCacheScope, worstCaseEvidence } from "./discovery/scope-concepts.ts";
+import { storageApparatus, storageParameterValue } from "./discovery/storage-frequency.ts";
+import { cavityExperimentScope, comparableScopeText, comparesQubit, hasDifferentEncoding, principalScopeMatch, sharedCacheScope, worstCaseEvidence } from "./discovery/scope-concepts.ts";
+import { summerReconstruction } from "./discovery/reconstruction-target.ts";
+import { positiveResearchScope, requiredScopeClauses } from "./discovery/scope-language.ts";
+export { requiredScopeClauses };
 
 type EvidenceUnit = {id:string; text:string;sourceUrl?:string; sourceDoi?:string;tableRow?:true};
 
-export function requiredScopeClauses(scope = "") {
-  if (!/(?:找|要求|重建|检出|探测到|测得|检测到|训练(?:时|中)|\b(?:unseen|detect(?:ions?|ed|ing)?)\b|排除|必须|给出|证明|通过|比较|测量|研究问题|实测|仅限|只要|不包括|不考虑|require|studies (?:of|that)|reconstruct|using|exclud|which|whether|how |must |measure|estimate|compare|至少|不少于|at least|minimum|only include|only studies|worst[- ]case|relative error|convergence guarantee|empirical evidence)/iu.test(scope)) return [];
-  return [...new Set(scope.split(/(?:[。；;！？\n]|(?<!\b(?:e\.g|i\.e|al|vs|Dr|Prof))\.\s+(?=[A-Z])|[，,]\s*(?=(?:并|同时|排除|要求|给出|证明|优先|偏好|最好|prefer|excluding|and (?:give|report|provide|prove|measure))))/iu)
-    .map(s=>s.trim()).filter(s=>s.length>=3 && !/^(?:优先|偏好|最好|prefer(?:ably|red)?\b)/iu.test(s)))];
-}
-
 export function requiredReconstructionYears(scope:string) {
-  const target=requiredScopeClauses(scope).filter(s=>!/^(?:排除|excluding|exclude|不包括)/iu.test(s)).join(" ");
+  const target=positiveResearchScope(scope);
   if (!/重建|reconstruct/iu.test(target) || /千年(?:内|间|中)发生|events? (?:in|during|within)/iu.test(target)) return 0;
   const explicit=target.match(/(?:至少|覆盖|跨越|过去|over the (?:past|last)|spanning|at least|covering)\s*(\d[\d,]*)\s*[- ]?(?:年|years?)/iu);
   if (explicit) return Number(explicit[1].replaceAll(",",""));
@@ -32,7 +29,6 @@ const absentMethod=/\b(?:(?:not|never) (?:use|employ|apply|assume|adopt|implemen
 const unresolved=/\b(?:unprov(?:en|ed)|unresolved|unestablished|unclear whether|(?:remains?|is|are) (?:still )?(?:unknown|open|unclear|unproved|needed|desirable|predicted|expected|anticipated|to be (?:proved|proven|shown|demonstrated))|(?:not|never) (?:been )?(?:prov(?:en?|ed)|obtained|shown|established|satisfy|achieve|derived|guaranteed)|yet to (?:be |show|prove)|hypothetical)\b|尚未证明|未能证明|仍未解决|尚不清楚|预测|有待(?:证实|证明)/iu;
 const usesMethod=(s:string)=>!speculative.test(s)&&!absentMethod.test(s)&&!externalResult(s);
 const established=(s:string)=>usesMethod(s)&&!unresolved.test(s)&&!absentResult(s);
-const summerTemperature=/(?:summer|June[- ](?:to )?(?:August|September)|May[- ](?:to )?(?:August|September)|\bJJA\b|夏季|夏温).{0,50}(?:temperatur|气温|温度)|(?:气温|温度|temperature).{0,40}(?:summer|夏季|\bJJA\b)/iu;
 
 // Count dates that belong to a reconstruction. An explicit interval takes
 // precedence over loose descriptions of the era in the same passage.
@@ -41,8 +37,10 @@ export function reconstructionSpan(text:string,summerOnly=false) {
   for (const clause of sentences(text)) {
     if (!/reconstruct|temperatures? (?:record|series|history|were extended back)|气温(?:序列|记录)|重建/iu.test(clause) ||
         !established(clause) || /model simulations?|simulated temperatures?|early observations?|no reconstruction|未重建/iu.test(clause)) continue;
-    if (!reconstructionOutcome(clause) || (summerOnly && !summerTemperature.test(clause))) continue;
-    const clean=clause.split(/(?:calibrat|instrumental (?:period|record)|(?:earlier|previous|prior) (?:studies|work|reconstruction)|校准|前人)/iu)[0];
+    if (!reconstructionOutcome(clause)) continue;
+    const target=summerOnly ? summerReconstruction(clause) : clause;
+    if (!target) continue;
+    const clean=target.split(/(?:calibrat|instrumental (?:period|record)|(?:earlier|previous|prior) (?:studies|work|reconstruction)|校准|前人)/iu)[0];
     for (const m of clean.matchAll(/(?:AD\s*|CE\s*)?(\d{3,4})\s*(?:CE|AD|年)?\s*(?:-|to|through|until|至|到)\s*(?:AD\s*|CE\s*)?(\d{3,4})(?:\s*(?:CE|AD|年))?/giu)) {
       const start=Number(m[1]), end=Number(m[2]);
       if (start>0 && start<=end && end<=new Date().getUTCFullYear()+1) interval=Math.max(interval,end-start+1);
@@ -72,15 +70,15 @@ function supportsCavityExperiment(scope:string,facts:string,abstract:string,stor
     !/\bsimulat|\bnumerical|post[- ]?select|conditioned on|theoretical|仿真|模拟|后选择|理论预测/iu.test(s)).join(". ");
   // Attributes of a transmon, readout circuit or control pulse are not
   // attributes of the oscillator storing the logical state.
-  const apparatus = !/superconduct|超导/iu.test(scope) || /superconducting (?:microwave |storage |3d |three-dimensional |high-q |alumin[i]?um |quantum ){0,4}(?:cavit|resonator)|(?:cavity|resonator) (?:made of superconducting|is superconducting)|超导(?:三维|微波|存储|谐振){0,4}(?:腔|谐振器)/iu.test(measured);
-  const microwave = !/microwave|微波/iu.test(scope) || storageFrequency ||
-    sentences(measured).some(s=>microwaveFrequencyInText(s) ||
-      /microwave[ -](?:storage |superconducting |3d |three-dimensional |high-q |quantum ){0,4}(?:cavit|resonator)|(?:storage mode|cavity|resonator) (?:operat\w* |resonat\w* |frequency |at |of |is |in |the ){1,5}microwave (?:band|range)|微波(?:超导|三维|存储|谐振){0,4}(?:腔|谐振器)/iu.test(s));
+  const hardware=sentences(measured).map(storageApparatus);
+  const apparatus = !/superconduct|超导/iu.test(scope) || hardware.some(v=>v.superconducting);
+  const microwave = !/microwave|微波/iu.test(scope) || storageFrequency || hardware.some(v=>v.microwave);
   const encoding = /(?:bosonic|binomial|GKP|Gottesman|cat[- ]code|Fock|photon.number|oscillator|玻色|二项码|猫码|光子数)/iu.test(measured);
   const experiment=/\b(?:implemented|implement|experimentally|measured|experiment|realized|realization|in our device|we demonstrate|our device)\b|实测|实验|实现了/iu.test(measured);
   const corrected=sentences(measured).some(s=>/error[- ]correct(?:ion|ing)|\bQEC\b|纠错/iu.test(s) &&
     !/\b(?:toward[s]?|(?:enable|for) future|(?:for |of )?potential|without|propos\w*|plan\w*).{0,55}(?:error[- ]correct|QEC)|(?:未来|尚未|未做|未执行|未实施|不做).{0,10}纠错/iu.test(s));
-  const comparison=sentences(facts).some(s=>established(s) && comparisonOfInterest(s) &&
+  const mixed=hasDifferentEncoding(scope,facts+" "+abstract);
+  const comparison=sentences(facts).some(s=>established(s) && comparisonOfInterest(s) && (!mixed || comparesQubit(s)) &&
     !/simulat|numerical|post[- ]?select|conditioned on|projected|expected|hypothetical|predicted|anticipated|can be extended|would|模拟|仿真|后选择/iu.test(s) &&
     !/(?:physical|ancilla|auxiliary|transmon|readout|control) (?:qubit )?(?:lifetime|error rate) (?:gain|improve|increase|reduc|decrease|extend)|辅助比特寿命提升/iu.test(s) &&
     /lifetime|logical (?:error|relaxation)|error rate|coherence time|寿命|错误率/iu.test(s) &&
@@ -110,7 +108,10 @@ function checkedCitation(value:unknown,units:EvidenceUnit[]):Citation|null {
   const c=value as Partial<Citation>|undefined;
   const quote=typeof c?.quote==="string"?c.quote.trim():"";
   const unit=units.find(u=>u.id===c?.evidenceId);
+  // A repeated fragment cannot locate which sentence made the claim. Asking
+  // for more context is safer than silently using its first occurrence.
   if (!unit || quote.length<8 || quote.length>260 || !unit.text.includes(quote) ||
+      unit.text.indexOf(quote)!==unit.text.lastIndexOf(quote) ||
       /^(?:in this (?:paper|study|work)|we (?:present|propose|show|investigate)|本研究的主要目的)[, .。]*$/iu.test(quote)) return null;
   const context=citationContext(unit.text,quote);
   return {evidenceId:unit.id,quote,...(context?{context}:{}),...(unit.sourceUrl?{sourceUrl:unit.sourceUrl}:{}),
@@ -147,7 +148,8 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
       failures.push(clause);
     } else accepted.push({criterion:index+1,...primary,...(extra.length?{additionalEvidence:extra}:{})});
   }
-  const positive=comparableScopeText(clauses.filter(c=>!/^(?:排除|不包括|不考虑|excluding|exclude)/iu.test(c)).join(" "));
+  const focus=positiveResearchScope(scope);
+  const positive=clauses.length ? comparableScopeText(focus) : "";
   const all=comparableScopeText(units.filter(u=>!u.sourceUrl).map(u=>u.text).join(" "));
   const citations=accepted.flatMap(c=>[c,...(c.additionalEvidence || [])]);
   const facts=comparableScopeText([...new Set(citations.map(c=>citedSentence(c,units)))].join(". "));
@@ -159,7 +161,7 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
       failures.push("No evidence for randomized block iteration");
     if (!supportsApproximation(positive,facts)) failures.push("Missing a demonstrated relative error bound or convergence result");
   }
-  if (principalScopeMatch(clauses.length?positive:scope,title,all)===false) failures.push("Evidence does not establish the requested method and primary outcome");
+  if (principalScopeMatch(focus,title,all)===false) failures.push("Evidence does not establish the requested method and primary outcome");
   const minimum=requiredReconstructionYears(scope);
   const summer=/(?:夏季|夏天|summer).{0,15}(?:气温|温度|temperature)/iu.test(positive);
   if (minimum && (reconstructionSpan(facts,summer)<minimum || (reconstructionSpan(all)>0 && reconstructionSpan(all)<minimum)))
@@ -174,7 +176,7 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
     const alternative=width && density && /(?:或|\bor\b)/iu.test(positive);
     if (alternative ? !(hasWidth || hasDensity) : (width && !hasWidth || density && !hasDensity))
       failures.push("No evidence for the requested tree-ring proxy");
-    if (summer && !evidence.some(s=>established(s)&&summerTemperature.test(s)))
+    if (summer && !evidence.some(s=>established(s)&&summerReconstruction(s)))
       failures.push("No evidence for reconstructed summer temperatures");
   }
   if (cavityExperimentScope(positive)) {

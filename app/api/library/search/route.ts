@@ -1,12 +1,17 @@
 import {ensureSchema,getApiUser,getDatabase} from '../../../../db/repository';
+import {lookupParameters} from "../../../../lib/workspace-lookup";
 import {readLibraryPage} from '../../monitor/route';
 import {searchGraphOrigins} from '../../../../lib/search-graph-origins';
 import {librarySearchOptions} from '../../../../lib/library-search.mjs';
 import {attachPaperThumbnails,libraryThumbnailUrl,reusableThumbnailUrl,thumbnailMetadata} from '../../../../lib/paper-thumbnail';
 import {readCachedPaperFigureReferences} from '../../../../lib/paper-figure-lookup';
-export async function GET(request:Request) {
+export async function GET(request:Request){return readLibrarySearch(request)}
+export async function POST(request:Request){return readLibrarySearch(request)}
+async function readLibrarySearch(request:Request){
  const user=getApiUser(request);if(!user)return Response.json({error:'Authentication required'},{status:401});
- const params=new URL(request.url).searchParams,spaceId=params.get('spaceId')||'';
+  const params=await lookupParameters(request);
+  if(!params)return Response.json({error:"Invalid lookup"},{status:400});
+  const spaceId=params.get('spaceId')||'';
  let options;try{options=librarySearchOptions(params)}catch{return Response.json({error:'Invalid offset'},{status:400})}
  const db=getDatabase();await ensureSchema(db);
  if(!await db.prepare('SELECT id FROM research_spaces WHERE id=? AND owner_user_id=?').bind(spaceId,user.userId).first())return Response.json({error:'Space not found'},{status:404});

@@ -44,7 +44,7 @@ test('model timeout keeps the saved issuer and permits a manual verification wit
  await page.route(url=>url.pathname==='/api/monitor',route=>route.request().method()==='POST'?route.abort():route.continue());
  await page.goto('/__acceptance/start');
  await page.goto('/#today?space=acceptance-library');
- const menu=page.getByRole('button',{name:'Menu',exact:true});
+ const menu=page.getByRole('button',{name:'菜单',exact:true});
  await expect(menu.or(page.locator('.v2-sidebar')).first()).toBeAttached();
  if(await menu.isVisible())await menu.click();
  const trigger=page.locator('.v2-sidebar').getByRole('button',{name:'打开 AI 模型设置',exact:true});

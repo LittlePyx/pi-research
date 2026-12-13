@@ -9,6 +9,11 @@ type Space={id:string;name:string;memberName:string;description:string;accent:st
 export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpaces=[],onRestored,demo=false,returnHash=''}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;onCreated:(space:Space,seeded?:boolean)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean;returnHash?:string}){
  const zh=locale==='zh',[name,setName]=useState(''),[description,setDescription]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[intent,setIntent]=useState<'create'|'recover'|'deleted'>(demo?'deleted':returnHash||(typeof window!=='undefined' && new URLSearchParams(window.location?.search||'').get('workspace-access')==='1')?'recover':'create');
  const locked=session?.mode==='locked';
+ const showPreview=!demo && !locked && !returnHash && intent==='create';
+ const previewLink=<a className="pi-welcome-demo" href={demo?'/':('/demo?lang='+locale)}
+   target={demo?undefined:'_blank'} rel={demo?undefined:'noopener noreferrer'}>
+   {demo?(zh?'返回正式工作区':'Return to your workspace'):(zh?'先体验演示空间':'Explore the demo')}<span aria-hidden="true">↗</span>
+ </a>;
  const create=async(e:FormEvent|null,quantum=false)=>{e?.preventDefault();if(busy||!quantum&&!name.trim())return;setBusy(true);setError('');
   try{const r=await workspaceFetch('/api/spaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...(quantum?{template:'quantum-experiments'}:{name,description}),preferredLocale:locale}),signal:AbortSignal.timeout(20000)});const data=await r.json() as {space?:Space};if(!r.ok||!data.space?.id)throw Error();
    if(quantum){const url=new URL(window.location.href);url.searchParams.delete('space-template');window.history.replaceState(window.history.state,'',url);}
@@ -33,7 +38,9 @@ export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpace
    </div>
   </header>
   <div className="pi-welcome-layout">
-   <div className="pi-welcome-heading"><h1>{demo?(zh?'恢复演示空间':'Restore a demo space'):locked||returnHash?(zh?'回到你的研究':'Return to your research'):(zh?'开始你的研究':'Start your research')}</h1><p>{demo?(zh?'选择一个空间，继续体验。刷新后演示会重置。':'Choose a space to continue. The demo resets on reload.'):locked||returnHash?(zh?'用原账号恢复工作区后，可以继续打开这个链接。':'Recover your workspace with the original account to open this link.'):(zh?'一个研究方向，一个持续积累的空间。':'A space for your research to grow.')}</p></div>
+   <div className="pi-welcome-heading"><h1>{demo?(zh?'恢复演示空间':'Restore a demo space'):locked||returnHash?(zh?'回到你的研究':'Return to your research'):(zh?'开始你的研究':'Start your research')}</h1><p>{demo?(zh?'选择一个空间，继续体验。刷新后演示会重置。':'Choose a space to continue. The demo resets on reload.'):locked||returnHash?(zh?'用原账号恢复工作区后，可以继续打开这个链接。':'Recover your workspace with the original account to open this link.'):(zh?'从问题出发，找论文、查原文、记下判断。':'Find papers for your question, check the evidence and save your notes.')}</p>
+    {showPreview&&previewLink}
+   </div>
    <div className="pi-welcome-card">
     {!locked&&<nav className="pi-welcome-intent" aria-label={zh?'开始方式':'Get started'}>{!demo&&<><button type="button" aria-pressed={intent==='create'} disabled={busy} onClick={()=>setIntent('create')}>{zh?'创建研究空间':'Create a space'}</button><button type="button" aria-pressed={intent==='recover'} disabled={busy} onClick={()=>setIntent('recover')}>{zh?'恢复工作区':'Recover workspace'}</button></>}{deletedSpaces.length>0&&<button type="button" aria-pressed={intent==='deleted'} disabled={busy} onClick={()=>setIntent('deleted')}>{zh?'已删除':'Deleted'} ({deletedSpaces.length})</button>}</nav>}
     {!locked&&!demo&&<form hidden={intent!=='create'} onSubmit={e=>void create(e)}>
@@ -41,7 +48,7 @@ export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpace
      <label>{zh?'研究方向（选填）':'Research direction (optional)'}<textarea maxLength={300} value={description} onChange={e=>setDescription(e.target.value)} placeholder={zh?'你关注什么领域，或想解决什么问题？':'What field or question are you exploring?'}/></label>
      <p className="pi-welcome-form-note">{session?.mode==='account'
        ?(zh?'进入空间后可手动扫描论文。新空间默认关闭自动搜索。':'Scan for papers after creating your space. Automatic search starts off.')
-       :(zh?'可以先创建空间。扫描论文需连接账号或验证个人模型密钥。自动搜索默认关闭。':'You can create a space now. To scan for papers, connect an account or verify a personal model key. Automatic search starts off.')}</p>
+       :(zh?'连接 ChatGPT 后可用站点 DeepSeek 扫描，也可使用个人模型密钥。自动搜索默认关闭。':'Connect ChatGPT to use the site’s DeepSeek for scans, or verify a personal model key. Automatic search starts off.')}</p>
      {error&&<p role="alert">{error}</p>}
      <button type="submit" disabled={busy||!name.trim()}>{busy?(zh?'正在创建…':'Creating…'):(zh?'创建并进入空间':'Create & enter space')}</button>
     </form>}
@@ -53,7 +60,7 @@ export function WorkspaceWelcome({locale,onLocale,session,onCreated,deletedSpace
     {!locked&&intent==='deleted'&&<SpaceManagementList spaces={deletedSpaces} locale={locale} removed onChanged={space=>onRestored?.(space)}/>}
    </div>
    {!demo&&<p>{locked?(zh?'请用原账号恢复此工作区。':'Sign in with the original account to recover this workspace.'):session?.mode==='account'?(zh?'已连接账号，可跨设备恢复。':'Connected account · recover across devices.'):(zh?'仅此浏览器可访问。连接账号可跨设备恢复并使用站点 AI 额度。':'Connect an account for cross-device recovery and site-funded AI. Until then, access is limited to this browser.')} <a href={zh?'/privacy':'/privacy?lang=en'}>{zh?'数据与隐私':'Data & privacy'}</a></p>}
-   <a className="pi-welcome-demo" href={demo?'/':'/demo'}>{demo?(zh?'返回正式工作区':'Return to your workspace'):(zh?'先体验演示空间':'Explore the demo')}<span aria-hidden="true">↗</span></a>
+   {!showPreview&&previewLink}
   </div>
  </main>;
 }

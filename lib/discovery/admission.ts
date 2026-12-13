@@ -1,12 +1,11 @@
-import { principalScopeMatch } from "./scope-concepts.ts";
+import { contradictsCavityExperiment, principalScopeMatch, treeTemperatureScope } from "./scope-concepts.ts";
+import { conflictsWithTreeStudy } from "./reconstruction-target.ts";
+import { positiveResearchScope } from "./scope-language.ts";
+export { positiveResearchScope };
 
 // Admission is distinct from provider ranking and from scientific review. Only the
 // title and abstract say what a result is about; a venue, query or citation does not.
 export type TopicRule = {subject: string[]; focus: string[]; context?: string[]};
-
-export function positiveResearchScope(text: string) {
-  return (text || "").split(/(?:排除|不包括|不考虑|不关注|不纳入|(?:^|[.。;；])\s*不要|\b(?:excluding|exclude|but not|do not include)\b)/iu)[0].trim();
-}
 
 function normalized(text: string) {
   return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
@@ -126,6 +125,7 @@ function hasPlanetMassResult(title:string,text:string) {
 export function discoveryAdmission(name:string,scope:string,coreQueries:string[],rules:TopicRule[] = []) {
   const positiveScope=positiveResearchScope(scope);
   const needsVelocities=requiresPlanetVelocities(positiveScope);
+  const requiresReconstruction=treeTemperatureScope(positiveScope);
   const needsTessDiscovery=/\bTESS\b.{0,22}(?:发现的|探测到的)|(?:discovered|first detected|identified) (?:by|with|using) TESS|TESS.discovered/iu.test(positiveScope);
   const compiled = rules.map(rule => ({
     subject: subjectAliases(rule.subject.filter(alias => !rule.context?.includes(alias))).map(phrase),
@@ -142,6 +142,7 @@ export function discoveryAdmission(name:string,scope:string,coreQueries:string[]
     const title=normalized(candidate.title || "");
     const raw=(candidate.title || "")+" "+(candidate.abstractText || "");
     const text=normalized(raw);
+    if (contradictsCavityExperiment(positiveScope,candidate.title || "",candidate.abstractText || "")) return false;
     if (needsTessDiscovery && (contradictsTessDiscovery(raw) || surveyOnlyMeasuresStar(candidate.title || "",candidate.abstractText || ""))) return false;
     const scientificText=objectEvidence(raw);
     if (needsVelocities && !hasVelocityObservations(scientificText)) return false;
@@ -152,6 +153,7 @@ export function discoveryAdmission(name:string,scope:string,coreQueries:string[]
     const studied=normalized(scientificText);
     const principal = principalScopeMatch(positiveScope,candidate.title,candidate.abstractText);
     if (principal === false) return false;
+    if (requiresReconstruction && conflictsWithTreeStudy(positiveScope,candidate.title,candidate.abstractText)) return false;
     if (compiled.length) {
       const inContext = compiled.filter(rule=>!rule.context.length || rule.context.some(hit=>hit(text)));
       if (!inContext.length) return false;

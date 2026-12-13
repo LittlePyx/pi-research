@@ -5,10 +5,10 @@
 .v2-app.pi-workspace .pi-paper-workspace>.v2-back{display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;margin:0 0 24px;border:1px solid #d9e1ea;border-radius:6px;background:#fff;color:#60778f;font-size:13px!important}
 .v2-app.pi-workspace .pi-paper-workspace .v2-paper-head{padding:0 0 28px;margin:0;border:0}
 .v2-app.pi-workspace .pi-paper-workspace .v2-paper-top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 16px}
-.v2-app.pi-workspace .pi-paper-workspace .v2-paper-top>span{padding:0;border:0;border-radius:0;background:transparent;font-size:12px!important;color:#7a889b;font-weight:500}
+.v2-app.pi-workspace .pi-paper-workspace .v2-paper-top>span{padding:0;border:0;border-radius:0;background:transparent;font-size:12px!important;color:var(--pi-muted);font-weight:500}
 .v2-app.pi-workspace .pi-paper-workspace .v2-paper-head h1{margin:0 0 18px;font-size:30px!important;font-weight:600;line-height:1.4;max-width:920px;letter-spacing:-.025em;overflow-wrap:anywhere}
 .v2-app.pi-workspace .pi-paper-workspace .v2-paper-head>p{margin:0 0 8px;font-size:14px!important;line-height:1.7;color:#607187}
-.v2-app.pi-workspace .pi-paper-workspace .v2-paper-head>small{font-size:13px!important;color:#8491a1}
+.v2-app.pi-workspace .pi-paper-workspace .v2-paper-head>small{font-size:13px!important;color:var(--pi-muted)}
 .v2-app.pi-workspace .pi-paper-workspace .pi-paper-toolbar{display:flex;align-items:center;justify-content:space-between;gap:24px;margin:0 0 24px;border-bottom:1px solid #dce3ec}
 .v2-app.pi-workspace .pi-paper-workspace .v2-paper-primary-actions{display:flex;align-items:center;gap:4px;margin:0;padding:0 0 10px}
 .v2-app.pi-workspace .pi-paper-workspace .v2-paper-primary-actions :is(a,button,summary){display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;padding:10px 16px;font-size:14px!important;line-height:1.5;border:1px solid #ccd8e6;border-radius:6px;background:#fff;color:#45617f;text-decoration:none;cursor:pointer}
@@ -69,7 +69,7 @@
 .v2-app.pi-workspace .pi-paper-workspace :is(.pi-note-actions button,.v2-detail-aside>button){width:auto;min-height:44px;padding:10px 16px;font-size:14px!important;border:1px solid #ccd8e6;border-radius:6px;background:#fff;color:#48698f;cursor:pointer}
 .v2-app.pi-workspace .pi-paper-workspace .pi-note-actions button:first-child{background:#2f547e;border-color:#2f547e;color:#fff}
 .v2-app.pi-workspace .pi-paper-workspace button:disabled{opacity:.5;cursor:default}
-.v2-app.pi-workspace .pi-paper-workspace dt{font-size:12px!important;color:#8a96a6;margin:0}
+.v2-app.pi-workspace .pi-paper-workspace dt{font-size:12px!important;color:var(--pi-muted);margin:0}
 .v2-app.pi-workspace .pi-paper-workspace dd{font-size:14px!important;color:#516987;margin:6px 0 0;line-height:1.7;overflow-wrap:anywhere}
 .v2-app.pi-workspace .pi-paper-workspace :focus-visible{outline:2px solid #668bb5;outline-offset:3px}
 @media(max-width:760px){
@@ -112,7 +112,8 @@
 .pi-paper-evidence-details dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .v2-app.pi-workspace .pi-paper-workspace .pi-paper-evidence dd { margin:2px 0 0; }
 .pi-paper-evidence dd .v2-verification-badge { margin-inline-start:8px; }
-.pi-paper-evidence summary { color:#345c87; cursor:pointer; font-size:14px; }
+.pi-paper-evidence summary { color:#345c87; cursor:pointer; padding-block:6px; min-height:32px; font-size:14px; }
+.pi-paper-evidence-details dd a { display:inline-block; max-width:100%; padding-block:6px; }
 .pi-paper-evidence-section > details { margin-top:12px; }
 .pi-paper-evidence-section > details ul { margin:6px 0 0; padding-inline-start:22px; }
 .pi-paper-evidence-details > p { margin-top:10px; }
@@ -269,7 +270,9 @@
 .pi-reading-brief :is(dt,dd) { margin:0; font-size:14px; line-height:1.65; }
 .pi-reading-brief dt { color:#53647b; font-weight:600; }
 .pi-reading-brief dd { color:#40566e; min-width:0; overflow-wrap:anywhere; }
-.v2-app.pi-workspace .pi-paper-workspace .pi-paper-reading-guide > .pi-paper-abstract { max-width:none; padding:0; border:0; }
+/* Match the workspace fallback. A shorter loading state scrolls the page
+   away from the selected figure while the pointer is down. */
+.v2-app.pi-workspace .pi-paper-workspace .pi-paper-reading-guide > .pi-paper-abstract { max-width:none; min-height:120px; padding:0; border:0; }
 .v2-app.pi-workspace .pi-paper-workspace .pi-reading-brief + .pi-paper-abstract { margin-top:12px; padding-top:12px; border-top:1px solid #e8edf3; }
 .v2-app.pi-workspace .pi-paper-workspace .pi-paper-reading-guide .pi-paper-abstract h2 { font-size:16px!important; margin:0 0 6px; }
 .pi-paper-workspace .pi-poster-figure > button {

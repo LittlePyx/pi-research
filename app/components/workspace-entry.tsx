@@ -1,6 +1,7 @@
 "use client";
 
 import {lazy, Suspense, useEffect, useState} from "react";
+import {watchChunkPreloads} from "../../lib/client-chunk-recovery";
 import {readWorkspaceStartup, type WorkspaceSpace, type WorkspaceStartup} from "../../lib/workspace-startup";
 import {readWorkspaceLocation, workspaceHash} from "../../lib/workspace-navigation";
 import {WorkspaceLoading} from "./workspace-loading";
@@ -15,6 +16,7 @@ const user = {userId: "anonymous-browser", displayName: "Researcher", email: "",
 type Language = "zh" | "en";
 
 export function WorkspaceEntry() {
+  useEffect(watchChunkPreloads, []);
   const [start, setStart] = useState<WorkspaceStartup>();
   const [failed, setFailed] = useState(false);
   const [locale, setLocale] = useState<Language>("zh");

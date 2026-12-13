@@ -1,16 +1,20 @@
 import { ensureSchema,getApiUser,getDatabase } from '../../../db/repository';
+import {lookupParameters} from "../../../lib/workspace-lookup";
 import { catalogWhere,routeCatalogTerms,type LibraryPaper } from '../../../lib/library-catalog';
 import {routeReviewCurrentSql} from '../../../lib/research-maintenance-policy';
 import {comparisonEligibility} from '../../../lib/comparison-eligibility';
 import {automaticRouteWorkSql,openRouteCandidateSql,reconcileResearchMapEvidenceStatements} from '../../../lib/research-map-evidence';
-export async function GET(request:Request) {
+export async function GET(request:Request){return readCatalog(request)}
+async function readCatalog(request:Request){
   const user=getApiUser(request);if(!user)return Response.json({error:'Authentication required'},{status:401});
-  const url=new URL(request.url),spaceId=url.searchParams.get('spaceId')||'',trackId=url.searchParams.get('trackId')||'',q=(url.searchParams.get('q')||'').trim().slice(0,160),offset=Number(url.searchParams.get('offset')||0);
+  const params=await lookupParameters(request);
+  if(!params)return Response.json({error:"Invalid lookup"},{status:400});
+  const spaceId=params.get('spaceId')||'',trackId=params.get('trackId')||'',q=(params.get('q')||'').trim().slice(0,160),offset=Number(params.get('offset')||0);
   if(!Number.isSafeInteger(offset)||offset<0||offset>100000)return Response.json({error:'Invalid offset'},{status:400});
   const db=getDatabase();await ensureSchema(db);
   if(!await db.prepare('SELECT id FROM research_spaces WHERE id=? AND owner_user_id=?').bind(spaceId,user.userId).first())return Response.json({error:'Space not found'},{status:404});
- if (url.searchParams.get("origins")==="1") {
-   const paperId=url.searchParams.get("paperId")?.trim();
+ if (params.get("origins")==="1") {
+   const paperId=params.get("paperId")?.trim();
    if (!paperId || paperId.length>128) return Response.json({error:"A paper ID is required"},{status:400});
    const paper=await db.prepare(
      "SELECT id, canonical_id AS canonicalId, source, horizon, discovered_at AS discoveredAt, relevance_score AS discoveryScore, citation_count AS citationCount FROM monitored_papers WHERE space_id=? AND id=?"
@@ -30,11 +34,11 @@ export async function GET(request:Request) {
  }
   const track=trackId?await db.prepare('SELECT title_en FROM research_tracks WHERE id=? AND space_id=?').bind(trackId,spaceId).first<{title_en:string}>():null;
   if(trackId&&!track)return Response.json({error:'Route not found'},{status:404});
-  const routeMaterials=Boolean(trackId)&&url.searchParams.get('view')==='route-materials';
-  const group=routeMaterials?url.searchParams.get('group'):null;
+  const routeMaterials=Boolean(trackId)&&params.get('view')==='route-materials';
+  const group=routeMaterials?params.get('group'):null;
   const pendingGroup=group==='pending';
   const terms=routeCatalogTerms(track?.title_en||'');
-  const where=catalogWhere(spaceId,q,terms,trackId,routeMaterials?group==='library'||pendingGroup:url.searchParams.get('scope')==='all');
+  const where=catalogWhere(spaceId,q,terms,trackId,routeMaterials?group==='library'||pendingGroup:params.get('scope')==='all');
   const backbone=`EXISTS(SELECT 1 FROM research_track_papers tp WHERE tp.space_id=p.space_id AND tp.canonical_id=p.canonical_id AND tp.curation_status='active' AND (?='' OR tp.track_id=?))`;
   const outsideCandidates=`NOT EXISTS(SELECT 1 FROM research_map_evidence_proposals ep
     WHERE ep.space_id=p.space_id AND ep.track_id=t.id AND ep.paper_id=p.id AND ${openRouteCandidateSql})`;
@@ -62,6 +66,7 @@ export async function GET(request:Request) {
 }
 export async function POST(request:Request) {
   if(request.headers.get('origin')&&request.headers.get('origin')!==new URL(request.url).origin)return Response.json({error:'Origin mismatch'},{status:403});
+  if(new URL(request.url).searchParams.has("lookup"))return readCatalog(request);
   const user=getApiUser(request);if(!user)return Response.json({error:'Authentication required'},{status:401});
   const raw=(await request.json().catch(()=>null)||{}) as Record<string,unknown>;
   const b={spaceId:String(raw.spaceId||''),trackId:String(raw.trackId||''),paperId:String(raw.paperId||''),

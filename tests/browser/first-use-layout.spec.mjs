@@ -75,6 +75,45 @@ test('failure to load access does not offer a placeholder workspace or private t
   await expect(page.getByRole('textbox',{name:'空间名称',exact:true})).toBeVisible();
 });
 
+test('a visitor can preview the demo above the form without creating a space or losing their draft',async({page,context},testInfo)=>{
+  const unexpected=[];
+  context.on('request',req=>{
+    const u=new URL(req.url());
+    if(u.pathname==='/api/spaces' && req.method()!=='GET')unexpected.push(req.method());
+    if(u.pathname==='/api/monitor'||u.pathname==='/api/model-settings')unexpected.push(u.pathname);
+  });
+  await page.setViewportSize({width:testInfo.project.name==='mobile'?320:1280,height:720});
+  await page.goto('/');
+  const name=page.getByRole('textbox',{name:'空间名称',exact:true});
+  await name.fill('My draft');
+  await page.locator('.pi-welcome-card textarea').fill('A question that is not sent to the demo');
+  await page.getByRole('button',{name:'EN',exact:true}).click();
+  const preview=page.getByRole('link',{name:'Explore the demo'});
+  await expect(preview).toBeInViewport();
+  expect((await preview.boundingBox()).y).toBeLessThan((await page.locator('.pi-welcome-card').boundingBox()).y);
+  const [demo]=await Promise.all([context.waitForEvent('page'),preview.click()]);
+  await expect(demo.getByRole('heading',{name:'Today’s brief',exact:true})).toBeVisible();
+  expect(await demo.evaluate(()=>window.opener===null)).toBe(true);
+  expect(demo.url()).not.toContain('draft');
+  expect(await demo.locator('body').innerText()).not.toContain('A question that is not sent');
+  await demo.close();
+  await expect(page.getByRole('textbox',{name:'Space name',exact:true})).toHaveValue('My draft');
+  await expect(page.locator('.pi-welcome-card textarea')).toHaveValue('A question that is not sent to the demo');
+  expect(unexpected).toEqual([]);
+});
+
+test('a demo visitor can distinguish a published article and its preprint from the details panel',async({page})=>{
+  await page.goto('/demo?lang=zh#paper/chen-kls?space=demo-mathematics');
+  await expect(page.getByRole('link',{name:'期刊原文 · DOI'})).toHaveAttribute('href','https://doi.org/10.1007/s00039-021-00558-4');
+  await expect(page.getByRole('link',{name:'arXiv 预印本'})).toHaveAttribute('href','https://arxiv.org/abs/2011.13661');
+  await page.getByRole('navigation',{name:'论文内容'}).getByRole('button',{name:'依据',exact:true}).click();
+  const record=page.locator('.pi-paper-evidence-details');
+  await record.locator('summary').click();
+  await expect(record.getByText('2021年3月24日',{exact:true})).toBeVisible();
+  await expect(record.getByText('2020年11月27日',{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+});
+
 test('brand, sign-in and language stay legible before first use in both languages',async({page},testInfo)=>{
   const small=testInfo.project.name==='mobile';
   await page.goto('/');
@@ -90,6 +129,7 @@ test('brand, sign-in and language stay legible before first use in both language
       await expect(login).toBeVisible();
       await expect(page.getByRole('textbox',{name:en?'Space name':'空间名称',exact:true})).toHaveValue('QA');
       await expect(page.locator('.pi-welcome-form-note')).toContainText(en?'personal model key':'个人模型密钥');
+      await expect(page.locator('.pi-welcome-form-note')).toContainText(/ChatGPT.*DeepSeek/);
       const contrast=await page.locator('.pi-welcome-form-note').evaluate(node=>{
         const luminance=el=>{
           const rgb=el.match(/[\d.]+/g).slice(0,3).map(x=>Number(x)/255)

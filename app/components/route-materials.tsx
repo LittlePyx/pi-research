@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { ResearchTrack, ResearchTrackPaper } from '../../lib/research-map';
 import type { LibraryPaper, RouteCandidateDecision } from '../../lib/library-catalog';
 import type { GraphRelevance } from '../../lib/graph-task';
@@ -130,14 +130,13 @@ export function RouteMaterials({spaceId,track,locale,selection,location,active,o
     finally{setSaving('');}
   };
 
-  useEffect(()=>{
+  // Finish the return jump before the next tap. A smooth scroll between
+  // pointerdown and pointerup can move the Back button out of reach.
+  useLayoutEffect(()=>{
     if(!active||!result||!location.materialPaper)return;
     const resultPaper=result.items.find(item=>item.id===location.materialPaper);
     if(!resultPaper)return;
-    const frame=requestAnimationFrame(()=>{
-      document.getElementById('route-material-'+resultPaper.id)?.scrollIntoView({block:'nearest',behavior:'auto'});
-    });
-    return ()=>cancelAnimationFrame(frame);
+    document.getElementById('route-material-'+resultPaper.id)?.scrollIntoView({block:'nearest',behavior:'instant'});
   },[active,result,location.materialPaper]);
 
   const update=(patch:RouteMaterialLocation,history:'push'|'replace')=>onLocation({...patch,materialPaper:undefined},history);

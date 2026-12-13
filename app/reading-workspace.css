@@ -52,6 +52,9 @@
   padding-block:3px; border-radius:3px; list-style:none; cursor:pointer; color:var(--pi-accent);
   font-size:13px; font-weight:550; line-height:1.5;
 }
+@media (min-width:801px) and (max-width:960px) {
+ .v2-app.pi-workspace .pi-library-workspace:lang(en) .v2-library-toolbar { grid-template-columns:minmax(0,1fr); }
+}
 .pi-recommendation-sources > summary::-webkit-details-marker { display:none; }
 .pi-recommendation-sources > summary:hover > span:nth-child(2) { text-decoration:underline; text-underline-offset:3px; }
 .pi-recommendation-sources-arrow {
@@ -178,6 +181,10 @@
  .v2-app.pi-workspace .pi-library-workspace .v2-library-toolbar { display:grid; grid-template-columns:minmax(0,1fr); }
  .pi-library-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
  .pi-library-filters select { width:100%; }
+}
+/* Keep the complete English sort choice visible on small screens. */
+@media (max-width:440px) {
+ .pi-library-filters:lang(en) { grid-template-columns:minmax(0,1fr); }
 }
 /* Title buttons must retain heading typography over the legacy button scale. */
 .v2-app.pi-workspace .pi-editorial-today .pi-reading-list h3 > button { font-size:16px !important; }

@@ -7,7 +7,7 @@ import './workbook-comparison.css';
 
 /** One set of cells and return anchors, presented as a table or dimension cards. */
 export function WorkbookComparison({content,sources,observations,locale,focus,onInspect,dimensionId,scope,active,inspecting,onDimensionChange}:{
-  content:WorkbookContent;sources:WorkbookSource[];observations:WorkbookArtifact['observations'];locale:'zh'|'en';focus:string;onInspect:(id:string)=>void;dimensionId?:string;scope?:string;active?:boolean;inspecting?:boolean;onDimensionChange?:(id:string)=>void;
+  content:WorkbookContent;sources:WorkbookSource[];observations:WorkbookArtifact['observations'];locale:'zh'|'en';focus:string;onInspect:(id:string,trigger?:HTMLButtonElement)=>void;dimensionId?:string;scope?:string;active?:boolean;inspecting?:boolean;onDimensionChange?:(id:string)=>void;
 }){
   const zh=locale==='zh',root=useRef<HTMLElement|null>(null);
   return <section ref={root} className="pi-workbook-comparison" aria-label={zh?'条件比较':'Condition comparison'}>
@@ -21,7 +21,7 @@ export function WorkbookComparison({content,sources,observations,locale,focus,on
         {sources.map(source=>{
           const cell=dimension.cells.find(cell=>cell.paperId===source.id)!;
           const id=`${dimension.id}:${source.id}`,paper=workbookPaperLabel(source.id,sources);
-          return <td key={source.id}><button type="button" data-evidence-id={id} data-evidence-origin={`table:${id}`} aria-pressed={focus===id} aria-label={`${zh?dimension.labelZh:dimension.labelEn} · ${paper} · ${source.title}`} onClick={()=>onInspect(id)}>
+          return <td key={source.id}><button type="button" data-evidence-id={id} data-evidence-origin={`table:${id}`} aria-pressed={focus===id} aria-label={`${zh?dimension.labelZh:dimension.labelEn} · ${paper} · ${source.title}`} onClick={event=>onInspect(id,event?.currentTarget)}>
             <span className="pi-cell-paper"><b>{paper}</b><MathText inline>{source.title}</MathText></span>
             <span className="pi-cell-claim"><MathText>{cell.status==='missing'?(zh?'摘要未提供':'Not provided in abstract'):(zh?cell.textZh:cell.textEn)}</MathText></span>
             <span className="pi-cell-actions"><span>{zh?'查看依据':'View evidence'} →</span>{observations[id]&&<small>{zh?'已有核查笔记':'Check recorded'}</small>}</span>

@@ -1,3 +1,4 @@
+import "../../workspace-theme.css";
 import type {Metadata} from "next";
 import AgentProcess from "./process";
 export const metadata: Metadata = {title:"Pi Research · 研究过程",description:"查看研究行为如何指导发现，以及可追溯的历史运行与验证边界。"};

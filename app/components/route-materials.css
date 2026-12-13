@@ -2,7 +2,8 @@
 .v2-app.pi-workspace .v2-route-workspace > .v2-route-workspace-panel.pi-route-material-workbench { padding: 0; border: 0; background: transparent; overflow: visible; }
 .v2-app.pi-workspace .v2-route-workspace .v2-route-workspace-panel.pi-route-material-workbench > header { display: flex; flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 12px; padding: 0; border: 0; }
 .v2-app.pi-workspace .v2-route-workspace .pi-route-material-workbench > header h2 { margin: 0; color: var(--route-ink); font-size: 1.25rem; }
-.pi-workspace .pi-route-material-workbench :is(.pi-materials-supplement-toggle, .pi-material-library-link) { display: inline-flex; align-items: center; gap: 7px; min-height: 42px; padding: 6px 11px; border: 1px solid var(--material-line); border-radius: 8px; background: #fff; color: var(--material-ink); font-size: .875rem; font-weight: 550; cursor: pointer; }
+.pi-workspace .pi-route-material-workbench > .pi-route-start { max-width:none; padding:0; margin:0 0 12px; }
+.pi-workspace .pi-route-material-workbench :is(.pi-materials-supplement-toggle, .pi-material-library-link) { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 6px 11px; border: 1px solid var(--material-line); border-radius: 8px; background: #fff; color: var(--material-ink); font-size: .875rem; font-weight: 550; cursor: pointer; }
 .pi-workspace .pi-route-material-workbench :is(.pi-materials-supplement-toggle, .pi-material-library-link):hover,
 .pi-workspace .pi-materials-supplement-toggle[aria-expanded="true"] { background: #f0f4f9; }
 .pi-workspace .pi-route-material-workbench :is(.pi-materials-supplement-toggle, .pi-material-library-link) .pi-icon { width: 16px; height: 16px; flex: none; }

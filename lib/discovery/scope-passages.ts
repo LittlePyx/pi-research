@@ -1,6 +1,6 @@
 import { normalizeWorkTitle } from "./arxiv.ts";
 import { cavityExperimentScope, comparableScopeText } from "./scope-concepts.ts";
-import { storageParameter, storageParameterValue } from "./storage-frequency.ts";
+import { storageApparatus, storageParameter, storageParameterValue } from "./storage-frequency.ts";
 import { publicationText } from "../publication-text.ts";
 import { arxivPublicationUrl } from "../publication-versions.ts";
 
@@ -157,7 +157,17 @@ export function passageRank(text:string,theorem:boolean,terms:Set<string>,scope:
   }
   if (/实验|测量|实测|experiment|measured/iu.test(scope)) {
     if (/in our experiment|experimentally|we measure|measured (?:logical|error|lifetime)|our device/iu.test(s)) {score+=6;kind="measurement";}
-    if (/superconducting (?:microwave |storage |3d ){0,3}(?:cavit|resonator)|microwave (?:storage |superconducting ){0,2}(?:cavit|resonator)|(?:storage mode|cavity|resonator) frequency.{0,30}GHz/iu.test(s)) {score+=9;kind="apparatus";}
+    const hardware = s.split(/[。；;!?！？]|\.(?=\s|$)/u).map(storageApparatus);
+    const material = hardware.some(v=>v.superconducting);
+    const band = hardware.some(v=>v.microwave);
+    if (material || band) {
+      score+=9;
+      // A paper may establish the storage material and the frequency
+      // band in separate passages. Give both a chance before duplicates.
+      kind=cavityExperimentScope(scope) && /superconduct|超导/iu.test(scope) && /microwave|微波/iu.test(scope)
+        ? material && band ? 'apparatus' : material ? 'storage-material' : 'storage-band'
+        : 'apparatus';
+    }
   }
   if (/重建|reconstruct/iu.test(scope) && /reconstruct.{0,100}\b\d{3,4}\b/iu.test(s)) score+=6;
   if (/as (?:previously )?shown in|they (?:proved|show)|earlier work|prior (?:work|studies)|review of/iu.test(s)) score-=5;

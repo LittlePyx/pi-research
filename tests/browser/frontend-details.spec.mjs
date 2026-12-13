@@ -60,6 +60,50 @@ test('library browsing stays compact and comparison controls appear after choosi
  await expect(question).toHaveValue('检验两篇论文使用的不同条件');
 });
 
+test('a background refresh cannot swallow Next or replace the new page with an old response',async({page})=>{
+  await page.goto('/__acceptance/start');
+  let openMonitor,finishRefresh;
+  const holdMonitor=new Promise(resolve=>{openMonitor=resolve});
+  const holdRefresh=new Promise(resolve=>{finishRefresh=resolve});
+  let refresh=false,secondPage=0,background=0;
+  await page.route(url=>url.pathname==='/api/monitor',async route=>{
+    await holdMonitor;
+    return route.continue();
+  });
+  await page.route(url=>url.pathname==='/api/library/search',async route=>{
+    const offset=new URL(route.request().url()).searchParams.get('offset');
+    if(offset==='60'){
+      secondPage++;
+      if(secondPage===1)return route.fulfill({status:503});
+    }else if(refresh&&offset==='0'){
+      background++;
+      await holdRefresh;
+    }
+    return route.continue();
+  });
+  try{
+    await page.goto('/?audit=library#library?space=acceptance-library',{waitUntil:'domcontentloaded'});
+    const list=page.locator('main.pi-library-workspace');
+    const count=list.locator('.pi-library-result-count');
+    const next=list.getByRole('button',{name:'下一页',exact:true});
+    await expect(count).toHaveText('第 1–60 篇 / 共 65 篇');
+    refresh=true;
+    openMonitor();
+    await expect.poll(()=>background).toBeGreaterThan(0);
+    await expect(count).toContainText('正在更新');
+    await expect(next).toBeEnabled({timeout:2500});
+    await next.click();
+    await expect(list.getByRole('button',{name:'重试查询'})).toBeVisible();
+    await expect(count).toHaveText('第 1–60 篇 / 共 65 篇');
+    await expect(page).toHaveURL(/[?&]page=2(?:&|$)/);
+    await next.click();
+    await expect(count).toHaveText('第 61–65 篇 / 共 65 篇');
+    finishRefresh();
+    await expect(next).toBeDisabled();
+    expect(secondPage).toBe(2);
+  }finally{openMonitor();finishRefresh()}
+});
+
 test('library keeps the visible range during a failed page transition and focuses the cleared search',async({page})=>{
  let fail=false;
  let release;

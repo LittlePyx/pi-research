@@ -1,6 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
+
+// A WebKit click can blur the open menu before its button gets a click.
+export function focusDisclosureButton(event: MouseEvent<HTMLElement>){
+ const button=event.target instanceof Element?event.target.closest('button'):null;
+ if(event.button!==0||!button||button.disabled||!event.currentTarget.contains(button))return;
+ event.preventDefault();
+ button.focus({preventScroll:true});
+}
 
 export function useActionDisclosure(){
  const ref=useRef<HTMLDetailsElement>(null);
@@ -27,6 +35,7 @@ export function useActionDisclosure(){
   details:{
    ref,
    onToggle:()=>setOpen(Boolean(ref.current?.open)),
+   onMouseDown:focusDisclosureButton,
    onKeyDown:(event:KeyboardEvent<HTMLDetailsElement>)=>{
     if(event.key!=='Escape'||!ref.current?.open)return;
     event.preventDefault();event.stopPropagation();close(true);

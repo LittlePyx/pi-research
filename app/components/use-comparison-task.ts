@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import type {ComparisonMaterial} from '../../lib/comparison-eligibility';
 import {workspaceFetch} from '../../lib/workspace-request';
+import {workbookLookup} from '../../lib/workbook-lookup';
 import type {RouteOverview} from '../../lib/route-overview';
 import type {GraphTaskContext} from '../../lib/graph-task';
 import {comparisonInputKey,readComparisonInput} from '../../lib/comparison-input';
@@ -26,13 +27,17 @@ export function useComparisonTask(userId:string,spaceId:string,trackId:string,se
     const [,question,canonicalIds]=JSON.parse(intentKey) as [string,string,string[]];
     if(!enabled||!trackId||canonicalIds.length<2)return;
     const abort=new AbortController();
-    const timer=setTimeout(()=>{
-      workspaceFetch('/api/research-workbook?'+new URLSearchParams({spaceId,trackId,selection:'1',intent:'1',canonicalIds:canonicalIds.join(','),focus:question}),{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]),cache:'no-store'})
+    let frame:number|undefined;
+    const read=()=>{
+      workspaceFetch(...workbookLookup({spaceId,trackId,mode:'intent',canonicalIds,focus:question},
+        AbortSignal.any([abort.signal,AbortSignal.timeout(20000)])))
         .then(async r=>{const data=await r.json() as {spaceId:string;trackId:string;matching:{id:string}|null};if(!r.ok||data.spaceId!==spaceId||data.trackId!==trackId||data.matching&&typeof data.matching.id!=='string')throw Error();return data.matching;})
         .then(match=>{if(!abort.signal.aborted)setIntent({key:intentKey,id:match?.id||null,failed:false});})
         .catch(()=>{if(!abort.signal.aborted)setIntent({key:intentKey,id:null,failed:true});});
-    },200);
-    return()=>{clearTimeout(timer);abort.abort();};
+    };
+    // Do not launch a deferred lookup from the old page during a reload.
+    const timer=setTimeout(()=>{frame=requestAnimationFrame(read)},200);
+    return()=>{clearTimeout(timer);if(frame!==undefined)cancelAnimationFrame(frame);abort.abort();};
   },[spaceId,trackId,intentKey,retry,enabled]);
   const materialKey=JSON.stringify([scope,selection.papers.map(p=>p.canonicalId.toLowerCase())]);
   const [materialsRemote,setMaterialsRemote]=useState<{key:string;materials:ComparisonMaterial[];failed:boolean}>({key:'',materials:[],failed:false});
@@ -40,7 +45,8 @@ export function useComparisonTask(userId:string,spaceId:string,trackId:string,se
     const [,canonicalIds]=JSON.parse(materialKey) as [string,string[]];
     if(!enabled||!canonicalIds.length)return;
     const abort=new AbortController();
-    workspaceFetch('/api/research-workbook?'+new URLSearchParams({spaceId,trackId,eligibility:'1',canonicalIds:canonicalIds.join(',')}),{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]),cache:'no-store'})
+    workspaceFetch(...workbookLookup({spaceId,trackId,mode:'eligibility',canonicalIds},
+      AbortSignal.any([abort.signal,AbortSignal.timeout(20000)])))
       .then(async r=>{const data=await r.json() as {spaceId:string;trackId:string;materials:ComparisonMaterial[]};if(!r.ok||data.spaceId!==spaceId||data.trackId!==trackId||!Array.isArray(data.materials))throw Error();return data.materials;})
       .then(materials=>{if(!abort.signal.aborted)setMaterialsRemote({key:materialKey,materials,failed:false});})
       .catch(()=>{if(!abort.signal.aborted)setMaterialsRemote({key:materialKey,materials:[],failed:true});});

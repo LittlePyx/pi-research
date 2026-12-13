@@ -264,7 +264,7 @@ function normalizePaper(paper: SemanticScholarPaper): InternalCandidate | null {
   const canonical = canonicalId(paper);
   if (!s2PaperId || !canonical || title.length < 8 || NON_PAPER.test(title)) return null;
   const doi = cleanText(paper.externalIds?.DOI).toLocaleLowerCase() || undefined;
-  const publishedAt = cleanText(paper.publicationDate) || (paper.year ? `${paper.year}-01-01` : null);
+  const publishedAt = cleanText(paper.publicationDate) || (paper.year ? String(paper.year) : null);
   return {
     canonicalId: canonical,
     s2PaperId,
@@ -313,7 +313,7 @@ function normalizeOpenAlexWork(work: OpenAlexWork): InternalCandidate | null {
     authors: (work.authorships || []).slice(0, 8).map((authorship) => cleanText(authorship.author?.display_name)).filter(Boolean).join(", "),
     venue: cleanText(work.primary_location?.source?.display_name),
     url: cleanText(work.primary_location?.landing_page_url) || (doi ? `https://doi.org/${doi}` : `https://openalex.org/${identifier}`),
-    publishedAt: cleanText(work.publication_date) || (work.publication_year ? `${work.publication_year}-01-01` : null),
+    publishedAt: cleanText(work.publication_date) || (work.publication_year ? String(work.publication_year) : null),
     citationCount: Math.max(0, Math.round(work.cited_by_count || 0)),
     abstractText: openAlexAbstract(work.abstract_inverted_index),
     metadataSource: "openalex",

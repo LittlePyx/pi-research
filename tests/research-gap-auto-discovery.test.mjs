@@ -80,7 +80,7 @@ async function fixture() {
       datetime('now'), 'ready'
     );
     INSERT INTO monitor_runs (space_id, automation_paused_at, last_user_activity_at) VALUES ('space-a', NULL, datetime('now'));
-    INSERT INTO monitor_query_plans VALUES ('space-a', date('now'));
+    INSERT INTO monitor_query_plans VALUES ('space-a', date('now','+8 hours'));
   `);
   sqlite.exec((await readFile(new URL("../drizzle/0053_aberrant_sandman.sql", import.meta.url), "utf8"))
     .replaceAll("--> statement-breakpoint", ""));
@@ -181,6 +181,8 @@ test("learning continuation polling stops for completed work and respects retry 
 test("a new gap revision supersedes pending work without deleting history", async () => {
   const { sqlite, database } = await fixture();
   try {
+    sqlite.exec(`INSERT INTO monitor_query_plans VALUES ('space-a',date('now','+8 hours','-1 day')),
+      ('space-b',date('now','+8 hours'))`);
     const first = await enqueueResearchGapDiscovery(database, {
       spaceId: "space-a", trackId: "track-a", origin: "direction", sourceRevision: "direction-v1",
       queryText: "KLS conjecture stochastic localization",
@@ -201,7 +203,8 @@ test("a new gap revision supersedes pending work without deleting history", asyn
       { origin: "direction", status: "superseded" },
       { origin: "synthesis", status: "pending" },
     ]);
-    assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM monitor_query_plans").get().count, 0);
+    const plans=sqlite.prepare("SELECT space_id, plan_date=date('now','+8 hours') AS is_today FROM monitor_query_plans ORDER BY space_id").all();
+    assert.deepEqual(plans.map(r=>[r.space_id,r.is_today]),[["space-a",0],["space-b",1]]);
   } finally {
     sqlite.close();
   }

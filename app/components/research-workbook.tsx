@@ -1,5 +1,6 @@
 "use client";
 import { workspaceFetch as fetch } from "../../lib/workspace-request";
+import {workbookLookup} from '../../lib/workbook-lookup';
 
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -12,7 +13,8 @@ import {comparisonInputKey,comparisonQuestionKey,migrateComparisonQuestionDraft,
 import { MathText } from "./math-text";
 import {workbookPresentation,workbookStatusLabel} from "../../lib/workbook-presentation";
 import { workbookResponseDetailText } from "../../lib/workbook-recovery";
-import {associateWorkbookResult,removeWorkbookResultLink,validateResultLinks,type WorkbookResultLink} from '../../lib/workbook-result-links';
+import {associateWorkbookResult,removeWorkbookResultLink,type WorkbookResultLink} from '../../lib/workbook-result-links';
+import {matchesSavedNotes,noteDraft,previewNotes,restoreNotes} from "../../lib/workbook-note-draft";
 import {WorkbookFollowup} from './workbook-followup';
 import {WorkbookEvidenceLinks} from './workbook-evidence-links';
 import {WorkbookTaskPanel} from './workbook-task-panel';
@@ -55,6 +57,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
   const [artifact, setArtifact] = useState<WorkbookArtifact>(emptyArtifact);
   const [busy, setBusy] = useState("load"); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
   const [draftStored,setDraftStored]=useState(true);
+  const [recoveryRevision,setRecoveryRevision]=useState(0);
   const [saveConflict,setSaveConflict]=useState(false);
   const generation = useRef(0);
   const [loadRetry,setLoadRetry]=useState(0);
@@ -78,10 +81,11 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
   };
   const editArtifact = (update: (previous: WorkbookArtifact) => WorkbookArtifact) => {
     const next = update(artifact); setArtifact(next);
-    const stored=writeSessionDraft(draftKey, JSON.stringify(state?.artifact?.value || emptyArtifact()), JSON.stringify(next));setDraftStored(stored);
+    const stored=writeSessionDraft(draftKey, noteDraft(state?.artifact?.value || emptyArtifact()), noteDraft(next));setDraftStored(stored);
     if (!stored) setError(zh ? "无法暂存草稿，请保存后再离开。" : "Draft storage unavailable. Save before leaving.");
   };
-  const dirty = JSON.stringify(artifact) !== JSON.stringify(state?.artifact?.value || emptyArtifact());
+  const savedNotes = state?.artifact?.value;
+  const dirty = noteDraft(artifact) !== noteDraft(savedNotes || emptyArtifact());
   const questionDirty = comparisonQuestion !== (state?.focusQuestion || '');
   const refreshed = useRef({userId,spaceId,trackId,initialWorkbookId,taskContext,refreshKey});
 
@@ -91,7 +95,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     setFocus(initialFocus);
   }
 
-  // Edits and selection updates must not trigger a fresh GET or replace a draft.
+  // Edits and selection updates must not trigger a fresh read or replace a draft.
   const readTarget = useEffectEvent((refreshOnly:boolean) => {
     if (refreshOnly && (dirty || questionDirty)) return null;
     return refreshOnly && state?.id ? state.id : initialWorkbookId;
@@ -107,7 +111,12 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     const abort = new AbortController(); const epoch = ++generation.current;
     setBusy("load"); setError(""); setSaveConflict(false); setDraftStored(true); setState(null); setArtifact(emptyArtifact()); setArtifactEditing(false); setMissing([]);
     if (!refreshOnly) setComparisonQuestion(taskContext?.question || '');
-    fetch(`/api/research-workbook?spaceId=${encodeURIComponent(spaceId)}&trackId=${encodeURIComponent(trackId)}&workbookId=${encodeURIComponent(readId)}&selection=${taskContext ? "1" : "0"}&canonicalIds=${encodeURIComponent(taskContext?.papers.map(p=>p.canonicalId).join(",") || "")}&focus=${encodeURIComponent(taskContext?.question || "")}`, { signal: AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]) })
+    const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]);
+    const read=taskContext
+      ?fetch(...workbookLookup({spaceId,trackId,mode:'selection',workbookId:readId,
+        canonicalIds:taskContext.papers.map(p=>p.canonicalId),focus:taskContext.question},signal))
+      :fetch('/api/research-workbook?'+new URLSearchParams({spaceId,trackId,workbookId:readId}),{signal,cache:'no-store'});
+    read
       .then(async r => { const data = await r.json() as WorkbookResponse; if (!r.ok) throw new Error(data.error || "Unable to load workbook"); return data; })
       .then(data => { if (generation.current !== epoch) return; setState(data.workbook); migrateComparisonQuestionDraft(userId,spaceId,trackId,data.workbook.id||initialWorkbookId,data.workbook.focusQuestion||''); setComparisonQuestion(data.workbook.id ? data.workbook.focusQuestion || '' : taskContext?.question || ''); setVersions(data.versions); setArtifact(data.workbook.artifact?.value || emptyArtifact()); if (data.workbook.id) loaded(data.workbook.id); const input=readComparisonInput(comparisonInputKey(userId,spaceId,trackId,data.workbook.id||initialWorkbookId),spaceId); if(input){const selection=graphSelection(data.workbook.candidates,input.papers.map(p=>p.canonicalId));setSelected(selection.selected);setMissing(selection.missing);if(!data.workbook.id)setComparisonQuestion(input.question);} else if (taskContext?.papers.length && !data.workbook.id) { const selection = graphSelection(data.workbook.candidates, taskContext.papers.map(p=>p.canonicalId)); setSelected(selection.selected); setMissing(selection.missing); } else setSelected(data.workbook.sources.length ? data.workbook.sources.map((s: WorkbookSource) => s.id) : data.workbook.candidates.filter((s: WorkbookSource) => s.routeMember).slice(0, 3).map((s: WorkbookSource) => s.id)); })
       .catch(e => { if (!abort.signal.aborted && generation.current === epoch) setError(e.message); })
@@ -171,8 +180,10 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     sync(); media.addEventListener("change", sync);
     return () => { media.removeEventListener("change", sync); dialog.close(); document.body.style.overflow = previousOverflow; };
   }, [hasEvidence, panel, state?.id, spaceId, trackId, active]);
-  const inspect = (id: string) => {
-    inspectorTrigger.current = document.activeElement as HTMLElement;
+  const inspect = (id: string, trigger?: HTMLButtonElement) => {
+    // Touch and WebKit clicks need not focus the opener. The same paper
+    // can have several triggers in the table, results and task cards.
+    inspectorTrigger.current = trigger || null;
     rememberInspectorOrigin(originKey,id,inspectorTrigger.current?.dataset?.evidenceOrigin||'');
     setFocus(id);
     onViewChange?.(panel,id,"open-evidence");
@@ -190,7 +201,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     try {
       const data = await request({ action: "save-artifact", workbookId: state.id, sourceRevision: state.revision, baseRevision: state.artifact?.revision || 0, value: artifact });
       if (generation.current !== epoch) return;
-      clearSessionDraft(draftKey, JSON.stringify(artifact));
+      clearSessionDraft(draftKey, noteDraft(artifact));
       setState(data.workbook); setArtifact(data.workbook.artifact?.value||emptyArtifact()); setNotice(zh ? "比较记录已保存。" : "Comparison notes saved.");
       if(returnAfter)onBack();
     } catch (e) { if (generation.current === epoch) {setSaveConflict((e as {status?:number}).status===409);setError(e instanceof Error ? e.message : "Save failed");} }
@@ -230,12 +241,30 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     } catch (e) { if (generation.current === epoch) setError(e instanceof Error ? e.message : "Load failed"); }
     finally { if (generation.current === epoch) setBusy(""); }
   };
-  const storedDraft=readSessionDraft(draftKey);
-  const pendingDraft=!dirty&&storedDraft&&storedDraft.value!==JSON.stringify(artifact)&&storedDraft.value!==JSON.stringify(state?.artifact?.value||emptyArtifact());
+  const draftValue=readSessionDraft(draftKey)?.value;
+  const pendingDraft=!dirty&&draftValue!==undefined&&!matchesSavedNotes(draftValue,savedNotes||emptyArtifact());
+  useEffect(()=>{
+    // A save can commit just before a refresh drops its response. Retire that
+    // exact local version before progress on another task can resurface it.
+    if(savedNotes && draftValue!==undefined && matchesSavedNotes(draftValue,savedNotes))
+      clearSessionDraft(draftKey,draftValue);
+  },[savedNotes,draftKey,draftValue]);
   const saveUI=workbookSavePresentation({busy,stale:Boolean(state?.stale),conflict:saveConflict,error:Boolean(error),dirty,draftStored,pendingDraft:Boolean(pendingDraft),revision:state?.artifact?.revision||0,zh});
   const saveStatus=saveUI.status;
   const startPractice=(id:string)=>{if(!saveUI.taskBlocked)onStartPractice?.(id);};
-  const artifactRecovery = !dirty && <DraftRecovery key={draftKey} storageKey={draftKey} current={JSON.stringify(artifact)} base={JSON.stringify(state?.artifact?.value || emptyArtifact())} locale={locale} onRestore={value => { try { const restored = JSON.parse(value); if (typeof restored.decision === "string" && typeof restored.unresolved === "string" && restored.observations && typeof restored.observations === "object") {if(restored.links!==undefined&&content)restored.links=validateResultLinks(restored.links,content);setArtifact(restored);setArtifactEditing(true);} } catch { setError(zh ? "草稿无法读取，已保存内容不受影响。" : "Draft unavailable; saved content is unchanged."); } }} />;
+  const artifactRecovery = pendingDraft && content && <DraftRecovery
+    key={draftKey+":"+recoveryRevision} storageKey={draftKey} current={noteDraft(artifact)}
+    base={noteDraft(savedNotes || emptyArtifact())} locale={locale} preview={value=>previewNotes(value,zh)}
+    onDiscard={()=>{setRecoveryRevision(v=>v+1);setArtifactEditing(true);}}
+    onRestore={value=>{
+      try {
+        setArtifact(restoreNotes(value,savedNotes || emptyArtifact(),content));
+        setArtifactEditing(true);
+      } catch {
+        setRecoveryRevision(v=>v+1);
+        setError(zh ? "草稿无法读取，已保存内容不受影响。" : "Draft unavailable. Saved content is unchanged.");
+      }
+    }}/>;
   const jumpToRecord=()=>{setArtifactEditing(true);requestAnimationFrame(()=>{const element=pendingDraft?(document.querySelector<HTMLElement>('.pi-workbook-inspector[open] .pi-draft-recovery button')||document.querySelector<HTMLElement>('.pi-workbook-artifact .pi-draft-recovery button')):document.querySelector<HTMLElement>('.pi-workbook-artifact textarea');element?.scrollIntoView({block:'center',behavior:'auto'});element?.focus({preventScroll:true});});};
 
   const linkResult=(taskId:string,field:WorkbookResultLink['field'])=>{
@@ -243,7 +272,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     editArtifact(value=>associateWorkbookResult(value,content,state.artifact?.value.practice,state.artifact?.revision||0,taskId,field));
   };
   const reviewLink=(key:string)=>{requestAnimationFrame(()=>{const node=Array.from(document.querySelectorAll<HTMLDetailsElement>('[data-result-link]')).find(node=>node.dataset.resultLink===key);if(node){node.open=true;node.scrollIntoView({block:'center'});node.querySelector<HTMLElement>('summary')?.focus({preventScroll:true});}});};
-  const artifactEditor=<section className="pi-workbook-artifact">{!focused && artifactRecovery}<p>{zh ? "记录自己的判断；这不会自动确认研究路线、已读或掌握。" : "Record your judgment. This does not confirm a research route, reading status or mastery."}</p><label>{zh ? "目前的判断及依据" : "Current judgment and evidence"}<textarea value={artifact.decision} maxLength={4000} disabled={Boolean(busy)} onChange={e => editArtifact(a => ({ ...a, decision: e.target.value }))} /></label><label>{zh ? "仍缺的条件或待解决问题" : "Missing conditions or unresolved questions"}<textarea value={artifact.unresolved} maxLength={4000} disabled={Boolean(busy)} onChange={e => editArtifact(a => ({ ...a, unresolved: e.target.value }))} /></label><div className="pi-inline-editor-actions"><button type="button" disabled={!saveUI.canSave} onClick={()=>void save()}>{zh?'保存判断与笔记':'Save judgment and notes'}</button><button type="button" disabled={Boolean(busy)||Boolean(pendingDraft)} onClick={()=>setArtifactEditing(false)}>{zh?'收起编辑':'Close editor'}</button></div></section>;
+  const artifactEditor=<section className="pi-workbook-artifact">{!focused && artifactRecovery}<p>{zh ? "记录自己的判断；这不会自动确认研究路线、已读或掌握。" : "Record your judgment. This does not confirm a research route, reading status or mastery."}</p><label>{zh ? "目前的判断及依据" : "Current judgment and evidence"}<textarea value={artifact.decision} maxLength={4000} disabled={Boolean(busy)} readOnly={pendingDraft} onChange={e => editArtifact(a => ({ ...a, decision: e.target.value }))} /></label><label>{zh ? "仍缺的条件或待解决问题" : "Missing conditions or unresolved questions"}<textarea value={artifact.unresolved} maxLength={4000} disabled={Boolean(busy)} readOnly={pendingDraft} onChange={e => editArtifact(a => ({ ...a, unresolved: e.target.value }))} /></label><div className="pi-inline-editor-actions"><button type="button" disabled={!saveUI.canSave} onClick={()=>void save()}>{zh?'保存判断与笔记':'Save judgment and notes'}</button><button type="button" disabled={Boolean(busy)||Boolean(pendingDraft)} onClick={()=>setArtifactEditing(false)}>{zh?'收起编辑':'Close editor'}</button></div></section>;
   const progress=workbookPresentation(state,busy,error,zh);
   const refreshProgress=()=>{if(dirty||state&&questionDirty)return;if(state?.id)void openVersion(state.id);else setLoadRetry(n=>n+1);};
 
@@ -339,7 +368,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
         <WorkbookEvidenceContext content={content} sources={state.sources} focus={focus} locale={locale} />
         <button type="button" onClick={() => onOpenPaper(source, text(focused.dimension, "purpose"))}>{zh ? "带着这项核查打开论文" : "Open paper for this check"} →</button>
         {artifactRecovery}
-        <label>{zh ? "这一项的核查笔记" : "Check note for this cell"}<textarea value={artifact.observations[focus] || ""} maxLength={2500} disabled={Boolean(busy)} aria-describedby="workbook-inspector-note-hint" onChange={e => editArtifact(a => ({ ...a, observations: { ...a.observations, [focus]: e.target.value } }))} /></label>
+        <label>{zh ? "这一项的核查笔记" : "Check note for this cell"}<textarea value={artifact.observations[focus] || ""} maxLength={2500} disabled={Boolean(busy)} readOnly={pendingDraft} aria-describedby="workbook-inspector-note-hint" onChange={e => editArtifact(a => ({ ...a, observations: { ...a.observations, [focus]: e.target.value } }))} /></label>
         <small id="workbook-inspector-note-hint">{zh ? "每篇论文、每个维度分别保留笔记；保存时与整体判断一并提交。" : "Each paper and dimension keeps its own note. Saving submits all notes with your judgment."}</small>
         <footer className="pi-inspector-save" aria-label={zh?'依据笔记保存':'Save evidence notes'}><span role="status">{saveStatus}</span><button type="button" disabled={!saveUI.canSave} onClick={()=>void save()}>{zh?'保存笔记与判断':'Save notes and judgment'}</button></footer>
       </> : <><h2>{zh ? "证据侧栏" : "Evidence inspector"}</h2><p>{zh ? "选择表格中的比较项或任务中的依据，即可查看具体出处。" : "Select a comparison cell or task reference to inspect its source."}</p></>}</dialog></div>

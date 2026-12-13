@@ -1,3 +1,5 @@
+import { positiveResearchScope } from "./scope-language.ts";
+
 // Measure overlap across the specific concepts in one planned search. Index scores alone
 // cannot compare a preprint from a scoreless feed with a ranked catalogue result.
 function words(text: string) {
@@ -27,7 +29,7 @@ export function shortlistByQueryEvidence<T extends { title: string; abstractText
 
 // Use the paper's own completed findings for priority. These scores schedule review only.
 export function firstArrivalPriority(scope: string, queries: string[]) {
-  const positiveScope = scope.split(/(?:排除|不包括|\bexclud(?:e|ing)\b|\bomit\b)/i)[0];
+  const positiveScope = positiveResearchScope(scope);
   const coverage = queryEvidenceScorer(queries);
   const focusTerms = words(positiveScope);
   const abbreviations = [...new Set(positiveScope.match(/\b[A-Z][A-Z0-9]{1,7}\b/g) || [])];

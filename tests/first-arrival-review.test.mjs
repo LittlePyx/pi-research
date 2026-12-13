@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import {crossrefJournalIdentity} from "../lib/registry-identities.ts";
 import {arxivPublicationUrl, preprintDoi} from "../lib/publication-versions.ts";
-import {crossrefPublicationDate,isConferenceChapter} from "../lib/discovery/crossref.ts";
+import {crossrefOnlineDate,crossrefPublicationDate,isConferenceChapter} from "../lib/discovery/crossref.ts";
 import { createFirstArrivalQueue, firstArrivalPriority } from "../lib/discovery/query-evidence.ts";
 
 const route = readFileSync(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
@@ -148,7 +148,7 @@ test("frozen query terms in future plans alone cannot occupy the early review sl
 
 test("Crossref records keep an explicit online date and a repository DOI remains a preprint", async () => {
   const normalize = realFunction("normalizeItem", {cleanText: s=>s, PAPER_TYPES:new Set(["journal-article","posted-content"]),
-    isResearchPaper:()=>true, publicationDate:crossrefPublicationDate, crossrefPublicationDate, preprintDoi, arxivPublicationUrl, crossrefJournalIdentity,isConferenceChapter});
+    isResearchPaper:()=>true, publicationDate:crossrefPublicationDate, crossrefOnlineDate, preprintDoi, arxivPublicationUrl, crossrefJournalIdentity,isConferenceChapter});
   const item = {title:["Work"], DOI:"10.1234/published", type:"journal-article", "container-title":["Journal"],
     "published-print":{"date-parts":[[2026,10,1]]}, "published-online":{"date-parts":[[2026,12,8]]}};
   const journal = await normalize(item,"days");
@@ -156,6 +156,9 @@ test("Crossref records keep an explicit online date and a repository DOI remains
   assert.equal(journal.publishedAt, "2026-12-08");
   const uncertain = await normalize({...item,"published-online":{"date-parts":[[2026,12]]}},"months");
   assert.equal(uncertain.version.journalPublishedOnline, null);
+  const digitized=await normalize({...item,"published-print":{"date-parts":[[1948,7]]}},"years");
+  assert.equal(digitized.version.journalPublishedOnline,null);
+  assert.equal(digitized.publishedAt,"1948-07");
   const repository = await normalize({...item,type:"posted-content",DOI:"10.48550/arXiv.2612.12345"},"months");
   assert.equal(repository.version.journalDoi,undefined);
   assert.equal(preprintDoi("10.1101/gad.123456"),false);

@@ -53,6 +53,34 @@ test('mathematics demo connects the same papers across reading, route, compariso
   assert.match(client,/演示样例 · 未执行扫描/);
 });
 
+test('all demo records link to the same editions from the library and brief, with no invented dates', async()=>{
+  const byId=new Map();
+  for(const spaceId of ['demo-mathematics','demo-information']) {
+    const {monitor}=await (await demoResponse('/api/monitor?spaceId='+spaceId)).json();
+    const {brief}=await (await demoResponse('/api/task-brief?spaceId='+spaceId)).json();
+    for(const paper of monitor.historyPapers) {
+      assert.equal(new URL(paper.url).protocol,'https:',paper.id);
+      if(paper.doi)assert.equal(paper.url,'https://doi.org/'+paper.doi);
+      if(paper.preprintUrl)assert.match(paper.preprintPublishedAt,/^\d{4}-\d\d-\d\d$/);
+      const record=brief.records.find(r=>r.paperId===paper.id);
+      for(const field of ['venue','url','doi','publishedAt','journalDoi','journalPublishedOnline','preprintUrl','preprintPublishedAt']){
+        assert.equal(record[field],paper[field],paper.id+' '+field);
+      }
+      byId.set(paper.id,paper);
+    }
+  }
+  assert.equal(byId.size,30);
+  const chen=byId.get('chen-kls');
+  assert.equal(chen.journalDoi,'10.1007/s00039-021-00558-4');
+  assert.equal(chen.publishedAt,'2021-03-24');
+  assert.equal(chen.preprintPublishedAt,'2020-11-27');
+  assert.equal(byId.get('shannon-fidelity').publishedAt,'1959');
+  assert.equal(byId.get('cheeger-laplacian').publishedAt,'1970');
+  assert.equal(byId.get('wyner-ziv').publishedAt,'1976-01');
+  assert.equal(byId.get('wyner-ziv').doi,'10.1109/tit.1976.1055508');
+  assert.equal(byId.get('gaussian-memory').journalDoi,null);
+});
+
 test('every demo paper has a sourced reading summary without pretending it is abstract evidence', async()=>{
   for(const spaceId of ['demo-mathematics','demo-information']) {
     const {monitor}=await (await demoResponse(`/api/monitor?spaceId=${spaceId}`)).json();

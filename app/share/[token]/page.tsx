@@ -9,6 +9,7 @@ import { MathText } from "../../components/math-text";
 import { plainMathText } from "../../../lib/math-text";
 import ShareActions from "./share-actions";
 import SharedFigure from "./share-figure";
+import "../../workspace-theme.css";
 import "./share-page.css";
 
 export const dynamic = "force-dynamic";

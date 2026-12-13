@@ -2,7 +2,8 @@ import { arxivPublicationUrl, type PublicationVersion } from "../publication-ver
 import { parseAbstractChecks, type AbstractCheck } from "./abstract-audit.ts";
 import type { ScopeSource } from "./scope-passages.ts";
 
-const channels=["crossref","semantic","openalex","arxiv","datacite","citation","journal","route","other"];
+// Append only. Older task snapshots store these positions in a bit mask.
+const channels=["crossref","semantic","openalex","arxiv","datacite","citation","journal","route","other","europe_pmc"];
 function channel(value:string) {
   if (value.startsWith("crossref:online-directory")) return "journal";
   if (/^(?:research-|.*:route)/i.test(value)) return "route";

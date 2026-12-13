@@ -3,14 +3,15 @@ import {anonymousWorkspaceId, accountCookie, platformUser, workspaceCookies, wor
 import type {WorkspaceSession} from '../../../lib/workspace-identity';
 
 import {workspaceLocked} from '../../../lib/workspace-binding';
+import {workspaceDirectory,workspaceUnavailable} from '../../../lib/workspace-directory';
 
 import {clearModelKeyCookie} from '../../../lib/model-credentials';
 
 const privateHeaders = {'Cache-Control': 'private, no-store'};
 async function context(request: Request) {
-  const db = getDatabase(); await ensureSchema(db);
+  const db = getDatabase();
   const account = platformUser(request);
-  const available = Boolean(await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='workspace_accounts'").first());
+  const {accounts:available}=await workspaceDirectory(db,ensureSchema);
   const linked = available && account ? await db.prepare('SELECT owner_user_id FROM workspace_accounts WHERE account_id=?').bind(account.id).first<{owner_user_id:string}>() : null;
   return {db, account, available, linked};
 }
@@ -81,7 +82,7 @@ async function switchLockedAccount(request:Request) {
 export async function GET(request: Request) {
   if(workspaceSignedOut(request))return Response.json(signedOutState,{headers:privateHeaders});
   try { const ctx = await context(request); return Response.json(await state(request,ctx,anonymousWorkspaceId(request)),{headers:privateHeaders}); }
-  catch { return Response.json({error:'Workspace access unavailable'},{status:503,headers:privateHeaders}); }
+  catch (error) { return workspaceUnavailable("session",error); }
 }
 async function browserAccess(ctx:Awaited<ReturnType<typeof context>>,legacy:string|null,current:string,next:WorkspaceSession) {
   if(!legacy||legacy===current)return next;
@@ -92,14 +93,17 @@ async function browserAccess(ctx:Awaited<ReturnType<typeof context>>,legacy:stri
 }
 export async function POST(request: Request) {
   const navigation=new URL(request.url).searchParams.get('action');
-  if(navigation==='switch-account')return switchLockedAccount(request);
+  if (navigation==='switch-account') {
+    try { return await switchLockedAccount(request); }
+    catch (error) { return workspaceUnavailable("account",error); }
+  }
   if(navigation && ['logout','signin','guest'].includes(navigation))return navigateSession(request,navigation);
   // JSON + same-origin prevents a third-party form from linking or switching an identity.
   const origin = request.headers.get('origin');
   if (request.headers.get('sec-fetch-site') === 'cross-site' || origin && origin !== new URL(request.url).origin || !request.headers.get('content-type')?.startsWith('application/json')) return Response.json({error:'Same-origin JSON required'},{status:403,headers:privateHeaders});
+  const body = await request.json().catch(()=>null) as {action?:string;legacyWorkspaceId?:string}|null;
+  if (!body || !['initialize','connect','restore','browser'].includes(body.action || '')) return Response.json({error:'Unknown action'},{status:400,headers:privateHeaders});
   try {
-    const body = await request.json() as {action?:string;legacyWorkspaceId?:string};
-    if (!['initialize','connect','restore','browser'].includes(body.action || '')) return Response.json({error:'Unknown action'},{status:400,headers:privateHeaders});
     if(workspaceSignedOut(request))return Response.json(signedOutState,{status:body.action==='initialize'?200:401,headers:privateHeaders});
     const ctx = await context(request), current = anonymousWorkspaceId(request);
     const legacy = typeof body.legacyWorkspaceId === 'string' && /^[a-zA-Z0-9-]{20,64}$/.test(body.legacyWorkspaceId) ? body.legacyWorkspaceId : null;
@@ -139,5 +143,5 @@ export async function POST(request: Request) {
     if (!ctx.linked) return Response.json({error:'No connected workspace found. Connect from the original browser first.'},{status:404,headers:privateHeaders});
     const id = ctx.linked.owner_user_id.slice('anonymous:'.length);
     return Response.json({...await state(request,ctx,id,true),mode:'account'},{headers:workspaceCookies(request,id,ctx.account.id)});
-  } catch { return Response.json({error:'Workspace access could not be updated; existing data is preserved'},{status:503,headers:privateHeaders}); }
+  } catch (error) { return workspaceUnavailable(body.action==="initialize"?"initialize":"account",error); }
 }

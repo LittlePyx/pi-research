@@ -7,8 +7,51 @@ import { checkScopeEvidence } from '../lib/recommendation-scope.ts';
 import { citationContext } from '../lib/discovery/citation-context.ts';
 import { microwaveFrequencyInText } from '../lib/discovery/storage-frequency.ts';
 const bundle=await build({entryPoints:['lib/monitor-scope-passages.ts'],bundle:true,format:'esm',platform:'node',write:false});
-const {collectScopeSources}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const {collectScopeSources,prepareReviewSources,scopeLookupIds}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const documentUrl='https://arxiv.org/html/2412.01123',title='Randomized block Krylov for low-rank approximation';
+
+test('attributes of separate storage and readout devices do not transfer to each other',()=>{
+ const title='A memory experiment',scope='要求超导微波腔中玻色码的实际纠错实验，并比较逻辑比特的寿命或错误率。';
+ const method='We experimentally implement bosonic error correction of a logical qubit.';
+ const outcome='We measured a gain in logical lifetime compared to unprotected storage.';
+ const test=(...inputs)=>{
+   const texts=[method,outcome,...inputs];
+   const units=texts.map((text,i)=>({id:'a:'+i,text}));
+   const ref=(text,i)=>({quote:text,evidenceId:'a:'+i});
+   const refs=texts.map(ref);
+   return checkScopeEvidence(scope,[{criterion:1,verdict:'supported',...refs[0],additionalEvidence:refs.slice(2)},
+     {criterion:2,verdict:'supported',...refs[1]}],units,title).passed;
+ };
+ const material='The logical state is in a superconducting cavity.';
+ const band='We use a microwave cavity for state storage.';
+ assert(test(material,band));
+ assert(test('Our superconducting storage cavity is coupled to a readout transmon.','The storage mode frequency is 6 GHz.'));
+ for(const readout of ['We use a microwave cavity for readout.','The readout uses a microwave cavity.',
+  'We use a microwave cavity as a readout resonator.','The 5 GHz cavity is our readout resonator.',
+  'The readout uses a 6.1 GHz resonator.', 'The readout resonator operates in the microwave band.',
+  'Instead of a microwave cavity, we use another memory.', '超导微波腔只用于读出。']) {
+    assert(!test(material,readout),readout);
+ }
+ assert(!test(band,'The superconducting resonator is needed for readout.'));
+ assert(!test(band,'The comparison system is a superconducting cavity.'));
+ assert(!test('We propose to use a superconducting microwave cavity.'));
+});
+
+test('separate material and frequency-band statements compete before redundant experimental paragraphs',()=>{
+ const scope='找把逻辑量子比特编码在超导微波腔中的玻色纠错实验，并比较其寿命。';
+ const title='Bosonic memory experiment';
+ const lines=[
+   'In our experiment we measure the lifetime of a logical qubit and report the result in the following section.',
+   'In our experiment we measure the coherence of the ancillary qubit and report the observed relaxation.',
+   'We experimentally prepare our logical states in the storage mode of the microwave cavity.',
+   'The logical states are stored in the fundamental mode of a superconducting cavity in our device.',
+ ];
+ const html='<article class="ltx_document"><h1>'+title+'</h1>'+lines.map((line,i)=>'<p class="ltx_p" id="s'+i+'">'+line+'</p>').join('')+'</article>';
+ const data=extractScopeSource(html,{canonicalId:'example',title},documentUrl,scope);
+ assert.equal(data.units.length,3);
+ for(const target of [2,3])assert(data.units.some(u=>u.text===lines[target]&&u.sourceUrl===documentUrl+'#s'+target));
+ assert(data.units.every(u=>lines.includes(u.text)));
+});
 
 test('a storage frequency must come from a complete labeled row in the same article',()=>{
  const title='Measured bosonic correction',scope='要求超导微波腔中玻色码的实际纠错实验，并比较逻辑比特的寿命或错误率。';
@@ -91,6 +134,61 @@ test('shortlist is limited, contains no workspace data and failed lookups cannot
  await collectScopeSources(db,'secret-space',scope,candidates,results,request);
  assert.equal(calls.length,2);
 });
+test('triage may use one source and the actual deep selection can still read a different paper',async()=>{
+ const calls=[];
+ const db={prepare:()=>({bind:()=>({all:async()=>({results:[]})})})};
+ const candidate=(id,number,score)=>({...item,canonicalId:id,doi:null,url:documentUrl.replace('23',number),relevanceScore:score});
+ const earlier=candidate('early','21',16),deep=candidate('deep','22',1),popular=candidate('popular','24',99);
+ const request=async(_db,url)=>{
+   calls.push(url);
+   if(calls.length===1)throw new DOMException('expired','TimeoutError');
+   return new Response(html,{headers:{'Content-Type':'text/html'}});
+ };
+ const work={freshLaneActive:true};
+ const query=['randomized block krylov low rank approximation'];
+ // A weak fresh match should not spend either document on arrival.
+ await prepareReviewSources(db,'workspace',scope,work,[popular],'screen',['rings summer temperature'],request);
+ assert.equal(calls.length,0);
+ earlier.abstractText='We prove a relative error guarantee for a randomized block Krylov low-rank approximation. '+item.abstractText;
+ await prepareReviewSources(db,'workspace',scope,work,[popular,earlier],'screen',query,request);
+ assert.deepEqual(calls,[earlier.url]);
+ assert.equal(work.scopeSources[0].issue,'timeout');
+ assert.deepEqual(work.scopeSources[0].units,[]);
+ await prepareReviewSources(db,'workspace',scope,work,[popular],'review',[],request);
+ assert.equal(calls.length,1);
+ const resumed={scopeSources:parseScopeSources(work.scopeSources),scopeLookupIds:scopeLookupIds(work.scopeLookupIds)};
+ await prepareReviewSources(db,'workspace',scope,resumed,[popular,deep],'screen',query,request);
+ assert.equal(calls.length,1);
+ await prepareReviewSources(db,'workspace',scope,resumed,[earlier,deep,popular],'review',[],request);
+ assert.deepEqual(calls,[earlier.url,deep.url]);
+ assert.deepEqual(resumed.scopeSources.map(s=>s.status),['unavailable','ready']);
+ assert.equal(resumed.scopeSources[1].canonicalId,deep.canonicalId);
+ await prepareReviewSources(db,'workspace',scope,resumed,[popular],'review',[],request);
+ assert.equal(calls.length,2);
+ assert.equal(deep.relevanceScore,1);
+ assert.equal(popular.relevanceScore,99);
+});
+
+test('a missing journal index is counted without inventing a source or retrying on a resumed job',async()=>{
+ const calls=[];
+ const db={prepare:()=>({bind:()=>({all:async()=>({results:[]})})})};
+ const journal={...item,doi:'10.1234/x',url:'https://doi.org/10.1234/x',relevanceScore:98};
+ const other={...item,canonicalId:'other',doi:null,url:documentUrl,relevanceScore:10};
+ const request=async(_db,url)=>{calls.push(url);return Response.json({hitCount:0,resultList:{result:[]}})};
+ const work={};
+ await prepareReviewSources(db,'secret-workspace',scope,work,[journal,other],'screen',[],request);
+ assert.equal(calls.length,1);
+ assert.equal(new URL(calls[0]).hostname,'www.ebi.ac.uk');
+ assert(!calls[0].includes('secret-workspace'));
+ assert.deepEqual(work.scopeSources,[]);
+ assert.deepEqual(scopeLookupIds(work.scopeLookupIds),[journal.canonicalId]);
+ await prepareReviewSources(db,'secret-workspace',scope,work,[journal,other],'review',[],request);
+ assert.deepEqual(calls.slice(1),[documentUrl]);
+ assert.deepEqual(scopeLookupIds(work.scopeLookupIds),[journal.canonicalId,other.canonicalId]);
+ assert.deepEqual(scopeLookupIds(['a',null,'a',{},'b','c']),['a','b']);
+ assert.deepEqual(scopeLookupIds(undefined),[]);
+});
+
 test('reader gets only approved current evidence, with a link supplied by the source rather than the model',()=>{
  const body=extractScopeSource(html,item,documentUrl,scope).units;
  const primary={criterion:1,verdict:'supported',evidenceId:'a:1',quote:'randomized block Krylov iteration',sourceUrl:'https://wrong.invalid',context:'model-invented context'};

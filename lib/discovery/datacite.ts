@@ -47,8 +47,12 @@ const QUERY_STOP_WORDS = new Set([
 
 function isoDay(value: string | number | null | undefined) {
   if (value === null || value === undefined || value === "") return null;
-  const timestamp = Date.parse(String(value));
-  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString().slice(0, 10) : null;
+  const text=String(value).trim();
+  if (/^[1-9]\d{3}(?:-(?:0[1-9]|1[0-2]))?$/.test(text)) return text;
+  const prefix=text.match(/^[1-9]\d{3}-\d{2}-\d{2}(?=T|$| )/)?.[0];
+  if (!prefix || !Number.isFinite(Date.parse(text))) return null;
+  const timestamp=Date.parse(prefix);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0,10)===prefix ? prefix : null;
 }
 
 function arxivIdFromDataCiteDoi(value: string) {

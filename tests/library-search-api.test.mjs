@@ -25,6 +25,17 @@ test('full-library search and exports find oldest notes beyond display limits an
    const result=await search('purpose=graph-origin&q='+encodeURIComponent(query));assert.deepEqual(result.papers.map(p=>p.id),['p0000']);
   }
   assert.equal((await call('/api/library/search?spaceId=other&purpose=graph-origin&q=oldest')).status,404);
+  for(const fields of [{spaceId:'s',q:'Sequence',sort:'newest',offset:'60'},
+      {spaceId:'s',purpose:'graph-origin',q:'Earlier compression manuscript'}]){
+   const body={action:'lookup',fields};
+   const response=await call('/api/library/search?lookup=1',body);
+   assert.equal(response.status,200);
+   assert.match(response.headers.get('Cache-Control'),/no-store/);
+   const expected=await search(new URLSearchParams(fields).toString());
+   assert.deepEqual((await response.json()).papers.map(p=>p.id),expected.papers.map(p=>p.id));
+   assert.equal((await call('/api/library/search?lookup=1',{...body,fields:{...fields,spaceId:'other'}})).status,404);
+   assert.equal((await call('/api/library/search?lookup=1',{...body,fields:{...fields,q:1}})).status,400);
+  }
   const image=Buffer.from('RIFF\x04\x00\x00\x00WEBP','binary');
   await sql([{sql:`INSERT INTO paper_thumbnails(paper_key,state,metadata_json,image)
     VALUES(?,'ready',?,X'${image.toString('hex')}')`,values:['doi:10.fixture/0',JSON.stringify({label:'1',sourceUrl:'https://example.test/figure1',version:'published'})]}]);
@@ -56,12 +67,19 @@ test('full-library search and exports find oldest notes beyond display limits an
    {sql:"UPDATE monitored_papers SET published_at='2026-12-08' WHERE id='p0001'"},
    {sql:"UPDATE monitored_papers SET published_at='2026-11-13' WHERE id='p0002'"},
    insert('paper_publication_versions',{paper_id:'p0002',space_id:'s',journal_doi:'10.1234/published',
+    journal_venue:'New Journal',journal_url:'https://doi.org/10.1234/published',
     journal_published_online:'2026-12-09',preprint_url:'https://arxiv.org/abs/2611.12345',preprint_published_at:'2026-11-13'}),
   ]);
   const chronological=(await search('sort=published')).papers;
   assert.equal(chronological[0].id,'p0002');
   assert.equal(chronological[0].publishedAt,'2026-12-09');
   assert.equal(chronological[0].preprintUrl,'https://arxiv.org/abs/2611.12345');
+  assert.equal(chronological[0].doi,'10.1234/published');
+  assert.equal(chronological[0].venue,'New Journal');
+  assert.equal(chronological[0].url,'https://doi.org/10.1234/published');
+  for(const q of ['https://doi.org/10.1234%2Fpublished','https://arxiv.org/pdf/2611.12345v2.pdf','arXiv:2611.12345','New Journal']){
+    assert.deepEqual((await search('q='+encodeURIComponent(q))).papers.map(p=>p.id),['p0002']);
+  }
   assert.equal(chronological[1].id,'p0001');
   await sql([insert('paper_insights',{space_id:'s',paper_id:'p0001',llm_recommended:1,analysis_source:'deepseek',quality_score:90}),insert('paper_insights',{space_id:'s',paper_id:'p0002',analysis_source:'deepseek_rejected',screening_reason:'Abstract evidence unavailable after bounded enrichment'}),insert('paper_insights',{space_id:'s',paper_id:'p0003',analysis_source:'deepseek_verification_pending'})]);
   assert.deepEqual((await search('stage=evaluated')).papers.map(p=>p.id),['p0001','p0003']);
@@ -73,6 +91,10 @@ test('full-library search and exports find oldest notes beyond display limits an
   assert.equal(backup.papers.length,2102);const old=backup.papers.find(p=>p.id==='p0000');assert.equal(old.readingNote,'Unique dispersion note');assert.equal(old.saved,true);assert.equal(old.feedbackReasonCode,'method_fit');assert.equal(old.feedbackNote,'Useful assumption');assert.equal(backup.papers.some(p=>p.id==='foreign'),false);
   const ris=await (await call('/api/library?spaceId=s&format=ris&scope=all')).text();assert.equal((ris.match(/TY {2}- JOUR/g)||[]).length,2102);assert.match(ris,/Oldest Lossy Compression/);
   const bib=await (await call('/api/library?spaceId=s&format=bibtex&scope=accepted')).text();assert.equal((bib.match(/@article/g)||[]).length,1);assert.match(bib,/Oldest Lossy Compression/);
+  assert.ok(ris.includes('JO  - New Journal'));
+  assert.ok(ris.includes('DO  - 10.1234/published'));
+  assert.ok(ris.includes('UR  - https://doi.org/10.1234/published'));
+  assert.ok(!ris.includes('Unique dispersion note')&&!bib.includes('Unique dispersion note'));
   assert.equal((await call('/api/library?spaceId=other&format=json')).status,404);
  }finally{await mf.dispose()}
 });

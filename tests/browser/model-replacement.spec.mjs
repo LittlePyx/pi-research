@@ -19,7 +19,7 @@ for(const saved of [true,false])test('a rejected Bailian replacement explains th
   });
   await page.goto('/__acceptance/start');
   await page.goto('/#today?space=acceptance-library');
-  const menu=page.getByRole('button',{name:'Menu',exact:true});
+  const menu=page.getByRole('button',{name:'菜单',exact:true});
   const trigger=page.locator('.v2-sidebar').getByRole('button',{name:'打开 AI 模型设置',exact:true});
   async function open(){
     await expect(menu.or(trigger).filter({visible:true}).first()).toBeVisible();
@@ -34,7 +34,8 @@ for(const saved of [true,false])test('a rejected Bailian replacement explains th
   if(saved)await expect(status).toHaveText('已验证');
   await provider.selectOption('bailian-cn');
   await key.fill('isolated-disabled-credential');
-  await expect(panel.getByRole('button',{name:'检测已保存连接'})).toBeDisabled();
+  if(saved)await expect(panel.getByRole('button',{name:'检测已保存连接'})).toBeDisabled();
+  else await expect(panel.getByRole('button',{name:'检测已保存连接'})).toHaveCount(0);
   await panel.getByRole('button',{name:'显示',exact:true}).click();
   await panel.getByRole('button',{name:'验证并保存',exact:true}).click();
   const error=panel.getByRole('alert');

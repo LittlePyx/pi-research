@@ -27,7 +27,7 @@ const paper=id=>({id,title:id,whyEn:'Saved reason',focusEn:'Saved focus',checkEn
 const goal={id:'g',trackId:'t',question:'Current question',status:'active',monitoringStatus:'active'};
 test('home shows discovered reading even before a research question is supplied',()=>{
  const html=render({goal:null,papers:[]},null,[],false,'home',[paper('Discovered paper')]);
- assert.match(html,/<h3><button type="button">[^<]*Discovered paper<\/button><\/h3>/);assert.match(html,/Add a research question/);assert.doesNotMatch(html,/<form|Read &amp; take notes/);
+ assert.match(html,/<h2><button type="button">[^<]*Discovered paper<\/button><\/h2>/);assert.match(html,/Add a research question/);assert.doesNotMatch(html,/<form|Read &amp; take notes/);
  const resumed=render({goal:null,papers:[]},{id:'resume',title:'Saved reading',readingNote:'Original note'},[],false,'home');
  assert.equal(resumed.split('Saved reading').length-1,1);assert.match(resumed,/Original note/);
  assert.doesNotMatch(render({goal:null,papers:[]},null,[],false,'home'),/<form/);

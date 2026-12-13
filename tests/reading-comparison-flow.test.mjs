@@ -3,17 +3,23 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {readWorkspaceLocation,workspaceHash} from '../lib/workspace-navigation.ts';
+import {workbookLookup} from '../lib/workbook-lookup.ts';
 const app=readFileSync(new URL('../app/research-app.tsx',import.meta.url),'utf8');
 const source=app.slice(app.indexOf('  const compareFromReading='),app.indexOf('  const openWorkbookPaper ='));
 const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 function harness(fetch,extra={}){
  const origin=workspaceHash({view:'thread-detail',space:'s',id:'r',tab:'problem',libraryPage:3});
  const location={hash:workspaceHash({view:'paper-detail',space:'s',id:'p',track:'r',from:'thread-detail',readingFocus:'Real research question',returnTo:origin})};
- const opened=[],messages=[];const scope={window:{location},readWorkspaceLocation,workspaceHash,activeSpace:{id:'s'},selectedMonitorPaper:{id:'p'},routeSelectionTrackId:'r',routeSelection:{value:{spaceId:'s',question:'',papers:[]},change:()=>{}},readingComparisonBusy:false,setReadingComparisonBusy:()=>{},fetch,paperNetworkSpaceRef:{current:'s'},workbookPaperFocus:'Real research question',paperReturnView:'thread-detail',openWorkbook:(...args)=>opened.push(args),locale:'en',setToast:m=>messages.push(m),...extra};
+ const opened=[],messages=[];const scope={workbookLookup,window:{location},readWorkspaceLocation,workspaceHash,activeSpace:{id:'s'},selectedMonitorPaper:{id:'p'},routeSelectionTrackId:'r',routeSelection:{value:{spaceId:'s',question:'',papers:[]},change:()=>{}},readingComparisonBusy:false,setReadingComparisonBusy:()=>{},fetch,paperNetworkSpaceRef:{current:'s'},workbookPaperFocus:'Real research question',paperReturnView:'thread-detail',openWorkbook:(...args)=>opened.push(args),locale:'en',setToast:m=>messages.push(m),...extra};
  return {run:new Function(...Object.keys(scope),code+';return compareFromReading')(...Object.values(scope)),opened,messages,location,origin};
 }
 test('internal reading seeds the exact paper and research question, then returns to the original task rather than the paper',async()=>{
- const h=harness(async()=>({ok:true,json:async()=>({workbook:{candidates:[{id:'p',canonicalId:'doi:actual',title:'Exact source'}]}})}));await h.run();
+ let request;
+ const h=harness(async(url,init)=>{request={url,init};return ({ok:true,json:async()=>({workbook:{candidates:[{id:'p',canonicalId:'doi:actual',title:'Exact source'}]}})})});await h.run();
+ assert.equal(request.url,'/api/research-workbook?lookup=1');
+ assert.equal(request.init.method,'POST');
+ assert.deepEqual(JSON.parse(request.init.body),{spaceId:'s',trackId:'r',mode:'selection',canonicalIds:[],
+   focus:'Real research question',paperId:'p',action:'lookup'});
  assert.equal(h.opened.length,1);assert.equal(h.opened[0][0],'r');assert.deepEqual(h.opened[0][1],{spaceId:'s',question:'Real research question',papers:[{canonicalId:'doi:actual',title:'Exact source'}]});assert.deepEqual(h.opened[0][2],{view:'thread-detail',hash:h.origin});
 });
 test('unavailable evidence is never replaced with another paper',async()=>{

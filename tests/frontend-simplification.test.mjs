@@ -29,7 +29,11 @@ test("route workspace keeps one decision surface and moves supporting context be
 
   assert.doesNotMatch(workspace, /ResearchLeadDecisionPanel|v2-route-agenda-panel/);
   assert.equal(app.match(/<RouteStart /g)?.length,1);
-  assert.match(workspace, /researchRouteTab==="evidence"&&renderRouteTask\(selectedThread\)/);
+  const materials = /researchRouteTab\s*===\s*"evidence"\s*&&\s*<section\b[\s\S]*?<\/section>/.exec(workspace)?.[0];
+  assert.ok(materials, "the route materials require the evidence tab");
+  assert.equal(workspace.match(/renderRouteTask\(selectedThread\)/g)?.length, 1);
+  assert.match(materials, /pi-materials-supplement-toggle[\s\S]*?renderRouteTask\(selectedThread\)[\s\S]*?<RouteMaterials /,
+    "load the current task between the fixed add controls and the papers");
   assert.match(workspace, /<RouteAssessment /);
   assert.match(workspace, /\(\["evidence","problem","judgment","tasks"\] as const\)\.map/);
   assert.match(workspace, /<header className="v2-route-workspace-head">[\s\S]*?pi-route-scope/);

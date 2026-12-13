@@ -27,16 +27,35 @@ const references=[graphNeighbor(sources[1],'reference'),...Array.from({length:3}
   canonicalId:'fixture:reference-'+index,title:'External reference '+(index+1),authors:'Fixture author',url:'https://example.test/reference/'+index,year:'2020',kind:'reference',provider:'Semantic Scholar',
 }))];
 const mf=new Miniflare({host:'127.0.0.1',port:acceptancePort,cf:false,d1Databases:['DB'],compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat'],bindings:{DEEPSEEK_API_KEY:'sk-isolated-browser-fixture-no-provider-access'},modulesRoot:root,assets:{directory:fileURLToPath(new URL('../dist/client/',import.meta.url)),binding:'ASSETS',routerConfig:{has_user_worker:true,invoke_user_worker_ahead_of_assets:true}},modules:[{type:'ESModule',path:root+'browser-acceptance-entry.js',contents:`import app from './index.js';export default{async fetch(r,e,c){const u=new URL(r.url);
+if(u.pathname==='/__acceptance/figure-bytes')return e.TEST_FIGURE_BYTES.fetch(r);
 if(u.pathname==='/__acceptance/start')return new Response(null,{status:302,headers:{Location:'/#library?space=${space}&q=erasure','Set-Cookie':'pi_anonymous_workspace=${owner}; Path=/; SameSite=Lax'}});
 if(u.pathname==='/__acceptance/reset'){await e.DB.batch(['DELETE FROM research_comparison_artifacts','DELETE FROM research_workbook_attempts','DELETE FROM research_comparison_workbooks'].map(sql=>e.DB.prepare(sql)));await e.DB.prepare("UPDATE library_graph_checks SET status='ready',result_json=?,retry_at=0,lease_until=0,lock_token=NULL WHERE paper_id=?").bind(${JSON.stringify(JSON.stringify({items:[graphNeighbor(sources[0],'citation'),references[1],references[2]],offsets:{references:-1,citations:-1},errors:[],limited:false}))},${JSON.stringify(sources[1].id)}).run();return new Response('reset');}
 if(u.pathname==='/__acceptance/release'){await e.DB.prepare('UPDATE research_comparison_workbooks SET retry_at=0,lease_until=0').run();return new Response('released');}
 if(u.pathname==='/_next/image'&&u.searchParams.get('url')?.startsWith('/pi-'))return e.ASSETS.fetch(new Request(new URL(u.searchParams.get('url'),r.url)));
 if(u.pathname.startsWith('/_next/')||/\\.(png|svg|ico|woff2?)$/.test(u.pathname))return e.ASSETS.fetch(r);
-if(r.headers.get('cookie')?.includes('pi_anonymous_workspace=') && u.pathname.startsWith('/api/')){
+if(r.headers.get('x-acceptance-credential')!=='none' && r.headers.get('cookie')?.includes('pi_anonymous_workspace=') && u.pathname.startsWith('/api/')){
   const headers=new Headers(r.headers);headers.set('cookie',headers.get('cookie')+'; pi_deepseek_api_key=sk-isolated-browser-fixture-no-provider-access');
   r=new Request(r,{headers});
 }
-return app.fetch(r,e,c)}}`},...modules],outboundService:async request=>{
+return app.fetch(r,e,c)}}`},...modules],
+// The WebKit automation protocol can omit Blob bodies. Read the bytes
+// received by the local fixture itself, once, without writing them to disk.
+serviceBindings:{TEST_FIGURE_BYTES: (() => {
+ let pending;
+ return async request=>{
+  const id=new URL(request.url).searchParams.get('id');
+  if(!id||!/^[0-9a-f-]{36}$/.test(id))return new Response(null,{status:400});
+  if(request.method==='POST'){
+   if(request.headers.get('content-type')!=='application/octet-stream'||Number(request.headers.get('content-length'))>2000000)return new Response(null,{status:400});
+   const bytes=await request.arrayBuffer();
+   if(!bytes.byteLength||bytes.byteLength>2000000)return new Response(null,{status:400});
+   pending={id,bytes};return new Response(null,{status:204});
+  }
+  if(request.method!=='GET'||id!==pending?.id)return new Response(null,{status:404});
+  const {bytes}=pending;pending=undefined;
+  return new Response(bytes,{headers:{'Cache-Control':'no-store'}});
+ }
+})()},outboundService:async request=>{
   const url=new URL(request.url);
   if(url.hostname==='arxiv.org'&&url.pathname==='/html/9901.12345')return new Response(
     '<meta name="citation_title" content="快报论文 4"><div id="watermark-tr">arXiv:9901.12345v1</div><article class="ltx_document"><span class="ltx_personname">Paper author</span><figure id="S1.F1"><img src="setup.png"><figcaption>Figure 1: Experimental setup.</figcaption></figure></article>',

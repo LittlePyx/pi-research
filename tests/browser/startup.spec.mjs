@@ -1,9 +1,13 @@
 import {expect, test} from '@playwright/test';
 
 test('first use can create exactly once before the research tools load and restore after a missing chunk',async({page})=>{
-  const scripts=[], initializations=[], changes=[], monitor=[];
+  const scripts=[], heads=[], initializations=[], changes=[], monitor=[];
   let unavailable=true;
   await page.route(url=>/\/research-app-[^/]+\.js$/.test(url.pathname),async route=>{
+    if(route.request().method()==='HEAD'){
+      heads.push(route.request().url());
+      return route.continue();
+    }
     scripts.push(unavailable);
     if(!unavailable)return route.continue();
     unavailable=false;
@@ -27,6 +31,112 @@ test('first use can create exactly once before the research tools load and resto
   expect(scripts).toEqual([true,false]);
   expect(changes).toEqual(['断线恢复验证']);
   expect(monitor).toEqual([]);
+  expect(heads.length).toBeLessThanOrEqual(1);
+  expect(initializations).toHaveLength(2);
+});
+
+test('a temporary missing dependency recovers automatically without starting new work',async({page})=>{
+  let creates=0,checks=0,downloads=0;
+  const navigations=[],assets=[];
+  const dependency=/\/math-rendering~[^/]*research-app[^/]*\.js$/;
+  page.on('request',r=>{
+    const path=new URL(r.url()).pathname;
+    if(path==='/api/spaces'&&r.method()==='POST')creates++;
+    if(path==='/api/monitor'&&r.method()!=='GET')checks++;
+    if(r.method()==='HEAD')assets.push(path);
+  });
+  await page.route(url=>dependency.test(url.pathname),route=>{
+    if(route.request().method()==='HEAD'||downloads++)return route.continue();
+    return route.fulfill({status:503,contentType:'text/plain',body:'temporary'});
+  });
+  await page.goto('/');
+  const name=page.getByRole('textbox',{name:'空间名称'});
+  await name.fill('公式显示恢复');
+  page.on('request',r=>{if(r.isNavigationRequest()&&r.frame()===page.mainFrame())navigations.push(r.url())});
+  // A failed non-bundle link must never turn into a recovery request.
+  await page.evaluate(()=>{
+    const link=document.createElement('link');
+    link.rel='modulepreload';
+    link.setAttribute('href','/api/monitor');
+    const error=new Event('error');
+    Object.defineProperty(error,'target',{value:link});
+    window.dispatchEvent(error);
+  });
+  await page.getByRole('button',{name:'创建并进入空间',exact:true}).click();
+  await expect(page.locator('main.pi-today-home')).toBeVisible();
+  expect(creates).toBe(1);
+  expect(checks).toBe(0);
+  expect(downloads).toBeGreaterThanOrEqual(2);
+  expect(navigations).toHaveLength(1);
+  expect(assets.length).toBeLessThanOrEqual(1);
+  expect(assets.every(path=>dependency.test(path))).toBe(true);
+});
+
+test('a persistently unavailable workspace script stops after one reload and allows a manual retry',async({page})=>{
+  let ready=false,creates=0,checks=0,loads=0;
+  const scripts=[];
+  page.on('request',r=>{
+    const path=new URL(r.url()).pathname;
+    if(path==='/api/spaces'&&r.method()==='POST')creates++;
+    if(path==='/api/monitor'&&r.method()!=='GET')checks++;
+    if(path==='/api/workspace-session'&&r.method()==='POST')loads++;
+  });
+  await page.route(url=>/\/research-app-[^/]+\.js$/.test(url.pathname),route=>{
+    if(route.request().method()==='GET')scripts.push(ready);
+    return ready?route.continue():route.fulfill({status:503,contentType:'text/plain',body:'temporary'});
+  });
+  await page.goto('/');
+  await page.getByRole('textbox',{name:'空间名称'}).fill('手动重试');
+  await page.getByRole('button',{name:'创建并进入空间',exact:true}).click();
+  await expect.poll(()=>loads).toBe(2);
+  const reload=page.getByRole('button',{name:'重新加载页面',exact:true});
+  await expect(reload).toBeVisible();
+  const destination=page.url();
+  expect(destination).toMatch(/#today\?space=[0-9a-f-]+/);
+  expect(creates).toBe(1);
+  expect(checks).toBe(0);
+  expect(scripts).toEqual([false,false]);
+  ready=true;
+  await reload.click();
+  await expect(page.locator('main.pi-today-home')).toBeVisible();
+  await expect(page).toHaveURL(destination);
+  expect(creates).toBe(1);
+  expect(checks).toBe(0);
+  expect(loads).toBe(3);
+  expect(scripts).toEqual([false,false,true]);
+});
+
+test('a tab that cannot use session storage for recovery leaves retry to the user',async({page})=>{
+  let creates=0,loads=0,attempts=0;
+  await page.addInitScript(()=>{
+    const original=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){
+      if(String(key).startsWith('pi:chunk-recovery:'))throw new DOMException('Unavailable','SecurityError');
+      return original.call(this,key,value);
+    };
+  });
+  page.on('request',r=>{
+    const path=new URL(r.url()).pathname;
+    if(path==='/api/spaces'&&r.method()==='POST')creates++;
+    if(path==='/api/workspace-session'&&r.method()==='POST')loads++;
+  });
+  await page.route(url=>/\/research-app-[^/]+\.js$/.test(url.pathname),route=>{
+    if(route.request().method()==='HEAD'||attempts++)return route.continue();
+    return route.fulfill({status:404,contentType:'text/plain',body:'removed'});
+  });
+  await page.goto('/');
+  await page.getByRole('textbox',{name:'空间名称'}).fill('保留当前位置');
+  await page.getByRole('button',{name:'创建并进入空间',exact:true}).click();
+  const retry=page.getByRole('button',{name:'重新加载页面',exact:true});
+  await expect(retry).toBeVisible();
+  expect(creates).toBe(1);
+  expect(loads).toBe(1);
+  expect(attempts).toBe(1);
+  await retry.click();
+  await expect(page.locator('main.pi-today-home')).toBeVisible();
+  expect(creates).toBe(1);
+  expect(loads).toBe(2);
+  expect(attempts).toBe(2);
 });
 
 test('an existing workspace initializes only once and keeps the selected location',async({page})=>{

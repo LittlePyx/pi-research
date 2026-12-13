@@ -1,4 +1,5 @@
 import { ensureSchema, getApiUser, getDatabase } from '../../../db/repository';
+import {lookupParameters} from "../../../lib/workspace-lookup";
 import { spaceDeletionAvailable } from '../../../lib/space-deletion';
 import { comparisonLocation, type ComparisonContinuation } from '../../../lib/workbook-continuation';
 import { workspaceHash } from '../../../lib/workspace-navigation';
@@ -6,10 +7,14 @@ import { workbookFocus } from '../../../lib/graph-task';
 import { practiceProgress, validateWorkbookPractice } from '../../../lib/workbook-practice';
 import type { WorkbookContent } from '../../../lib/research-workbook';
 
-export async function GET(request: Request) {
+export async function GET(request:Request){return readContinuation(request)}
+export async function POST(request:Request){return readContinuation(request)}
+async function readContinuation(request:Request){
   const user = getApiUser(request);
   if (!user) return Response.json({ error: 'Authentication required' }, { status: 401 });
-  const params = new URL(request.url).searchParams, spaceId = params.get('spaceId') || '';
+  const params=await lookupParameters(request);
+  if(!params)return Response.json({error:"Invalid lookup"},{status:400});
+  const spaceId = params.get('spaceId') || '';
   const db = getDatabase(); await ensureSchema(db);
   const deletionAvailable = await spaceDeletionAvailable(db);
   const space = await db.prepare(`SELECT id FROM research_spaces WHERE id=? AND owner_user_id=? ${deletionAvailable ? 'AND NOT EXISTS (SELECT 1 FROM research_space_deletions WHERE space_id=research_spaces.id)' : ''}`).bind(spaceId, user.userId).first();

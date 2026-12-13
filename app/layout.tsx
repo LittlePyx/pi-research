@@ -1,23 +1,18 @@
 import { WorkspaceExitBoundary } from './components/workspace-exit-boundary';
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import "./globals.css";
-import "katex/dist/katex.min.css";
-import "./math.css";
-import "./interface-theme.css";
-import "./workspace-design.css";
-import "./reading-workspace.css";
-import "./route-workspace.css";
-import "./select-controls.css";
+import "./base.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
   subsets: ["latin"],
+  preload: false,
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -48,7 +43,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="zh-CN">
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >

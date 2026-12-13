@@ -42,12 +42,14 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
   },[spaceId,paperId,attempt]);
   const zh=locale==="zh";
   const excerpt=summary?.kind==="source-excerpt"?summary:null;
+  const guide=summary && !excerpt ? summary : null;
   const journal=(url?:string)=>url?.startsWith("https://pmc.ncbi.nlm.nih.gov/articles/");
   const hasJournal=criteria.some(c=>c.citations.some(ref=>journal(ref.sourceUrl)));
   return <section className="pi-paper-evidence-section" aria-labelledby="pi-paper-citation-title">
     <h2 id="pi-paper-citation-title">{zh?"原文依据":"Source evidence"}</h2>
     <SelectionGap gap={gap} locale={locale}/>
     {excerpt?<blockquote cite={excerpt.sourceUrl} lang={excerpt.quoteLanguage||"en"}><MathText>{zh?excerpt.zh:excerpt.en}</MathText></blockquote>:
+      guide?<p>{zh?"导读为转述，未摘录原文。可在下方核对出处。":"The guide paraphrases the source. No direct quotation is saved."}</p>:
       <p role={summary===undefined?"status":undefined}>{summary===undefined?(zh?"正在读取已保存的出处…":"Loading saved evidence…"):
         failed?(zh?"暂时无法读取已保存的出处。":"Saved evidence is temporarily unavailable."):(zh?"当前记录暂无可定位的原文节选。":"No located source excerpt is saved for this paper.")}</p>}
     {failed&&<button type="button" onClick={()=>{setFailed(false);setSummary(undefined);setAttempt(n=>n+1)}}>{zh?"重新读取出处":"Retry loading evidence"}</button>}
@@ -69,7 +71,8 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
     </details>}
     <div className="pi-paper-evidence-links">
       {excerpt?<a href={excerpt.sourceUrl} target="_blank" rel="noreferrer">{zh?excerpt.locatorZh:excerpt.locatorEn} ↗</a>:
-        originalUrl&&<a href={originalUrl} target="_blank" rel="noreferrer">{zh?"打开论文原文":"Open paper"} ↗</a>}
+        guide?<a href={guide.sourceUrl} target="_blank" rel="noreferrer">{zh?"核对导读出处":"Check the guide’s source"} ↗</a>:originalUrl&&<a href={originalUrl} target="_blank" rel="noreferrer">{zh?"打开论文原文":"Open paper"} ↗</a>}
+      {guide&&originalUrl&&originalUrl!==guide.sourceUrl&&<a href={originalUrl} target="_blank" rel="noreferrer">{zh?"打开论文原文":"Open paper"} ↗</a>}
       {figureLink&&<a href={figureLink.sourceUrl} target="_blank" rel="noreferrer">
         {figureLink.label?(zh?"查看原文图 ":"View original figure ")+figureLink.label:(zh?"查看原文图":"View original figure")} ↗
       </a>}

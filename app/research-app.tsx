@@ -1,4 +1,5 @@
 "use client";
+import "./workspace-theme.css";
 import { routeScopeRevisionPrefix } from "../lib/research-route-evolution";
 import {plainMathText} from "../lib/math-text";
 import './workspace-access.css';
@@ -23,6 +24,7 @@ import {TodayEditionPicker} from "./components/today-edition-picker";
 import {TaskBriefEvidence} from "./components/task-brief-evidence";
 import {publishedBriefReading, taskBriefOverview} from "../lib/task-brief-presentation.mjs";
 import {useLibrarySearch} from "./components/use-library-search";
+import {librarySearchText} from "../lib/library-search-text";
 import {digestOverview} from "../lib/digest-overview.mjs";
 import {discoveryTriggerLabel, TodayDiscoveryStatus} from "./components/today-discovery-status";
 import ShareSnapshotDialog, { type SnapshotDraft } from "./components/share-snapshot-dialog";
@@ -32,6 +34,8 @@ import { ResearchPreferencesPanel } from "./components/research-preferences-pane
 import {readSavedJson,SavedReadError,savedReadFailure} from '../lib/saved-read';
 import { MemoryResume } from "./components/memory-resume";
 import { workspaceFetch as fetch } from "../lib/workspace-request";
+import {workbookLookup} from '../lib/workbook-lookup';
+import {useWorkspaceSnapshot} from "./components/use-workspace-snapshot";
 
 
 import { ModelSettingsPanel } from "./components/model-settings-panel";
@@ -91,6 +95,7 @@ import { archiveQualityStagePresentation, isRecommendationQualityStage, routeDis
 import { shouldReclaimMonitorLease } from "../lib/monitor-follower-control.mjs";
 import { shouldBlockManualMonitorStart } from "../lib/monitor-runtime-control.mjs";
 import { shanghaiDateKey, todayMonitorWakeAt } from "../lib/monitor-automation.mjs";
+import { dateDescribesPreprint, activityDay, activityDateTime, activityTimestamp, publicationDateLabel } from "../lib/workspace-time";
 import { modelConnectionFailureState, modelConnectionProblemCopy } from "../lib/model-connection-state";
 import { ModelSettingsRejection, modelSettingsRequest } from "../lib/model-settings-request";
 import { activateModalFocus } from "../lib/modal-focus";
@@ -166,6 +171,7 @@ type RouteDiscoveryType = "route_search" | "gap" | "synthesis" | "citation_netwo
 type MonitorPaper = {
   journalDoi?: string | null;
   journalPublishedOnline?: string | null;
+  journalPublishedAt?: string | null;
   preprintUrl?: string | null;
   preprintPublishedAt?: string | null;
   canonicalId?:string;
@@ -1154,6 +1160,28 @@ function initials(value: string) {
   return value.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
 }
 
+// WebKit taps can otherwise leave focus on the document. Native dialog
+// dismissal and our focus trap both need the actual opening button.
+const dialogButton = {
+  "aria-haspopup": "dialog",
+  onClickCapture: ({currentTarget}: {currentTarget: HTMLButtonElement}) => currentTarget.focus({preventScroll:true}),
+} as const;
+
+function focusWorkspaceContent() {
+  const root = document.getElementById("workspace-content");
+  const main = Array.from(root?.querySelectorAll<HTMLElement>("main") || []).find(node => node.getClientRects().length);
+  const target = main?.querySelector<HTMLElement>("h1") || main || root;
+  if (!target) return;
+  // A permanently focusable container can scroll the button out from
+  // under a WebKit click before mouseup. Focus the heading on demand.
+  if (!target.hasAttribute("tabindex")) {
+    target.tabIndex = -1;
+    target.addEventListener("blur", () => target.removeAttribute("tabindex"), {once: true});
+  }
+  target.focus({preventScroll: true});
+  target.scrollIntoView({block: "center", behavior: "instant"});
+}
+
 function defaultSpaceName(name: string, locale: Locale) {
   if (locale === "en") return name;
   const names: Record<string, string> = {
@@ -1165,22 +1193,11 @@ function defaultSpaceName(name: string, locale: Locale) {
 }
 
 function formatMonitorDate(value: string | null, locale: Locale) {
-  if (!value) return copy[locale].neverScanned;
-  return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
+  return value ? activityDateTime(value, locale) : copy[locale].neverScanned;
 }
 
 function formatPaperDate(value: string | null, locale: Locale) {
-  if (!value) return locale === "zh" ? "日期未提供" : "Date unavailable";
-  return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  }).format(new Date(value));
+  return publicationDateLabel(value, locale);
 }
 
 function formatTodayDate(locale: Locale) {
@@ -1194,7 +1211,8 @@ function formatTodayDate(locale: Locale) {
 }
 
 function formatNotificationTime(value: string, locale: Locale) {
-  const timestamp = new Date(value).getTime();
+  const timestamp = activityTimestamp(value);
+  if (!Number.isFinite(timestamp) || timestamp > Date.now() + 60_000) return activityDateTime(value, locale);
   const elapsedMinutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
   if (elapsedMinutes < 1) return locale === "zh" ? "刚刚" : "Just now";
   if (elapsedMinutes < 60) return locale === "zh" ? `${elapsedMinutes} 分钟前` : `${elapsedMinutes}m ago`;
@@ -1363,7 +1381,7 @@ function ResearchGapDiscoveryStatus({ track, locale }: { track: ResearchTrack; l
               ? (locale === "zh" ? "研究判断已更新，旧任务已停止" : "The research judgment changed; the old task stopped")
               : (locale === "zh" ? "已排入后台补证" : "Queued for background discovery");
   const detail = job?.status === "retryable" && job.nextRetryAt
-    ? (locale === "zh" ? `${formatNotificationTime(job.nextRetryAt, locale)} 后重试` : `Retry after ${formatNotificationTime(job.nextRetryAt, locale)}`)
+    ? (locale === "zh" ? `${activityDateTime(job.nextRetryAt, locale)}（北京时间）后重试` : `Retry after ${activityDateTime(job.nextRetryAt, locale)} (UTC+8)`)
     : job?.status === "running"
       ? (locale === "zh" ? `第 ${job.attemptCount} 次尝试` : `Attempt ${job.attemptCount}`)
       : job?.updatedAt
@@ -1508,6 +1526,15 @@ const monitorProgressByStatus: Record<MonitorStatus, number> = {
 
 function isMonitorScanning(status: MonitorStatus | undefined) {
   return Boolean(status && !["idle", "ready", "error"].includes(status));
+}
+
+function savedSourceScanRestriction(monitor: MonitorState, locale: Locale) {
+  if (isMonitorScanning(monitor.status)) return locale === "zh" ? "已有扫描在进行" : "A scan is already running";
+  if (shouldBlockManualMonitorStart(monitor)) return locale === "zh"
+    ? `约 ${monitor.retryAfterMinutes} 分钟后可再扫描` : `Scan again in about ${monitor.retryAfterMinutes} min`;
+  if (monitor.analysisBudget?.available === false)
+    return locale === "zh" ? "今日扫描额度已用完" : "Today's scan allowance is used";
+  return "";
 }
 
 function monitorPhaseLabel(status: MonitorStatus | undefined, locale: Locale) {
@@ -2283,6 +2310,13 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   // language is rendered before the browser can restore a saved selection.
   const setLocale=(next:Locale)=>{
     applyLocale(next);
+    if(demo){
+      const url=new URL(window.location.href);
+      if(url.searchParams.has("lang")){
+        url.searchParams.set("lang",next);
+        window.history.replaceState(window.history.state,"",url);
+      }
+    }
     try{window.localStorage.setItem(demo ? "pi-demo-locale" : "pi-locale", next)}catch{/* Storage can be disabled. */}
   };
   const [view, setView] = useState<View>("today");
@@ -2462,7 +2496,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const [toast, setToast] = useState<string | { tone: "success" | "error"; message: string }>("");
   const [routeNotice, setRouteNotice] = useState<{spaceId:string; trackId:string; area:"scope" | "monitoring" | "search"; message:string; error?:boolean} | null>(null);
   const [mobileNav, setMobileNav] = useState(false);
-  const [monitor, setMonitor] = useState<MonitorState | null>(null);
+  const [monitor,setMonitor,currentMonitorVisit] = useWorkspaceSnapshot<MonitorState>(activeSpaceId);
   const [monitorRequest, setMonitorRequest] = useState<"reading" | "automatic" | "manual" | null>(null);
   const monitoring = monitorRequest !== null;
   const manualScanRequested = monitorRequest === "manual";
@@ -2479,6 +2513,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const [spaceSection, setSpaceSection] = useState("existing");
   const [venueDraft, setVenueDraft] = useState("");
   const openedVenueDraft = useRef("");
+  const sourceEdit=useRef(0);
   const [authorDraft, setAuthorDraft] = useState("");
   const [explorationDraft, setExplorationDraft] = useState<"focused" | "balanced" | "open">("balanced");
   const [savingPreferences, setSavingPreferences] = useState(false);
@@ -2536,6 +2571,9 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const t = copy[locale];
   useEffect(() => { paperNetworkSpaceRef.current = activeSpaceId; }, [activeSpaceId]);
   const activeSpace = spaces.find((space) => space.id === activeSpaceId) || spaces[0] || fallbackSpaces[0];
+  const activeSpaceTitle = demo && locale === "en" && activeSpace.id === "demo-mathematics" ? "Applied mathematics · Demo"
+    : demo && locale === "en" && activeSpace.id === "demo-information" ? "Information theory · Demo"
+      : defaultSpaceName(activeSpace.name, locale);
   const routeSelectionTrackId=view==="paper-detail"&&paperReturnView==="thread-detail"&&typeof window!=="undefined"?readWorkspaceLocation(window.location.hash).track||selectedThread?.id||"":selectedThread?.id||"";
   const selectionForRoute=useRouteSelections(user.userId,activeSpace.id);
   const routeSelection=selectionForRoute(routeSelectionTrackId);
@@ -2651,7 +2689,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     }).catch(() => undefined);
   };
   const libraryPapers = useMemo(() => {
-    const query = librarySearch.trim().toLocaleLowerCase();
+    const query = librarySearchText(librarySearch);
     const stateRank: Record<MonitorPaper["userState"], number> = { unseen: 0, seen: 1, snoozed: 2, accepted: 3, dismissed: 4 };
     const qualityStageRank: Record<NonNullable<MonitorPaper["qualityStage"]>, number> = { recommended: 0, reviewing: 1, reviewed: 2, discovered: 3, queued: 4, awaiting_evidence: 4 };
     return historyPapers.filter((paper) => {
@@ -2666,7 +2704,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       if (libraryTag==="saved"&&!paper.saved)return false;
       if (libraryTag==="notes"&&!paper.readingNote.trim())return false;
       if (!query) return true;
-      return [paper.title, paper.authors, paper.venue,paper.doi,paper.readingNote, paper.summaryZh, paper.summaryEn, paper.whyReadZh, paper.whyReadEn]
+      return [paper.title, paper.authors, paper.venue,paper.doi,paper.journalDoi,paper.url,paper.preprintUrl,paper.readingNote, paper.summaryZh, paper.summaryEn, paper.whyReadZh, paper.whyReadEn]
         .join(" ").toLocaleLowerCase().includes(query);
     }).sort((first, second) => {
       if (librarySort === "published") return timeValue(second.publishedAt) - timeValue(first.publishedAt) || timeValue(second.discoveredAt) - timeValue(first.discoveredAt);
@@ -2690,7 +2728,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   usePublicationVersions(activeSpace.id, [
     ...(selectedMonitorPaper ? [selectedMonitorPaper] : []),
     ...(taskBriefState.brief?.records || []), ...(libraryPage.data?.papers || []), ...historyPapers,
-  ], view === "paper-detail" ? selectedMonitorPaper?.id : undefined, workspaceReady && !demo && !isMonitorScanning(monitor?.status), versions => {
+  ], view === "paper-detail" ? selectedMonitorPaper?.id : undefined, workspaceReady && !demo && !spaceLinkBlocked && !workspaceLoadFailed && !workspaceEmpty && !isMonitorScanning(monitor?.status), versions => {
     const apply = (paper: MonitorPaper) => {
       const version = versions.get(paper.id);
       return version ? {...paper, ...version} : paper;
@@ -2768,7 +2806,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     } finally {
       if (savedMonitorReadRef.current===request){savedMonitorReadRef.current=null;setReloadingMonitor(false)}
     }
-  }, [activeSpace.id]);
+  }, [activeSpace.id,setMonitor]);
   const todayBriefVisible = todaySurface==="home" && Boolean(taskBriefState.brief);
   const retryTodayRead = () => {
     if(!monitor || monitorLoadFailed) void reloadSavedMonitor();
@@ -2845,19 +2883,10 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     &&lastScan.deepCompletedCount===0&&lastScan.recommendedCount===0
     ?lastScan.deepDeferredCount||0:0;
   const firstScanDescription=needsFirstModel
-    ?(locale==="zh"?"连接账号使用站点额度，或验证个人密钥。确认后再手动扫描。":"Connect your account for hosted access or verify your own key. Start the scan when ready.")
+    ?(workspaceSession?.mode==="account"||modelCredentialSource
+      ?(locale==="zh"?"请检查模型连接。恢复后可手动开始扫描。":"Check your model connection. Start the scan when it’s ready.")
+      :(locale==="zh"?"连接 ChatGPT 可使用站点 DeepSeek，无需个人密钥。也可自备密钥。设置完成后手动开始扫描。":"Connect ChatGPT to use the site’s DeepSeek without a personal key, or verify your own key. Start the scan when ready."))
     :(locale==="zh"?"扫描会用模型筛选论文。首篇通过核验后会自动显示。":"Scanning uses your model to review papers. The first verified result will appear here.");
-  const firstScanButton=<button type="button" className="pi-first-primary"
-    disabled={modelConnectionState==="checking"||(!needsFirstModel&&(!monitor||monitorLoadFailed||monitoring||analysisBudgetBlocked||manualCooldownBlocked))}
-    onClick={()=>{if(needsFirstModel){setMobileNav(false);setModelSettingsOpen(true)}else void runManualMonitor()}}>
-    {modelConnectionState==="checking"?(locale==="zh"?"正在检查模型":"Checking model"):
-      needsFirstModel?(locale==="zh"?"设置扫描模型":"Set up a model"):(locale==="zh"?"开始首次扫描":"Start first scan")}</button>;
-  const firstScanPrompt=showCreatedSpace?null:
-    awaitingFirstScan&&monitor&&!monitorLoadFailed&&!automaticSearchSelected&&todayDiscoveryState==="idle"
-      ?<div className="pi-digest-empty pi-review-result pi-first-return">
-        <p>{firstScanDescription}</p>
-        {firstScanButton}
-      </div>:undefined;
   const todayScanRunning=todayScanAvailable&&!showTodayScanAction;
   const todayScanResumable=todayScanAvailable&&(canResumeActiveScan||resumeAvailable)&&!todayScanRunning;
   const showTodayScanNotice=showTodayDiscoveryStatus
@@ -2873,7 +2902,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     const groups = new Map<string, { key: string; primary: ResearchNotification; recovered: boolean }>();
     for (const notification of monitor?.notifications || []) {
       if (ACTION_NOTIFICATION_KINDS.has(notification.kind)) continue;
-      const key = notification.createdAt.slice(0, 10);
+      const key = activityDay(notification.createdAt) || notification.id;
       const existing = groups.get(key);
       if (!existing) {
         groups.set(key, { key, primary: notification, recovered: notification.kind === "scan_recovered" });
@@ -3211,7 +3240,9 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     const hydrationTimer = window.setTimeout(() => {
       let savedLocale:string|null=null;
       try{savedLocale = window.localStorage.getItem(demo ? "pi-demo-locale" : "pi-locale")}catch{/* Server identity works without local storage. */}
-      if (savedLocale === "en" || savedLocale === "zh") applyLocale(savedLocale);
+      const previewLocale=demo ? new URL(window.location.href).searchParams.get("lang") : null;
+      if (previewLocale==="zh" || previewLocale==="en") applyLocale(previewLocale);
+      else if (savedLocale === "en" || savedLocale === "zh") applyLocale(savedLocale);
     }, 0);
 
     (startup ? Promise.resolve(startup) : readWorkspaceStartup(demo, abort.signal))
@@ -3447,7 +3478,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       window.clearTimeout(timer);
       window.removeEventListener("online",read);
     };
-  }, [activeSpace.id, learningMonitorWake, reloadSavedMonitor, spaceLinkBlocked]);
+  }, [activeSpace.id, learningMonitorWake, reloadSavedMonitor, spaceLinkBlocked, setMonitor]);
 
   useEffect(() => {
     if (!toast) return;
@@ -3463,7 +3494,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         : current);
     }, monitor.retryAfterMinutes * 60_000);
     return () => window.clearTimeout(timer);
-  }, [monitor?.retryAfterMinutes, monitor?.throttled]);
+  }, [monitor?.retryAfterMinutes, monitor?.throttled, setMonitor]);
 
   useEffect(() => {
     const startedAt = activeScanJob?.startedAt;
@@ -3780,7 +3811,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       observer.disconnect();
       dwellTimers.forEach((timer) => window.clearTimeout(timer));
     };
-  }, [activeSpace.id, monitor?.papers, view]);
+  }, [activeSpace.id, monitor?.papers, view, setMonitor]);
 
   useEffect(() => {
     if (view !== "today" || !todayPaperIdentity || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
@@ -3975,6 +4006,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   };
 
   const switchSpace = (space: Space) => {
+    if(space.id===activeSpaceId){setSpaceDialog(false);return;}
     paperNetworkSpaceRef.current = space.id;
     learningRequestRef.current += 1;
     learningPaperRequestRef.current += 1;
@@ -3989,6 +4021,11 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     // workspace may remain visible.
     savedMonitorReadRef.current?.controller.abort();
     setMonitor(null);
+    monitorSpaceRef.current = null;
+    setSavingPreferences(false);
+    setSourceSettingsOpen(false);
+    setVenueDraft("");
+    setAuthorDraft("");
     setMonitorLoadFailed(false);
     setReloadingMonitor(false);
     setMonitorRequest(null);
@@ -4153,10 +4190,10 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       setToast(locale === "zh" ? "研究空间尚未连接，请刷新页面后再试" : "The research space is not connected yet. Refresh the page and try again.");
       return;
     }
-    const isCurrentSpace = () => monitorSpaceRef.current === spaceId;
+    const isCurrentSpace = () => currentMonitorVisit() && monitorSpaceRef.current === spaceId;
     const updateMonitor = (next: MonitorState) => { if (isCurrentSpace()) setMonitor(next); };
     if(!dailyVisit && modelConnectionState==="unconfigured" && !modelCredentialSource){
-      setModelSettingsError(locale==="zh"?"扫描尚未开始。连接 ChatGPT 使用站点额度，或验证个人密钥后再扫描。":"Scan has not started. Connect your account or verify a personal key, then start the scan.");setModelSettingsOpen(true);return;
+      setModelSettingsError(locale==="zh"?`扫描尚未开始。${firstScanDescription}`:`Scan has not started. ${firstScanDescription}`);setModelSettingsOpen(true);return;
     }
     monitorActionRef.current.add(spaceId);
     setMonitorRequest(dailyVisit ? "automatic" : "manual");
@@ -4187,7 +4224,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       if (!response.ok || !data.monitor) throw new Error(data.error || data.monitor?.error || data.monitor?.scanJob?.error || "scan unavailable");
       if (data.monitor.scanJob && isCurrentSpace()) setDesignInvitation(current=>current===spaceId?"":current);
       if (!dailyVisit && data.monitor.status === "idle") {
-        setToast(locale === "zh" ? "当前没有可接续的候选评审。" : "No candidate review is waiting to continue.");
+        if (isCurrentSpace()) setToast(locale === "zh" ? "当前没有可接续的候选评审。" : "No candidate review is waiting to continue.");
         return;
       }
       if (data.monitor.throttled && !dailyVisit && isCurrentSpace()) setToast(t.manualCooling);
@@ -4204,6 +4241,18 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       if (isCurrentSpace()) setMonitorRequest(current=>current===(dailyVisit?"automatic":"manual")?null:current);
     }
   };
+
+  const firstScanButton=<button type="button" className="pi-first-primary"
+    disabled={modelConnectionState==="checking"||(!needsFirstModel&&(!monitor||monitorLoadFailed||monitoring||analysisBudgetBlocked||manualCooldownBlocked))}
+    onClick={()=>{if(needsFirstModel){setMobileNav(false);setModelSettingsOpen(true)}else void runManualMonitor()}}>
+    {modelConnectionState==="checking"?(locale==="zh"?"正在检查模型":"Checking model"):
+      needsFirstModel?(locale==="zh"?"设置扫描模型":"Set up a model"):(locale==="zh"?"开始首次扫描":"Start first scan")}</button>;
+  const firstScanPrompt=showCreatedSpace?null:
+    awaitingFirstScan&&monitor&&!monitorLoadFailed&&!automaticSearchSelected&&todayDiscoveryState==="idle"
+      ?<div className="pi-digest-empty pi-review-result pi-first-return">
+        <p>{firstScanDescription}</p>
+        {firstScanButton}
+      </div>:undefined;
 
   const checkTodayMonitor = useEffectEvent(() => {
     if (monitoring || monitorActionRef.current.has(activeSpace.id) || monitorSpaceRef.current !== activeSpace.id) return;
@@ -4251,7 +4300,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         signal: AbortSignal.timeout(50_000),
       });
       const data = await response.json() as { monitor?: MonitorState; code?:string };
-      if (monitorSpaceRef.current !== spaceId) return;
+      if (!currentMonitorVisit() || monitorSpaceRef.current !== spaceId) return;
       if (data.code === "connect_required") { setSpaceSection("identity");setSpaceDialog(true);return; }
       if (!response.ok || !data.monitor || data.monitor.automation?.userEnabled !== enabled) throw new Error(data.code || "setting_save_failed");
       setMonitor(data.monitor);
@@ -4263,13 +4312,14 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         ? (locale === "zh" ? "后台模型余额仍不足。补充余额后可在这里恢复自动搜索。" : "The background model still has insufficient credit. Add credit, then resume here.")
         : code === "background_model_unavailable" ? (locale === "zh" ? "后台模型尚未配置，暂时无法恢复自动搜索。" : "Configure the background model before resuming automatic search.")
         : (locale === "zh" ? "自动搜索设置保存失败，请重试" : "Could not save automatic search. Try again.");
-      if (monitorSpaceRef.current === spaceId) setToast({tone:"error", message});
+      if (currentMonitorVisit() && monitorSpaceRef.current === spaceId) setToast({tone:"error", message});
     } finally {
-      setSavingPreferences(false);
+      if(currentMonitorVisit())setSavingPreferences(false);
     }
   };
 
   const openSourceSettings = () => {
+    sourceEdit.current++;
     setSourceSection("suggested");
     openedVenueDraft.current = (monitor?.preferences?.priorityVenues || []).join("\n");
     setVenueDraft(openedVenueDraft.current);
@@ -4283,47 +4333,37 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     const priorityVenues = venueDraft.split(/\r?\n/).map((venue) => venue.trim()).filter(Boolean);
     const trackedAuthors = authorDraft.split(/\r?\n/).map((author) => author.trim()).filter(Boolean);
     if (!reset && !priorityVenues.length) return;
+    const revision=sourceEdit.current;
     setSavingPreferences(true);
-    let stopPolling: (() => void) | null = null;
     try {
       const response = await fetch("/api/monitor", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spaceId: activeSpace.id, priorityVenues: venueDraft !== openedVenueDraft.current ? priorityVenues : undefined, trackedAuthors, explorationMode: explorationDraft, reset, rescan }),
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ spaceId:activeSpace.id, priorityVenues:venueDraft!==openedVenueDraft.current?priorityVenues:undefined,
+          trackedAuthors, explorationMode:explorationDraft, reset }),
+        signal:AbortSignal.timeout(45_000),
       });
       const data = await response.json() as { monitor?: MonitorState };
+      if(!currentMonitorVisit())return;
       if (!response.ok || !data.monitor) throw new Error("preference update failed");
       setMonitor(data.monitor);
-      setVenueDraft((data.monitor.preferences?.priorityVenues || []).join("\n"));
-      setAuthorDraft((data.monitor.preferences?.trackedAuthors || []).join("\n"));
-      setSourceSettingsOpen(false);
-      setToast({ tone: "success", message: reset ? (locale === "zh" ? "已恢复默认关注来源" : "Default sources restored") : t.sourcesSaved });
-      if (!rescan) return;
-      setMonitorRequest("manual");
-      stopPolling = startMonitorPolling(activeSpace.id, setMonitor);
-      const scanResponse = await fetch("/api/monitor", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spaceId: activeSpace.id, trigger: "manual", action: "start" }),
-      });
-      const scanData = await scanResponse.json() as { monitor?: MonitorState };
-      if (scanData.monitor) {
-        setMonitor(scanData.monitor);
-        if (scanData.monitor.leaseOwner !== false && !scanData.monitor.alreadyRunning
-          && !["ready", "error"].includes(scanData.monitor.status)) {
-          await advanceMonitorPipeline(activeSpace.id, scanData.monitor, setMonitor);
-        } else if (!["ready", "error"].includes(scanData.monitor.status)) {
-          stopPolling?.();
-          stopPolling = null;
-          await followMonitorPipeline(activeSpace.id, scanData.monitor, setMonitor);
-        }
+      openedVenueDraft.current=(data.monitor.preferences?.priorityVenues||[]).join("\n");
+      if(revision===sourceEdit.current){
+        setSourceSettingsOpen(false);
+        setToast({ tone:"success", message:reset?(locale==="zh"?"已恢复默认关注来源":"Default sources restored"):t.sourcesSaved });
+      }else{
+        setToast(locale==="zh"?"已保存上次提交的来源。新修改仍待保存。":"Previous sources saved. Save your latest changes separately.");
+      }
+      if(rescan){
+        // Another tab or a scheduled scan may have used the allowance while
+        // this editor was open. Check the server's new state after saving.
+        const reason=savedSourceScanRestriction(data.monitor,locale);
+        if(reason)setToast(locale==="zh"?`关注来源已保存。${reason}。`:`Followed sources saved. ${reason}.`);
+        else void runManualMonitor();
       }
     } catch {
-      setToast({tone:"error", message:locale === "zh" ? "来源设置未能完成，请重试" : "Source settings could not be updated; retry"});
+      if(currentMonitorVisit())setToast({tone:"error",message:locale==="zh"?"未能确认来源已保存，请检查后重试":"Could not confirm the save. Check the sources and try again."});
     } finally {
-      stopPolling?.();
-      if (rescan) setMonitorRequest(current=>current==="manual"?null:current);
-      setSavingPreferences(false);
+      if(currentMonitorVisit())setSavingPreferences(false);
     }
   };
 
@@ -4676,6 +4716,21 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     openWorkbook(trackId,undefined,undefined,workbookId,target);
   };
 
+  const returnFromPractice=(focusResults=false)=>{
+    if(!comparisonPractice?.track)return;
+    const origin=comparisonPractice.returnTo?readWorkspaceLocation(comparisonPractice.returnTo):null;
+    const target:WorkspaceLocation=origin?.view==="workbook"&&origin.space===activeSpace.id&&origin.id===comparisonPractice.track
+      ? origin
+      : {view:"workbook",id:comparisonPractice.track,space:activeSpace.id,workbookId:comparisonPractice.workbookId,
+         workbookPanel:"task",from:"today",returnTo:workspaceHash({view:"today",space:activeSpace.id})};
+    const hash=workspaceHash(focusResults?{...target,workbookPanel:"task",workbookFocus:"practice-results"}:target);
+    rememberCurrentLocation();
+    // Saving may also replace the current exercise URL. Restore the new
+    // entry directly so its screen cannot wait on a browser hash event.
+    if(window.location.hash!==hash)window.history.pushState({piView:"workbook"},"",hash);
+    requestLocationRestore();
+  };
+
   const returnFromWorkbook=async()=>{
     if(workbookReturnView!=="thread-detail"){navigate(workbookReturnView);return;}
     const hash=window.location.hash,spaceId=activeSpace.id;
@@ -4701,7 +4756,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     if(!location.track||!paperId||readingComparisonBusy)return;
     setReadingComparisonBusy(true);
     try{
-      const response=await fetch('/api/research-workbook?'+new URLSearchParams({spaceId,trackId:location.track,selection:'1',focus:workbookPaperFocus,paperId}),{signal:AbortSignal.timeout(20000)});
+      const response=await fetch(...workbookLookup({spaceId,trackId:location.track,mode:'selection',
+        canonicalIds:[],focus:workbookPaperFocus,paperId},AbortSignal.timeout(20000)));
       if(!response.ok)throw Error();
       const data=await response.json() as {workbook:WorkbookState};
       if(paperNetworkSpaceRef.current!==spaceId||window.location.hash!==hash)return;
@@ -4832,6 +4888,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         body: JSON.stringify({ spaceId: activeSpace.id, importId: importDraft.id, action, analysis: importDraft.analysis }),
       });
       const data = await response.json() as { import?: ResearchImportRecord | null; error?: string };
+      if(!currentMonitorVisit())return;
       if (!response.ok || !data.import) throw new Error(data.error || "save failed");
       setResearchImports((current) => action === "discard" ? current.filter((item) => item.id !== data.import!.id) : [data.import!, ...current.filter((item) => item.id !== data.import!.id)]);
       if (action === "confirm") {
@@ -5529,6 +5586,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       </article>;
     })}</div>
   </section> : null;
+  const preprintDateOnly = dateDescribesPreprint(selectedMonitorPaper);
+  const journalLabel = !preprintDateOnly && !/\b(?:proceedings|workshop|conference|symposium|congress)\b/iu.test(selectedMonitorPaper?.venue||"");
   const paperSourceUrl = selectedMonitorPaper?.journalDoi ? "https://doi.org/" + selectedMonitorPaper.journalDoi
     : paperFigureSource?.sourceNote === "public_pdf" ? paperFigureSource.sourceUrl
     : /^https?:\/\//i.test(selectedMonitorPaper?.url || "") ? selectedMonitorPaper?.url
@@ -5727,6 +5786,21 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
               <strong>{mapReadIssue === "busy" ? (locale === "zh" ? "研究数据暂时繁忙" : "Research storage is busy") : mapReadIssue==="timeout" ? (locale==="zh"?"读取路线超时":"Loading routes timed out") : mapReadIssue==="access" ? (locale==="zh"?"当前会话无法读取这个空间":"This session cannot access this space") : (locale === "zh" ? "研究路线暂未载入" : "Research routes could not load")}</strong>
               <button type="button" onClick={() => setMapReadRevision(value => value + 1)}>{locale === "zh" ? "重试读取路线" : "Retry loading routes"}</button>
             </section>;
+  // Create the event handlers at the workspace level so rendering a route
+  // never has to invoke a callback that reads or changes navigation state.
+  const routeActions = {
+    compare:(context:GraphTaskContext)=>{if(selectedThread)openWorkbook(selectedThread.id,context)},
+    resume:(id:string,check:boolean)=>{if(selectedThread)resumeRouteComparison(selectedThread.id,id,check)},
+    ask:()=>{if(selectedThread)askAboutResearchRoute(selectedThread,"follow-up")},
+    searchGap:()=>{if(selectedThread)void scanResearchRouteGap(selectedThread)},
+    searchProblem:()=>{if(selectedThread)void scanResearchProblemGap(selectedThread)},
+    judgment:()=>{
+      const saved=routeComparison.overview?.savedJudgment;
+      if(selectedThread&&saved)openWorkbook(selectedThread.id,undefined,undefined,saved.id,{workbookPanel:"evidence"});
+    },
+    propose:()=>{if(selectedThread)void proposeResearchRouteEvolution(selectedThread)},
+    decide:(id:string,decision:"confirm"|"dismiss")=>{if(selectedThread)void decideResearchRouteEvolution(selectedThread,id,decision)},
+  };
   const renderRouteTask = (thread: ResearchTrack, compact = false) => <DeferredWorkspacePanel locale={locale}>
     <RouteStart key={thread.id} task={routeComparison} selection={routeSelection} locale={locale} compact={compact}
       question={researchProblemState?.problem?.status==="active"?researchProblemState.problem.question:undefined}
@@ -5736,8 +5810,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         requestAnimationFrame(()=>requestAnimationFrame(()=>document.querySelector<HTMLInputElement>(".pi-materials-search input")?.focus()));
       }}
       onTasks={()=>setResearchRouteTab("problem","tasks")}
-      onCompare={context=>openWorkbook(thread.id,context)}
-      onResume={(id,check)=>resumeRouteComparison(thread.id,id,check)}/>
+      onCompare={routeActions.compare}
+      onResume={routeActions.resume}/>
   </DeferredWorkspacePanel>;
   const currentRouteNotice = routeNotice?.spaceId === activeSpace.id && routeNotice.trackId === selectedThread?.id ? routeNotice : null;
   const renderDiscoverySwitch = (track: ResearchTrack, inList = false) => {
@@ -5792,13 +5866,13 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         <ResearchSynthesisWorkbench
           synthesis={researchSynthesis} stage={researchSynthesisStage} error={researchSynthesisError} locale={locale} figureSpaceId={demo ? undefined : activeSpace.id}
           savedQuestion={researchProblemState?.problem?.status === "active" ? researchProblemState.problem.question : undefined}
-          onAsk={() => askAboutResearchRoute(thread, "follow-up")} onEditQuestion={() => open("question")}
+          onAsk={routeActions.ask} onEditQuestion={() => open("question")}
           reviewStages={Object.fromEntries(historyPapers.map(paper => [paper.id, paper.qualityStage]))}
           onMaterials={() => setResearchRouteTab("evidence")} onPaper={id => void openRoutePaper(id)}
           onRefresh={() => void refreshResearchSynthesis(thread)} onRetryRead={() => setSynthesisReadRevision(value => value + 1)}
-          onScanGap={() => void scanResearchRouteGap(thread)} />
+          onScanGap={routeActions.searchGap} />
         {saved?.decision && <RouteSavedJudgment saved={saved} locale={locale}
-          onOpen={() => openWorkbook(thread.id, undefined, undefined, saved.id, { workbookPanel: "evidence" })} />}
+          onOpen={routeActions.judgment} />}
       </div>;
     } else if (page === "tasks" || page === "question") {
       content = <div id="route-problem-details">
@@ -5810,7 +5884,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
           error={researchProblemError} locale={locale} editing={page === "question"}
           onEdit={() => open("question")} onSynthesis={() => open("judgment")}
           onDraft={() => void draftResearchProblem()} onConfirm={draft => void confirmResearchProblem(draft)}
-          onAssess={() => void assessResearchProblem()} onScanProblem={() => void scanResearchProblemGap(thread)}
+          onAssess={() => void assessResearchProblem()} onScanProblem={routeActions.searchProblem}
           onUpdateAction={(id, status) => void updateResearchProblemAction(id, status)}
           onExecuteAction={item => void executeResearchProblemAction(item)} />
       </div>;
@@ -5833,7 +5907,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
           <DeferredWorkspacePanel locale={locale}>
             <RouteEvolutionWorkbench track={thread} locale={locale} action={mapAction} formatNotificationTime={formatNotificationTime}
               notice={currentRouteNotice?.area === "scope" ? currentRouteNotice : undefined}
-              onPaper={id=>void openRoutePaper(id,"thread-detail")} onPropose={() => void proposeResearchRouteEvolution(thread)} onDecision={(id, decision) => void decideResearchRouteEvolution(thread, id, decision)} />
+              onPaper={id=>void openRoutePaper(id,"thread-detail")} onPropose={routeActions.propose} onDecision={routeActions.decide} />
           </DeferredWorkspacePanel>
           <RouteDiscoveryRecords key={thread.id} locale={locale} lastScan={thread.discoveryEffect?.lastScannedAt} needsAttention={["retryable","degraded"].includes(researchRouteOperationalStatus(thread))}>
             {selectedThreadChanges.length > 0 && <section>
@@ -5856,17 +5930,17 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   };
   return (
     <div className="v2-app pi-workspace pi-product">
-      <a className="pi-skip-link" href="#workspace-content" onClick={event => { event.preventDefault(); document.getElementById("workspace-content")?.focus(); }}>{locale === "zh" ? "跳到主要内容" : "Skip to content"}</a>
-      <aside className={"v2-sidebar " + (mobileNav ? "open" : "")} data-pi-dialog={mobileNav ? "mobile" : undefined} role={mobileNav ? "dialog" : undefined} aria-modal={mobileNav ? true : undefined} aria-label={locale === "zh" ? "功能导航" : "Workspace navigation"} tabIndex={-1}>
+      <a className="pi-skip-link" href="#workspace-content" onClick={event => { event.preventDefault(); focusWorkspaceContent(); }}>{locale === "zh" ? "跳到主要内容" : "Skip to content"}</a>
+      <div className={"v2-sidebar " + (mobileNav ? "open" : "")} data-pi-dialog={mobileNav ? "mobile" : undefined} role={mobileNav ? "dialog" : "complementary"} aria-modal={mobileNav ? true : undefined} aria-label={locale === "zh" ? "功能导航" : "Workspace navigation"} tabIndex={-1}>
         <div className="v2-logo"><span className="v2-product-mark"><Image src="/pi-research-mark.png" width={38} height={32} alt="Pi Research logo" priority /></span><div><strong>Pi Research</strong><small>RESEARCH AGENT</small></div><button type="button" aria-label={t.close} onClick={() => setMobileNav(false)}>×</button></div>
-        <button className="v2-space-switch" type="button" aria-haspopup="dialog"
-          aria-label={locale === "zh" ? `切换或管理研究空间 · ${defaultSpaceName(activeSpace.name, locale)}` : `Switch or manage workspaces · ${defaultSpaceName(activeSpace.name, locale)}`}
-          title={locale === "zh" ? "切换或管理研究空间" : "Switch or manage workspaces"} onClick={() => { setMobileNav(false); setSpaceDialog(true); }}>
-          <span className={"v2-space-avatar " + activeSpace.accent}>{initials(activeSpace.name)}</span>
-          <span><small>{locale === "zh" ? "切换或管理空间" : "Switch or manage space"}</small><strong>{defaultSpaceName(activeSpace.name, locale)}</strong></span>
+        <button className="v2-space-switch" type="button" {...dialogButton}
+          aria-label={locale === "zh" ? `切换或管理研究空间 · ${activeSpaceTitle}` : `Switch or manage workspaces · ${activeSpaceTitle}`}
+          title={activeSpaceTitle} onClick={() => { setMobileNav(false); setSpaceDialog(true); }}>
+          <span className={"v2-space-avatar " + activeSpace.accent}>{initials(activeSpaceTitle)}</span>
+          <span><small>{locale === "zh" ? "切换或管理空间" : "Workspaces"}</small><strong>{activeSpaceTitle}</strong></span>
           <b>⌄</b>
         </button>
-        <nav className="v2-nav" aria-label="Primary navigation">
+        <nav className="v2-nav" aria-label={locale === "zh" ? "主导航" : "Primary navigation"}>
           <p>{t.researchRadar}</p>
           {navItems.slice(0, 2).map((item) => (
             <button type="button" key={item.id} className={activeNav === item.id ? "active" : ""} aria-current={activeNav === item.id ? "page" : undefined} onClick={() => navigatePrimary(item.id)}>
@@ -5882,13 +5956,13 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         </nav>
 
         <div className="v2-sidebar-bottom">
-          {!demo&&<button type="button" className="v2-demo-entry" onClick={()=>{setMobileNav(false);setSpaceSection("identity");setSpaceDialog(true)}}><InterfaceIcon name="workspace"/><strong>{locale==="zh"?"账号与退出":"Account & sign out"}</strong><b>›</b></button>}
-          {demo ? <button type="button" className="v2-demo-entry" onClick={() => window.location.assign("/")}><InterfaceIcon name="workspace" /><strong>返回正式工作区</strong><b>↗</b></button> : <a className="v2-demo-entry" href="/demo"><InterfaceIcon name="demo" /><strong>{locale === "zh" ? "演示空间" : "Demo workspace"}</strong><b>↗</b></a>}
-          <button className={`v2-openai-state ${modelConnectionState}`} type="button" onClick={() => { setMobileNav(false); setModelSettingsOpen(true); }} aria-label={locale === "zh" ? "打开 AI 模型设置" : "Open AI model settings"}><i /><span><strong>{demo ? (locale === "zh" ? "演示模式" : "Demo mode") : modelConnectionState === "connected" ? modelConnectionCopy.detail : modelConnectionCopy.title}</strong><small>{demo ? (locale === "zh" ? "查看模型设置" : "View model settings") : modelConnectionState === "connected" ? (locale === "zh" ? "模型设置 · 已连接" : "Model settings · Connected") : modelConnectionCopy.detail}</small></span><b>›</b></button>
+          {!demo&&<button type="button" className="v2-demo-entry" {...dialogButton} onClick={()=>{setMobileNav(false);setSpaceSection("identity");setSpaceDialog(true)}}><InterfaceIcon name="workspace"/><strong>{locale==="zh"?"账号与退出":"Account & sign out"}</strong><b>›</b></button>}
+          {demo ? <button type="button" className="v2-demo-entry" onClick={() => window.location.assign("/")}><InterfaceIcon name="workspace" /><strong>{locale === "zh" ? "返回正式工作区" : "Back to workspace"}</strong><b>↗</b></button> : <a className="v2-demo-entry" href="/demo"><InterfaceIcon name="demo" /><strong>{locale === "zh" ? "演示空间" : "Demo workspace"}</strong><b>↗</b></a>}
+          <button className={`v2-openai-state ${modelConnectionState}`} type="button" {...dialogButton} onClick={() => { setMobileNav(false); setModelSettingsOpen(true); }} aria-label={locale === "zh" ? "打开 AI 模型设置" : "Open AI model settings"}><i /><span><strong>{demo ? (locale === "zh" ? "演示模式" : "Demo mode") : modelConnectionState === "connected" ? modelConnectionCopy.detail : modelConnectionCopy.title}</strong><small>{demo ? (locale === "zh" ? "查看模型设置" : "View model settings") : modelConnectionState === "connected" ? (locale === "zh" ? "模型设置 · 已连接" : "Model settings · Connected") : modelConnectionCopy.detail}</small></span><b>›</b></button>
         </div>
-      </aside>
+      </div>
 
-      <div className="v2-main" id="workspace-content" tabIndex={-1}>
+      <div className="v2-main" id="workspace-content">
         {navigationIssue && <section className="pi-navigation-notice" role="alert" tabIndex={-1}>
           <strong>{navigationIssue==="missing"?(locale==="zh"?"暂时找不到这条研究路线":"This research route is unavailable"):(locale==="zh"?"论文暂时无法读取":"This paper could not be loaded")}</strong>
           <p>{locale==="zh"?"已有内容保留，你可以重试或返回当前空间。":"Saved content is preserved. Retry or return to your workspace."}</p>
@@ -5900,10 +5974,11 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         </section>}
 
         <header className="v2-topbar">
-          <button className="v2-mobile-menu" type="button" aria-label="Menu" onClick={() => setMobileNav(true)}>≡</button>
-          <div className="v2-breadcrumb"><span>{defaultSpaceName(activeSpace.name, locale)}</span><b>/</b><strong>{navItems.find((item) => item.id === activeNav)?.label}</strong>{["paper-detail", "thread-detail", "workbook"].includes(view) && <><b>/</b><span className="pi-breadcrumb-detail"><MathText inline>{view === "paper-detail" ? (locale === "zh" ? "论文详情" : "Paper details") : view === "workbook" ? (locale === "zh" ? "论文比较" : "Paper comparison") : (locale === "zh" ? selectedThread?.titleZh : selectedThread?.titleEn)}</MathText></span></>}</div>
+          <button className="v2-mobile-menu" type="button" aria-label={locale === "zh" ? "菜单" : "Menu"} aria-expanded={mobileNav} {...dialogButton} onClick={() => setMobileNav(true)}>≡</button>
+          <div className="v2-breadcrumb"><span>{activeSpaceTitle}</span><b>/</b><strong>{navItems.find((item) => item.id === activeNav)?.label}</strong>{["paper-detail", "thread-detail", "workbook"].includes(view) && <><b>/</b><span className="pi-breadcrumb-detail"><MathText inline>{view === "paper-detail" ? (locale === "zh" ? "论文详情" : "Paper details") : view === "workbook" ? (locale === "zh" ? "论文比较" : "Paper comparison") : (locale === "zh" ? selectedThread?.titleZh : selectedThread?.titleEn)}</MathText></span></>}</div>
           <div className="v2-top-actions">
-            <button className="v2-ask-trigger v2-command-trigger" type="button" aria-label={t.askPi} title={`${t.askPi} · Ctrl+K / ⌘K`} onClick={openContextualAsk}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M8 9h8M8 13h5"/></svg><span className="v2-command-copy"><strong>{t.askPi}</strong></span><kbd aria-hidden="true">Ctrl K</kbd></button>
+            {demo && <span className="pi-demo-label">{locale === "zh" ? "演示" : "Demo"}</span>}
+            <button className="v2-ask-trigger v2-command-trigger" type="button" aria-label={t.askPi} title={`${t.askPi} · Ctrl+K / ⌘K`} {...dialogButton} onClick={openContextualAsk}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M8 9h8M8 13h5"/></svg><span className="v2-command-copy"><strong>{t.askPi}</strong></span><kbd aria-hidden="true">Ctrl K</kbd></button>
             {pendingActionNotifications.length > 0 && <button className="v2-alert-link" type="button" aria-label={`${locale === "zh" ? "待处理研究提醒" : "Pending research alerts"}: ${pendingActionNotifications.length}`} onClick={() => openTodaySurface("records")}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></svg><span>{locale === "zh" ? "提醒" : "Alerts"}</span><b>{pendingActionNotifications.length > 99 ? "99+" : pendingActionNotifications.length}</b></button>}
             <div className="v2-language" role="group" aria-label={locale === "zh" ? "界面语言" : "Interface language"}><button className={locale === "zh" ? "active" : ""} aria-pressed={locale === "zh"} type="button" onClick={() => setLocale("zh")}>中文</button><button className={locale === "en" ? "active" : ""} aria-pressed={locale === "en"} type="button" onClick={() => setLocale("en")}>EN</button></div>
           </div>
@@ -5923,7 +5998,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                 <button type="button" onClick={()=>{setDesignInvitation("");navigatePrimary("threads")}}>{locale==="zh"?"设计第一条研究路线":"Design your first research route"}</button>
               <button onClick={()=>setDesignInvitation("")}>{locale==="zh"?"先逛逛":"Explore first"}</button></div>
               {workspaceSession?.mode!=="account"&&<button type="button" className="pi-first-identity"
-                onClick={()=>{setSpaceSection("identity");setSpaceDialog(true)}}>{locale==="zh"?"仅此浏览器可访问 · 连接账号":"Browser access only · connect account"}</button>}
+                {...dialogButton} onClick={()=>{setSpaceSection("identity");setSpaceDialog(true)}}>{locale==="zh"?"仅此浏览器可访问 · 连接账号":"Browser access only · connect account"}</button>}
             </aside>}
             {todaySurface!=="home"&&monitorReadNotice}
             <section className="pi-home-heading">
@@ -5944,20 +6019,28 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                     onChange={id=>{if(id!==todayEdition)navigate("today",undefined,{panel:todaySurface,todayEdition:id||undefined});}}/>}
                 {todaySurface!=="home"&&<a href={workspaceHash({view:"today",space:activeSpace.id,todayEdition:todaySurface==="discovery"?todayEdition||undefined:undefined})}>{locale==="zh"?"返回今日":"Back to Today"}</a>}
                 {todaySurface==="home"?<div className="pi-today-tool-buttons">
-                  <a className="pi-today-tool pi-more-reading-jump" aria-label={todayMoreLabel} title={todayMoreLabel}
+                  <a className="pi-today-tool pi-more-reading-jump" role={moreReadingCount ? undefined : "link"} aria-label={todayMoreLabel} title={todayMoreLabel}
                     aria-disabled={!moreReadingCount||undefined}
                     href={moreReadingCount?workspaceHash({view:"today",space:activeSpace.id,panel:"reading",todayEdition:todayEdition||undefined}):undefined}
                     onClick={event=>{if(moreReadingCount&&!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&focusWorkspaceSection("#today-recommendations"))event.preventDefault();}}>
                     <InterfaceIcon name="list" />
+                    <span className="pi-today-tool-caption" aria-hidden="true">{locale==="zh"?"更多":"More"}</span>
                     {moreReadingCount>0&&<span className="pi-today-more-count" aria-hidden="true">{compactNavCount(moreReadingCount)}</span>}
                   </a>
-                  <a className="pi-today-tool" href={todayDiscoveryHref} aria-label={todayDiscoveryLabel} title={todayDiscoveryLabel}><InterfaceIcon name="activity" /></a>
+                  <a className="pi-today-tool" href={todayDiscoveryHref} aria-label={todayDiscoveryLabel} title={todayDiscoveryLabel}>
+                    <InterfaceIcon name="activity" />
+                    <span className="pi-today-tool-caption" aria-hidden="true">{locale==="zh"?"进度":"Progress"}</span>
+                  </a>
                   <a className="pi-today-tool" href={workspaceHash({view:"today",space:activeSpace.id,panel:"settings"})}
-                    aria-label={locale==="zh"?"设置":"Settings"} title={locale==="zh"?"设置":"Settings"}><InterfaceIcon name="settings" /></a>
-                  <button className="pi-today-tool" type="button" disabled={!shareEditionPapers.length}
+                    aria-label={locale==="zh"?"设置":"Settings"} title={locale==="zh"?"设置":"Settings"}>
+                    <InterfaceIcon name="settings" />
+                    <span className="pi-today-tool-caption" aria-hidden="true">{locale==="zh"?"设置":"Settings"}</span>
+                  </a>
+                  <button className="pi-today-tool" type="button" {...dialogButton} disabled={!shareEditionPapers.length}
                     aria-label={locale==="zh"?"分享本期":"Share edition"} title={locale==="zh"?"分享本期":"Share edition"}
                     onClick={()=>setSnapshotDraft({spaceId:activeSpace.id,kind:"daily",editionId:taskBriefState.brief?.snapshotId,papers:shareEditionPapers})}>
                     <InterfaceIcon name="share" />
+                    <span className="pi-today-tool-caption" aria-hidden="true">{locale==="zh"?"分享":"Share"}</span>
                   </button>
                   <button className="pi-today-tool pi-today-scan-button" type="button"
                     aria-label={todayScanLabel} title={todayScanHint} data-running={todayScanRunning||undefined}
@@ -5965,6 +6048,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                     disabled={!todayScanAvailable||!showTodayScanAction||!monitor||monitoring||analysisBudgetBlocked||(!canResumeActiveScan&&manualCooldownBlocked)}
                     onClick={()=>void runManualMonitor(false,false,canResumeActiveScan?activeScanJob?.id:undefined)}>
                     <InterfaceIcon name={todayScanRunning?"loading":todayScanResumable?"clock":"refresh"} />
+                    <span className="pi-today-tool-caption" aria-hidden="true">{todayScanResumable?(locale==="zh"?"继续":"Resume")
+                      :todayScanRunning?(locale==="zh"?"进行中":"Scan…"):(locale==="zh"?"扫描":"Scan")}</span>
                   </button>
                 </div>:<>
                   {todaySurface==="settings"&&<a href={workspaceHash({view:"today",space:activeSpace.id,panel:"discovery"})}>{todayDiscoveryLabel}</a>}
@@ -5976,7 +6061,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                   {showTodayDiscoveryStatus?<TodayDiscoveryStatus balanceFailure={modelConnectionFailureState(failedScanError)==="balance"} autoSearchOff={automaticSearchPaused} state={todayDiscoveryState} phase={baseScanPhase} trigger={scanTrigger} locale={locale}/>
                     :todayScanAvailable&&todayScanRestriction&&<span title={todayScanRestriction}>{todayScanRestriction}</span>}
                   {showTodayDiscoveryStatus && todayDiscoveryState==="error" && automaticSearchPaused && <button type="button" className="pi-resume-search"
-                    disabled={savingPreferences || !workspaceSession || monitorSpaceRef.current!==activeSpace.id}
+                    disabled={savingPreferences || !workspaceSession || !monitor}
                     onClick={()=>{if(workspaceSession?.mode==="account")void setAutomaticSearch(true);else{setSpaceSection("identity");setSpaceDialog(true)}}}>
                     {savingPreferences?(locale==="zh"?"正在恢复…":"Resuming…"):workspaceSession?.mode==="account"?(locale==="zh"?"恢复自动搜索":"Resume automatic search"):(locale==="zh"?"连接账号以恢复自动搜索":"Connect an account to resume automatic search")}
                   </button>}
@@ -6005,7 +6090,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
             {todaySurface==="discovery"&&<QualityReviewStatus monitor={monitor} locale={locale} phase={scanPhase} failureMessage={monitorFailureMessage(failedScanError, locale)} formatTime={formatMonitorDate} onOpenPaper={id => void openRoutePaper(id, "today")} onContinueReview={() => void runManualMonitor(true)} reviewDisabled={demo || !monitor || scanIsActive || monitoring || analysisBudgetBlocked} />}
             {todaySurface === "settings" && !demo && !workspaceLoadFailed && <section className="v2-monitor-panel">
               <label><input type="checkbox" role="switch" checked={automaticSearchSelected} aria-describedby="pi-automatic-search-state"
-                disabled={!monitor?.automation || savingPreferences || monitorSpaceRef.current !== activeSpace.id || (!automaticSearchSelected && workspaceSession?.mode!=="account")}
+                disabled={!monitor?.automation || savingPreferences || (!automaticSearchSelected && workspaceSession?.mode!=="account")}
                 onChange={event => void setAutomaticSearch(event.target.checked)} /> {locale === "zh" ? "本空间自动搜索" : "Automatic search for this space"}</label>
               <small id="pi-automatic-search-state" role="status">
                 {!monitor?.automation ? (locale==="zh"?"暂时无法确认自动搜索状态":"Checking automatic search settings")
@@ -6019,7 +6104,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                 <button type="button" disabled={savingPreferences} onClick={()=>void setAutomaticSearch(true)}>
                   {modelHold?(locale==="zh"?"恢复自动搜索":"Resume automatic search"):(locale==="zh"?"改为每日检索":"Switch to daily search")}
                 </button>}
-              {workspaceSession?.mode!=="account"&&<button onClick={()=>{setSpaceSection("identity");setSpaceDialog(true)}}>{locale==="zh"?"连接账号以开启后台搜索":"Connect an account for background search"}</button>}
+              {workspaceSession?.mode!=="account"&&<button {...dialogButton} onClick={()=>{setSpaceSection("identity");setSpaceDialog(true)}}>{locale==="zh"?"连接账号以开启后台搜索":"Connect an account for background search"}</button>}
             </section>}
             {todaySurface==="settings" && !workspaceLoadFailed && activeSpaceSupportsLearning && <ResearchMaintenance key={`maintenance:${activeSpace.id}`} spaceId={activeSpace.id} locale={locale} />}
             {todaySurface==="settings" && !workspaceLoadFailed && activeSpaceSupportsLearning && <EmailSubscription key={`email:${activeSpace.id}`} spaceId={activeSpace.id} locale={locale} />}
@@ -6035,7 +6120,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                 <div className="v2-monitor-intro"><p className="v2-kicker">{locale === "zh" ? "论文发现" : "PAPER DISCOVERY"}</p><h2>{locale === "zh" ? "论文扫描" : "Paper scan"}</h2><p>{locale === "zh" ? "近 14 天 · 近 6 个月 · 近 5 年" : "14 days · 6 months · 5 years"}</p></div>
                 <div className="v2-monitor-actions">
                   <span className={"v2-monitor-status " + (scanIsActive ? "scanning" : monitor?.status || "idle")}><i />{!monitor ? (locale === "zh" ? "正在读取已有内容" : "Loading saved content") : scanIsActive ? scanPhase : monitor?.status === "error" ? t.scanError : monitor?.status === "ready" ? monitorReadyLabel : t.neverScanned}</span>
-                  <button className="secondary" type="button" onClick={openSourceSettings} disabled={!monitor?.preferences || scanIsActive}>{t.editSources}</button>
+                  <button className="secondary" type="button" {...dialogButton} onClick={openSourceSettings} disabled={!monitor?.preferences || scanIsActive}>{t.editSources}</button>
 <button type="button" onClick={() => void runManualMonitor(false,false,canResumeActiveScan?activeScanJob?.id:undefined)} title={demo ? "演示不执行扫描" : undefined} disabled={demo || !monitor || monitoring || analysisBudgetBlocked || (!canResumeActiveScan && (scanIsActive || manualCooldownBlocked))}>{canResumeActiveScan ? (locale === "zh" ? "从断点继续" : "Resume saved scan") : scanIsActive ? `${t.scanningButton} ${scanProgressLabel}` : analysisBudgetBlocked ? (locale === "zh" ? "明日额度刷新后继续" : "Resume after tomorrow's reset") : manualCooldownBlocked ? (locale === "zh" ? `约 ${monitor?.retryAfterMinutes || 1} 分钟后可再扫描` : `Scan again in about ${monitor?.retryAfterMinutes || 1} min`) : resumeAvailable ? (locale === "zh" ? "从断点继续" : "Resume") : compactScanAvailable ? (locale === "zh" ? "扫描近 14 天" : "Scan latest 14 days") : monitor?.scanJob?.needsRefresh ? (locale === "zh" ? "用新版重新扫描" : "Rescan with new method") : t.scanNow}</button>
                 </div>
               </div>
@@ -6064,7 +6149,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                     {failedScanJob?.nextRetryAt && monitor?.automation?.userEnabled !== false && !monitor?.automation?.paused && !isModelCredentialFailure(failedScanError) && <small>{locale === "zh"
                       ? `Pi 会在 ${formatMonitorDate(failedScanJob.nextRetryAt, locale)} 后自动重试；也可以稍后手动从断点继续。`
                       : `Pi will retry automatically after ${formatMonitorDate(failedScanJob.nextRetryAt, locale)}; you can also resume the checkpoint later.`}</small>}
-                    {isModelCredentialFailure(failedScanError) && <button className="secondary" type="button" onClick={() => { setModelSettingsError(monitorFailureMessage(failedScanError, locale)); setModelSettingsOpen(true); }}>{locale === "zh" ? "检查 Key" : "Check key"}</button>}
+                    {isModelCredentialFailure(failedScanError) && <button className="secondary" type="button" {...dialogButton} onClick={() => { setModelSettingsError(monitorFailureMessage(failedScanError, locale)); setModelSettingsOpen(true); }}>{locale === "zh" ? "检查 Key" : "Check key"}</button>}
                   </div>
                 </details>
               )}
@@ -6326,7 +6411,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
             {selectedThread ? <>
               <header className="v2-route-workspace-head">
                 <div className="pi-route-head-meta">
-                  <p className="v2-kicker">{defaultSpaceName(activeSpace.name, locale)}</p>
+                  <p className="v2-kicker">{activeSpaceTitle}</p>
                   {!demo && renderDiscoverySwitch(selectedThread)}
                 </div>
                 <h1><MathText inline>{locale==="zh"?selectedThread.titleZh:selectedThread.titleEn}</MathText></h1>
@@ -6354,7 +6439,6 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                 onOpen={page => setResearchRouteTab(researchRouteTab, page)} />
               </div>
               {routeSubview ? renderRouteSubview(selectedThread, routeSubview) : <>
-              {researchRouteTab==="evidence"&&renderRouteTask(selectedThread)}
               {researchRouteTab==="problem"&&<DeferredWorkspacePanel locale={locale}><RouteAssessment key={selectedThread.id}
                 track={selectedThread} locale={locale} figureSpaceId={demo ? undefined : activeSpace.id} history={routeReadingPaperIds}
                 question={researchProblemState?.problem?.status==="active"?researchProblemState.problem.question:undefined}
@@ -6413,6 +6497,9 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                       </button>
                     </details>}
                 </div>
+                {/* Keep the add controls above the task. Its lazy fallback and
+                    the loaded question can have very different heights. */}
+                {renderRouteTask(selectedThread)}
                 {view==="thread-detail"&&routeSelection.value.papers.length>0&&<RouteComparisonQuestion
                   key={activeSpace.id+":"+selectedThread.id} locale={locale} selection={routeSelection}/>}
                 {routeSelection.value.papers.length>0&&<details className="pi-route-picked">
@@ -6492,7 +6579,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
             demo={demo}
             locale={locale}
             spaceId={activeSpace.id}
-            spaceName={defaultSpaceName(activeSpace.name, locale)}
+            spaceName={activeSpaceTitle}
             monitorReadNotice={monitorReadNotice}
             labels={t}
             filter={libraryFilter}
@@ -6565,7 +6652,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         )}
         {view === "memory" && (
           <main className="v2-page pi-memory-workspace">
-            <section className="v2-page-head"><h1>{locale === "zh" ? "研究记忆" : "Research memory"}</h1><div className="pi-memory-tools"><button type="button" onClick={openResearchImport}>{locale === "zh" ? "补充资料" : "Add context"}</button><button type="button" onClick={openSourceSettings} disabled={!monitor?.preferences}>{locale === "zh" ? "关注来源" : "Sources"}</button></div></section>
+            <section className="v2-page-head"><h1>{locale === "zh" ? "研究记忆" : "Research memory"}</h1><div className="pi-memory-tools"><button type="button" {...dialogButton} onClick={openResearchImport}>{locale === "zh" ? "补充资料" : "Add context"}</button><button type="button" {...dialogButton} onClick={openSourceSettings} disabled={!monitor?.preferences}>{locale === "zh" ? "关注来源" : "Sources"}</button></div></section>
             <nav className="pi-memory-nav" aria-label={locale==="zh"?"研究记忆分类":"Research memory sections"}>
               {([
                 ["comparisons","比较记录","Saved comparisons"],["reading","阅读笔记","Reading notes"],
@@ -6589,13 +6676,13 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
             </details>}
             {memorySection === "preferences" && <div className="pi-memory-preferences">
 <ResearchPreferencesPanel key={activeSpace.id} spaceId={activeSpace.id} locale={locale} demo={demo} onToggle={updateMemorySignal} onRecords={() => selectMemorySection('reading')} onPaper={id => void openRoutePaper(id, "memory")} />
-              <p className="pi-memory-scope">{locale === "zh" ? "这些记录仅用于当前研究空间。" : "These records belong to this research space."}<button type="button" onClick={() => setSpaceDialog(true)}>{t.switchSpace} →</button></p>
+              <p className="pi-memory-scope">{locale === "zh" ? "这些记录仅用于当前研究空间。" : "These records belong to this research space."}<button type="button" {...dialogButton} onClick={() => setSpaceDialog(true)}>{t.switchSpace} →</button></p>
             </div>}
             <footer className="v2-lab-attribution"><span>{locale === "zh" ? "研究团队" : "Research team"}</span><Image src="/pi-lab-logo.png" width={78} height={25} alt="P&amp;I Lab" /></footer>
           </main>
         )}
 
-        {comparisonPractice?.workbookId&&comparisonPractice.track&&<div hidden={view!=="learn"}><WorkbookPractice active={view==="learn"} key={`${activeSpace.id}:${comparisonPractice.workbookId}`} userId={user.userId} spaceId={activeSpace.id} trackId={comparisonPractice.track} workbookId={comparisonPractice.workbookId} practiceId={comparisonPractice.practiceId} locale={locale} onSaved={()=>setWorkbookRefreshKey(n=>n+1)} onSelect={practiceId=>{setComparisonPractice(current=>current?{...current,practiceId}:current);if(readWorkspaceLocation(window.location.hash).view==="learn")updateWorkspaceHash({practiceId},"replace");}} onOpenPaper={(source,focus)=>void openWorkbookPaper(source,focus,"learn")} onBack={focusResults=>{rememberCurrentLocation();const origin=comparisonPractice.returnTo?readWorkspaceLocation(comparisonPractice.returnTo):null;window.location.hash=origin?.view==="workbook"?(focusResults?workspaceHash({...origin,workbookPanel:"task",workbookFocus:"practice-results"}):comparisonPractice.returnTo!):workspaceHash({view:"workbook",id:comparisonPractice.track,space:activeSpace.id,workbookId:comparisonPractice.workbookId,workbookPanel:"task",...(focusResults?{workbookFocus:"practice-results"}:{}),from:"today",returnTo:workspaceHash({view:"today",space:activeSpace.id})});}}/></div>}
+        {comparisonPractice?.workbookId&&comparisonPractice.track&&<div hidden={view!=="learn"}><WorkbookPractice active={view==="learn"} key={`${activeSpace.id}:${comparisonPractice.workbookId}`} userId={user.userId} spaceId={activeSpace.id} trackId={comparisonPractice.track} workbookId={comparisonPractice.workbookId} practiceId={comparisonPractice.practiceId} locale={locale} onSaved={()=>setWorkbookRefreshKey(n=>n+1)} onSelect={practiceId=>{setComparisonPractice(current=>current?{...current,practiceId}:current);if(readWorkspaceLocation(window.location.hash).view==="learn")updateWorkspaceHash({practiceId},"replace");}} onOpenPaper={(source,focus)=>void openWorkbookPaper(source,focus,"learn")} onBack={returnFromPractice}/></div>}
         {workbookTrackId && <div hidden={view !== "workbook"}><DeferredWorkspacePanel locale={locale}><ResearchWorkbook active={view === "workbook"} refreshKey={workbookRefreshKey} onStartPractice={practiceId=>{const current=readWorkspaceLocation(window.location.hash);if(current.workbookId)navigate("learn",undefined,{workbookId:current.workbookId,track:workbookTrackId||undefined,practiceId,from:"workbook",returnTo:window.location.hash});}} initialWorkbookId={workbookVersionId} onWorkbookChange={id=>{rememberVersion(workbookTrackId,id);const current=readWorkspaceLocation(window.location.hash);if(current.view==="workbook"&&current.id===workbookTrackId)updateWorkspaceHash({workbookId:id},"replace");}} userId={user.userId} key={`${activeSpace.id}:${workbookTrackId}:${JSON.stringify(workbookTask || null)}`} taskContext={workbookTask?.spaceId === activeSpace.id ? workbookTask : undefined} spaceId={activeSpace.id} trackId={workbookTrackId} locale={locale} initialDimension={workbookViewState.dimension} onDimensionChange={dimension=>{setWorkbookViewState(current=>({...current,dimension}));updateWorkspaceHash({workbookDimension:dimension||undefined},'replace');}} initialPanel={workbookViewState.panel} initialFocus={workbookViewState.focus} onViewChange={(panel,focus,history)=>{const back=updateWorkspaceHash({workbookPanel:panel,workbookFocus:focus||undefined},history);if(!back)setWorkbookViewState(current=>({...current,panel,focus}));return back;}} onOpenPaper={(source, focus) => void openWorkbookPaper(source, focus)} onBack={() => void returnFromWorkbook()} /></DeferredWorkspacePanel></div>}
 
         {view === "paper-detail" && selectedMonitorPaper && (
@@ -6603,7 +6690,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
             <button className="v2-back" type="button" onClick={() => navigate(paperReturnView)}>← {paperReturnView === "thread-detail" ? (locale === "zh" ? "返回原路线" : "Return to original route") : paperReturnView === "workbook" ? (locale === "zh" ? "返回原比较项与学习任务" : "Return to comparison and learning task") : paperReturnView === "memory" ? t.memory : paperReturnView === "threads" ? t.threads : paperReturnView === "learn" ? (comparisonPractice?(locale === "zh" ? "返回原核查任务" : "Return to original check"):t.learn) : paperReturnView === "library" ? t.library : t.paperBack}</button>
             {(paperReturnView === "workbook"||paperReturnView==="learn"&&Boolean(comparisonPractice)) && <p className="pi-workbook-error"><strong>{locale === "zh" ? "当前核查：" : "Current check: "}</strong><MathText>{workbookPaperFocus}</MathText></p>}
             {['thread-detail','today'].includes(paperReturnView)&&workbookPaperFocus&&<aside className="pi-paper-study-context"><details><summary><strong>{locale==='zh'?'当前研究问题':'Current research question'}</strong><span>{workbookPaperFocus}</span></summary><p><MathText inline>{workbookPaperFocus}</MathText></p></details><button type="button" disabled={readingComparisonBusy} onClick={()=>void compareFromReading()}>{readingComparisonBusy?(locale==='zh'?'正在核对材料…':'Checking sources…'):(locale==='zh'?'选择论文开始比较':'Choose papers to compare')} →</button></aside>}
-            <section className="v2-paper-head"><div className="v2-paper-top"><span className={`v2-tier-badge ${selectedMonitorPaper.qualityStage === "recommended" ? selectedMonitorPaper.recommendationTier || "browse" : selectedMonitorPaper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{selectedMonitorPaper.qualityStage === "recommended" ? recommendationTierLabel(selectedMonitorPaper.recommendationTier || "browse", locale) : selectedMonitorPaper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(selectedMonitorPaper, locale) : archiveQualityStagePresentation(selectedMonitorPaper.qualityStage, locale).label}</span>{isRecommendationQualityStage(selectedMonitorPaper.qualityStage) && <span>{readDepthLabel(selectedMonitorPaper.readDepth || "focused", locale)} · {selectedMonitorPaper.readMinutes || 15} min</span>}</div><h1><MathText inline>{selectedMonitorPaper.title}</MathText></h1><p>{selectedMonitorPaper.authors}</p><small>{selectedMonitorPaper.venue} · {formatPaperDate(selectedMonitorPaper.publishedAt, locale)}</small></section>
+            <section className="v2-paper-head"><div className="v2-paper-top"><span className={`v2-tier-badge ${selectedMonitorPaper.qualityStage === "recommended" ? selectedMonitorPaper.recommendationTier || "browse" : selectedMonitorPaper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{demo ? (locale === "zh" ? "演示文献" : "Sample paper") : selectedMonitorPaper.analysisSource === "manual_editorial" ? (locale === "zh" ? "人工选编" : "Editorial selection") : selectedMonitorPaper.qualityStage === "recommended" ? recommendationTierLabel(selectedMonitorPaper.recommendationTier || "browse", locale) : selectedMonitorPaper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(selectedMonitorPaper, locale) : archiveQualityStagePresentation(selectedMonitorPaper.qualityStage, locale).label}</span>{isRecommendationQualityStage(selectedMonitorPaper.qualityStage) && <span>{readDepthLabel(selectedMonitorPaper.readDepth || "focused", locale)} · {selectedMonitorPaper.readMinutes || 15} min</span>}</div><h1><MathText inline>{selectedMonitorPaper.title}</MathText></h1><p>{selectedMonitorPaper.authors}</p><small>{[selectedMonitorPaper.venue,preprintDateOnly ? (locale==="zh"?"预印本":"Preprint") : null,formatPaperDate(selectedMonitorPaper.publishedAt, locale)].filter(Boolean).join(" · ")}</small></section>
             {paperReturnView === "learn" && activeLearningState.path && (() => {
               const steps = activeLearningState.path.steps;
               const belongs = (step: LearningPathStep) => [...step.resources, ...(step.supplementaryResources || [])].some(resource => learningResourcePaperId(resource) === selectedMonitorPaper.id);
@@ -6612,13 +6699,13 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
               const focus = step.guidanceStatus === "grounded" && step.resources.some(resource => learningResourcePaperId(resource) === selectedMonitorPaper.id) ? (locale === "zh" ? step.readFocusZh : step.readFocusEn) : "";
               return <aside className="pi-paper-study-context"><span>{activeLearningState.path.target} / <MathText inline>{locale === "zh" ? step.titleZh : step.titleEn}</MathText></span>{focus && <p><strong>{locale === "zh" ? "本次阅读重点：" : "Reading focus: "}</strong><MathText inline>{focus}</MathText></p>}<button type="button" onClick={() => navigate("learn")}>{locale === "zh" ? "返回学习阶段" : "Return to stage"} →</button></aside>;
             })()}
-            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions"><a className="v2-original-link" href={paperSourceUrl || "#"} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{selectedMonitorPaper.journalDoi ? (locale === "zh" ? "期刊原文 · DOI" : "Journal article · DOI") : t.openOriginal}</a>{selectedMonitorPaper.preprintUrl && selectedMonitorPaper.preprintUrl !== paperSourceUrl && <a className="pi-preprint-link" href={selectedMonitorPaper.preprintUrl} target="_blank" rel="noreferrer" aria-label={preprintLabel === "arXiv" ? (locale === "zh" ? "arXiv 预印本" : "arXiv preprint") : preprintLabel}>{preprintLabel}</a>}<button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions" key={selectedMonitorPaper.id} {...paperActions.details}><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div className="pi-action-list">{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => { paperActions.close(true); returnPaperToInbox(selectedMonitorPaper); }}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "relevant"); }}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => { paperActions.close(true); saveFeedback(selectedMonitorPaper, "later"); }}>◷ {t.readLater}</button><button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "not_relevant"); }}>× {t.notRelevant}</button>{!demo&&<button type="button" onClick={() => { paperActions.close(true); sharePaperSnapshot(selectedMonitorPaper); }}>{t.sharePaper}</button>}</div></details></div></div>
+            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions">{paperSourceUrl ? <a className="v2-original-link" href={paperSourceUrl} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{selectedMonitorPaper.journalDoi ? (journalLabel ? (locale === "zh" ? "期刊原文 · DOI" : "Journal article · DOI") : (locale === "zh" ? "正式版 · DOI" : "Published version · DOI")) : t.openOriginal}</a> : <span className="pi-no-source">{locale==="zh" ? "暂无原文链接" : "Source link unavailable"}</span>}{selectedMonitorPaper.preprintUrl && selectedMonitorPaper.preprintUrl !== paperSourceUrl && <a className="pi-preprint-link" href={selectedMonitorPaper.preprintUrl} target="_blank" rel="noreferrer" aria-label={preprintLabel === "arXiv" ? (locale === "zh" ? "arXiv 预印本" : "arXiv preprint") : preprintLabel}>{preprintLabel}</a>}<button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions" key={selectedMonitorPaper.id} {...paperActions.details}><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div className="pi-action-list">{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => { paperActions.close(true); returnPaperToInbox(selectedMonitorPaper); }}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "relevant"); }}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => { paperActions.close(true); saveFeedback(selectedMonitorPaper, "later"); }}>◷ {t.readLater}</button><button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "not_relevant"); }}>× {t.notRelevant}</button>{!demo&&<button type="button" onClick={() => { paperActions.close(true); sharePaperSnapshot(selectedMonitorPaper); }}>{t.sharePaper}</button>}</div></details></div></div>
             <div className="v2-paper-detail-grid">
               <div className="pi-paper-panel" hidden={paperPanel!=="reading"}>
-                <section className="pi-paper-overview" aria-labelledby="pi-paper-overview-title">
+                {overviewParagraph && <section className="pi-paper-overview" aria-labelledby="pi-paper-overview-title">
                   <h2 id="pi-paper-overview-title">{locale==="zh"?"论文速览":"Paper at a glance"}</h2>
-                  <p><MathText inline>{overviewParagraph||(locale==="zh"?"暂未保存可核实的介绍。下方可以查看已有的原文摘要或节选。":"A verified overview is unavailable. See the abstract or excerpt below for available source material.")}</MathText></p>
-                </section>
+                  <p><MathText inline>{overviewParagraph}</MathText></p>
+                </section>}
                 <div className="pi-paper-lead">
                 <DeferredWorkspacePanel locale={locale}><PaperFigure key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} demo={demo} detail paperTitle={selectedMonitorPaper.title} originalUrl={paperSourceUrl} initial={paperFigureSource}/></DeferredWorkspacePanel>
                 </div>
@@ -6662,7 +6749,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                   <summary>{locale==="zh"?"来源与书目信息":"Discovery and bibliographic details"}</summary>
                   <dl>
                     <div><dt>{locale==="zh"?"评审状态":"Review state"}</dt><dd>
-                      {selectedMonitorPaper.analysisSource==="manual_editorial" ? (locale==="zh"?"人工选编":"Editorial selection")
+                      {demo ? (locale==="zh"?"演示文献，未运行自动评审":"Sample paper · No automated review")
+                        : selectedMonitorPaper.analysisSource==="manual_editorial" ? (locale==="zh"?"人工选编":"Editorial selection")
                         : selectedMonitorPaper.qualityStage==="recommended" ? (locale==="zh"?"已入选推荐":"Selected for recommendation")
                         : selectedMonitorPaper.qualityStage==="reviewing" ? (locale==="zh"?"评审进行中":"Review in progress")
                           : archiveQualityStagePresentation(selectedMonitorPaper.qualityStage,locale).label}
@@ -6670,8 +6758,10 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                     </dd></div>
                     {paperDiscoveryLabels.length>0&&<div><dt>{locale==="zh"?"发现渠道":"Discovery channel"}</dt><dd>{paperDiscoveryLabels.join(locale==="zh"?"、":", ")}</dd></div>}
                     {paperSearchHorizon&&<div><dt>{locale==="zh"?"检索时间范围":"Discovery horizon"}</dt><dd>{paperSearchHorizon}</dd></div>}
-                    {selectedMonitorPaper.venue&&<div><dt>{locale==="zh"?"期刊与会议":"Venue"}</dt><dd>{selectedMonitorPaper.venue}</dd></div>}
-                    {selectedMonitorPaper.publishedAt&&<div><dt>{locale==="zh"?"发表日期":"Published"}</dt><dd>{formatPaperDate(selectedMonitorPaper.publishedAt,locale)}</dd></div>}
+                    {selectedMonitorPaper.venue&&<div><dt>{preprintDateOnly ? (locale==="zh"?"预印本平台":"Repository") : (locale==="zh"?"期刊与会议":"Venue")}</dt><dd>{selectedMonitorPaper.venue}</dd></div>}
+                    {selectedMonitorPaper.publishedAt&&<div><dt>{preprintDateOnly ? (locale==="zh"?"预印本提交":"Preprint submitted") : selectedMonitorPaper.journalPublishedOnline ? (locale==="zh"?(journalLabel?"期刊上线":"线上发表"):"Published online") : (locale==="zh"?"发表日期":"Published")}</dt><dd>{formatPaperDate(selectedMonitorPaper.publishedAt,locale)}</dd></div>}
+                    {preprintDateOnly&&selectedMonitorPaper.journalDoi&&<div><dt>{locale==="zh"?"正式版日期":"Publication date"}</dt><dd>{locale==="zh"?"暂未核实":"Unconfirmed"}</dd></div>}
+                    {!preprintDateOnly&&selectedMonitorPaper.preprintUrl&&selectedMonitorPaper.preprintUrl!==paperSourceUrl&&selectedMonitorPaper.preprintPublishedAt&&<div><dt>{locale==="zh"?"预印本提交":"Preprint submitted"}</dt><dd>{formatPaperDate(selectedMonitorPaper.preprintPublishedAt,locale)}</dd></div>}
                     {selectedMonitorPaper.doi&&<div><dt>DOI</dt><dd><a href={"https://doi.org/"+selectedMonitorPaper.doi} target="_blank" rel="noreferrer">{selectedMonitorPaper.doi} ↗</a></dd></div>}
                     {selectedMonitorPaper.citationCount>0&&<div><dt>{t.citations}</dt><dd>{selectedMonitorPaper.citationCount}</dd></div>}
                     {selectedMonitorPaper.qualityStage==="recommended"&&selectedMonitorPaper.qualityScore>0&&
@@ -6721,16 +6811,18 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         <div className="v2-modal pi-dialog-workspace" data-pi-dialog="sources" tabIndex={-1} role="dialog" aria-modal="true" aria-label={t.sourceSettingsTitle}>
           <button className="v2-modal-backdrop" type="button" aria-label={t.close} onClick={() => setSourceSettingsOpen(false)} />
           <div className="v2-source-settings">
-            <div className="v2-modal-head"><div><p className="v2-kicker">{t.prioritySources}</p><h2>{locale === "zh" ? "关注来源" : "Followed sources"}</h2><p>{defaultSpaceName(activeSpace.name, locale)} · {monitor.preferences.userModified ? (locale === "zh" ? "使用你保存的关注名单" : "Using your saved selection") : (locale === "zh" ? "已按研究方向自动启用" : "Applied automatically for your research direction")}</p></div><button type="button" aria-label={t.close} onClick={() => setSourceSettingsOpen(false)}>×</button></div>
+            <div className="v2-modal-head"><div><p className="v2-kicker">{t.prioritySources}</p><h2>{locale === "zh" ? "关注来源" : "Followed sources"}</h2><p>{activeSpaceTitle} · {monitor.preferences.userModified ? (locale === "zh" ? "使用你保存的关注名单" : "Using your saved selection") : (locale === "zh" ? "已按研究方向自动启用" : "Applied automatically for your research direction")}</p></div><button type="button" aria-label={t.close} onClick={() => setSourceSettingsOpen(false)}>×</button></div>
             <form onSubmit={(event) => { event.preventDefault(); void saveSourceSettings(false); }}>
               <nav className="pi-dialog-nav" aria-label={locale === "zh" ? "来源设置" : "Source settings"}>{[["suggested", "建议来源", "Suggestions"], ["manual", "来源与作者", "Sources & authors"], ["range", "探索范围", "Exploration"]].map(([id, zh, en]) => <button type="button" key={id} aria-pressed={sourceSection === id} onClick={() => setSourceSection(id)}>{locale === "zh" ? zh : en}</button>)}</nav>
               <div hidden={sourceSection !== "suggested"}>
-              <ResearchSourceSuggestions key={activeSpace.id} spaceId={activeSpace.id} locale={locale} demo={demo} followed={monitor.preferences.priorityVenues} selected={venueDraft.split(/\r?\n/).map(s => s.trim()).filter(Boolean)} onChange={titles => setVenueDraft(titles.join("\n"))} onOpenPaper={id => { setSourceSettingsOpen(false); void openRoutePaper(id, view === "paper-detail" ? paperReturnView : view); }} /></div>
-              <fieldset hidden={sourceSection !== "range"} className="v2-exploration-mode"><legend>{locale === "zh" ? "每日探索强度" : "Daily exploration range"}</legend><div>{(["focused", "balanced", "open"] as const).map((mode) => <button type="button" key={mode} aria-pressed={explorationDraft === mode} className={explorationDraft === mode ? "active" : ""} onClick={() => setExplorationDraft(mode)}><strong>{mode === "focused" ? (locale === "zh" ? "聚焦" : "Focused") : mode === "balanced" ? (locale === "zh" ? "平衡" : "Balanced") : (locale === "zh" ? "开放" : "Open")}</strong><small>{mode === "focused" ? (locale === "zh" ? "紧贴核心方向" : "Core directions only") : mode === "balanced" ? (locale === "zh" ? "核心＋相邻线索" : "Core + adjacent leads") : (locale === "zh" ? "主动跨方向探索" : "Broader cross-field search")}</small></button>)}</div></fieldset>
-              <section hidden={sourceSection !== "manual"} className="pi-source-manual"><label><span>{locale === "zh" ? "已选择的来源（可补充或直接编辑）" : "Selected sources (add or edit directly)"}</span><textarea value={venueDraft} onChange={(event) => setVenueDraft(event.target.value)} rows={10} /></label>
-              <label><span>{locale === "zh" ? "持续追踪的作者（每行一位）" : "Tracked authors (one per line)"}</span><textarea value={authorDraft} onChange={(event) => setAuthorDraft(event.target.value)} rows={5} placeholder={locale === "zh" ? "例如：Terence Tao" : "e.g. Terence Tao"} /></label>
-              {Boolean(monitor.suggestedAuthors?.length) && <div className="v2-author-suggestions"><span>{locale === "zh" ? "根据已接受论文建议" : "Suggested from accepted papers"}</span><div>{monitor.suggestedAuthors?.slice(0, 10).map((author) => <button type="button" key={author} onClick={() => setAuthorDraft((current) => Array.from(new Set([...current.split(/\r?\n/).filter(Boolean), author])).join("\n"))}>＋ {author}</button>)}</div></div>}
-              </section><div className="v2-source-settings-actions"><button type="button" onClick={() => void saveSourceSettings(true)} disabled={savingPreferences}>{t.resetSources}</button><button type="button" title={demo ? (locale === "zh" ? "演示不执行扫描" : "Scanning is unavailable in the demo") : undefined} disabled={demo || savingPreferences || !venueDraft.trim() || scanIsActive} onClick={() => void saveSourceSettings(false, true)}>{locale === "zh" ? "保存并扫描" : "Save and scan"}</button><button type="submit" disabled={savingPreferences || !venueDraft.trim()}>{savingPreferences ? t.savingSources : (locale === "zh" ? "保存关注来源" : "Save sources")} →</button></div>
+              <ResearchSourceSuggestions key={activeSpace.id} spaceId={activeSpace.id} locale={locale} demo={demo} followed={monitor.preferences.priorityVenues} selected={venueDraft.split(/\r?\n/).map(s => s.trim()).filter(Boolean)} onChange={titles => {sourceEdit.current++;setVenueDraft(titles.join("\n"))}} onOpenPaper={id => { setSourceSettingsOpen(false); void openRoutePaper(id, view === "paper-detail" ? paperReturnView : view); }} /></div>
+              <fieldset hidden={sourceSection !== "range"} className="v2-exploration-mode"><legend>{locale === "zh" ? "每日探索强度" : "Daily exploration range"}</legend><div>{(["focused", "balanced", "open"] as const).map((mode) => <button type="button" key={mode} aria-pressed={explorationDraft === mode} className={explorationDraft === mode ? "active" : ""} onClick={() => {sourceEdit.current++;setExplorationDraft(mode)}}><strong>{mode === "focused" ? (locale === "zh" ? "聚焦" : "Focused") : mode === "balanced" ? (locale === "zh" ? "平衡" : "Balanced") : (locale === "zh" ? "开放" : "Open")}</strong><small>{mode === "focused" ? (locale === "zh" ? "紧贴核心方向" : "Core directions only") : mode === "balanced" ? (locale === "zh" ? "核心＋相邻线索" : "Core + adjacent leads") : (locale === "zh" ? "主动跨方向探索" : "Broader cross-field search")}</small></button>)}</div></fieldset>
+              <section hidden={sourceSection !== "manual"} className="pi-source-manual"><label><span>{locale === "zh" ? "已选择的来源（可补充或直接编辑）" : "Selected sources (add or edit directly)"}</span><textarea value={venueDraft} onChange={(event) => {sourceEdit.current++;setVenueDraft(event.target.value)}} rows={10} /></label>
+              <label><span>{locale === "zh" ? "持续追踪的作者（每行一位）" : "Tracked authors (one per line)"}</span><textarea value={authorDraft} onChange={(event) => {sourceEdit.current++;setAuthorDraft(event.target.value)}} rows={5} placeholder={locale === "zh" ? "例如：Terence Tao" : "e.g. Terence Tao"} /></label>
+              {Boolean(monitor.suggestedAuthors?.length) && <div className="v2-author-suggestions"><span>{locale === "zh" ? "根据已接受论文建议" : "Suggested from accepted papers"}</span><div>{monitor.suggestedAuthors?.slice(0, 10).map((author) => <button type="button" key={author} onClick={() => {sourceEdit.current++;setAuthorDraft((current) => Array.from(new Set([...current.split(/\r?\n/).filter(Boolean), author])).join("\n"))}}>＋ {author}</button>)}</div></div>}
+              </section>
+              {!demo && (scanIsActive||todayScanRestriction) && <p role="status">{savedSourceScanRestriction(monitor,locale)||todayScanRestriction}</p>}
+              <div className="v2-source-settings-actions"><button type="button" onClick={() => void saveSourceSettings(true)} disabled={savingPreferences}>{t.resetSources}</button><button type="button" title={demo ? (locale === "zh" ? "演示不执行扫描" : "Scanning is unavailable in the demo") : undefined} disabled={demo || savingPreferences || !venueDraft.trim() || scanIsActive || monitoring || manualCooldownBlocked || analysisBudgetBlocked || modelConnectionState==="checking"} onClick={() => void saveSourceSettings(false, true)}>{locale === "zh" ? "保存并扫描" : "Save and scan"}</button><button type="submit" disabled={savingPreferences || !venueDraft.trim()}>{savingPreferences ? t.savingSources : (locale === "zh" ? "保存关注来源" : "Save sources")} →</button></div>
             </form>
           </div>
         </div>
@@ -6774,7 +6866,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         <div className="v2-modal pi-dialog-workspace" data-pi-dialog="import" tabIndex={-1} role="dialog" aria-modal="true" aria-label={t.importResearch}>
           <button className="v2-modal-backdrop" type="button" aria-label={t.close} onClick={() => { if (!analyzingImport && !savingImport) setImportOpen(false); }} />
           <div className="v2-import-modal">
-            <div className="v2-modal-head"><div><p className="v2-kicker">{defaultSpaceName(activeSpace.name, locale)} · {t.privateSpace}</p><h2>{importDraft ? t.importDraftTitle : t.importResearch}</h2><p>{importDraft ? t.importDraftNote : (demo ? (locale === "zh" ? "演示可预览导入界面；分析资料请前往正式工作区。" : "Preview importing here; analyze materials in your workspace.") : (locale === "zh" ? "选择资料，生成草稿，再审阅确认。" : "Choose materials, generate a draft, then review and confirm."))}</p></div><button type="button" aria-label={t.close} disabled={analyzingImport || savingImport} onClick={() => setImportOpen(false)}>×</button></div>
+            <div className="v2-modal-head"><div><p className="v2-kicker">{activeSpaceTitle} · {t.privateSpace}</p><h2>{importDraft ? t.importDraftTitle : t.importResearch}</h2><p>{importDraft ? t.importDraftNote : (demo ? (locale === "zh" ? "演示可预览导入界面；分析资料请前往正式工作区。" : "Preview importing here; analyze materials in your workspace.") : (locale === "zh" ? "选择资料，生成草稿，再审阅确认。" : "Choose materials, generate a draft, then review and confirm."))}</p></div><button type="button" aria-label={t.close} disabled={analyzingImport || savingImport} onClick={() => setImportOpen(false)}>×</button></div>
 
             {!importDraft ? <div className="v2-import-body">
               <section className="v2-import-warning"><b>!</b><div><h3>{t.importSafetyTitle}</h3><p>{t.importSafetyBody}</p><small>{t.importSafetyProcess}</small></div></section>
@@ -6811,9 +6903,9 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         <div className="v2-modal v2-ask-modal" data-pi-dialog="ask" tabIndex={-1} role="dialog" aria-modal="true" aria-label={t.askTitle}>
           <button className="v2-modal-backdrop" type="button" aria-label={t.close} onClick={() => setAskOpen(false)} />
           <div className="v2-ask-panel">
-            <div className="v2-modal-head"><div><p className="v2-kicker">{defaultSpaceName(activeSpace.name, locale)} · {t.privateSpace}</p><h2>{t.askTitle}</h2><p>{t.askScope}</p></div><button type="button" aria-label={t.close} onClick={() => setAskOpen(false)}>×</button></div>
+            <div className="v2-modal-head"><div><p className="v2-kicker">{activeSpaceTitle} · {t.privateSpace}</p><h2>{t.askTitle}</h2><p>{t.askScope}</p></div><button type="button" aria-label={t.close} onClick={() => setAskOpen(false)}>×</button></div>
             {demo && <p className="pi-demo-action-note">演示可试写问题和切换上下文；发送需返回正式工作区，演示不调用模型。</p>}
-            <DraftRecovery key={sessionDraftKey(user.userId, activeSpace.id, "ask")} storageKey={sessionDraftKey(user.userId, activeSpace.id, "ask")} current={JSON.stringify({ question, context: askContext })} base="" locale={locale} onRestore={value => { try { const draft = JSON.parse(value); if (typeof draft.question === "string" && draft.context && Object.entries(draft.context).every(([key, id]) => key === "evidenceView" ? id === "progress" : ["paperId", "trackId", "routePaperId"].includes(key) && typeof id === "string")) { setQuestion(draft.question); setAskContext(draft.context); } } catch { setAskError(locale === "zh" ? "草稿暂时无法读取" : "Draft unavailable"); } }} /><form onSubmit={submitQuestion}><textarea aria-label={locale === "zh" ? "向 Pi 提问" : "Your question for Pi"} value={question} onChange={(event) => { setQuestion(event.target.value); if (!writeSessionDraft(sessionDraftKey(user.userId, activeSpace.id, "ask"), "", JSON.stringify({ question: event.target.value, context: askContext }))) setAskError(locale === "zh" ? "无法暂存问题，请在离开前复制保留。" : "Draft storage unavailable. Copy your question before leaving."); }} placeholder={t.askExample} /><div><span className={"v2-space-avatar tiny " + activeSpace.accent}>{initials(activeSpace.name)}</span><small>{defaultSpaceName(activeSpace.name, locale)} · {activeSpace.memberName}</small><button type="submit" disabled={demo || !question.trim() || asking}>{asking ? "···" : t.send + " ↑"}</button></div></form>
+            <DraftRecovery key={sessionDraftKey(user.userId, activeSpace.id, "ask")} storageKey={sessionDraftKey(user.userId, activeSpace.id, "ask")} current={JSON.stringify({ question, context: askContext })} base="" locale={locale} onRestore={value => { try { const draft = JSON.parse(value); if (typeof draft.question === "string" && draft.context && Object.entries(draft.context).every(([key, id]) => key === "evidenceView" ? id === "progress" : ["paperId", "trackId", "routePaperId"].includes(key) && typeof id === "string")) { setQuestion(draft.question); setAskContext(draft.context); } } catch { setAskError(locale === "zh" ? "草稿暂时无法读取" : "Draft unavailable"); } }} /><form onSubmit={submitQuestion}><textarea aria-label={locale === "zh" ? "向 Pi 提问" : "Your question for Pi"} value={question} onChange={(event) => { setQuestion(event.target.value); if (!writeSessionDraft(sessionDraftKey(user.userId, activeSpace.id, "ask"), "", JSON.stringify({ question: event.target.value, context: askContext }))) setAskError(locale === "zh" ? "无法暂存问题，请在离开前复制保留。" : "Draft storage unavailable. Copy your question before leaving."); }} placeholder={t.askExample} /><div><span className={"v2-space-avatar tiny " + activeSpace.accent}>{initials(activeSpace.name)}</span><small>{activeSpaceTitle} · {activeSpace.memberName}</small><button type="submit" disabled={demo || !question.trim() || asking}>{asking ? "···" : t.send + " ↑"}</button></div></form>
             {asking && <div className="v2-thinking"><InterfaceIcon name="loading" className="pi-state-mark" /><p>{t.thinking}<i><b /><b /><b /></i></p></div>}
             {(askContext.trackId || askContext.paperId) && <p className="pi-ask-context">{locale === "zh" ? "当前关联：" : "Attached: "}<MathText>{askContext.paperId ? (historyPapers.find(paper => paper.id === askContext.paperId)?.title || (selectedMonitorPaper?.id === askContext.paperId ? selectedMonitorPaper.title : (locale === "zh" ? "所选论文" : "Selected paper"))) : (() => { const route = researchMap.tracks.find(track => track.id === askContext.trackId); const paper = route?.papers.find(item => item.id === askContext.routePaperId); return paper?.title || (route ? locale === "zh" ? route.titleZh : route.titleEn : locale === "zh" ? "所选路线" : "Selected route"); })()}</MathText> <button type="button" disabled={asking} onClick={attachCurrentAskContext}>{locale === "zh" ? "改用当前页面" : "Use current page"}</button> <button type="button" disabled={asking} onClick={() => setAskContext({})}>{locale === "zh" ? "移除" : "Remove"}</button></p>}
             {askError && <div className="pi-ask-error" role="alert"><p>{askError}</p><button type="button" disabled={asking} onClick={() => void submitQuestion()}>{locale === "zh" ? "重新回答" : "Retry"}</button></div>}

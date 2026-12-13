@@ -16,7 +16,7 @@ import { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, needsAbstractRecovery, isA
 import { abstractOutcome, failureOutcome, matchesScholarId, mergeAbstractChecks, parseAbstractChecks, reviewableAbstract,
   type AbstractCheck, type LookupReport } from "../../../lib/discovery/abstract-audit";
 import { parseScopeSources, scopeSourceUrl, type ScopePassage, type ScopeSource } from "../../../lib/discovery/scope-passages";
-import { collectScopeSources } from "../../../lib/monitor-scope-passages";
+import { prepareReviewSources, scopeLookupIds } from "../../../lib/monitor-scope-passages";
 import { publicationHolds } from "../../../lib/monitor-publication-integrity";
 import type { PublicationHold } from "../../../lib/discovery/publication-integrity";
 import { checkpointStoredPapers, discoveryReceipts, parseReceipts, parseDispositions, reviewEvidenceCounts, projectDiscoveryAudit,
@@ -24,6 +24,8 @@ import { checkpointStoredPapers, discoveryReceipts, parseReceipts, parseDisposit
 import { emptyReviewSummary } from "../../../lib/discovery/review-summary";
 import { summarizeOperations } from "../../../lib/monitor-operations";
 import { completeAdmissionAbstracts } from "../../../lib/discovery/admission-abstracts";
+import { openJournalPapers, openJournalTopic, openJournalUrl } from "../../../lib/discovery/open-journals";
+import { boundedFigureHtml } from "../../../lib/paper-figure";
 import { buildPreferenceGuidance, feedbackExampleContext, FEEDBACK_POLICY_VERSION, PREFERENCE_GUIDANCE_RULES } from "../../../lib/feedback-policy.mjs";
 import { catalogSource, mergeSourceTitles, normalizeSourceTitle, priorityJournalWindow, researchSourcePlan, sourcePlanIssn } from "../../../lib/research-source-plan";
 import { readDailyReviewProgress, needsDailyReviewTopup, dailyReviewTopupDue, DAILY_TOPUP_INTERVAL_MS } from "../../../lib/daily-review-target";
@@ -40,13 +42,13 @@ import { traceReviewQueue, traceReviewOutcome, traceReviewEvent, traceVerificati
 import { researchGapQuestion } from "../../../lib/research-gap-scope.mjs";
 import { createFirstArrivalQueue, firstArrivalPriority, shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence";
 import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
-import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
+import { arxivIdFromUrl, alternativeArxivQuery, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
 import { publicVenueHeads } from "../../../lib/discovery/venue-heads";
 import { journalPageReader } from "../../../lib/discovery/journal-page-store";
 import { createCrossrefReader } from "../../../lib/discovery/crossref-reader";
 import { discoverOnlineJournalWorks } from "../../../lib/discovery/journal-online";
-import { crossrefPublicationDate, isConferenceChapter } from "../../../lib/discovery/crossref";
+import { crossrefOnlineDate, crossrefPublicationDate, isConferenceChapter } from "../../../lib/discovery/crossref";
 import {
   benchmarkCalibrationPrompt,
   discoveryCalibrationSignals,
@@ -363,7 +365,10 @@ type CoverageRow = {
 };
 type PaperRow = {
   journal_doi?: string | null;
+  journal_venue?: string | null;
+  journal_url?: string | null;
   journal_published_online?: string | null;
+  journal_published_at?: string | null;
   preprint_url?: string | null;
   preprint_published_at?: string | null;
   ever_recommended?: number;
@@ -458,7 +463,7 @@ type Candidate = {
   relevanceScore: number;
   qualityScore: number;
   priorityVenue: boolean;
-  source: "crossref" | "semantic_scholar" | "openalex" | "arxiv" | "datacite" | "research-route" | "research-synthesis" | "research-network";
+  source: "crossref" | "semantic_scholar" | "openalex" | "europe_pmc" | "arxiv" | "datacite" | "research-route" | "research-synthesis" | "research-network";
   discoveryChannel: "topic" | "journal" | "author" | "semantic" | "preprint" | "citation";
   provenance: CandidateProvenance[];
   qualityQueueLane?: "learning" | "gap" | "route" | "";
@@ -637,6 +642,7 @@ type ScanWorkQueue = {
   selectionFailureReasons: Record<string, number>;
   abstractChecks?: AbstractCheck[];
   scopeSources?: ScopeSource[];
+  scopeLookupIds?: string[];
   receipts?: Receipts;
   scopeOutcomes?: FinalDisposition[];
   priorScreenIds?: string[];
@@ -1021,12 +1027,11 @@ async function normalizeItem(item: CrossrefItem, horizon: Horizon): Promise<Omit
   }).filter(Boolean).join(", ");
   const venue = cleanText(item["container-title"]?.[0] || "");
   const publishedAt = publicationDate(item);
-  const online = item["published-online"];
   const journal = (item.type === "journal-article" || item.type === "proceedings-article" || item.type === "book-chapter") && doi && !preprintDoi(doi);
   const version = journal ? {
     journalDoi:doi, journalVenue:venue || null, journalUrl:"https://doi.org/" + doi,
     registryDois:crossrefJournalIdentity(doi,item.type,title,authors,item.relation,item.member,item.resource?.primary?.URL),
-    journalPublishedOnline:online?.["date-parts"]?.[0]?.length === 3 ? crossrefPublicationDate({"published-online":online}) : null,
+    journalPublishedOnline:crossrefOnlineDate(item),
     journalPublishedAt:publishedAt,
   } : item.type === "posted-content" ? {preprintUrl:arxivPublicationUrl(doi) || item.URL || (doi ? "https://doi.org/"+doi : null), preprintPublishedAt:publishedAt} : {};
   return {
@@ -1052,7 +1057,7 @@ async function normalizeSemanticScholarItem(item: SemanticScholarPaper, horizon:
   const title = cleanText(item.title || "");
   if (!title || !isResearchPaper(title)) return null;
   const doi = item.externalIds?.DOI?.trim().toLocaleLowerCase() || null;
-  const publishedAt = item.publicationDate || (item.year ? `${item.year}-01-01` : null);
+  const publishedAt = item.publicationDate || (item.year ? String(item.year) : null);
   const archiveUrl = item.externalIds?.ArXiv ? arxivPublicationUrl("https://arxiv.org/abs/" + item.externalIds.ArXiv) : null;
   const journalVenue = cleanText(item.venue || "");
   const journalDoi = doi && !preprintDoi(doi) ? doi : null;
@@ -1926,7 +1931,7 @@ async function fetchHorizon(
   await earlyQueue?.settle();
   const citationFrontier = completed(frontierResult);
   const normalized = [...onlineJournals, ...normalizedCrossref, ...semantic, ...openAlex, ...dataCite, ...arxiv, ...citationFrontier];
-  const merged = await coalesceDiscoveredPublications(normalized
+  let merged = await coalesceDiscoveredPublications(normalized
     .filter((item): item is Omit<Candidate, "qualityScore" | "priorityVenue"> => Boolean(item)).map(score));
   const missingAbstract = merged.filter(item=>item.doi && !item.abstractText.trim() && !admitted(item)
     && promisingTitle(item.title, [...journalQueries,...(queryPlan?.queries[horizon.key] || [])], queryPlan?.topicRules || []))
@@ -1944,6 +1949,14 @@ async function fetchHorizon(
       item.qualityScore=scoreCandidate(item,priorityVenues,now).qualityScore;
     }
     timing.admissionAbstractsRecovered=admissionLookups.filter(c=>c.ready).length;
+  }
+  if (queryPlan?.topicRules?.length && !queryPlan.problemQueries && !merged.some(admitted)) {
+    const topics = queryPlan.topicRules;
+    const extra = await timed("openJournalMs", () => fetchOpenJournalWindow(database,space.id,horizon,now,topics,round,admitted));
+    if (extra.length) {
+      normalized.push(...extra);
+      merged = await coalesceDiscoveredPublications([...merged, ...extra.map(score)]);
+    }
   }
   const ranked = merged.filter(admitted).sort((left, right) => right.qualityScore - left.qualityScore);
   timing.admissionExamined = merged.length;
@@ -2074,38 +2087,84 @@ async function fetchOpenAlexHorizon(database: D1Database, space: SpaceRow, horiz
   }
 }
 
+// Only attempt a supplemental lookup after the other sources and abstract
+// recovery have found nothing in scope for this window. The same title,
+// admission, merge, screening and verification stages apply to its results.
+async function fetchOpenJournalWindow(database:D1Database,spaceId:string,horizon:typeof HORIZONS[number],
+  now:Date,topics:TopicRule[],round:number,admitted:TopicAdmission) {
+  const terms=openJournalTopic(topics,round);
+  if(!terms.length)return [];
+  const plan:DiscoveryQuery={key:"europe-pmc-topic",sourceKey:"europe_pmc:topic",query:terms.join(" · "),
+    sort:"relevance",rotating:true,channel:"semantic"};
+  if(!await shouldRunDiscoveryQuery(database,spaceId,horizon.key,plan))return [];
+  const from=isoDate(dateBefore(now,horizon.daysFrom)),to=isoDate(dateBefore(now,horizon.daysUntil));
+  const endpoint=openJournalUrl(terms,from,to);
+  const queryKey=await discoveryQueryKey(plan);
+  let papers:ReturnType<typeof openJournalPapers>;
+  try {
+    const response=await fetchExternalSource(endpoint,{headers:{Accept:"application/json"},redirect:"manual",
+      signal:AbortSignal.timeout(4500)},{database,sourceKey:"europe-pmc-figure-search",maxRetries:0,maxInlineWaitMs:450});
+    if(response.status!==200||response.redirected||response.url&&response.url!==endpoint.href){
+      await response.body?.cancel();
+      throw new Error("Europe PMC returned "+response.status);
+    }
+    papers=openJournalPapers(JSON.parse(await boundedFigureHtml(response,"json")),from,to);
+  } catch(error) {
+    const message=error instanceof Error&&/^Europe PMC returned \d{3}$/.test(error.message)
+      ?error.message:"Europe PMC lookup incomplete";
+    await recordDiscoveryCoverage(database,spaceId,horizon.key,plan,0,[],message);
+    return [];
+  }
+  const results=papers.filter(p=>isResearchPaper(p.title)).map(p=>({...p,horizon:horizon.key,
+    provenance:[{sourceKey:plan.sourceKey,channel:plan.channel,queryKey}]}));
+  await recordDiscoveryCoverage(database,spaceId,horizon.key,plan,0,results.filter(admitted));
+  return results;
+}
+
 async function fetchArxivHorizon(database: D1Database, space: SpaceRow, horizon: typeof HORIZONS[number], now: Date, round: number, queryPlan: QueryPlan | undefined, admitted: TopicAdmission) {
   const profileQuery = sourceFocusQuery(space, round, horizon.key, queryPlan);
   if (profileQuery.length < 4) return [] as Array<Omit<Candidate, "qualityScore" | "priorityVenue">>;
   const plan: DiscoveryQuery = { key: "arxiv-topic", sourceKey: "arxiv:topic", query: profileQuery, sort: "relevance", rotating: horizon.key !== "days", channel: "preprint" };
-  if (!(await shouldRunDiscoveryQuery(database, space.id, horizon.key, plan))) return [];
   const limit = horizon.key === "years" ? 32 : 40;
-  const offset = await discoveryOffset(database, space.id, horizon.key, plan);
-  const endpoint = new URL("https://export.arxiv.org/api/query");
-  endpoint.searchParams.set("search_query", buildArxivSearchQuery(profileQuery, dateBefore(now, horizon.daysFrom), dateBefore(now, horizon.daysUntil)));
-  endpoint.searchParams.set("start", String(offset));
-  endpoint.searchParams.set("max_results", String(limit));
-  endpoint.searchParams.set("sortBy", horizon.key === "days" ? "submittedDate" : "relevance");
-  endpoint.searchParams.set("sortOrder", "descending");
-  try {
-    const response = await fetchExternalSource(endpoint, {
-      headers: { Accept: "application/atom+xml", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
-      signal: AbortSignal.timeout(15_000),
-    }, { database,sourceKey:"arxiv",maxRetries:1,maxInlineWaitMs:3200,successSpacingMs:3100 });
-    if (!response.ok) throw new Error(`arXiv returned ${response.status}`);
-    const records = parseArxivAtom(await response.text());
-    const queryKey = await discoveryQueryKey(plan);
-    const normalized = (await Promise.all(records.map(async (item) => {
-      const candidate = await normalizeArxivItem(item, horizon.key);
-      return candidate ? { ...candidate, provenance: [{ sourceKey: plan.sourceKey, channel: plan.channel, queryKey }] } : null;
-    }))).filter((item): item is Omit<Candidate, "qualityScore" | "priorityVenue"> => Boolean(item));
-    const nextOffset = await advanceDiscoveryOffset(database, space.id, horizon.key, plan, offset, limit);
-    await recordDiscoveryCoverage(database, space.id, horizon.key, plan, nextOffset, normalized.filter(admitted));
-    return normalized;
-  } catch (error) {
-    await recordDiscoveryCoverage(database, space.id, horizon.key, plan, offset, [], error instanceof Error ? error.message.slice(0, 180) : "arXiv request failed");
-    return [];
+  const from=dateBefore(now,horizon.daysFrom),until=dateBefore(now,horizon.daysUntil);
+  type Raw=Omit<Candidate, "qualityScore" | "priorityVenue">;
+  async function search(branch:DiscoveryQuery,expression:string,supplement=false):Promise<Raw[]> {
+    if(!await shouldRunDiscoveryQuery(database, space.id, horizon.key, branch))return [];
+    const offset=await discoveryOffset(database,space.id,horizon.key,branch);
+    const endpoint = new URL("https://export.arxiv.org/api/query");
+    endpoint.searchParams.set("search_query",expression);
+    endpoint.searchParams.set("start",String(offset));
+    endpoint.searchParams.set("max_results",String(limit));
+    endpoint.searchParams.set("sortBy", horizon.key === "days" ? "submittedDate" : "relevance");
+    endpoint.searchParams.set("sortOrder","descending");
+    try {
+      const response=await fetchExternalSource(endpoint,{
+        headers:{Accept:"application/atom+xml","User-Agent":"PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)"},
+        signal:AbortSignal.timeout(supplement?9500:15000),
+      },{database,sourceKey:"arxiv",maxRetries:supplement?0:1,maxInlineWaitMs:3200,successSpacingMs:3100});
+      if(!response.ok)throw new Error(`arXiv returned ${response.status}`);
+      const records=parseArxivAtom(await response.text());
+      const queryKey=await discoveryQueryKey(branch);
+      const normalized=(await Promise.all(records.map(async item=>{
+        const candidate=await normalizeArxivItem(item,horizon.key);
+        return candidate ? {...candidate,provenance:[{sourceKey:branch.sourceKey,channel:branch.channel,queryKey}]} : null;
+      }))).filter((item):item is Raw=>Boolean(item));
+      const nextOffset=await advanceDiscoveryOffset(database,space.id,horizon.key,branch,offset,limit);
+      await recordDiscoveryCoverage(database,space.id,horizon.key,branch,nextOffset,normalized.filter(admitted));
+      return normalized;
+    }catch(error){
+      await recordDiscoveryCoverage(database,space.id,horizon.key,branch,offset,[],error instanceof Error?error.message.slice(0,180):"arXiv request failed");
+      return [];
+    }
   }
+  const primary=await search(plan,buildArxivSearchQuery(profileQuery,from,until));
+  if(horizon.key!=="years"||primary.length<limit||queryPlan?.problemQueries)return primary;
+  const alternate=alternativeArxivQuery(profileQuery,from,until,queryPlan?.topicRules||[]);
+  if(!alternate)return primary;
+  const branch:DiscoveryQuery={...plan,key:"arxiv-alternatives",sourceKey:"arxiv:alternatives",
+    query:alternate.split(" AND submittedDate:")[0]};
+  const extra=await search(branch,alternate,true);
+  return primary.concat(extra);
 }
 
 async function fetchDataCiteArxivHorizon(database: D1Database, space: SpaceRow, horizon: typeof HORIZONS[number], now: Date, round: number, queryPlan: QueryPlan | undefined, admitted: TopicAdmission) {
@@ -4766,16 +4825,17 @@ async function pendingCandidateQueue(database: D1Database, spaceId: string, cano
     verificationPending: row.analysis_source === "deepseek_verification_pending",
     source: row.source === "semantic_scholar" ? "semantic_scholar" as const
       : row.source === "openalex" ? "openalex" as const
+      : row.source === "europe_pmc" ? "europe_pmc" as const
         : row.source === "arxiv" ? "arxiv" as const
           : row.source === "datacite" ? "datacite" as const
             : row.source === "research-route" ? "research-route" as const
               : row.source === "research-synthesis" ? "research-synthesis" as const
                 : row.source === "research-network" ? "research-network" as const
                 : "crossref" as const,
-    discoveryChannel: row.source === "arxiv" || row.source === "datacite" ? "preprint" as const : row.source === "semantic_scholar" || row.source === "openalex" ? "semantic" as const : row.priority_venue ? "journal" as const : "topic" as const,
+    discoveryChannel: row.source === "arxiv" || row.source === "datacite" ? "preprint" as const : row.source === "semantic_scholar" || row.source === "openalex" || row.source === "europe_pmc" ? "semantic" as const : row.priority_venue ? "journal" as const : "topic" as const,
     provenance: provenanceByPaper.get(row.paper_id)?.length ? provenanceByPaper.get(row.paper_id)! : [{
       sourceKey: `${row.source}:stored`,
-      channel: row.source === "arxiv" || row.source === "datacite" ? "preprint" as const : row.source === "semantic_scholar" || row.source === "openalex" ? "semantic" as const : row.priority_venue ? "journal" as const : "topic" as const,
+      channel: row.source === "arxiv" || row.source === "datacite" ? "preprint" as const : row.source === "semantic_scholar" || row.source === "openalex" || row.source === "europe_pmc" ? "semantic" as const : row.priority_venue ? "journal" as const : "topic" as const,
       queryKey: "stored-candidate",
       queryText: "",
       appearances: 1,
@@ -4810,9 +4870,20 @@ function candidateDirectionKey(candidate: Candidate) {
   return branch ? `branch:${branch.sourceKey}:${branch.queryKey}` : `channel:${candidate.discoveryChannel}`;
 }
 
-function selectHorizonScreeningCandidates(candidates: Candidate[], limit: number) {
+function selectHorizonScreeningCandidates(candidates: Candidate[], limit: number, focus?: {scope:string; queries:string[]}) {
   if (limit <= 0) return [];
-  const ranked = [...candidates].sort((left, right) => candidateScreeningPriority(right) - candidateScreeningPriority(left));
+  let ranked = [...candidates].sort((left, right) => candidateScreeningPriority(right) - candidateScreeningPriority(left));
+  // When the current window overflows, let direct findings compete with
+  // longer abstracts and more cited papers. Balance directions afterwards.
+  if (focus?.queries.length && candidates.length > limit) {
+    const fit = firstArrivalPriority(focus.scope, focus.queries);
+    const direct = ranked.filter(c => c.abstractText.trim().length >= 120)
+      .map(c => ({c, match:fit(c)})).filter(row => row.match.direct)
+      .sort((a,b) => b.match.score - a.match.score)
+      .slice(0, Math.ceil(limit / 5)).map(row => row.c);
+    const first = new Set(direct);
+    ranked = [...direct, ...ranked.filter(c => !first.has(c))];
+  }
   const evidenceGapLimit = Math.min(Math.max(1, Math.round(limit * 0.2)), candidates.filter((candidate) => candidate.abstractText.trim().length < 120).length);
   const primary = selectBalancedByGroup(ranked, candidateDirectionKey, Math.max(0, limit - evidenceGapLimit));
   const primaryIds = new Set(primary.map((candidate) => candidate.canonicalId));
@@ -4886,7 +4957,7 @@ function selectUnseenReviewBatch(candidates: Candidate[]) {
   return selected;
 }
 
-function selectCurrentAndBacklogReviewBatch(candidates: Candidate[], currentCandidateIds: Iterable<string>) {
+function selectCurrentAndBacklogReviewBatch(candidates: Candidate[], currentCandidateIds: Iterable<string>, scope = "", plan?: QueryPlan) {
   const currentIds = new Set(currentCandidateIds);
   const selected: Candidate[] = [];
   for (const horizon of ["days", "months", "years"] as Horizon[]) {
@@ -4912,6 +4983,7 @@ function selectCurrentAndBacklogReviewBatch(candidates: Candidate[], currentCand
     const current = selectHorizonScreeningCandidates(
       horizonCandidates.filter((candidate) => currentIds.has(candidate.canonicalId) && !reservedIds.has(candidate.canonicalId)),
       Math.min(limit - reserved.length, Math.max(0, currentBudget - reserved.filter((candidate) => currentIds.has(candidate.canonicalId)).length)),
+      plan ? {scope,queries:plan.problemQueries ? [plan.problemQueries[horizon]] : plan.queries[horizon]} : undefined,
     );
     const currentSelected = new Set(current.map((candidate) => candidate.canonicalId));
     const backlog = selectHorizonScreeningCandidates(
@@ -5144,7 +5216,8 @@ function monitorDiscoverySources(provider: string, channels: string, citationOri
   if (sourceKinds.has("author")) add("author", "作者与团队追踪", "Author and team tracking");
   if (provider === "datacite") add("datacite-arxiv", "DataCite 核验的 arXiv 元数据", "DataCite-verified arXiv metadata");
   else if (sourceKinds.has("preprint") || provider === "arxiv") add("preprint", "arXiv 预印本扫描", "arXiv preprint scan");
-  if (sourceKinds.has("semantic") || provider === "openalex" || provider === "semantic_scholar") add("database", "学术数据库检索", "Scholarly database search");
+  if (provider === "europe_pmc") add("europe-pmc", "Europe PMC 开放期刊检索", "Europe PMC open access search");
+  else if (sourceKinds.has("semantic") || provider === "openalex" || provider === "semantic_scholar") add("database", "学术数据库检索", "Scholarly database search");
   if (sourceKinds.has("topic") || provider === "crossref") add("topic", "主题与关键词检索", "Topic and keyword search");
   return sources.slice(0, 3);
 }
@@ -5189,14 +5262,15 @@ function toPaper(paper: PaperRow, now: number) {
         : null;
   return {
     id: paper.id,
-    doi: paper.doi,
+    doi: paper.journal_doi || paper.doi,
     title: paper.title,
     authors: paper.authors,
-    venue: paper.venue,
-    url: paper.url,
-    publishedAt: paper.journal_published_online ?? paper.published_at,
+    venue: paper.journal_venue || paper.venue,
+    url: paper.journal_url || paper.url,
+    publishedAt: paper.journal_published_online ?? paper.journal_published_at ?? paper.published_at,
     journalDoi: paper.journal_doi ?? null,
     journalPublishedOnline: paper.journal_published_online ?? null,
+    journalPublishedAt: paper.journal_published_at ?? null,
     preprintUrl: paper.preprint_url ?? null,
     preprintPublishedAt: paper.preprint_published_at ?? null,
     horizon: paper.horizon,
@@ -5276,7 +5350,7 @@ function toPaper(paper: PaperRow, now: number) {
   };
 }
 
-const LIBRARY_PAPER_SELECT = `SELECT v.journal_doi, v.journal_published_online, v.preprint_url, v.preprint_published_at, p.id, p.canonical_id, p.doi, p.title, p.authors, p.venue, p.url, p.published_at, p.horizon,
+const LIBRARY_PAPER_SELECT = `SELECT v.journal_doi, v.journal_venue, v.journal_url, v.journal_published_online, v.journal_published_at, v.preprint_url, v.preprint_published_at, p.id, p.canonical_id, p.doi, p.title, p.authors, p.venue, p.url, p.published_at, p.horizon,
        p.source AS discovery_provider,
        COALESCE((SELECT group_concat(DISTINCT candidate_source.channel) FROM monitor_candidate_sources candidate_source
         WHERE candidate_source.space_id = p.space_id AND candidate_source.paper_id = p.id), '') AS discovery_channels,
@@ -6246,7 +6320,7 @@ export async function GET(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const payload = await request.json() as { spaceId?: string; autoSearchEnabled?: boolean; priorityVenues?: string[]; trackedAuthors?: string[]; explorationMode?: ExplorationMode; reset?: boolean; rescan?: boolean };
+    const payload = await request.json() as { spaceId?: string; autoSearchEnabled?: boolean; priorityVenues?: string[]; trackedAuthors?: string[]; explorationMode?: ExplorationMode; reset?: boolean };
     const spaceId = payload.spaceId?.trim() || "";
     if (!spaceId) return Response.json({ error: "spaceId is required" }, { status: 400 });
     const context = await ownedSpace(request, spaceId);
@@ -6298,9 +6372,8 @@ export async function PATCH(request: Request) {
     }
     // Saving a source choice changes future discovery, not the existing review ledger.
     await database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = date('now','+8 hours')").bind(space.id).run();
-    if (payload.rescan === true) {
-      await database.prepare("UPDATE monitor_runs SET last_run_at = NULL, next_run_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE space_id = ?").bind(space.id).run();
-    }
+    // Dispatch happens in the separate manual start. Keep the previous
+    // schedule intact if the browser leaves, the model fails or the start is throttled.
     return Response.json(await readState(database, space, { preferencesSaved: true }));
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "Unable to save monitoring preferences" }, { status: 500 });
@@ -6432,6 +6505,7 @@ function parseScanWorkQueue(value: string | null | undefined): ScanWorkQueue {
       frozenQueryPlan: parseFrozenQueryPlan(parsed.frozenQueryPlan),
       abstractChecks: parseAbstractChecks(parsed.abstractChecks),
       scopeSources: parseScopeSources(parsed.scopeSources),
+      scopeLookupIds: scopeLookupIds(parsed.scopeLookupIds),
       receipts: parseReceipts(parsed.receipts),
       scopeOutcomes: parseDispositions(parsed.scopeOutcomes),
       priorScreenIds: Array.isArray(parsed.priorScreenIds) ? parsed.priorScreenIds.filter(id=>typeof id==="string").slice(0,40) : [],
@@ -8467,7 +8541,7 @@ export async function POST(request: Request) {
         }
       } else if (job.checkpoint === "deduplicating") {
         const pendingQueue = await pendingCandidateQueue(database, space.id);
-        const selected = selectCurrentAndBacklogReviewBatch(pendingQueue, work.currentCandidateIds);
+        const selected = selectCurrentAndBacklogReviewBatch(pendingQueue, work.currentCandidateIds, space.description, work.frozenQueryPlan);
         const earlyCandidates = work.freshLaneReviewedIds.length
           ? await pendingCandidateQueue(database, space.id, work.freshLaneReviewedIds) : [];
         const earlyReviews = work.freshLaneReviewedIds.length
@@ -8530,8 +8604,11 @@ export async function POST(request: Request) {
         work.abstractChecks=mergeAbstractChecks(work.abstractChecks,enrichment.checks);
         const missing=await deferMissingScreenEvidence(database,space.id,refreshed,enrichment.checks,
           new Set([...work.deepCompletedIds,...work.verificationIds]));
-        work.scopeSources=await collectScopeSources(database,space.id,space.description,
-          refreshed.filter(c=>ready.has(c.canonicalId) && !missing.has(c.canonicalId)),work.scopeSources);
+        const plan=work.frozenQueryPlan;
+        const queries=plan?.problemQueries ? [plan.problemQueries.days,plan.problemQueries.months,plan.problemQueries.years]
+          : plan ? [...plan.queries.days,...plan.queries.months,...plan.queries.years] : [space.description];
+        await prepareReviewSources(database,space.id,space.description,work,
+          refreshed.filter(c=>ready.has(c.canonicalId) && !missing.has(c.canonicalId)),"screen",queries);
         if (missing.size) {
           work.candidateIds=work.candidateIds.filter(id=>!missing.has(id));
           work.screens=work.screens.filter(screen=>!missing.has(screen.canonicalId));
@@ -8722,6 +8799,8 @@ export async function POST(request: Request) {
           ...removedForEvidence,
         ])).slice(0, CANDIDATE_WORK_QUEUE_LIMIT);
         updateDeepSelectionDiagnostics(work, refreshedCandidates);
+        const selected=work.deepIds.map(id=>refreshedById.get(id)||byId.get(id)).filter((c):c is Candidate=>!!c);
+        await prepareReviewSources(database,space.id,space.description,work,selected,"review");
         await saveScanWorkQueue(database, job.id, work);
         if (removedForEvidence.length) await recordReliabilityEvent(database, {
           spaceId: space.id,

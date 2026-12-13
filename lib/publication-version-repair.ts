@@ -1,11 +1,12 @@
 import {normalizeWorkTitle,parseArxivAtom} from "./discovery/arxiv.ts";
+import {crossrefOnlineDate} from "./discovery/crossref.ts";
 import {arxivPublicationUrl,ensurePublicationVersions,normalizePublicationDoi,preprintDoi,publicationVersionStatements} from "./publication-versions.ts";
 import {schemaInitializer} from "./schema-initialization.ts";
 import {fetchExternalSource} from "./external-source-throttle.ts";
 
 type Paper = {id:string;canonical_id:string;title:string;venue:string;url:string;doi:string|null;published_at:string|null};
 type Version = {journalDoi:string; journalVenue:string; journalUrl:string; journalPublishedOnline:string; preprintUrl:string|null; preprintPublishedAt:string|null};
-type Work = {DOI?:string;type?:string;title?:string[];"container-title"?:string[];"published-online"?:{"date-parts"?:number[][]}};
+type Work = {DOI?:string;type?:string;title?:string[];"container-title"?:string[]} & Parameters<typeof crossrefOnlineDate>[0];
 type Repair = {paperId:string; status:"current"|"repaired"|"unavailable"|"deferred"|"not_applicable"} &
   Partial<Version & {venue:string;url:string;publishedAt:string}>;
 const ensureAttempts=schemaInitializer(async db=>{
@@ -32,7 +33,7 @@ function comparableTitle(value:string) {
 }
 function journal(work:Work|undefined,expectedDoi:string,title:string) {
   if(!work||work.type!=="journal-article"||formalDoi(work.DOI)!==expectedDoi||!title)return null;
-  const venue=work["container-title"]?.[0]?.trim(),online=day(work["published-online"]?.["date-parts"]?.[0]);
+  const venue=work["container-title"]?.[0]?.trim(),online=crossrefOnlineDate(work);
   if(!venue||!online||!work.title?.some(t=>comparableTitle(t)===comparableTitle(title)))return null;
   return {journalDoi:expectedDoi,journalUrl:"https://doi.org/"+expectedDoi,journalVenue:venue,journalPublishedOnline:online};
 }

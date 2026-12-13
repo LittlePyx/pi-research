@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { RouteOverview } from "../../lib/route-overview";
+import { activityDay } from "../../lib/workspace-time";
 import type { ResearchRouteSubview } from "../../lib/workspace-navigation";
 import { InterfaceIcon, type InterfaceIconName } from "./interface-icon";
 import { MathText } from "./math-text";
@@ -47,7 +48,7 @@ export function RouteSavedJudgment({ saved, locale, onOpen }: {
   const zh = locale === "zh";
   return <article className="pi-route-saved-judgment">
     <header><h2>{zh ? "我的判断" : "My judgment"}</h2>
-      {saved.savedAt && <time dateTime={saved.savedAt}>{new Date(saved.savedAt).toLocaleDateString(locale)}</time>}
+      {saved.savedAt && <time dateTime={activityDay(saved.savedAt) || undefined}>{activityDay(saved.savedAt) || "—"}</time>}
     </header>
     {saved.stale && <p role="status" className="pi-route-inline-notice">{zh ? "比较问题或来源有变化，请按现有依据复核。" : "The question or sources changed. Review the current evidence."}</p>}
     {saved.question && <p className="pi-route-saved-question"><MathText inline>{saved.question}</MathText></p>}

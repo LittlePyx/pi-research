@@ -72,6 +72,11 @@ export async function POST(request: Request) {
   if (existing && !removed && (existing.status !== 'active' || existing.monitoringStatus !== 'active')) return Response.json({error:'This question is paused or resolved. Manage it in Research.'},{status:409});
   // Atomic and idempotent. A seed is user-provided context, never verified evidence.
   await db.batch([
+    // Invalidate only for a new or restored question. Check inside the batch
+    // so a retried submission cannot erase a plan made after the first save.
+    db.prepare(`DELETE FROM monitor_query_plans WHERE space_id=?1 AND plan_date=date('now','+8 hours')
+      AND (NOT EXISTS (SELECT 1 FROM research_problems WHERE space_id=?1 AND id=?2)
+        OR EXISTS (SELECT 1 FROM research_entry_removals WHERE space_id=?1 AND problem_id=?2))`).bind(spaceId,id),
     db.prepare(`INSERT OR IGNORE INTO research_tracks(id,space_id,title_zh,title_en,summary_zh,summary_en,search_queries,position,expansion_count,build_status,user_role)
       VALUES(?,?,?,?,?,?,?,COALESCE((SELECT MAX(position)+1 FROM research_tracks WHERE space_id=?),0),-1,'queued','core')`)
       .bind(trackId,spaceId,design?.title || question,design?.title || question,design?.question || '用户确认的研究问题，材料待检索核对。',design?.question || 'User-confirmed question; materials need discovery and verification.',JSON.stringify(design?.queries || [question.slice(0,200)]),spaceId),
@@ -87,7 +92,6 @@ export async function POST(request: Request) {
       db.prepare("UPDATE research_tracks SET monitoring_status='active',updated_at=CURRENT_TIMESTAMP WHERE id=? AND space_id=?").bind(trackId,spaceId),
       db.prepare('DELETE FROM research_entry_removals WHERE space_id=? AND problem_id=?').bind(spaceId,id),
     ] : []),
-    db.prepare('DELETE FROM monitor_query_plans WHERE space_id=? AND plan_date=?').bind(spaceId,new Date().toISOString().slice(0,10)),
   ]);
   // Return the requested goal, including on retries of an older saved question.
   const result = await read(db, spaceId,id);

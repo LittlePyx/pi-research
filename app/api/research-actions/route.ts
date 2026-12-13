@@ -478,8 +478,8 @@ export async function POST(request: Request) {
       MODEL, verified.verificationInputTokens, verified.verificationOutputTokens, runId).run();
     if (kind === "read" && verified.result) await enqueueReading(database, context.action, result.paperIds, result.decisionZh);
     if (kind === "search" && verified.result) await database.prepare(
-      "DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = ?",
-    ).bind(spaceId, new Date().toISOString().slice(0, 10)).run();
+      "DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = date('now','+8 hours')",
+    ).bind(spaceId).run();
     return Response.json({ runId, kind, searchQuery: result.searchQuery, verificationStatus: verified.status });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to execute this research action";

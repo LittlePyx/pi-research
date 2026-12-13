@@ -1,4 +1,5 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
+import {lookupParameters} from "../../../lib/workspace-lookup";
 import { MEMORY_JOIN_SQL, memorySearchBindings, memorySearchPattern, publicResearchMemory, savedComparison, SAVED_COMPARISON_PAGE_SIZE, type MemoryRow, type SavedComparisonRow } from "../../../lib/research-memory-view";
 
 const COMPARISON_MEMORY = `WITH records AS (
@@ -21,17 +22,21 @@ const COMPARISON_MEMORY = `WITH records AS (
     OR decision LIKE ? ESCAPE '\\' OR unresolved LIKE ? ESCAPE '\\'
 )`;
 
-export async function GET(request: Request) {
+export async function GET(request:Request){return readMemory(request)}
+export async function POST(request:Request){return readMemory(request)}
+async function readMemory(request:Request){
   const user = getApiUser(request);
   if (!user) return Response.json({ error: "Authentication required" }, { status: 401 });
-  const url = new URL(request.url), spaceId = url.searchParams.get("spaceId") || "", query = (url.searchParams.get("q") || "").trim().slice(0, 160);
-  const offset = Number(url.searchParams.get("offset") || 0);
+  const params=await lookupParameters(request);
+  if(!params)return Response.json({error:"Invalid lookup"},{status:400});
+  const spaceId = params.get("spaceId") || "", query = (params.get("q") || "").trim().slice(0, 160);
+  const offset = Number(params.get("offset") || 0);
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) return Response.json({ error: "Invalid offset" }, { status: 400 });
   const db = getDatabase(); await ensureSchema(db);
   const space = await db.prepare("SELECT id FROM research_spaces WHERE id=? AND owner_user_id=?").bind(spaceId, user.userId).first();
   if (!space) return Response.json({ error: "Space not found" }, { status: 404 });
-  if (url.searchParams.get('kind') === 'comparisons') {
-    const trackId = url.searchParams.get('trackId') || '';
+  if (params.get('kind') === 'comparisons') {
+    const trackId = params.get('trackId') || '';
     const bindings = [spaceId, trackId, trackId, query, ...Array(7).fill(memorySearchPattern(query))];
     const [count, rows] = await Promise.all([
       db.prepare(`${COMPARISON_MEMORY} SELECT COUNT(*) AS total FROM matches`).bind(...bindings).first<{ total: number }>(),

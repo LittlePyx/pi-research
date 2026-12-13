@@ -65,3 +65,50 @@ test("season, region, proxy use and study type must not contradict a reconstruct
     "Tree-ring width was used only for validation."])
     assert.equal(accepts("Using lake sediments, we reconstruct summer temperatures from 900 to 2005.",other),false,other);
 });
+
+test("each reconstruction must bind its own variable and time range",()=>{
+  const accepts=line=>check("找用树轮宽度或木材密度定量重建北半球过去千年夏季气温的原始研究。",
+    "Tree-ring evidence for temperature and precipitation",[line]);
+  for(const line of [
+    "We reconstruct Northern Hemisphere summer temperatures from 850 to 2009 using tree-ring widths.",
+    "We reconstruct drought and summer temperatures from 850 to 2009 using tree-ring widths.",
+    "We reconstruct summer temperatures and precipitation from 850 to 2009 in northern Europe using tree-ring widths.",
+    "Our summer temperature reconstruction for 850 to 2009 uses tree-ring widths in a drought-sensitive forest.",
+    "We reconstruct rainfall from 1800 to 2009 and summer temperature from 850 to 2009 using tree-ring widths.",
+    "We reconstruct summer temperature from 850 to 2009 and rainfall from 1800 to 2009 using tree-ring widths.",
+    "Using tree-ring widths we reconstruct summer temperature from 850 to 2009, and compare it with rainfall.",
+    "After adjusting for rainfall, we reconstruct summer temperature from 850 to 2009 using tree-ring widths.",
+    "我们利用树轮宽度重建北半球自公元850年至2009年的夏季气温。"
+  ]) assert.ok(accepts(line),line);
+  for(const line of [
+    "We reconstruct precipitation from 850 to 2009 using tree-ring widths and summer temperature data as inputs.",
+    "We reconstruct drought from 850 to 2009 using tree-ring widths after adjusting for summer temperature.",
+    "We reconstruct rainfall from 850 to 2009 using tree-ring width and examine its correlation with summer temperature.",
+    "We reconstruct drought from 850 to 2009 based on tree-ring widths that are sensitive to summer temperature.",
+    "We reconstruct winter temperature from 850 to 2009 using tree-ring width and compare it with summer temperature.",
+    "The reconstruction of aridity from 850 to 2009 using tree-ring widths accounts for summer temperature.",
+    "We use summer temperature data to calibrate a reconstruction of rainfall from 850 to 2009 using tree-ring widths.",
+    "We reconstruct rainfall using tree-ring widths from 850 to 2009 and cite a summer temperature reconstruction.",
+    "Using tree-ring widths we reconstruct precipitation from 850 to 2009 and summer temperatures only from 1800 to 2009.",
+    "We reconstruct summer temperature from 1800 to 2009 and precipitation from 850 to 2009 using tree-ring widths.",
+    "We reconstruct summer temperature using tree-ring widths and compare it with precipitation from 850 to 2009.",
+    "We reconstruct summer rainfall and winter temperature from 850 to 2009 using tree-ring widths.",
+    "我们使用树轮宽度重建公元850年至2009年的降水，控制了夏季气温的影响。"
+  ]) assert.equal(accepts(line),false,line);
+});
+
+test("a comparison must concern the requested logical dimension",()=>{
+ const accepts=(object,result)=>check("找逻辑量子比特在超导微波腔的实际纠错实验比较逻辑存储寿命。",
+   "Error correction in an oscillator",[
+     "In a superconducting microwave cavity, we experimentally implement bosonic quantum error correction for "+object+".",
+     result
+   ]);
+ const outcome="We compare the measured logical lifetime to a bare state and find a gain of 30%.";
+ assert.ok(accepts("a logical qubit",outcome));
+ assert.ok(accepts("a logical qubit with a qutrit ancilla",outcome));
+ assert.ok(accepts("a logical qubit and a logical qutrit","The measured logical qubit lifetime improves by 15% over the unencoded qubit."));
+ assert.equal(accepts("an encoded qutrit",outcome),false);
+ assert.equal(accepts("a logical ququart with an ancilla qubit",outcome),false);
+ assert.equal(accepts("a logical qutrit","Its measured logical lifetime improves by 15% over the unencoded qubit."),false);
+ assert.equal(accepts("a logical qubit and a logical qutrit","The measured logical qutrit lifetime improves by 15% over the bare state."),false);
+});

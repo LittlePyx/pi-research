@@ -22,6 +22,8 @@ function harness(entry='hook',props={scope:'a',url:'/api/preference-signals?spac
  };
  const timer=(fn,ms)=>{const id=++timerId;timers.set(id,{fn,at:clock+ms});return id};
  const files={'../../lib/saved-read':'lib/saved-read.ts','./saved-read':'lib/saved-read.ts','./use-saved-read':'app/components/use-saved-read.ts','../../lib/saved-memory-response':'lib/saved-memory-response.ts','../../lib/research-memory-view':'lib/research-memory-view.ts','./graph-task.ts':'lib/graph-task.ts','../../lib/workspace-navigation':'lib/workspace-navigation.ts','./research-preferences':'app/components/research-preferences.tsx'};
+ files['../../lib/workspace-time']='lib/workspace-time.ts';
+ files['./monitor-automation.mjs']='lib/monitor-automation.mjs';
  function load(file){
   if(modules.has(file))return modules.get(file);const mod={exports:{}};modules.set(file,mod.exports);
   const code=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;

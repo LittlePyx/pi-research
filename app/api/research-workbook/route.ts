@@ -45,7 +45,7 @@ function evidenceGuard(ctx: Context, selected: WorkbookSource[]) {
   };
 }
 
-async function sources(ctx: Context, canonicalIds:string[]=[], paperIds:string[]=[]) {
+async function sources(ctx: Context, canonicalIds:string[]=[], paperIds:string[]=[],exactOnly=false) {
   const canonical=canonicalIds.slice(0,3).map(id=>id.toLowerCase());
   const ids=paperIds.slice(0,4);
   const priority=[...(canonical.length?[`lower(p.canonical_id) IN (${canonical.map(()=>'?').join(',')})`]:[]),...(ids.length?[`p.id IN (${ids.map(()=>'?').join(',')})`]:[])].join(' OR ')||'0';
@@ -56,7 +56,8 @@ async function sources(ctx: Context, canonicalIds:string[]=[], paperIds:string[]
     FROM monitored_papers p JOIN paper_insights i ON i.space_id = p.space_id AND i.paper_id = p.id
     WHERE p.space_id = ? AND i.ever_recommended = 1 AND i.verification_status IN ('verified', 'revised')
       AND NOT EXISTS (SELECT 1 FROM paper_feedback f WHERE f.space_id = p.space_id AND f.paper_id = p.id AND f.feedback = 'not_relevant')
-    ORDER BY CASE WHEN ${priority} THEN 0 ELSE 1 END,route_member DESC, p.id LIMIT 2000`).bind(ctx.trackId, ctx.spaceId,...canonical,...ids).all<SourceRow>();
+    ${exactOnly ? "AND ("+priority+") ORDER BY" : "ORDER BY CASE WHEN "+priority+" THEN 0 ELSE 1 END,"}
+      route_member DESC, p.id LIMIT 2000`).bind(ctx.trackId, ctx.spaceId,...canonical,...ids).all<SourceRow>();
   return rankWorkbookSources(ctx.question, rows.results.map(r => ({ id: r.id, canonicalId: r.canonical_id, title: r.title,
     authors: r.authors, url: r.url, abstractText: r.abstract_text.slice(0, 7000), readingFocusZh: r.reading_focus_zh,
     readingFocusEn: r.reading_focus_en, routeMember: Boolean(r.route_member) })));
@@ -66,6 +67,23 @@ async function rowFor(ctx: Context, id = "") {
   return ctx.database.prepare(`SELECT id, question, source_revision, source_ids_json, draft_json, content_json, review_json, status, retry_at, lease_until
     FROM research_comparison_workbooks WHERE space_id = ? AND track_id = ? ${id ? "AND id = ?" : ""} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
     .bind(ctx.spaceId, ctx.trackId, ...(id ? [id] : [])).first<Row>();
+}
+
+// The version preference is independent of modification time. Fetch the
+// best match in one query, keeping the exact route, question and paper set.
+async function selectedVersion(ctx: Context, root:string) {
+  const ids:string[]=[];
+  for(let version=8;version>=1;version--){
+    ids.push(root+":revision-v"+version);
+    if(version>1)ids.push(root+":evidence-v"+version);
+  }
+  ids.push(root);
+  const order=ids.map((_,i)=>"(?, "+i+")").join(",");
+  return ctx.database.prepare(`WITH requested(match_id,priority) AS (VALUES ${order})
+    SELECT id, question, source_revision, source_ids_json, draft_json, content_json, review_json, status, retry_at, lease_until
+    FROM requested JOIN research_comparison_workbooks w ON w.id=requested.match_id
+    WHERE w.space_id=? AND w.track_id=? ORDER BY requested.priority LIMIT 1`)
+    .bind(...ids,ctx.spaceId,ctx.trackId).first<Row>();
 }
 
 async function projection(original: Context, row: Row | null, preferred: string[] = [], focus = "", preferredPaperId = "") {
@@ -181,38 +199,61 @@ export async function GET(request: Request) {
   }
   const ctx = await context(request, safeId(url.searchParams.get("spaceId")), safeId(url.searchParams.get("trackId")));
   if ("error" in ctx) return ctx.error;
-  if(url.searchParams.get('eligibility')==='1'){
-    const ids=[...new Set((url.searchParams.get('canonicalIds')||'').split(',').filter(Boolean).map(v=>v.trim().toLowerCase()))].slice(0,3);
-    const materials=ids.length?await comparisonMaterials(ctx,await sources(ctx,ids),ids):[];
+  if (url.searchParams.get('overview') === '1') return routeOverview(ctx);
+  const preferred=(url.searchParams.get('canonicalIds') || '').split(',').filter(Boolean).slice(0,3);
+  const mode=url.searchParams.get('eligibility')==='1'?'eligibility':
+    url.searchParams.get('selection')==='1'?(url.searchParams.get('intent')==='1'?'intent':'selection'):'record';
+  return readWorkbook(ctx,mode,preferred,(url.searchParams.get('focus')||'').slice(0,1000),
+    safeId(url.searchParams.get('workbookId')),safeId(url.searchParams.get('paperId')));
+}
+
+async function readWorkbook(ctx:Context,mode:'record'|'intent'|'eligibility'|'selection',canonicalIds:string[],
+    focus:string,id:string,paperId:string) {
+  const preferred=[...new Set(canonicalIds.map(v=>v.trim().toLowerCase()).filter(Boolean))].slice(0,3);
+  if(mode==='eligibility'){
+    const materials=preferred.length?await comparisonMaterials(ctx,await sources(ctx,preferred,[],true),preferred):[];
     return Response.json({spaceId:ctx.spaceId,trackId:ctx.trackId,materials},{headers:{'Cache-Control':'private, no-store'}});
   }
-  if (url.searchParams.get('overview') === '1') return routeOverview(ctx);
-  const id = safeId(url.searchParams.get("workbookId"));
-  const preferred = (url.searchParams.get("canonicalIds") || "").split(",").filter(Boolean).map(v=>v.toLowerCase()).slice(0,3);
-  const focus = (url.searchParams.get("focus") || "").slice(0,1000);
-  let row: Row | null;
-  if (!id && url.searchParams.get("selection") === "1") {
-    const scoped = { ...ctx, question: focusedWorkbookQuestion(ctx.question, focus) };
-    const candidates = await sources(scoped,preferred);
-    const selection = graphSelection(candidates, preferred);
-    const selected = selection.selected.map(id => candidates.find(s=>s.id===id)!);
-    // A graph task must resume only its own question and exact source set.
-    const revision = await workbookRevision(scoped.question, selected);
-    const id = `${ctx.spaceId}:${ctx.trackId}:${revision}`;
-    row = !selection.missing.length && selected.length >= 2 ? await rowFor(ctx, `${id}:revision-v8`) || await rowFor(ctx, `${id}:evidence-v8`) || await rowFor(ctx, `${id}:revision-v7`) || await rowFor(ctx, `${id}:evidence-v7`) || await rowFor(ctx, `${id}:revision-v6`) || await rowFor(ctx, `${id}:evidence-v6`) || await rowFor(ctx, `${id}:revision-v5`) || await rowFor(ctx, `${id}:evidence-v5`) || await rowFor(ctx, `${id}:revision-v4`) || await rowFor(ctx, `${id}:evidence-v4`) || await rowFor(ctx, `${id}:revision-v3`) || await rowFor(ctx, `${id}:evidence-v3`) || await rowFor(ctx, `${id}:revision-v2`) || await rowFor(ctx, `${id}:evidence-v2`) || await rowFor(ctx, `${id}:revision-v1`) || await rowFor(ctx, id) : null;
-  } else row = await rowFor(ctx, id);
-  if (id && !row) return Response.json({ error: "Workbook not found" }, { status: 404 });
-  if(url.searchParams.get('intent')==='1'&&url.searchParams.get('selection')==='1')return Response.json({spaceId:ctx.spaceId,trackId:ctx.trackId,matching:row?{id:row.id,status:row.status}:null},{headers:{'Cache-Control':'private, no-store'}});
-  return projection(ctx, row, preferred, focus, safeId(url.searchParams.get('paperId')));
+  let row:Row|null=null;
+  if(!id&&mode!=='record'){
+    if(preferred.length>=2){
+      const scoped={...ctx,question:focusedWorkbookQuestion(ctx.question,focus)};
+      const candidates=await sources(scoped,preferred,[],true);
+      const selection=graphSelection(candidates,preferred);
+      if(!selection.missing.length&&selection.selected.length>=2){
+        const selected=selection.selected.map(id=>candidates.find(s=>s.id===id)!);
+        const revision=await workbookRevision(scoped.question,selected);
+        row=await selectedVersion(ctx,`${ctx.spaceId}:${ctx.trackId}:${revision}`);
+      }
+    }
+  } else row=await rowFor(ctx,id);
+  if (id && !row) return Response.json({error:"Workbook not found"},{status:404});
+  if(mode==='intent')return Response.json({spaceId:ctx.spaceId,trackId:ctx.trackId,
+    matching:row?{id:row.id,status:row.status}:null},{headers:{'Cache-Control':'private, no-store'}});
+  return projection(ctx,row,preferred,focus,paperId);
 }
 
 export async function POST(request: Request) {
   let active: { ctx: Context; id: string; token: string; stage: 'draft' | 'review'; started: number } | null = null;
   try {
-    const body = await request.json() as Record<string, unknown>;
+    const body = await request.json().catch(()=>null) as Record<string,unknown>|null;
+    if(!body||typeof body!=='object'||Array.isArray(body))return Response.json({error:'Invalid request body'},{status:400});
     let ctx = await context(request, safeId(body.spaceId), safeId(body.trackId));
     if ("error" in ctx) return ctx.error;
     const action = safeId(body.action);
+    const lookup=new URL(request.url).searchParams.get('lookup');
+    if(lookup!==null||action==='lookup'){
+      const {mode,canonicalIds,focus,workbookId,paperId}=body;
+      if(lookup!=='1'||action!=='lookup'||(mode!=='intent'&&mode!=='selection'&&mode!=='eligibility')||
+          !Array.isArray(canonicalIds)||canonicalIds.length>3||
+          canonicalIds.some(v=>typeof v!=='string'||!v.trim()||v.length>512)||
+          (focus!==undefined&&typeof focus!=='string')||
+          (workbookId!==undefined&&typeof workbookId!=='string')||
+          (paperId!==undefined&&typeof paperId!=='string')||
+          mode!=='selection'&&(workbookId||paperId))
+        return Response.json({error:"Invalid comparison lookup"},{status:400});
+      return readWorkbook(ctx,mode,canonicalIds,typeof focus==='string'?focus.trim().slice(0,1000):'',safeId(workbookId),safeId(paperId));
+    }
     if (!["prepare", "advance", "save-artifact", "save-practice"].includes(action)) return Response.json({ error: "Invalid action" }, { status: 400 });
     const baseContext = ctx;
     let row = await rowFor(ctx, safeId(body.workbookId));

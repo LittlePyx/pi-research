@@ -1,5 +1,6 @@
 import type { ResearchMemoryItem } from "../../lib/research-memory-view";
 import type { MemoryLocation } from "../../lib/workspace-navigation";
+import { activityDay } from "../../lib/workspace-time";
 import { MathText } from "./math-text";
 import {memoryResponse} from '../../lib/saved-memory-response';
 import {useSavedRead} from './use-saved-read';
@@ -38,7 +39,7 @@ export function ResearchMemoryNotebook({ spaceId, locale, onOpenPaper, onQuestio
       <p className="pi-memory-count">{zh ? `共 ${result.total} 条${shownQuery ? "匹配记录" : "阅读笔记"}` : `${result.total} ${shownQuery ? "matching records" : "reading notes"}`}{shownQuery&&<span> · {shownQuery}</span>}</p>
       {!entries.length && <div className="pi-memory-empty"><h3>{result.total>0 ? (zh ? "本页没有笔记" : "No notes on this page") : shownQuery ? (zh ? "没有匹配的笔记" : "No matching notes") : (zh ? "还没有阅读笔记" : "Start with a note worth reusing")}</h3><p>{result.total>0 ? (zh ? "返回上一页查看现有记录。" : "Return to the previous page to view saved records.") : zh ? "在论文页保存笔记后，就能在这里找到。" : "Save a note on a paper to find it here."}</p></div>}
       <div className="pi-memory-note-list">{entries.map(item => <article className="pi-memory-entry" key={item.paperId}>
-        <header><span><MathText inline>{routeFor(item)}</MathText></span><time dateTime={item.updatedAt}>{item.updatedAt.slice(0, 10)}</time></header><h3><button className="pi-memory-paper-link" type="button" aria-label={zh ? `打开论文：${item.title}` : `Open paper: ${item.title}`} onClick={() => onOpenPaper(item.paperId)}><MathText inline>{item.title}</MathText></button></h3>
+        <header><span><MathText inline>{routeFor(item)}</MathText></span><time dateTime={activityDay(item.updatedAt) || undefined}>{activityDay(item.updatedAt) || "—"}</time></header><h3><button className="pi-memory-paper-link" type="button" aria-label={zh ? `打开论文：${item.title}` : `Open paper: ${item.title}`} onClick={() => onOpenPaper(item.paperId)}><MathText inline>{item.title}</MathText></button></h3>
         <div className="pi-memory-original"><p><MathText>{item.note}</MathText></p></div>
         {item.status === "ready" && <details className="pi-memory-synthesis"><summary>{item.demoExample ? (zh ? "示例整理" : "Example insights") : (zh ? "Pi 根据这条笔记整理" : "Pi’s interpretation of this note")}</summary><p><MathText>{zh ? item.takeawayZh : item.takeawayEn}</MathText></p>
           {(zh ? item.methodsZh : item.methodsEn).length > 0 && <section><h4>{zh ? "可复用方法" : "Reusable methods"}</h4><ul>{(zh ? item.methodsZh : item.methodsEn).map((method, index) => <li key={index}><MathText inline>{method}</MathText></li>)}</ul></section>}

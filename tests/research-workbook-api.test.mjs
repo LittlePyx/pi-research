@@ -323,6 +323,11 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       await post({...save,baseRevision:state.artifact.revision,value:{activeId:'learning',entries:{learning:{result:'',unresolved:'',completed:true}}}},422);
       await post({...save,baseRevision:state.artifact.revision,value:{activeId:'invented',entries:{}}},422);
       const today=await request('/api/workspace-continuation?spaceId=math&location='+encodeURIComponent('#workbook/kls?space=math&workbookId='+encodeURIComponent(state.id)));
+      const resumePath='/api/workspace-continuation?lookup=1';
+      const resumeBody={action:'lookup',fields:{spaceId:'math',location:'#workbook/kls?space=math&workbookId='+encodeURIComponent(state.id)}};
+      assert.deepEqual(await request(resumePath,resumeBody),today);
+      await request(resumePath,{...resumeBody,fields:{...resumeBody.fields,location:[resumeBody.fields.location]}},400);
+      await request(resumePath,{...resumeBody,fields:{...resumeBody.fields,spaceId:'missing'}},404);
       assert.equal(today.continuation.practice.completed,0);assert.match(today.continuation.hash,/#learn\?/);assert.match(today.continuation.hash,/practice=task-0/);
       assert.equal(today.continuation.titleZh,'KLS 条件比较','Today describes the comparison, not the selected exercise goal');
       const notes={...original,decision:'Updated comparison judgment'};
@@ -366,6 +371,35 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.equal((await request(selectedPath+"%20different")).workbook.id,null);
       assert.equal((await request(path+"&selection=1&canonicalIds=unavailable")).workbook.id,null);
       await request(path+"&workbookId=missing-version",null,404);
+      const lookup='/api/research-workbook?lookup=1';
+      const body={...base,action:'lookup',mode:'intent',canonicalIds:workbookSources.map(s=>s.canonicalId).reverse(),focus:question};
+      const counters=async()=> (await sql([{sql:`SELECT
+        (SELECT COUNT(*) FROM research_comparison_workbooks) AS workbooks,
+        (SELECT COUNT(*) FROM research_comparison_artifacts) AS judgments,
+        (SELECT COUNT(*) FROM research_workbook_attempts) AS attempts`}]))[0].results[0];
+      const previous=await counters();
+      assert.equal((await request(lookup,body)).matching.id,graphReady.id);
+      assert.equal((await request(lookup,{...body,mode:'selection'})).workbook.id,graphReady.id);
+      assert.equal((await request(lookup,{...body,focus:question+' different'})).matching,null);
+      assert.equal((await request(lookup,{...body,canonicalIds:['unavailable',body.canonicalIds[1]]})).matching,null);
+      assert.equal((await request(lookup,{...body,canonicalIds:[body.canonicalIds[0],body.canonicalIds[0]]})).matching,null);
+      const combined=body.canonicalIds.join(',');
+      assert.equal((await request(lookup,{...body,canonicalIds:[combined]})).matching,null);
+      const missing=await request(lookup,{...body,mode:'eligibility',canonicalIds:[combined]});
+      assert.equal(missing.materials.length,1);
+      assert.equal(missing.materials[0].canonicalId,combined.toLowerCase());
+      await request('/api/research-workbook?lookup=0',body,400);
+      await request('/api/research-workbook',body,400);
+      await request(lookup,{...body,focus:{}},400);
+      await request(lookup,{...body,action:'prepare',paperIds:workbookSources.map(s=>s.id)},400);
+      await request(lookup,{...body,canonicalIds:'missing'},400);
+      await request(lookup,{...body,canonicalIds:[42]},400);
+      await request(lookup,{...body,canonicalIds:['a','b','c','d']},400);
+      await request(lookup,{...body,workbookId:graphReady.id},400);
+      await request(lookup,{...body,mode:'selection',workbookId:'missing'},404);
+      cookie='pi_anonymous_workspace=workbook-other-owner-0000001';
+      try{await request(lookup,body,404)}finally{cookie='pi_anonymous_workspace=workbook-fixture-owner-00001'}
+      assert.deepEqual(await counters(),previous);
       assert.equal(calls,callsBeforeRead);
       // Keep following the original route comparison in subsequent withdrawal checks.
     });

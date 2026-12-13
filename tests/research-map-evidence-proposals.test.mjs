@@ -216,7 +216,8 @@ function createFixture() {
       id TEXT PRIMARY KEY NOT NULL,
       space_id TEXT NOT NULL REFERENCES research_spaces(id) ON DELETE CASCADE,
       paper_id TEXT NOT NULL REFERENCES monitored_papers(id) ON DELETE CASCADE,
-      status TEXT NOT NULL DEFAULT 'unread'
+      status TEXT NOT NULL DEFAULT 'unread',
+      note TEXT
     );
     CREATE TABLE research_tracks (
       id TEXT PRIMARY KEY NOT NULL,
@@ -918,6 +919,84 @@ test("oversized provider titles cannot break D1 identity lookup or reset retaine
     );
   } finally {
     sqlite.close();
+  }
+});
+
+test("same-title observations cannot borrow a different person's evidence or share an initial",async()=>{
+  const article=(authors,options={})=>queueCandidate({title:'Degree bounds for a tree expansion',authors,
+    doi:null,url:'',source:'openalex',canonicalId:'provider-id',...options});
+  for(const [a,b,match] of [
+    ['Alex Pine','Alex River',false], ['J. Yu','M. Yu',false], ['J. Li','M. Xu',false],
+    ['Henry Reid','Helen Reid',false], ['Aria Walker, Dina Bell','Brian Smith, Dina Bell',false],
+    ['Alice Brown, Bob Davis','Alice Brown, Tina Wang',false],
+    ['Ana Suarez','A. Suárez',true],['Silvia Yu','S. Yu',true],['Ada Rose, Kai Shi','Rose, Ada; Shi, Kai',true],
+  ]) {
+    const {database,sqlite}=createFixture();
+    try{
+      const result=await enqueueMonitorCandidates(database,'space-a',[article(a),article(b)]);
+      assert.equal(result.candidateCount,match?1:2,a+' vs '+b);
+    }finally{sqlite.close()}
+  }
+  const first=article('Alex Pine',{url:'https://arxiv.org/abs/2404.01234',source:'arxiv',venue:'arXiv',
+    abstractText:'This evidence belongs only to the preprint.'});
+  const second=article('Alex River',{doi:'10.1234/peer',url:'https://doi.org/10.1234/peer',source:'crossref',
+    abstractText:'Journal result.'});
+  for(const sequence of [[[first,second]],[[second,first]],[[first],[second]],[[second],[first]]]){
+    const {database,sqlite}=createFixture();
+    try{
+      for(const batch of sequence)await enqueueMonitorCandidates(database,'space-a',batch);
+      const rows=sqlite.prepare("SELECT p.authors,i.abstract_text,p.doi FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id WHERE p.title=? ORDER BY p.authors").all(first.title);
+      assert.deepEqual(rows.map(x=>[x.authors,x.abstract_text,x.doi]),[[first.authors,first.abstractText,null],[second.authors,second.abstractText,second.doi]]);
+    }finally{sqlite.close()}
+  }
+});
+
+test("title-only bridges cannot merge distinct preprint identifiers or override an established link",async()=>{
+  const make=id=>queueCandidate({doi:null,source:'arxiv',venue:'arXiv',canonicalId:'provider:'+id,url:'https://arxiv.org/abs/'+id});
+  const a=make('2501.12345'),b=make('2501.12346'),journal=queueCandidate({source:'crossref',url:'https://doi.org/10.1000/a'});
+  for(const sequence of [[[a,b,journal]],[[journal,b,a]],[[journal],[b,a]],[[a,b],[journal]]]){
+    const {database,sqlite}=createFixture();
+    try{
+      for(const batch of sequence)await enqueueMonitorCandidates(database,'space-a',batch);
+      const rows=sqlite.prepare("SELECT id,canonical_id FROM monitored_papers WHERE title=?").all(a.title);
+      assert.equal(rows.length,3,'ambiguous paper cannot be assigned to either preprint');
+      assert.equal(new Set(rows.map(r=>r.canonical_id)).size,3);
+      const links=sqlite.prepare("SELECT preprint_url FROM paper_publication_versions WHERE journal_doi=?").get(journal.doi);
+      assert.equal(links.preprint_url,null);
+    }finally{sqlite.close()}
+  }
+  const {database,sqlite}=createFixture();
+  try{
+    await enqueueMonitorCandidates(database,'space-a',[a]);
+    const id=sqlite.prepare("SELECT id FROM monitored_papers WHERE title=?").get(a.title).id;
+    sqlite.prepare("UPDATE monitored_papers SET canonical_id='title:historic' WHERE id=?").run(id);
+    sqlite.prepare("INSERT INTO paper_reading_progress(id,space_id,paper_id,status,note) VALUES('progress','space-a',?,'reading','Check the first preprint only')").run(id);
+    await enqueueMonitorCandidates(database,'space-a',[journal]);
+    await enqueueMonitorCandidates(database,'space-a',[make('2501.12345v2'),b]);
+    const found=sqlite.prepare("SELECT p.id,p.canonical_id,p.doi,v.preprint_url,r.status FROM monitored_papers p JOIN paper_publication_versions v ON v.paper_id=p.id LEFT JOIN paper_reading_progress r ON r.paper_id=p.id WHERE p.title=? ORDER BY p.doi DESC").all(a.title);
+    assert.equal(found.length,2);
+    assert.deepEqual([found[0].id,found[0].canonical_id,found[0].doi,found[0].preprint_url,found[0].status],[id,'title:historic',journal.doi,a.url,'reading']);
+    assert.deepEqual([found[1].doi,found[1].preprint_url,found[1].status],[null,b.url,null]);
+    assert.deepEqual(sqlite.prepare("SELECT paper_id,note FROM paper_reading_progress WHERE space_id='space-a'").all().map(r=>[r.paper_id,r.note]),[[id,'Check the first preprint only']]);
+  }finally{sqlite.close()}
+});
+
+test("arXiv DOI, HTML and versioned PDF identify one preprint without joining conflicting identifiers",async()=>{
+  const make=(url,doi=null)=>queueCandidate({doi,url,source:'arxiv',venue:'arXiv',title:'Entropy inequalities with auxiliary variables',canonicalId:'provider:'+url});
+  const doi='10.48550/arXiv.2502.23456';
+  const a=make('https://arxiv.org/pdf/2502.23456v3.pdf');
+  const b=make('https://doi.org/'+doi,doi);
+  const c=make('https://arxiv.org/html/2502.23456v1');
+  const conflict={...make('https://arxiv.org/abs/2502.23457',doi),abstractText:'Conflicting archived metadata. '.repeat(30)};
+  for(const sequence of [[[a,b,c]],[[b,c,a]],[[a],[b],[c]],[[b],[c],[a]]]){
+    const {database,sqlite}=createFixture();
+    try{
+      for(const batch of sequence)await enqueueMonitorCandidates(database,'space-a',batch);
+      const rejected=await enqueueMonitorCandidates(database,'space-a',[conflict]);
+      assert.equal(rejected.candidateCount,0);
+      const rows=sqlite.prepare("SELECT p.canonical_id,v.preprint_url,i.abstract_text FROM monitored_papers p JOIN paper_publication_versions v ON v.paper_id=p.id JOIN paper_insights i ON i.paper_id=p.id WHERE p.title=?").all(a.title);
+      assert.deepEqual(rows.map(r=>[r.canonical_id,r.preprint_url,r.abstract_text]),[['arxiv:2502.23456','https://arxiv.org/abs/2502.23456',a.abstractText]]);
+    }finally{sqlite.close()}
   }
 });
 

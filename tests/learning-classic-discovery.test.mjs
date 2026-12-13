@@ -10,10 +10,12 @@ const kls = selectResearchClassicSeeds({ titleEn: "Foundations of the KLS Conjec
 
 test("Crossref digitization dates cannot turn Shannon 1948 into a 2013 work", async () => {
   const metadata = { published: { "date-parts": [[1948, 7]] }, "published-print": { "date-parts": [[1948, 7]] }, "published-online": { "date-parts": [[2013, 7, 29]] } };
-  assert.equal(crossrefPublicationDate(metadata), "1948-07-01");
+  assert.equal(crossrefPublicationDate(metadata), "1948-07");
   assert.equal(matchesResearchClassicRecord(shannon, { title: shannon.title, authors: "C. E. Shannon", publishedAt: crossrefPublicationDate(metadata) }), true);
   assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026, 9]] }, "published-online": { "date-parts": [[2026, 8, 3]] } }), "2026-08-03");
-  assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026]] } }), "2026-01-01");
+  assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026]] } }), "2026");
+  assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026,1,1]] } }), "2026-01-01");
+  assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026]] }, "published-online": { "date-parts": [[2026, 3, 9]] } }), "2026-03-09");
   assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026, 2, 30]] } }), null);
   assert.equal(crossrefPublicationDate({}), null);
   for (const api of ["research-map", "monitor"]) {
@@ -21,7 +23,7 @@ test("Crossref digitization dates cannot turn Shannon 1948 into a 2013 work", as
     const section = source.slice(source.indexOf("function publicationDate("), source.indexOf("\n}", source.indexOf("function publicationDate(")) + 2);
     const compiled = ts.transpileModule(section, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const date = new Function("crossrefPublicationDate", `${compiled}; return publicationDate;`)(crossrefPublicationDate);
-    assert.equal(date(metadata), "1948-07-01", `${api} must use the shared first-publication rule`);
+    assert.equal(date(metadata), "1948-07", `${api} must use the shared first-publication rule`);
   }
 });
 

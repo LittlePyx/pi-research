@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
 import {MathText} from './math-text';
+import {currentFigureView,readPrivateCrop,removePrivateCrop,savePrivateCrop,type LocalCrop} from '../../lib/private-figure-store';
 import {enqueueTodayFigure} from './today-figures';
 import {plainMathText} from '../../lib/math-text';
 import {editorialPaperFigure,figureDoi} from '../../lib/editorial-paper-figure';
@@ -128,7 +129,9 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
   {figure.sourceUrl&&<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图':'View original figure'}</a>}
  </div>;
  return <figure ref={artwork} className={thumbnail?'pi-poster-figure pi-figure-thumbnail':'pi-poster-figure'}>
-  <button type="button" onClick={()=>{
+  <button type="button" onClick={event=>{
+   // WebKit does not always focus a tapped button before showModal.
+   event?.currentTarget?.focus({preventScroll:true});
    setEnlarged(true);
    dialog.current?.setAttribute('closedby','any');
    dialog.current?.showModal();
@@ -389,37 +392,44 @@ function PdfRecoveredFigure({pdf,alternates,endpoint,locale,detail,thumbnail,tod
  </div>;
 }
 
-type PrivateCrop={url:string;label:string;caption:string;pageNumber:number};
 
 function PrivatePdfFigure({spaceId,paperId,title,locale}:{spaceId:string;paperId:string;title:string;locale:'zh'|'en'}){
  const zh=locale==='zh';
  const fileInput=useRef<HTMLInputElement>(null);
  const running=useRef<AbortController|null>(null);
- const [crop,setCrop]=useState<PrivateCrop|null>(null);
+ const [local,setLocal]=useState<LocalCrop|null>(null);
+ const crop=local?.crop;
+ const revision=useRef(0);
  const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const key='/__local-paper-figure/'+encodeURIComponent(spaceId)+'/'+encodeURIComponent(paperId);
- const cacheName='pi-private-paper-figures-v1';
  useEffect(()=>{
-  let active=true;
-  if('caches' in window)void caches.open(cacheName).then(cache=>cache.match(key)).then(async response=>{
-   const saved=await response?.json() as {title:string;crop?:PrivateCrop}|undefined;
-   if(active&&!running.current&&saved?.title===title&&saved.crop?.url?.startsWith('data:image/png;base64,')&&typeof saved.crop.caption==='string'&&Number.isInteger(saved.crop.pageNumber))setCrop(saved.crop);
+  let current=true;
+  const token=revision.current;
+  void readPrivateCrop(key,title).then(saved=>{
+   if(current&&revision.current===token&&saved)setLocal(saved);
   }).catch(()=>undefined);
-  return()=>{active=false;running.current?.abort()};
+  return()=>{current=false;running.current?.abort()};
  },[key,title]);
  const load=async(file:File)=>{
+  revision.current++;
   running.current?.abort();
   const controller=new AbortController();
   running.current=controller;setBusy(true);setMessage('');
   try{
+   const view=currentFigureView();
    if(file.size>24_000_000)throw Error('size');
    const {cropPdfDocument}=await import('../../lib/paper-pdf-crop');
    const next=await cropPdfDocument(await file.arrayBuffer(),[],controller.signal,title);
    controller.signal.throwIfAborted();
    if(!next)throw Error('missing');
-   setCrop(next);
-   try{await (await caches.open(cacheName)).put(key,Response.json({title,crop:next}))}
-   catch{setMessage(zh?'本次可查看，浏览器未能保存此图。':'Available for this visit. Browser storage was unavailable.')}
+   try{
+    await savePrivateCrop(key,title,next,view,controller.signal);
+    if(!controller.signal.aborted)setLocal({crop:next,storage:'device'});
+   }catch{
+    if(controller.signal.aborted||currentFigureView()!==view)return;
+    setLocal({crop:next,storage:'visit'});
+    setMessage(zh?'此图仅供本次查看，刷新后需重新选择 PDF。':'Available for this visit. Choose the PDF again after reloading.');
+   }
   }catch(error){
    if(controller.signal.aborted)return;
    const reason=error instanceof Error?error.message:'';
@@ -429,18 +439,24 @@ function PrivatePdfFigure({spaceId,paperId,title,locale}:{spaceId:string;paperId
   }finally{if(!controller.signal.aborted)setBusy(false)}
  };
  const remove=async()=>{
+  if(!local||busy)return;
+  revision.current++;
+  setBusy(true);
   try{
-   if('caches' in window)await (await caches.open(cacheName)).delete(key);
-   setCrop(null);setMessage('');
+   await removePrivateCrop(key,local.storage);
+   setLocal(null);setMessage('');
   }catch{setMessage(zh?'未能清除本机存图，请重试。':'The local copy could not be removed. Try again.')}
+  finally{setBusy(false)}
  };
  return <div className="pi-private-figure">
   {crop&&<OriginalFigure detail locale={locale} figure={{...crop,sourceUrl:'',credit:zh?'我的 PDF · 第 '+crop.pageNumber+' 页':'My PDF · page '+crop.pageNumber}}/>}
   <input type="file" ref={fileInput} hidden accept="application/pdf,.pdf" onChange={event=>{
    const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void load(file);
   }}/>
-  {crop?<button type="button" onClick={()=>void remove()}>{zh?'移除本机存图':'Remove local figure'}</button>:
+  {local?<button type="button" disabled={busy} onClick={()=>void remove()}>{local.storage==='visit'?(zh?'关闭图片':'Close figure'):
+    busy?(zh?'正在移除本机存图…':'Removing local figure…'):!crop?(zh?'重试移除本机存图':'Retry removal'):(zh?'移除本机存图':'Remove local figure')}</button>:
    <button type="button" disabled={busy} onClick={()=>fileInput.current?.click()}>{busy?(zh?'正在本机定位原图…':'Locating the figure…'):(zh?'从我的 PDF 取图（仅本机）':'Use my PDF (this device only)')}</button>}
+  {local&&!crop&&!message&&<p role="status">{zh?'上次移除尚未完成，请重试。':'Removal was interrupted. Please retry.'}</p>}
   {message&&<p role="status">{message}</p>}
  </div>;
 }
@@ -494,7 +510,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  },[spaceId,paperId,demo,known,retry,detail,lookupReady,complete,openFallback,coversReady,today]);
 
  const zh=locale==='zh';
- const localFallback=detail&&paperTitle&&!demo?<PrivatePdfFigure spaceId={spaceId} paperId={paperId} title={paperTitle} locale={locale}/>:null;
+ const localFallback=detail&&paperTitle&&!demo?<PrivatePdfFigure key={JSON.stringify([spaceId,paperId,paperTitle])} spaceId={spaceId} paperId={paperId} title={paperTitle} locale={locale}/>:null;
  const tryOpen=!known&&!demo&&!openFallback&&result?.figure?.version==='published'?()=>setOpenFallback(true):undefined;
  const recoverImage=preview?()=>{setSavedCoverFailed(true);setVisible(true);setRetry(1)}:
   result?.figure&&storedThumbnail(result.figure.url)?()=>{if(!retry)setRetry(1)}:

@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { selectBalancedByGroup, selectAgedProvenanceFairCandidates } from '../lib/discovery/candidate-selection.mjs';
 import { isMonitorRouteProvenance, monitorRouteOriginKind } from '../lib/monitor-route-planning.ts';
+import { firstArrivalPriority } from '../lib/discovery/query-evidence.ts';
 
 const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
@@ -13,7 +14,7 @@ const constants = ['GENERIC_TERMS', 'HORIZON_REVIEW_LIMITS', 'VERIFICATION_BATCH
 const declarations = [...functions.map(name => ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === name)),
   ...constants.map(name => ast.statements.find(n => ts.isVariableStatement(n) && n.declarationList.declarations.some(d => d.name.getText(ast) === name)))];
 assert.ok(declarations.every(Boolean));
-const deps = { selectBalancedByGroup, selectAgedProvenanceFairCandidates, isMonitorRouteProvenance, monitorRouteOriginKind };
+const deps = { selectBalancedByGroup, selectAgedProvenanceFairCandidates, isMonitorRouteProvenance, monitorRouteOriginKind, firstArrivalPriority };
 const compiled = ts.transpileModule(declarations.map(n => n.getText(ast)).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const select = new Function(...Object.keys(deps), compiled + '; return selectCurrentAndBacklogReviewBatch;')(...Object.values(deps));
 function candidate(id, horizon, pending = false, route = false) {
@@ -46,4 +47,26 @@ test('actual horizon selector resumes pending audits within existing limits and 
   const extra = candidate('additional-missing-abstract', 'days', true);
   extra.abstractText = '';
   assert.equal(select([...all, extra], []).length, 56, 'a full batch cannot add an evidence-gap slot beyond its limit');
+});
+
+test('a short direct result in an oversubscribed window competes inside the current share only',()=>{
+ const topic='phonon transport thermal conductivity crystalline film';
+ const plan={queries:{days:[],months:[],years:[topic]}};
+ const specific={...candidate('measurement','years'),qualityScore:63,relevanceScore:6,citationCount:0,
+   abstractText:'We measured thermal conductivity and phonon transport in a crystalline film. We tested the dependence on film thickness across a range of temperatures.'};
+ const others=Array.from({length:40},(_,i)=>candidate('other-'+i,'years'));
+ const late=Array.from({length:15},(_,i)=>candidate('late-'+i,'years'));
+ const routed=candidate('route','years',false,true);
+ const pending=candidate('pending','years',true);
+ const all=[...others,...late,routed,pending,specific],current=[...others,specific].map(v=>v.canonicalId);
+ const before=select(all,current);
+ assert(!before.includes(specific));
+ const chosen=select(all,current,'Measured thermal conductivity of crystalline films',plan);
+ assert.equal(chosen.length,28);
+ assert.equal(new Set(chosen).size,28);
+ assert(chosen.includes(specific)&&chosen.includes(routed)&&chosen.includes(pending));
+ assert.deepEqual(chosen.filter(x=>late.includes(x)),before.filter(x=>late.includes(x)));
+ assert.deepEqual(select(all,current,'Other work',{...plan,problemQueries:{years:'galaxy orbit velocity curve'}}),before);
+ assert.deepEqual(select([specific,...others.slice(0,4)],current,'Measured thermal conductivity',plan),
+   select([specific,...others.slice(0,4)],current),'underfilled windows keep existing order');
 });

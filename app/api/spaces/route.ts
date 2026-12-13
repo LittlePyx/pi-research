@@ -2,6 +2,7 @@ import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
 import {purgeDeletedSpace} from '../../../lib/purge-space';
 import {spaceDeletionAvailable} from '../../../lib/space-deletion';
+import {workspaceDirectory,workspaceUnavailable} from '../../../lib/workspace-directory';
 import { quantumScope } from '../../../lib/quantum-experiment-preview.mjs';
 import { seedQuantumWorkspace } from '../../../lib/quantum-workspace';
 
@@ -35,8 +36,7 @@ export async function GET(request: Request) {
 
   try {
     const database = getDatabase();
-    await ensureSchema(database);
-    const deletionAvailable=await spaceDeletionAvailable(database);
+    const {deletions:deletionAvailable}=await workspaceDirectory(database,ensureSchema);
     const result = await database
       .prepare(deletionAvailable?"SELECT s.id,s.name,s.member_name,s.description,s.accent,s.preferred_locale,s.created_at,d.deleted_at FROM research_spaces s LEFT JOIN research_space_deletions d ON d.space_id=s.id WHERE s.owner_user_id=? ORDER BY s.created_at ASC":"SELECT id, name, member_name, description, accent, preferred_locale, created_at FROM research_spaces WHERE owner_user_id = ? ORDER BY created_at ASC")
       .bind(user.userId)
@@ -55,8 +55,7 @@ export async function GET(request: Request) {
       modelCredentialSource: credential.source,
     },{headers:{'Cache-Control':'private, no-store'}});
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unable to load research spaces";
-    return Response.json({ error: message }, { status: 500 });
+    return workspaceUnavailable("spaces",error);
   }
 }
 
