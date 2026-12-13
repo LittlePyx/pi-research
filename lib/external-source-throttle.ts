@@ -1,3 +1,5 @@
+import { requestLocal } from "./request-local.ts";
+
 type ExternalSourceThrottleContext = {
   database: D1Database;
   sourceKey: string;
@@ -23,7 +25,7 @@ const DEFAULT_MAX_INLINE_WAIT_MS = 1_500;
 const DEFAULT_SUCCESS_SPACING_MS = 400;
 const DEFAULT_REQUEST_LEASE_MS = 25_000;
 
-const sourceGates = new Map<string, Promise<void>>();
+const requestGates = requestLocal(() => new Map<string, Promise<void>>());
 
 export class ExternalSourceCooldownError extends Error {
   readonly sourceKey: string;
@@ -58,6 +60,7 @@ function defaultWait(milliseconds: number) {
 
 function queueSource<T>(key: string, operation: () => Promise<T>, signal?: AbortSignal | null) {
   signal?.throwIfAborted();
+  const sourceGates = requestGates();
   const previous = sourceGates.get(key) || Promise.resolve();
   return new Promise<T>((resolve, reject) => {
     const cancelled = () => reject(signal?.reason);

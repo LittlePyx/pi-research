@@ -1,3 +1,4 @@
+import {requestLocal} from './request-local.ts';
 import {publisherPdfHost,registeredPublicationPdf} from './registered-publication-pdf';
 import {selectPaperFigures} from './paper-figure';
 import {matchArxivEntry,numberedArticleFigures,openCopyPdfs,springerOpeningFigure} from './alternate-figure-sources';
@@ -23,7 +24,7 @@ export function paperFigureIdentity(paper:{doi:string|null;url:string;canonicalI
 }
 
 const figures=new Map<string,{until:number;result:PaperFigureResult;gallery:boolean;retried:boolean}>();
-const inFlight=new Map<string,{result:Promise<PaperFigureResult>;gallery:boolean}>();
+const activeLookups=requestLocal(()=>new Map<string,{result:Promise<PaperFigureResult>;gallery:boolean}>());
 export const unavailableFigure:PaperFigureResult={status:'unavailable',figure:null};
 type FigureDatabase=D1Database;
 type FigurePreprint={id:string;confirmed:boolean};
@@ -336,8 +337,9 @@ async function durableFigureLookup(db:FigureDatabase,key:string,retry:boolean,lo
   try{
    await db.prepare(`INSERT INTO paper_figure_resolutions (lookup_key,result_json,expires_at) VALUES (?,?,?)
     ON CONFLICT(lookup_key) DO UPDATE SET result_json=excluded.result_json,expires_at=excluded.expires_at
-    WHERE ? OR expires_at<=? OR (json_extract(result_json,'$.figure.url') IS NULL AND json_extract(result_json,'$.pdf.url') IS NULL)`)
-    .bind(lookupKey,json,Date.now()+(!result.figure&&!result.pdf&&result.retryAfterMs?result.retryAfterMs:7*24*3600_000),result.figure||result.pdf?1:0,Date.now()).run();
+    WHERE ? OR expires_at<=? OR (json_extract(result_json,'$.figure.url') IS NULL AND
+      (json_extract(result_json,'$.pdf.url') IS NULL OR json_extract(excluded.result_json,'$.pdf.url') IS NOT NULL))`)
+    .bind(lookupKey,json,Date.now()+(!result.figure&&!result.pdf&&result.retryAfterMs?result.retryAfterMs:7*24*3600_000),result.figure?1:0,Date.now()).run();
   }catch{ /* Figure lookup does not depend on recording the outcome. */ }
  }
  return result;
@@ -347,6 +349,7 @@ export function lookupFigures(db:FigureDatabase,doi:string|null,knownPreprint:Fi
  const key=resolutionIdentity(doi,knownPreprint,title,authors,paperUrl,open);
  const entry=figures.get(key);
  const cached=entry&&entry.until>Date.now()?entry:undefined;
+ const inFlight=activeLookups();
  const pending=inFlight.get(key);
  if(pending){pending.gallery||=gallery;return pending.result}
  const canRetry=retry&&!cached?.retried;
@@ -355,6 +358,9 @@ export function lookupFigures(db:FigureDatabase,doi:string|null,knownPreprint:Fi
  if(cached&&!canRetry&&(!retryable||!gallery||cached.gallery))return cached.result;
  const lookup={gallery,result:durableFigureLookup(db,key,retry||Boolean(gallery&&retryable&&!cached?.gallery),()=>findFigures(db,doi,knownPreprint,title,authors,paperUrl,open))};
  lookup.result=lookup.result.then(result=>{
+  // A slower thumbnail must not evict a better, already resolved gallery.
+  const recent=figures.get(key);
+  if(recent&&recent!==entry&&recent.until>Date.now()&&!result.figure&&(recent.result.figure||!result.pdf&&recent.result.pdf))return recent.result;
   if(figures.size>=128)figures.delete(figures.keys().next().value!);
   const ttl=result.retryAfterMs||(result.figure||result.pdf||result.status==='no_figure'?3_600_000:20_000);
   figures.set(key,{result,gallery:lookup.gallery||Boolean(cached?.gallery),retried:retry||Boolean(cached?.retried),until:Date.now()+ttl});

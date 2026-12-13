@@ -1,3 +1,4 @@
+import { initializeOnce } from "./request-local.ts";
 import {journalIdentityStatements, registryIdentitiesDdl, type JournalIdentity} from "./registry-identities.ts";
 import {normalizePublicationDoi,preprintDoi} from "./registry-doi.ts";
 export {normalizePublicationDoi,preprintDoi} from "./registry-doi.ts";
@@ -34,15 +35,9 @@ export const publicationVersionsDdl = [
   ...registryIdentitiesDdl,
 ];
 
-const initialized = new WeakMap<D1Database, Promise<void>>();
-export function ensurePublicationVersions(db: D1Database) {
-  const existing = initialized.get(db);
-  if (existing) return existing;
-  const work = db.batch(publicationVersionsDdl.map(ddl => db.prepare(ddl))).then(() => {});
-  initialized.set(db, work);
-  void work.catch(() => initialized.delete(db));
-  return work;
-}
+export const ensurePublicationVersions = initializeOnce(async (db: D1Database) => {
+  await db.batch(publicationVersionsDdl.map(ddl => db.prepare(ddl)));
+});
 
 export function arxivPublicationUrl(value?: string | null) {
   if (!value) return null;

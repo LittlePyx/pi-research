@@ -1,3 +1,4 @@
+import { runInWorkerScope } from "../lib/worker-scope";
 import { holdSavedBalanceFailures } from "../lib/monitor-balance-hold.mjs";
 import { applyInitialSearchPauses } from "../lib/monitor-search-setting.mjs";
 /** Cloudflare Worker entry point for the vinext-starter template. */
@@ -1093,4 +1094,11 @@ const worker = {
   },
 };
 
-export default worker;
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    return runInWorkerScope(() => worker.fetch(request, env, ctx));
+  },
+  scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    return runInWorkerScope(() => worker.scheduled(controller, env, ctx));
+  },
+};
