@@ -20,6 +20,109 @@ test('a fresh visit reaches an editable welcome form in a small script budget', 
   expect([...scripts].filter(path => /\/(?:math-rendering|research-app|paper-thumbnail)/.test(path))).toEqual([]);
 });
 
+test('a new guest can type before the list arrives without submitting or losing input', async ({page})=>{
+  let release;
+  const pending=new Promise(resolve=>{release=resolve});
+  const writes=[];
+  await page.route('**/api/spaces',async route=>{
+    if(route.request().method()!=='GET'){writes.push(route.request().method());return route.abort();}
+    await pending;
+    await route.continue();
+  });
+  const field=page.getByRole('textbox',{name:'空间名称',exact:true});
+  const question=page.getByRole('textbox',{name:'研究方向',exact:false});
+  const create=page.locator('.pi-welcome-card form button[type=submit]');
+  try {
+    await page.goto('/');
+    await field.fill('访客研究');
+    await question.fill('保留完整的研究方向');
+    await field.press('Enter');
+    await expect(create).toBeDisabled();
+    await expect(page.getByRole('button',{name:/添加「量子物理实验」空间/})).toBeDisabled();
+    await expect(page.getByRole('button',{name:'恢复工作区',exact:true})).toBeDisabled();
+    await expect(page.locator('.pi-workspace')).toHaveCount(0);
+    await question.focus();
+    expect(writes).toEqual([]);
+  } finally {release();}
+  await expect(create).toBeEnabled();
+  await expect(field).toHaveValue('访客研究');
+  await expect(question).toHaveValue('保留完整的研究方向');
+  await expect(question).toBeFocused();
+  expect(writes).toEqual([]);
+});
+
+test('a failed space list lets a new guest retry without resubmitting or dropping a draft',async({page})=>{
+  let release;
+  const pending=new Promise(resolve=>{release=resolve});
+  let reads=0,writes=0;
+  await page.route('**/api/spaces',async route=>{
+    if(route.request().method()!=='GET'){writes++;return route.abort();}
+    if(++reads===1){await pending;return route.fulfill({status:403,json:{error:'unavailable'}});}
+    await route.continue();
+  });
+  const field=page.getByRole('textbox',{name:'空间名称',exact:true});
+  try{
+    await page.goto('/');
+    await field.fill('输入不丢失');
+  }finally{release();}
+  await expect(page.getByRole('alert')).toContainText('填写内容保留在本页');
+  await expect(field).toHaveValue('输入不丢失');
+  await expect(page.getByRole('button',{name:'创建并进入空间'})).toHaveCount(0);
+  await page.getByRole('button',{name:'重新核对空间'}).click();
+  await expect(page.getByRole('button',{name:'创建并进入空间'})).toBeEnabled();
+  await expect(field).toHaveValue('输入不丢失');
+  expect(reads).toBe(2);
+  expect(writes).toBe(0);
+});
+
+test('an unexpected workspace during guest entry cannot receive or erase a draft',async({page})=>{
+  let release;
+  const pending=new Promise(resolve=>{release=resolve});
+  let writes=0;
+  await page.route('**/api/spaces',async route=>{
+    if(route.request().method()!=='GET'){writes++;return route.abort();}
+    await pending;
+    await route.fulfill({json:{spaces:[{id:'other-tab',name:'另一个标签页的空间'}]}});
+  });
+  const name=page.getByRole('textbox',{name:'空间名称',exact:true});
+  try{
+    await page.goto('/');
+    await name.fill('临时输入');
+  }finally{release();}
+  await expect(page.getByRole('alert')).toContainText('工作区已变化');
+  await expect(name).toHaveValue('临时输入');
+  await expect(page.getByText('另一个标签页的空间')).toHaveCount(0);
+  await expect(page.locator('.pi-workspace')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'创建并进入空间'})).toHaveCount(0);
+  await name.press('Enter');
+  expect(writes).toBe(0);
+});
+
+test('existing users, shared links and recovery never receive the early empty guest form',async({page})=>{
+  const hold=[];
+  await page.route('**/api/spaces',async route=>{
+    let release;
+    const gate=new Promise(resolve=>{release=resolve});
+    hold.push(release);
+    await gate;
+    await route.fulfill({json:{spaces:[]}});
+  });
+  let signedIn=false;
+  await page.route('**/api/workspace-session',route=>route.fulfill({json:{
+    mode:'browser',signedIn,linked:false,spaceCount:0,differentWorkspace:false,
+  }}));
+  for(const [i,target] of ['/#today?space=kept','/?workspace-access=1','/'].entries()){
+    signedIn=target==='/';
+    try{
+      await page.goto(target);
+      await expect.poll(()=>hold.length).toBe(i+1);
+      await expect(page.locator('.pi-welcome-card form')).toHaveCount(0);
+      await expect(page.getByRole('status')).toContainText('正在读取你的工作区');
+    }finally{hold[i]?.();}
+    await expect(page.locator('.pi-welcome-card')).toBeVisible();
+  }
+});
+
 test('a returning browser overlaps public scripts with access but never opens a space early', async ({page})=>{
   await page.addInitScript(()=>{
     localStorage.setItem('pi-active-space','1ed5574a-afdd-4be1-b282-f7a434247f31');

@@ -32,33 +32,53 @@ function returningBrowser() {
   } catch { return false; }
 }
 
+// Offer local typing only on a new, unlinked browser's plain home page.
+// Deep links, account restoration and remembered visits must settle first.
+function newVisit() {
+  try {
+    return window.location.pathname === "/" && !window.location.hash && !window.location.search && !document.hidden &&
+      !localStorage.getItem("pi-anonymous-workspace") && !localStorage.getItem("pi-active-space") &&
+      !/(?:^|;\s*)pi_workspace_(?:view|signed_out)=/.test(document.cookie);
+  } catch { return false; }
+}
+
 export function WorkspaceEntry() {
   useEffect(watchChunkPreloads, []);
   const [start, setStart] = useState<WorkspaceStartup>();
-  const hasSpaces = Boolean(start?.data.spaces.length);
+  const [draft, setDraft] = useState<NonNullable<WorkspaceStartup["session"]>>();
+  const [attempt, setAttempt] = useState(0);
+  const hasSpaces = !draft && Boolean(start?.data.spaces.length);
   useEffect(() => hasSpaces ? watchWorkspaceReads() : undefined, [hasSpaces]);
   const [failed, setFailed] = useState(false);
   const [locale, setLocale] = useState<Language>("zh");
   useEffect(() => {
     const abort = new AbortController();
+    const fresh = newVisit();
+    let emptyGuest = false;
     const warm = () => { void loadWorkspace().catch(() => { /* Only a mounted workspace can request recovery. */ }); };
     // Returning researchers can download their tools while the space list loads.
     // The welcome form and account recovery do not depend on that download.
-    void readWorkspaceStartup(false, abort.signal, warm).then(snapshot => {
+    void readWorkspaceStartup(false, abort.signal, warm, session => {
+      emptyGuest = true;
+      if (fresh && !abort.signal.aborted && !window.location.hash && !window.location.search) setDraft(session);
+    }).then(snapshot => {
       if (abort.signal.aborted) return;
       if (snapshot.session?.signedOut) { window.location.replace("/signed-out"); return; }
       try { if (localStorage.getItem("pi-locale") === "en") setLocale("en"); }
       catch { /* Storage may be blocked. */ }
+      // Another tab may have changed the workspace while the list was in
+      // flight. Do not transfer a draft or submit it into that workspace.
+      if (emptyGuest && !snapshot.data.spaces.length && !snapshot.data.deletedSpaces?.length) setDraft(undefined);
       setStart(snapshot);
     }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
     // Start the access check first so it never waits for a script slot.
     if (returningBrowser()) warm();
     return () => abort.abort();
-  }, []);
+  }, [attempt]);
   useEffect(() => { document.documentElement.lang = locale === "zh" ? "zh-CN" : "en"; }, [locale]);
 
-  if (!start) return <WorkspaceLoading locale={locale} failed={failed}/>;
-  if (start.data.spaces.length) {
+  if (!start && !draft) return <WorkspaceLoading locale={locale} failed={failed}/>;
+  if (start?.data.spaces.length && !draft) {
     return <WorkspacePanelBoundary locale={locale} initial>
       <Suspense fallback={<WorkspaceLoading locale={locale} opening/>}>
         <ResearchApp user={user} startup={start} initialLocale={locale}/>
@@ -68,6 +88,7 @@ export function WorkspaceEntry() {
   const location = readWorkspaceLocation(window.location.hash);
   const returnHash = location.view === "today" && location.space ? workspaceHash(location) : "";
   const enter = (space: WorkspaceSpace, invite: boolean) => {
+    if (!start || draft) return;
     try { localStorage.setItem("pi-active-space", space.id); } catch { /* The link still identifies the selected space. */ }
     window.history.replaceState(window.history.state, "", workspaceHash({view: "today", space: space.id}));
     setStart({
@@ -76,11 +97,13 @@ export function WorkspaceEntry() {
       invitation: invite ? space.id : undefined,
     });
   };
-  return <WorkspaceWelcome locale={locale} session={start.session} returnHash={returnHash}
+  return <WorkspaceWelcome locale={locale} session={draft ?? start?.session ?? null} returnHash={returnHash}
+    accessCheck={draft ? start ? "changed" : failed ? "failed" : "pending" : undefined}
+    retryAccess={() => { setFailed(false); setAttempt(value => value + 1); }}
     onLocale={next => {
       setLocale(next);
       try { localStorage.setItem("pi-locale", next); } catch { /* Keep this tab's choice. */ }
     }}
-    deletedSpaces={start.data.deletedSpaces} onRestored={space => enter(space, false)}
+    deletedSpaces={draft ? [] : start?.data.deletedSpaces} onRestored={space => enter(space, false)}
     onCreated={(space, seeded) => enter(space, !seeded)}/>;
 }

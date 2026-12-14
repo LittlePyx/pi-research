@@ -28,11 +28,18 @@ export type WorkspaceStartup = {
 };
 
 /** A single access check belongs to this navigation. Never cache it across tabs or users. */
-export async function readWorkspaceStartup(demo: boolean, signal: AbortSignal, onExisting?: () => void): Promise<WorkspaceStartup> {
+export async function readWorkspaceStartup(
+  demo: boolean, signal: AbortSignal, onExisting?: () => void,
+  onEmptyGuest?: (session: WorkspaceSession) => void,
+): Promise<WorkspaceStartup> {
   const session = await initializeWorkspaceSession(demo, signal);
   signal.throwIfAborted();
   if (session?.signedOut || session?.mode === "locked") return {session, data: {spaces: []}};
   if (session?.spaceCount) onExisting?.();
+  if (session?.mode === "browser" && session.spaceCount === 0 && session.signedIn === false &&
+      session.linked === false && session.differentWorkspace === false && !session.canReturnToBrowser) {
+    onEmptyGuest?.(session);
+  }
   const data = await readSavedJson("/api/spaces", value => {
     const list = value as WorkspaceStartup["data"] | null;
     if (!list || !Array.isArray(list.spaces)) throw new SavedReadError("invalid");
