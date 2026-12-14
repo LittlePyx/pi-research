@@ -29,7 +29,6 @@ import {discoveryTriggerLabel, TodayDiscoveryStatus} from "./components/today-di
 import ShareSnapshotDialog, { type SnapshotDraft } from "./components/share-snapshot-dialog";
 import "./components/share-snapshot-dialog.css";
 import { RecommendationMemoryLink } from "./components/recommendation-memory-link";
-import { ResearchPreferencesPanel } from "./components/research-preferences-panel";
 import {readSavedJson,readSavedPaper,SavedReadError,savedReadFailure} from '../lib/saved-read';
 import { MemoryResume } from "./components/memory-resume";
 import { workspaceFetch as fetch } from "../lib/workspace-request";
@@ -44,18 +43,15 @@ import { ImportProfileReview } from "./components/import-profile-review";
 import "./dialog-workspace.css";
 import "./navigation-workspace.css";
 import { memoryLocation, readWorkspaceLocation, researchRouteTab as resolveResearchRouteTab, routeMaterialLocation, workspaceHash, type ResearchRouteTab, type ResearchRouteSubview, type MemoryLocation, type MemorySection, type RouteMaterialLocation, type WorkspaceLocation } from "../lib/workspace-navigation";
-import { ResearchMaintenance } from "./components/research-maintenance";
 import { EmailSubscription } from "./components/email-subscription";
 import { focusWorkspaceSection } from "../lib/workspace-section-navigation";
-import { ResearchSourceSuggestions } from "./components/research-source-suggestions";
 import "./components/research-memory-sources.css";
-import { QualityReviewStatus, type AbstractPaperStatus } from "./components/quality-review-status";
+import { type AbstractPaperStatus } from "./components/quality-review-status";
 import { supplementaryReading, fieldBriefReading } from "../lib/supplementary-reading.mjs";
 
-import { FormEvent, type DOMAttributes, type ReactNode, lazy, Suspense, useEffect, useEffectEvent, useCallback, useMemo, useRef, useState } from "react";
+import { FormEvent, type ComponentType, type DOMAttributes, type ReactNode, lazy, Suspense, useEffect, useEffectEvent, useCallback, useMemo, useRef, useState } from "react";
 import { MathText } from "./components/math-text";
 import { InterfaceIcon, type InterfaceIconName } from "./components/interface-icon";
-import { LearningGoalPlanner, LearningPathHeader } from "./components/learning-goal-planner";
 import type { GraphDeskPaper } from "./components/graph-research-desk";
 import type { GraphTaskContext } from "../lib/graph-task";
 import {useRouteSelections} from "./components/use-route-selection";
@@ -74,6 +70,7 @@ import "./paper-workspace.css";
 import "./comparison-workspace.css";
 import "./memory-workspace.css";
 import { SynthesisReading } from "./components/synthesis-reading";
+import { PaperFigure } from "./components/paper-figure";
 import { RouteSavedJudgment, RouteSecondaryLinks, RouteSecondaryPage } from "./components/route-secondary-pages";
 import "./components/problem-reading.css";
 import "./components/learning-planning.css";
@@ -100,16 +97,12 @@ import { ModelSettingsRejection, modelSettingsRequest } from "../lib/model-setti
 import { activateModalFocus, dialogButton } from "../lib/modal-focus";
 import { briefPaperEntries, remainingBriefEntries, coverageIdentity, scanDisplayProgress, scanFunnel, isReadReference, resumeReading, readingQueueExclusions, nextReadingPaperId } from "../lib/today-presentation.mjs";
 import { TodayContinuation } from './components/today-continuation';
-import { WorkbookPractice } from './components/workbook-practice';
 import { comparisonLocation as savedComparisonLocation, readComparisonLocation } from "../lib/workbook-continuation";
 import { useWorkspaceNavigation } from "./components/use-workspace-navigation";
 import { useComparisonTask } from "./components/use-comparison-task";
 import { usePaperNetworkNavigation } from "./components/use-paper-network-navigation";
 import { PrimaryLibrary } from "./components/primary-library";
 import { useActionDisclosure } from "./components/use-action-disclosure";
-import { RouteComparisonQuestion, RouteMaterials } from "./components/route-materials";
-import { RouteSimilarityExplorer } from "./components/route-similarity-explorer";
-import { CitationFlowWorkbench } from "./components/citation-flow-workbench";
 import { learningEvidenceLabel, learningResourceSignals, learningTime, readingStatusLabel, researchPaperYear, researchRoleLabel } from "../lib/research-workspace-presentation";
 import {
   buildNetworkPaperNodes,
@@ -129,12 +122,31 @@ import {
   type NetworkPaperNode,
   type PaperDiscoveryTab,
 } from "./components/paper-network-graph";
+// Only load tools when their own view is opened. Keep a failed transfer
+// local to that panel so the rest of the workspace and its drafts survive.
+function deferredPanel<P extends {locale: Locale}>(load: () => Promise<{default: ComponentType<P>}>) {
+  const Panel = lazy(load);
+  return function OnDemandPanel(props: P) {
+    return <DeferredWorkspacePanel locale={props.locale}><Panel {...props} /></DeferredWorkspacePanel>;
+  };
+}
+
+const ResearchPreferencesPanel = deferredPanel(async () => ({ default: (await import("./components/research-preferences-panel")).ResearchPreferencesPanel }));
+const ResearchMaintenance = deferredPanel(async () => ({ default: (await import("./components/research-maintenance")).ResearchMaintenance }));
+const ResearchSourceSuggestions = deferredPanel(async () => ({ default: (await import("./components/research-source-suggestions")).ResearchSourceSuggestions }));
+const QualityReviewStatus = deferredPanel(async () => ({ default: (await import("./components/quality-review-status")).QualityReviewStatus }));
+const LearningGoalPlanner = deferredPanel(async () => ({ default: (await import("./components/learning-goal-planner")).LearningGoalPlanner }));
+const LearningPathHeader = deferredPanel(async () => ({ default: (await import("./components/learning-goal-planner")).LearningPathHeader }));
+const WorkbookPractice = deferredPanel(async () => ({ default: (await import("./components/workbook-practice")).WorkbookPractice }));
+const RouteComparisonQuestion = deferredPanel(async () => ({ default: (await import("./components/route-materials")).RouteComparisonQuestion }));
+const RouteMaterials = deferredPanel(async () => ({ default: (await import("./components/route-materials")).RouteMaterials }));
+const RouteSimilarityExplorer = deferredPanel(async () => ({ default: (await import("./components/route-similarity-explorer")).RouteSimilarityExplorer }));
+const CitationFlowWorkbench = deferredPanel(async () => ({ default: (await import("./components/citation-flow-workbench")).CitationFlowWorkbench }));
 const AnswerMarkdown = lazy(() => import("./components/answer-markdown").then(module => ({ default: module.AnswerMarkdown })));
 const GraphResearchDesk = lazy(() => import("./components/graph-research-desk").then(module => ({ default: module.GraphResearchDesk })));
 const LibraryExplorer = lazy(() => import("./components/library-explorer").then(module => ({ default: module.LibraryExplorer })));
 const PaperReadingContent = lazy(() => import("./components/paper-reading-content").then(module => ({ default: module.PaperReadingContent })));
 const PaperEvidenceCitation = lazy(() => import("./components/paper-reading-content").then(module => ({ default: module.PaperEvidenceCitation })));
-const PaperFigure = lazy(() => import("./components/paper-figure").then(module => ({ default: module.PaperFigure })));
 const ReadingCalendar = lazy(() => import("./components/reading-calendar").then(module => ({ default: module.ReadingCalendar })));
 const ResearchEntry = lazy(() => import("./components/research-entry").then(module => ({ default: module.ResearchEntry })));
 const ResearchLeads = lazy(() => import("./components/research-leads").then(module => ({ default: module.ResearchLeads })));

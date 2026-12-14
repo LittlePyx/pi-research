@@ -168,6 +168,47 @@ test('research design resumes, refines the goal and saves only the approved rout
   expect((await read()).tracks.map(t=>t.titleZh)).toEqual(['现场量子存储']);
 });
 
+test('opening Today defers study tools and a missing planner stays local until manual recovery',async({page})=>{
+  await page.request.get('/__acceptance/start',{maxRedirects:0});
+  const panels=[],visits=[];
+  let attempts=0;
+  page.on('request',request=>{
+    if(request.isNavigationRequest()&&request.frame()===page.mainFrame())visits.push(request.url());
+    const asset=new URL(request.url()).pathname.split('/').pop();
+    if(request.method()==='GET'&&/^(?:learning-goal-planner|workbook-practice|research-preferences-panel|research-maintenance|research-source-suggestions|route-materials|route-similarity-explorer|citation-flow-workbench)-[^/]+\.js$/.test(asset))panels.push(asset);
+  });
+  await page.route(/\/learning-goal-planner-[^/]+\.js$/,route=>{
+    if(route.request().method()!=='GET'||attempts++)return route.continue();
+    return route.fulfill({status:503,contentType:'text/plain',body:'unavailable'});
+  });
+  const today='/#today?space=acceptance-library';
+  const learn='/#learn?space=acceptance-library&track=acceptance-quantum';
+  await page.goto(today);
+  const ask=page.getByRole('button',{name:'询问 Pi',exact:true});
+  await expect(ask).toBeVisible();
+  expect(panels).toEqual([]);
+  await page.goto(learn);
+  const warning=page.getByRole('alert').filter({hasText:'这部分暂未载入'}).first();
+  await expect(warning).toContainText('未保存的内容');
+  expect(visits).toHaveLength(1);
+  expect(attempts).toBe(1);
+  await expect(page).toHaveURL(/#learn\?.*track=acceptance-quantum/);
+  await expect(ask).toBeVisible();
+  await page.goto(today);
+  await expect(warning).toHaveCount(0);
+  await expect(ask).toBeVisible();
+  await page.goto(learn);
+  await expect(warning).toBeVisible();
+  expect(visits).toHaveLength(1);
+  await warning.getByRole('button',{name:'重新加载页面'}).click();
+  await expect(page.locator('.pi-goal-toggle')).toBeVisible();
+  await expect(warning).toHaveCount(0);
+  expect(attempts).toBe(2);
+  expect(visits).toHaveLength(2);
+  await expect(page).toHaveURL(/#learn\?.*track=acceptance-quantum/);
+  await expect(page.locator('#learning-goal-fields select').first()).toHaveValue('acceptance-quantum');
+});
+
 test('an unavailable research panel reloads only on request and restores the selected library context',async({page})=>{
   await page.goto('/__acceptance/start');
   const initialUrl=page.url();

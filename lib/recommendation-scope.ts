@@ -1,3 +1,4 @@
+import { referenceOnly } from "./discovery/evidence-locator.ts";
 import { measurementConflict } from "./discovery/measurement-attribution.ts";
 import { boundConflict } from "./discovery/algorithm-bounds.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
@@ -104,7 +105,7 @@ function checkedCitation(value:unknown,units:EvidenceUnit[]):Citation|null {
   // A repeated fragment cannot locate which sentence made the claim. Asking
   // for more context is safer than silently using its first occurrence.
   if (!unit || quote.length<8 || quote.length>260 || !unit.text.includes(quote) ||
-      unit.text.indexOf(quote)!==unit.text.lastIndexOf(quote) ||
+      unit.text.indexOf(quote)!==unit.text.lastIndexOf(quote) || referenceOnly(quote) ||
       /^(?:in this (?:paper|study|work)|we (?:present|propose|show|investigate)|本研究的主要目的)[, .。]*$/iu.test(quote)) return null;
   const context=citationContext(unit.text,quote);
   return {evidenceId:unit.id,quote,...(context?{context}:{}),...(unit.sourceUrl?{sourceUrl:unit.sourceUrl}:{}),

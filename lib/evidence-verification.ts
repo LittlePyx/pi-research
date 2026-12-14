@@ -1,3 +1,4 @@
+import { referenceOnly } from "./discovery/evidence-locator.ts";
 import { ambiguousMeasurementQuote, measurementConflict } from "./discovery/measurement-attribution.ts";
 import { ambiguousBoundQuote } from "./discovery/bound-direction.ts";
 import { boundConflict } from "./discovery/algorithm-bounds.ts";
@@ -176,6 +177,7 @@ export function sanitizeEvidenceVerificationDraft(
     const quoteVerified = (numberedEvidence
       ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
       : !evidenceId && normalizedQuote.length >= 8 && contexts.length > 0)
+      && !referenceOnly(evidenceQuote || rawIdEvidence)
       && supportedMeasurements(claimExcerpt,[passage]) && !contexts.some(text => reversesFinding(claimExcerpt,[text]))
       && !documents.some(text=>ambiguousErrorQuote(text,evidenceQuote))
       && (excerpt===passage || supportedErrorBars(claimExcerpt,[excerpt]))
