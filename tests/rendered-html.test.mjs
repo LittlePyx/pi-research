@@ -28,6 +28,14 @@ test("server-renders a neutral Pi Research loading state before resolving worksp
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
+  // Check the actual server-rendered styles, before the RSC payload can load.
+  // This also detects a build that silently turns an inline style into a URL.
+  const base = html.match(/<style data-pi-base=""[^>]*>([\s\S]+?)<\/style>/)?.[1] || "";
+  const welcome = html.match(/<style data-pi-welcome=""[^>]*>([\s\S]+?)<\/style>/)?.[1] || "";
+  for (const selector of [".sr-only", ".antialiased", "dialog:modal", "--paper:"]) assert.ok(base.includes(selector), selector);
+  for (const selector of [".pi-welcome-card", ".pi-managed-spaces", ".pi-workspace-slow", ".pi-wait-sample"]) assert.ok(welcome.includes(selector), selector);
+  assert.doesNotMatch(html, /<link\b[^>]*rel="stylesheet"/i);
+  assert.ok(base.length + welcome.length < 21_000, "keep the initial styles small");
   assert.match(html, /<title>Pi Research — Your AI Research Agent<\/title>/i);
   assert.match(html, /Pi Research/);
   assert.match(html, /正在读取你的工作区/);

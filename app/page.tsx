@@ -1,4 +1,6 @@
 import {WorkspaceEntry} from "./components/workspace-entry";
+import welcomeStyle from "./workspace-access.css?inline";
+import spacesStyle from "./space-management.css?inline";
 
 /**
  * Start only the ordinary first-visit initialization. No space data, model
@@ -65,6 +67,8 @@ const firstVisitScript = `(async () => {
 
 export default function Home() {
   return <>
+    {/* Keep the first visible page and recovery controls independent of stylesheet downloads. */}
+    <style data-pi-welcome="" dangerouslySetInnerHTML={{__html:welcomeStyle + spacesStyle}}/>
     <script dangerouslySetInnerHTML={{__html:firstVisitScript}}/>
     <WorkspaceEntry/>
   </>;

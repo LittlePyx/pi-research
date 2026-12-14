@@ -8,8 +8,6 @@ import {readWorkspaceLocation, workspaceHash} from "../../lib/workspace-navigati
 import {WorkspaceLoading} from "./workspace-loading";
 import {WorkspacePanelBoundary} from "./workspace-panel-boundary";
 import {WorkspaceWelcome} from "./workspace-welcome";
-import "../workspace-access.css";
-import "../space-management.css";
 
 const loadWorkspace = () => import("../research-app");
 function warmWorkspace() {

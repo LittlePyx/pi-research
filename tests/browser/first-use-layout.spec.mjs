@@ -273,3 +273,28 @@ for (const lang of ['zh','en']) test('reading starts above a missing figure and 
     }
   }
 });
+
+test('a stalled stylesheet cannot hide a first visit or stop the welcome form',async({page})=>{
+  const held=Promise.withResolvers(),start=Promise.withResolvers();
+  const requests=[];
+  page.on('request',r=>{
+    const {pathname}=new URL(r.url());
+    if(pathname.startsWith('/api/'))requests.push([r.method(),pathname]);
+  });
+  await page.route(u=>u.pathname.endsWith('.css'),async r=>{await held.promise;await r.continue()});
+  await page.route(/\/index-[^/]+\.js(?:\?.*)?$/,async r=>{await start.promise;await r.continue()});
+  try{
+    await page.goto('/',{waitUntil:'commit'});
+    await expect(page.getByText('Pi Research',{exact:true}).first()).toBeVisible();
+    await expect(page.locator('.pi-workspace-welcome')).toHaveCSS('background-color','rgb(247, 248, 250)');
+    expect(await page.locator('body').evaluate(e=>getComputedStyle(e).margin)).toBe('0px');
+    start.resolve();
+    const name=page.getByRole('textbox',{name:'空间名称',exact:true});
+    await name.fill('资料检索');
+    await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeEnabled();
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue('资料检索');
+    expect(requests).toEqual([['POST','/api/workspace-session'],['GET','/api/spaces']]);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  }finally{held.resolve();start.resolve()}
+});

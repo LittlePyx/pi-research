@@ -77,7 +77,8 @@ test("theme is presentation-only and cannot hide statuses, rewrite graph encodin
 });
 
 test("the existing app, demo and share surfaces use the same documented visual tokens", () => {
-  assert.match(layout, /import "\.\/base\.css"/);
+  assert.match(layout, /import baseStyle from "\.\/base\.css\?inline"/);
+  assert.match(layout, /<style data-pi-base="" dangerouslySetInnerHTML=\{\{__html:baseStyle\}\}/);
   assert.doesNotMatch(layout, /(?:workspace-theme|katex.min|globals|reading-workspace|route-workspace)\.css/);
   assert.match(app, /import "\.\/workspace-theme\.css"/);
   assert.match(share, /import "\.\.\/\.\.\/workspace-theme\.css"/);

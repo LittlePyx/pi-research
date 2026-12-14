@@ -1,4 +1,7 @@
-@import "tailwindcss";
+/* The reset and these two utilities are the only shared Tailwind styles.
+   Avoid generating utilities for terms in paper text, fixtures and SQL. */
+@import "tailwindcss" source(none);
+@source inline("antialiased sr-only");
 
 :root {
   --ink: #1e211e;
