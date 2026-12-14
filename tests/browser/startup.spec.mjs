@@ -173,6 +173,82 @@ for (const [reason,target] of [['saved data mode','/#limited'],['access recovery
   });
 }
 
+test('creating a first space overlaps the public tools with confirmation and protects submitted text',async({page})=>{
+  const gate=Promise.withResolvers(),received=Promise.withResolvers();
+  let started=0,creates=0,reads=0;
+  page.on('request',r=>{
+    const path=new URL(r.url()).pathname;
+    if(/\/research-app-[^/]+\.js$/.test(path))started++;
+    if(path==='/api/monitor')reads++;
+  });
+  await page.route('**/api/spaces',async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    creates++;
+    received.resolve(route.request().postDataJSON());
+    await gate.promise;
+    await route.continue();
+  });
+  await page.goto('/');
+  const name=page.getByRole('textbox',{name:'空间名称'}),topic=page.getByRole('textbox',{name:'研究方向'});
+  await name.fill('离线观测');
+  await topic.fill('星团观测误差');
+  expect(started).toBe(0);
+  try{
+    await page.getByRole('button',{name:'创建并进入空间',exact:true}).click();
+    expect(await received.promise).toMatchObject({name:'离线观测',description:'星团观测误差'});
+    await expect(name).not.toBeEditable({timeout:2000});
+    await expect(topic).not.toBeEditable({timeout:2000});
+    await expect.poll(()=>started,{timeout:4500}).toBe(1);
+    await topic.press('End');
+    await topic.press('X');
+    await expect(topic).toHaveValue('星团观测误差');
+    await expect(page.getByRole('button',{name:'正在创建…'})).toBeDisabled();
+    await expect(page.locator('.pi-workspace')).toHaveCount(0);
+    expect(reads).toBe(0);
+    expect(creates).toBe(1);
+  }finally{gate.resolve()}
+  await expect(page.locator('.pi-first-scan')).toBeVisible();
+  await expect(page.locator('.v2-space-switch').first()).toHaveAttribute('title','离线观测');
+  expect(started).toBe(1);
+  expect(creates).toBe(1);
+});
+
+for(const limited of [false,true])test(`a failed creation preserves editable input and does not open tools (saveData=${limited})`,async({page})=>{
+  await page.addInitScript(saveData=>Object.defineProperty(navigator,'connection',{configurable:true,value:{saveData}}),limited);
+  const navigation=[],tools=[];
+  page.on('request',r=>{
+    if(r.isNavigationRequest()&&r.frame()===page.mainFrame())navigation.push(true);
+  });
+  await page.route(url=>/\/research-app-[^/]+\.js$/.test(url.pathname),route=>{
+    tools.push(true);
+    return route.fulfill({status:503,contentType:'text/plain',body:'unavailable'});
+  });
+  let posts=0;
+  await page.route('**/api/spaces',route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    posts++;
+    return route.fulfill({status:503,json:{error:'offline'}});
+  });
+  await page.goto('/');
+  const name=page.getByRole('textbox',{name:'空间名称'}),topic=page.getByRole('textbox',{name:'研究方向'});
+  await name.fill('星团光谱');
+  await topic.fill('时间变化');
+  await page.getByRole('button',{name:'创建并进入空间',exact:true}).click();
+  await expect(page.getByRole('alert')).toContainText('填写内容已保留');
+  await expect(name).toBeEditable();
+  await expect(topic).toBeEditable();
+  await expect(name).toHaveValue('星团光谱');
+  await expect(topic).toHaveValue('时间变化');
+  await topic.fill('逐日变化');
+  await expect(topic).toHaveValue('逐日变化');
+  await expect(page.locator('.pi-workspace')).toHaveCount(0);
+  if(!limited)await expect.poll(()=>tools.length,{timeout:4000}).toBe(1);
+  expect(tools).toHaveLength(limited?0:1);
+  expect(navigation).toHaveLength(1);
+  expect(posts).toBe(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+});
+
 test('first use can create exactly once before the research tools load and restore after a missing chunk',async({page})=>{
   const scripts=[], heads=[], initializations=[], changes=[], monitor=[];
   let unavailable=true;

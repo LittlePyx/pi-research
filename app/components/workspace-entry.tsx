@@ -12,6 +12,20 @@ import "../workspace-access.css";
 import "../space-management.css";
 
 const loadWorkspace = () => import("../research-app");
+function warmWorkspace() {
+  void loadWorkspace().catch(() => { /* Only a mounted workspace can request recovery. */ });
+}
+
+// Start public downloads only after the user submits a valid creation.
+// A failed creation must leave the form editable, even if a download fails.
+function warmDuringCreation() {
+  try {
+    const network = (navigator as Navigator & {connection?: {saveData?: boolean; effectiveType?: string}}).connection;
+    if (document.hidden || !navigator.onLine || network?.saveData || /^(slow-)?2g$/.test(network?.effectiveType || "")) return;
+    warmWorkspace();
+  } catch { /* The confirmed workspace can still load normally. */ }
+}
+
 const ResearchApp = lazy(() => loadEntryChunk(loadWorkspace));
 const user = {userId: "anonymous-browser", displayName: "Researcher", email: "", fullName: null};
 type Language = "zh" | "en";
@@ -55,10 +69,9 @@ export function WorkspaceEntry() {
     const abort = new AbortController();
     const fresh = newVisit();
     let emptyGuest = false;
-    const warm = () => { void loadWorkspace().catch(() => { /* Only a mounted workspace can request recovery. */ }); };
     // Returning researchers can download their tools while the space list loads.
     // The welcome form and account recovery do not depend on that download.
-    void readWorkspaceStartup(false, abort.signal, warm, session => {
+    void readWorkspaceStartup(false, abort.signal, warmWorkspace, session => {
       emptyGuest = true;
       if (fresh && !abort.signal.aborted && !window.location.hash && !window.location.search) setDraft(session);
     }).then(snapshot => {
@@ -72,7 +85,7 @@ export function WorkspaceEntry() {
       setStart(snapshot);
     }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
     // Start the access check first so it never waits for a script slot.
-    if (returningBrowser()) warm();
+    if (returningBrowser()) warmWorkspace();
     return () => abort.abort();
   }, [attempt]);
   useEffect(() => { document.documentElement.lang = locale === "zh" ? "zh-CN" : "en"; }, [locale]);
@@ -105,5 +118,6 @@ export function WorkspaceEntry() {
       try { localStorage.setItem("pi-locale", next); } catch { /* Keep this tab's choice. */ }
     }}
     deletedSpaces={draft ? [] : start?.data.deletedSpaces} onRestored={space => enter(space, false)}
+    onCreating={warmDuringCreation}
     onCreated={(space, seeded) => enter(space, !seeded)}/>;
 }

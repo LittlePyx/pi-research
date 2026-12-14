@@ -6,7 +6,7 @@ import {WorkspaceAccess} from './workspace-access';
 import {SpaceManagementList,type ManagedSpace} from './space-management-list';
 
 type Space={id:string;name:string;memberName:string;description:string;accent:string};
-export function WorkspaceWelcome({locale,onLocale,session,accessCheck,retryAccess,onCreated,deletedSpaces=[],onRestored,demo=false,returnHash=''}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;accessCheck?:'pending'|'failed'|'changed';retryAccess?:()=>void;onCreated:(space:Space,seeded?:boolean)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean;returnHash?:string}){
+export function WorkspaceWelcome({locale,onLocale,session,accessCheck,retryAccess,onCreating,onCreated,deletedSpaces=[],onRestored,demo=false,returnHash=''}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;accessCheck?:'pending'|'failed'|'changed';retryAccess?:()=>void;onCreating?:()=>void;onCreated:(space:Space,seeded?:boolean)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean;returnHash?:string}){
  const zh=locale==='zh',[name,setName]=useState(''),[description,setDescription]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[intent,setIntent]=useState<'create'|'recover'|'deleted'>(demo?'deleted':returnHash||(typeof window!=='undefined' && new URLSearchParams(window.location?.search||'').get('workspace-access')==='1')?'recover':'create');
  const locked=session?.mode==='locked';
  const showPreview=!demo && !locked && !returnHash && intent==='create';
@@ -14,8 +14,12 @@ export function WorkspaceWelcome({locale,onLocale,session,accessCheck,retryAcces
    target={demo?undefined:'_blank'} rel={demo?undefined:'noopener noreferrer'}>
    {demo?(zh?'返回正式工作区':'Return to your workspace'):(zh?'先体验演示空间':'Explore the demo')}<span aria-hidden="true">↗</span>
  </a>;
- const create=async(e:FormEvent|null,quantum=false)=>{e?.preventDefault();if(accessCheck||busy||!quantum&&!name.trim())return;setBusy(true);setError('');
-  try{const r=await workspaceFetch('/api/spaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...(quantum?{template:'quantum-experiments'}:{name,description}),preferredLocale:locale}),signal:AbortSignal.timeout(20000)});const data=await r.json() as {space?:Space};if(!r.ok||!data.space?.id)throw Error();
+ const create=async(e:FormEvent|null,quantum=false)=>{e?.preventDefault();if(locked||accessCheck||busy||!quantum&&!name.trim())return;setBusy(true);setError('');
+  try{
+   const request=workspaceFetch('/api/spaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...(quantum?{template:'quantum-experiments'}:{name,description}),preferredLocale:locale}),signal:AbortSignal.timeout(20000)});
+   onCreating?.();
+   const r=await request;
+   const data=await r.json() as {space?:Space};if(!r.ok||!data.space?.id)throw Error();
    if(quantum){const url=new URL(window.location.href);url.searchParams.delete('space-template');window.history.replaceState(window.history.state,'',url);}
    onCreated(data.space,quantum)
   }catch{
@@ -29,7 +33,7 @@ export function WorkspaceWelcome({locale,onLocale,session,accessCheck,retryAcces
   <header>
    <div className="pi-welcome-brand"><span className="pi-welcome-mark" aria-hidden="true"/><strong>Pi Research</strong></div>
    <div className="pi-welcome-account">
-    {!demo&&session&&intent==='create'&&<button type="button" disabled={!!accessCheck} onClick={()=>setIntent('recover')}>{zh?'账号与退出':'Account & sign out'}</button>}
+    {!demo&&session&&intent==='create'&&<button type="button" disabled={busy||!!accessCheck} onClick={()=>setIntent('recover')}>{zh?'账号与退出':'Account & sign out'}</button>}
     {!demo&&intent==='create'&&!session?.signedIn&&!locked&&<a href={'/signin-with-chatgpt?return_to='+encodeURIComponent('/?workspace-access=1'+returnHash)} target="_top">{zh?'登录 ChatGPT':'Sign in with ChatGPT'}</a>}
    </div>
    <div className="pi-welcome-language" role="group" aria-label={zh?'语言':'Language'}>
@@ -44,8 +48,8 @@ export function WorkspaceWelcome({locale,onLocale,session,accessCheck,retryAcces
    <div className="pi-welcome-card">
     {!locked&&<nav className="pi-welcome-intent" aria-label={zh?'开始方式':'Get started'}>{!demo&&<><button type="button" aria-pressed={intent==='create'} disabled={busy} onClick={()=>setIntent('create')}>{zh?'创建研究空间':'Create a space'}</button><button type="button" aria-pressed={intent==='recover'} disabled={busy||!!accessCheck} onClick={()=>setIntent('recover')}>{zh?'恢复工作区':'Recover workspace'}</button></>}{deletedSpaces.length>0&&<button type="button" aria-pressed={intent==='deleted'} disabled={busy} onClick={()=>setIntent('deleted')}>{zh?'已删除':'Deleted'} ({deletedSpaces.length})</button>}</nav>}
     {!locked&&!demo&&<form hidden={intent!=='create'} onSubmit={e=>void create(e)}>
-     <label>{zh?'空间名称':'Space name'}<input required maxLength={80} autoComplete="off" value={name} onChange={e=>setName(e.target.value)} placeholder={zh?'例如：信息论':'e.g. Information theory'}/></label>
-     <label>{zh?'研究方向（选填）':'Research direction (optional)'}<textarea maxLength={300} value={description} onChange={e=>setDescription(e.target.value)} placeholder={zh?'你关注什么领域，或想解决什么问题？':'What field or question are you exploring?'}/></label>
+     <label>{zh?'空间名称':'Space name'}<input required readOnly={busy} maxLength={80} autoComplete="off" value={name} onChange={e=>setName(e.target.value)} placeholder={zh?'例如：信息论':'e.g. Information theory'}/></label>
+     <label>{zh?'研究方向（选填）':'Research direction (optional)'}<textarea readOnly={busy} maxLength={300} value={description} onChange={e=>setDescription(e.target.value)} placeholder={zh?'你关注什么领域，或想解决什么问题？':'What field or question are you exploring?'}/></label>
      <p className="pi-welcome-form-note">{session?.mode==='account'
        ?(zh?'可以手动添加论文或开始扫描。自动搜索默认关闭。':'Add a paper or start a scan. Automatic search starts off.')
        :(zh?'添加论文无需模型。扫描时可连接 ChatGPT 使用站点 DeepSeek，或使用个人模型密钥。自动搜索默认关闭。':'Add a paper without a model. For scans, connect ChatGPT to use the site’s DeepSeek or verify a personal model key. Automatic search starts off.')}</p>
