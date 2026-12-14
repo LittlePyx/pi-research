@@ -4,6 +4,49 @@ const button=(target,name)=>target.getByRole('button',{name,exact:true});
 const panel=page=>page.locator('.pi-library-add');
 const overflow=page=>page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
 
+test('a confirmed save never brings back the empty library while a slow count is pending',async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:720});
+ await page.goto('/__acceptance/empty-library');
+ const library=page.locator('.pi-library-workspace'),all=library.locator('.v2-library-tabs button').first();
+ await expect(library).toContainText('论文库还是空的');
+ const gate=Promise.withResolvers();
+ let saves=0,reads=0,unavailable=isMobile;
+ page.on('request',r=>{if(r.url().endsWith('/api/library/add')&&r.postDataJSON()?.action==='save')saves++});
+ await page.route(url=>url.pathname==='/api/library/search',async route=>{
+   reads++;await gate.promise;
+   if(unavailable)await route.fulfill({status:503,json:{error:'Unavailable'}}).catch(()=>{});
+   else await route.continue().catch(()=>{});
+ });
+ try{
+   await button(library,'添加论文').click();
+   const add=panel(page),field=add.getByRole('textbox');
+   await field.fill('10.5555/manual.001');await field.press('Enter');
+   await button(add,'保存并阅读').click();
+   await expect(page.locator('.v2-paper-head h1')).toContainText('Stable estimates');
+   await page.locator('.v2-back:visible').filter({hasText:'论文库'}).click();
+   await expect(library).toBeVisible();
+   await button(library,'添加论文').click();
+   await field.fill('doi:10.5555/MANUAL.001');await field.press('Enter');
+   await expect(add).toContainText('论文已在库中');
+   await expect.poll(()=>reads).toBeGreaterThan(0);
+   await expect(all).toHaveText(/全部发现\s*—$/);
+   await expect(library.locator('.pi-library-result-count')).toContainText('正在查询全库');
+   await button(add,'取消').click();
+   await expect(library).not.toContainText('论文库还是空的');
+   gate.resolve();
+   if(isMobile){
+     await expect(library.locator('.pi-library-result-count')).toContainText('全库查询暂未成功');
+     await expect(all).toHaveText(/全部发现\s*—$/);
+     await expect(library).not.toContainText('论文库还是空的');
+     unavailable=false;
+     await button(library,'重试查询').click();
+   }
+   await expect(all).toHaveText(/全部发现\s*1$/);
+   await expect(library.locator('[data-library-paper]')).toHaveCount(1);
+   expect(saves).toBe(1);expect(await overflow(page)).toBe(false);
+ }finally{gate.resolve()}
+});
+
 test('an empty library accepts one DOI without a model, saves a private note and reopens the same paper',async({page,isMobile})=>{
  if(isMobile)await page.setViewportSize({width:320,height:780});
  const calls=[],errors=[];

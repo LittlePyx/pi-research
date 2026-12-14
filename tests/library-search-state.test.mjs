@@ -33,3 +33,28 @@ test('a URL-controlled page selects the matching server offset and reports pagin
  h.state().setOffset(60);assert.equal(selected,2);
  h.props.page=2;h.render();assert.equal(h.state().offset,60);
 });
+test('confirmed library writes invalidate old totals immediately and ignore late pre-save reads',async()=>{
+ const h=harness();h.flush();
+ const empty={...page('old'),papers:[],total:0,counts:{total:0,inbox:0,accepted:0,dismissed:0},nextOffset:null};
+ h.requests.shift().resolve(empty);await settle();h.render();
+ h.props.refresh='before';h.render();h.flush();const previous=h.requests.shift();
+ h.state().confirmEntry();
+ assert.equal(h.render().countsPending,true);
+ previous.resolve(empty);await settle();assert.equal(h.render().countsPending,true);
+ h.flush();assert.equal(h.requests.length,1);
+ h.requests.shift().resolve({},false);await settle();
+ assert.equal(h.render().error,true);assert.equal(h.state().countsPending,true);
+ h.state().retry();h.render();h.flush();
+ h.requests.shift().resolve(page('saved'));await settle();
+ assert.equal(h.render().countsPending,false);assert.equal(h.state().data.papers[0].id,'saved');
+});
+test('a confirmed entry keeps saved rows through a slow refresh and does not affect other spaces',async()=>{
+ const h=harness();h.flush();h.requests.shift().resolve(page('saved'));await settle();h.render();
+ h.state().confirmEntry();
+ assert.equal(h.render().data.papers[0].id,'saved');assert.equal(h.state().countsPending,true);
+ h.flush();const previous=h.requests.shift();h.props.spaceId='t';h.render();
+ assert.equal(h.state().data,null);assert.equal(h.state().countsPending,false);
+ previous.resolve(page('foreign'));await settle();assert.equal(h.render().data,null);
+ h.flush();h.requests.shift().resolve(page('local'));await settle();
+ assert.equal(h.render().data.papers[0].id,'local');assert.equal(h.state().countsPending,false);
+});

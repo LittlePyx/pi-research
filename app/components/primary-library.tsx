@@ -219,7 +219,7 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
     </div>
     {props.comparisonControls&&<div id={comparisonPanelId} hidden={!comparisonOpen}>{comparisonOpen&&props.comparisonControls}</div>}
     {props.monitorReadNotice}
-    {!props.demo&&page.error&&<div className="pi-library-query-error" role="alert">{total!==undefined&&(zh?"查询暂未更新，当前显示上次的结果。":"Showing results from the last successful query.")}<button type="button" onClick={page.retry}>{zh?"重试查询":"Retry search"}</button></div>}
+    {!props.demo&&page.error&&<div className="pi-library-query-error" role="alert">{(total!==undefined||props.papers.length>0)&&(zh?"查询暂未更新，当前显示上次的结果。":"Showing results from the last successful query.")}<button type="button" onClick={page.retry}>{zh?"重试查询":"Retry search"}</button></div>}
     <div className="v2-library-list" ref={list}>
       {props.papers.map((paper) => {
         const managementId = `library-management-${props.spaceId}-${paper.id}`;

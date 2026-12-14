@@ -2750,8 +2750,9 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     taskBriefState.reload();
   });
   const visibleLibraryPapers = demo?libraryPapers.slice(0,libraryVisibleCount):libraryPage.data?.papers||[];
-  const libraryTotal=demo?libraryPapers.length:libraryPage.data?.total;
-  const libraryCounts=demo?{...monitor?.historyCounts,total:historyPapers.length}:libraryPage.data?.counts;
+  const libraryTotals=libraryPage.countsPending?undefined:libraryPage.data;
+  const libraryTotal=demo?libraryPapers.length:libraryTotals?.total;
+  const libraryCounts=demo?{...monitor?.historyCounts,total:historyPapers.length}:libraryTotals?.counts;
 
   const scanIsActive = Boolean(monitor) && (manualScanRequested || isMonitorScanning(monitor?.status));
   const todayDiscoveryState=scanIsActive?"running":monitor?.status==="error"?"error":"idle";
@@ -6687,7 +6688,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
               updateWorkspaceHash({ libraryQuery: undefined, libraryFilter: undefined, libraryStage: undefined, libraryInbox: undefined, libraryTag: undefined, libraryPage: undefined }, "push");
             }}
             onOpen={openMonitorPaper}
-            onLibraryAdded={()=>setLibraryRevision(revision=>revision+1)}
+            onLibraryAdded={libraryPage.confirmEntry}
             canAdd={canAddPaper}
             adding={libraryAddSpace===activeSpace.id}
             onAdding={open=>setLibraryAddSpace(open?activeSpace.id:"")}
