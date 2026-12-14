@@ -59,6 +59,35 @@ export default defineConfig(async () => {
         },
       },
     },
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            output: {
+              codeSplitting: {
+                // Keep the first navigation out of the request queue on high-latency
+                // links. Recovery runs on every route, the welcome form only on /.
+                // Keep the framework, retry runtime and research tools separate.
+                groups: [
+                  {
+                    name: "route-primitives",
+                    test: /[\\/]vinext[\\/]dist[\\/](?:utils[\\/](?:record|hash|protocol-headers|deployment-id|query)|server[\\/](?:app-rsc-cache-busting|app-rsc-render-mode|app-elements)|shims[\\/](?:headers|navigation-errors))\.js$/,
+                  },
+                  {
+                    name: "recovery",
+                    test: /[\\/](?:app[\\/](?:error|components[\\/]workspace-exit-boundary)\.tsx|lib[\\/](?:client-chunk-recovery|private-figure-store)\.ts)$/,
+                  },
+                  {
+                    name: "workspace-shell",
+                    test: /[\\/](?:app[\\/]components[\\/](?:workspace-entry|workspace-welcome|workspace-access|space-management-list)\.tsx|lib[\\/](?:workspace-request|workspace-lookup)\.ts)$/,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
     server: isCodexSeatbeltSandbox
       ? { watch: { useFsEvents: false, usePolling: true } }
       : undefined,
