@@ -30,7 +30,7 @@ function normalize(text:string) {
 }
 
 function canonical(number:string,unit:string) {
-  const [name,shift]=units[unit];
+  const [name,shift]=units[unit] ?? [unit,0];
   // Convert decimal prefixes by shifting the exponent, preserving every
   // significant digit. In particular, ms, μs, MHz and mHz are distinct.
   const [base,e="0"]=number.toLowerCase().split("e");
@@ -118,7 +118,9 @@ type Amount = {
 };
 
 function measurements(text:string) {
-  const normalized=normalize(text);
+  const normalized=plusMinus.test(text)
+    ? normalize(uncertaintyText(text)).replace(groupedReading,"$1 ± $2 $3")
+    : normalize(text);
   const matches=[...normalized.matchAll(amountPattern)];
   let frame="",cursor=0;
   const values:Amount[]=[];
@@ -168,6 +170,99 @@ function measurements(text:string) {
   return {values,frame:(frame+normalized.slice(cursor)).replace(/\s+/gu," ").trim().toLowerCase()};
 }
 
+
+// Reporting 43 ± 2 ms is one observation. A matching 2 ms elsewhere
+// cannot authenticate a different estimate, much less the estimate itself.
+const plusMinus = /±|\\pm(?![A-Za-z])|\+\s*\/\s*[-−]/u;
+// A closing parenthesis before the shared unit must not hide the
+// precision term from the regular unit and direction checks.
+const groupedReading=new RegExp("\\(\\s*("+number+")\\s*±\\s*("+number+")\\s*\\)\\s*("+writtenUnit+")","gu");
+function uncertaintyText(value:string) {
+  return value.replace(/\\pm(?![A-Za-z])|\+\s*\/\s*[-−]/gu,"±")
+    .replace(/\\(?:left|right|[()[\]])/gu,"").replace(/\\rm\b/gu,"");
+}
+const physicalUnit = String.raw`(?:min(?:ute)?s?|ppm|ppt|ppb|mag|[kMG]?pc|[pkMGμncm]?m|[mμ]?K|[kmμn]?g|[kmMGμn]?eV|[mμk]?[AVW]|[MR](?:Jup|_?\\odot|⊙)|radians?|rad|arcsec|${writtenUnit})`;
+const unitToken = physicalUnit + "(?![A-Za-z])(?:\\s*\\^\\s*[-+]?\\d+)?";
+const uncertaintyUnit = new RegExp("^(" + unitToken + "(?:\\s*(?:/|per\\s+|(?=[A-Za-z]+\\^-))\\s*"+unitToken+"){0,3})","u");
+const uncertaintyWord = /(?:\b(?:uncertaint(?:y|ies)|error bar|standard (?:error|deviation)|margin of error)\s*(?:of|is|was|=|:)?|误差|不确定度|标准差|标准误)(?:为|是|约为)?\s*$/iu;
+type Bar = {values:string; metric:string; bound:string};
+type BarData = {bars:Bar[]; widths:Set<string>; plain:Set<string>; errors:Set<string>};
+
+function barSuffix(tail:string) {
+  // Keep a common scale factor or compound unit attached to the pair.
+  // It is not sound to equate a speed with a distance or drop a power.
+  const prefix=tail.match(/^\s*\)?\s*(?:([×·]|\\times|\\cdot)\s*(\d+(?:\.\d+)?(?:\s*\^\s*[+-]?\d+)?)\s*)?/u)!;
+  const scale=prefix[2]?"×"+prefix[2].replace(/\s+/gu,""):"";
+  const unit=uncertaintyUnit.exec(tail.slice(prefix[0].length))?.[0]||"";
+  return {unit:scale+unit.replace(/minutes?/gu,"min").replace(/\s*per\s+/gu,"/").replace(/\s+/gu,""),
+    length:prefix[0].length+unit.length};
+}
+
+function errorBars(value:string): BarData {
+  const text=normalize(uncertaintyText(value).replace(/[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+/gu,m=>"^"+m.normalize("NFKC")))
+    .replace(/分钟/gu," min").replace(/开尔文/gu," K");
+  const entries=[...text.matchAll(new RegExp("(?<![\\d.])("+number+")","gu"))].map(item=>{
+    const start=item.index, end=start+item[0].length;
+    const suffix=barSuffix(text.slice(end,end+96));
+    return {raw:item[1],start,end:end+suffix.length,unit:suffix.unit};
+  });
+  const bars:Bar[]=[],widths=new Set<string>(),plain=new Set<string>(),errors=new Set<string>();
+  for(let i=0;i<entries.length;i++){
+    const first=entries[i];
+    let j=i;
+    while(j+1<entries.length && text.slice(entries[j].end,entries[j+1].start).trim()==="±")j++;
+    const before=text.slice(Math.max(0,first.start-96),first.start).replace(/\(\s*$/u,"");
+    if(j===i){
+      if(first.unit)(uncertaintyWord.test(before.replace(/±\s*$/u,''))?errors:plain).add(canonical(first.raw,first.unit));
+      continue;
+    }
+    const parts=entries.slice(i,j+1);
+    const shared=first.unit || parts.at(-1)?.unit || "";
+    const values=parts.map(x=>canonical(x.raw,x.unit||shared));
+    const after=text.slice(entries[j].end,entries[j].end+42);
+    bars.push({values:values.join("±"),metric:label(before,after),
+      bound:/\bwithin\s*$/iu.test(before)?"within":limit(before,after)});
+    if(shared){
+      plain.add(values[0]);
+      for(const width of values.slice(1))widths.add(width);
+    }
+    i=j;
+  }
+  return {bars,widths,plain,errors};
+}
+
+function containsBars(claim:Bar[],cited:Bar[]) {
+  return claim.every(c=>cited.some(g=>c.values===g.values && (!g.bound || c.bound===g.bound)
+    && !(c.metric && g.metric && c.metric!==g.metric)));
+}
+
+export function supportedErrorBars(claim:string, citations:string[]) {
+  if(!claim || !/\d/u.test(claim) || !(plusMinus.test(claim)||citations.some(t=>plusMinus.test(t))))return true;
+  const stated=errorBars(claim);
+  const sources=citations.map(errorBars);
+  if(!containsBars(stated.bars,sources.flatMap(s=>s.bars)))return false;
+  for(const value of stated.plain){
+    if(sources.some(s=>s.widths.has(value)) && !sources.some(s=>s.plain.has(value)))return false;
+  }
+  for(const value of stated.errors){
+    if(sources.some(s=>s.plain.has(value)) && !sources.some(s=>s.widths.has(value)||s.errors.has(value)))return false;
+  }
+  return true;
+}
+
+// A repeated short excerpt can be an error term in one sentence and
+// an ordinary measurement in another. Require a longer quote in that case.
+export function ambiguousErrorQuote(source:string,quote:string) {
+  if(!quote || !plusMinus.test(source) || !/^[\s$({]*[+\-−.]?\d/u.test(quote))return false;
+  const raw=source.toLowerCase(), excerpt=quote.toLowerCase();
+  const first=raw.indexOf(excerpt);
+  if(first<0 || first===raw.lastIndexOf(excerpt))return false;
+  for(let i=first;i>=0;i=raw.indexOf(excerpt,i+excerpt.length)){
+    if(/±[\s$({]*$/u.test(uncertaintyText(raw.slice(Math.max(0,i-36),i))))return true;
+  }
+  return false;
+}
+
 function compatible(claim:Amount,given:Amount) {
   if(claim.value!==given.value || !!given.denied!==!!claim.denied)return false;
   if(given.bound && given.bound!==claim.bound && !(given.bound==="below" && claim.bound==="upper") &&
@@ -198,7 +293,7 @@ export function citedResult(text:string,quote:string) {
 }
 
 export function supportedMeasurements(claim:string,evidence:string[]) {
-  if (!supportsReconstructionClaims(claim,evidence)) return false;
+  if (!supportedErrorBars(claim,evidence) || !supportsReconstructionClaims(claim,evidence)) return false;
   const stated=measurements(claim);
   if(!stated.values.length)return true;
   const sources=evidence.map(measurements);
@@ -212,6 +307,10 @@ export function supportedMeasurements(claim:string,evidence:string[]) {
 }
 
 export function supportedBilingualMeasurements(zh:string,en:string,evidence:string[]) {
+  if(plusMinus.test(zh) && plusMinus.test(en)){
+    const l=errorBars(zh).bars, r=errorBars(en).bars;
+    if(!containsBars(l,r) || !containsBars(r,l))return false;
+  }
   const left=new Set(measurements(zh).values.map(v=>v.value));
   const right=new Set(measurements(en).values.map(v=>v.value));
   if(left.size && right.size && (left.size!==right.size || [...left].some(v=>!right.has(v))))return false;

@@ -2,7 +2,7 @@ import { boundConflict } from "./discovery/algorithm-bounds.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
 import { nullFindingGuard } from "./discovery/null-finding.ts";
 import {isAbstractPlaceholder, isPossiblyTruncatedAbstract} from "./abstract-integrity.ts";
-import {citedResult, supportedMeasurements, supportedBilingualMeasurements} from "./discovery/claim-measurements.ts";
+import {citedResult, supportedMeasurements, supportedBilingualMeasurements, supportedErrorBars, ambiguousErrorQuote} from "./discovery/claim-measurements.ts";
 
 export type EvidenceVerificationVerdict = "verified" | "revise" | "insufficient";
 export type EvidenceVerificationStatus = "not_required" | "pending" | "verified" | "revised" | "degraded";
@@ -163,13 +163,15 @@ export function sanitizeEvidenceVerificationDraft(
     const passage = citedResult(rawIdEvidence,evidenceQuote);
     // A legacy quote can lack a unit ID. Check its containing sentence
     // independently in each matching source, never as one combined text.
-    const contexts = !numberedEvidence && normalizedQuote
-      ? evidenceTexts.filter(text => text.toLowerCase().includes(normalizedQuote)).map(text => citedResult(text,evidenceQuote))
-      : [passage];
+    const documents = !numberedEvidence && normalizedQuote
+      ? evidenceTexts.filter(text => text.toLowerCase().includes(normalizedQuote)) : [rawIdEvidence];
+    const contexts = numberedEvidence ? [passage] : documents.map(text=>citedResult(text,evidenceQuote));
     const quoteVerified = (numberedEvidence
       ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
       : !evidenceId && normalizedQuote.length >= 8 && contexts.length > 0)
       && supportedMeasurements(claimExcerpt,[passage]) && !contexts.some(text => reversesFinding(claimExcerpt,[text]))
+      && !documents.some(text=>ambiguousErrorQuote(text,evidenceQuote))
+      && (numberedEvidence || contexts.every(text=>supportedErrorBars(claimExcerpt,[text])))
       && !boundConflict(abstractText,claimExcerpt,contexts)
       && !observationConflict(abstractText,claimExcerpt,contexts);
     if(quoteVerified && verdict!=="unsupported") {
@@ -206,8 +208,10 @@ export function sanitizeEvidenceVerificationDraft(
   // sparse corrections. Personal reading advice is not a paper fact.
   const ungroundedNumbers = options.factDraft ? factFields.filter(field=>{
     if (!requiredFields.includes(field)) return false;
-    return !supportedBilingualMeasurements(options.factDraft?.[`${field}Zh`] || "",
-      options.factDraft?.[`${field}En`] || "",citedByField.get(field) || []);
+    const zh=options.factDraft?.[`${field}Zh`] || "", en=options.factDraft?.[`${field}En`] || "";
+    const sentences=contextsByField.get(field) || [];
+    return !supportedBilingualMeasurements(zh,en,citedByField.get(field) || []) ||
+      (!numberedEvidence && (!supportedErrorBars(zh,sentences) || !supportedErrorBars(en,sentences)));
   }) : [];
   const reversed = options.factDraft ? factFields.filter(field =>
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
