@@ -18,6 +18,8 @@
 .pi-welcome-heading p{text-wrap:balance}
 .pi-welcome-heading .pi-welcome-demo{margin:4px auto 0;color:#235387;font-weight:600}
 .pi-welcome-heading .pi-welcome-demo:focus-visible{outline:2px solid #235387;outline-offset:3px;border-radius:4px}
+.pi-wait-sample{margin:20px auto 0;padding-top:8px;max-width:400px;border-top:1px solid #dbe3ee;animation:pi-show-retry 2.5s step-end backwards}
+.pi-welcome-heading .pi-wait-sample p{font-size:13px;line-height:1.6;margin:0;color:#536079}
 .pi-workspace-slow{margin-top:1.25rem;animation:pi-show-retry 8s step-end backwards}
 @keyframes pi-show-retry{from{visibility:hidden}to{visibility:visible}}
 @media (scripting:none){.pi-workspace-slow{display:none}}

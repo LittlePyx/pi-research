@@ -16,6 +16,22 @@ const ResearchApp = lazy(() => loadEntryChunk(loadWorkspace));
 const user = {userId: "anonymous-browser", displayName: "Researcher", email: "", fullName: null};
 type Language = "zh" | "en";
 
+// This hint can only fetch public code. Never use it to pick a workspace,
+// authorize a read or decide which UI to mount. Avoid speculative transfers on
+// shared computers after sign-out, account recovery and data-saving networks.
+function returningBrowser() {
+  try {
+    const network = (navigator as Navigator & {connection?: {saveData?: boolean}}).connection;
+    if (network?.saveData || document.hidden || location.search) return false;
+    const cookies = document.cookie.split(";").map(c => c.trim());
+    if (cookies.includes("pi_workspace_signed_out=1")) return false;
+    const view = cookies.find(c => c.startsWith("pi_workspace_view="));
+    if (view && localStorage.getItem("pi-workspace-exit") !== view) return false;
+    return /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(localStorage.getItem("pi-active-space") || "") &&
+      /^[a-zA-Z0-9-]{20,64}$/.test(localStorage.getItem("pi-anonymous-workspace") || "");
+  } catch { return false; }
+}
+
 export function WorkspaceEntry() {
   useEffect(watchChunkPreloads, []);
   const [start, setStart] = useState<WorkspaceStartup>();
@@ -35,6 +51,8 @@ export function WorkspaceEntry() {
       catch { /* Storage may be blocked. */ }
       setStart(snapshot);
     }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
+    // Start the access check first so it never waits for a script slot.
+    if (returningBrowser()) warm();
     return () => abort.abort();
   }, []);
   useEffect(() => { document.documentElement.lang = locale === "zh" ? "zh-CN" : "en"; }, [locale]);

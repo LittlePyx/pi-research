@@ -20,6 +20,56 @@ test('a fresh visit reaches an editable welcome form in a small script budget', 
   expect([...scripts].filter(path => /\/(?:math-rendering|research-app|paper-thumbnail)/.test(path))).toEqual([]);
 });
 
+test('a returning browser overlaps public scripts with access but never opens a space early', async ({page})=>{
+  await page.addInitScript(()=>{
+    localStorage.setItem('pi-active-space','1ed5574a-afdd-4be1-b282-f7a434247f31');
+    localStorage.setItem('pi-anonymous-workspace','0123456789abcdef0123456789abcdef');
+  });
+  const api=[];
+  page.on('request',request=>{
+    const path=new URL(request.url()).pathname;
+    if (path.startsWith('/api/')) api.push(path);
+  });
+  let finish;
+  const pending=new Promise(resolve=>{finish=resolve});
+  await page.route('**/api/workspace-session', async route=>{
+    await pending;
+    await route.fulfill({status:403,json:{error:'Access unavailable'}});
+  });
+  const script=page.waitForResponse(r=>/\/research-app-[^/]+\.js$/.test(new URL(r.url()).pathname));
+  try {
+    await page.goto('/');
+    const response=await script;
+    expect(response.ok()).toBe(true);
+    await response.finished();
+    await expect(page.getByText('正在读取你的工作区',{exact:true})).toBeVisible();
+    await expect(page.locator('.pi-workspace')).toHaveCount(0);
+    expect(api).toEqual(['/api/workspace-session']);
+  } finally { finish(); }
+  await expect(page.getByRole('alert')).toContainText('研究空间暂时未能载入');
+  expect(api).toEqual(['/api/workspace-session']);
+  await expect(page.locator('.pi-workspace')).toHaveCount(0);
+});
+
+for (const [reason,target] of [['saved data mode','/#limited'],['access recovery','/?workspace-access=1'],['changed identity','/']]) {
+  test(`${reason} does not speculate on a previous space`,async ({page,context,baseURL})=>{
+    const scripts=[];
+    page.on('request',r=>{
+      if (/\/research-app-[^/]+\.js$/.test(new URL(r.url()).pathname)) scripts.push(r.url());
+    });
+    await page.addInitScript(()=>{
+      localStorage.setItem('pi-active-space','1ed5574a-afdd-4be1-b282-f7a434247f31');
+      localStorage.setItem('pi-anonymous-workspace','0123456789abcdef0123456789abcdef');
+      Object.defineProperty(navigator,'connection',{configurable:true,value:{saveData:location.hash==='#limited'}});
+    });
+    await page.route('**/api/workspace-session',route=>route.fulfill({status:403,json:{error:'Access unavailable'}}));
+    if (target==='/') await context.addCookies([{url:baseURL,name:'pi_workspace_view',value:'new-user'}]);
+    await page.goto(target);
+    await expect(page.getByRole('alert')).toBeVisible();
+    expect(scripts).toEqual([]);
+  });
+}
+
 test('first use can create exactly once before the research tools load and restore after a missing chunk',async({page})=>{
   const scripts=[], heads=[], initializations=[], changes=[], monitor=[];
   let unavailable=true;

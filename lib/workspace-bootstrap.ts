@@ -6,6 +6,20 @@
 export const workspaceBootstrap = `(() => {
   const button = document.getElementById('pi-bootstrap-retry');
   if (!button) return;
+  // Some browsers keep CSS animation clocks paused while a module is
+  // outstanding. Finish just the two visibility timers without changing
+  // server-rendered markup before hydration.
+  const reveal = (element, delay) => {
+    if (!element || !element.getAnimations) return;
+    setTimeout(() => {
+      if (!element.isConnected) return;
+      for (const animation of element.getAnimations()) {
+        if (animation.animationName === 'pi-show-retry') animation.finish();
+      }
+    }, delay);
+  };
+  reveal(document.querySelector('.pi-wait-sample'), 2500);
+  reveal(button.closest('.pi-workspace-slow'), 8000);
   button.addEventListener('click', event => {
     event.stopPropagation();
     window.location.reload();

@@ -75,6 +75,55 @@ test('failure to load access does not offer a placeholder workspace or private t
   await expect(page.getByRole('textbox',{name:'空间名称',exact:true})).toBeVisible();
 });
 
+test('a delayed first open leaves the link intact and offers a readable public briefing before access', async ({page,context,isMobile})=>{
+  if (isMobile) await page.setViewportSize({width:320,height:720});
+  const api=[];
+  context.on('request',request=>{
+    const {pathname}=new URL(request.url());
+    if (pathname.startsWith('/api/')) api.push(request.method()+' '+pathname);
+  });
+  let release;
+  const pending=new Promise(resolve=>{ release=resolve; });
+  await context.route(url=>url.pathname.endsWith('.js'), async route=>{
+    if (route.request().frame().page()!==page) return route.abort();
+    if (/\/framework-[^/]+\.js$/.test(new URL(route.request().url()).pathname)) await pending;
+    await route.continue();
+  });
+  const hash='#today?space=delayed-first-open';
+  try {
+    await page.goto('/'+hash,{waitUntil:'commit'});
+    const sample=page.getByRole('link',{name:'先读一篇研究快报样刊'});
+    // IntersectionObserver can be paused with the page's rendering clock.
+    // Check the actual visible rectangle and hit target before clicking.
+    const reachable=async locator=>expect.poll(async()=>{
+      if (!await locator.isVisible()) return false;
+      return locator.evaluate(el=>{
+        const rect=el.getBoundingClientRect();
+        return rect.top>=0 && rect.left>=0 && rect.bottom<=innerHeight && rect.right<=innerWidth
+          && el.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+      });
+    }).toBe(true);
+    await reachable(sample);
+    await expect(sample).toHaveAttribute('rel','noopener noreferrer');
+    const rect=await sample.boundingBox();
+    const next=context.waitForEvent('page');
+    await page.mouse.click(rect.x+rect.width/2,rect.y+rect.height/2);
+    const brief=await next;
+    await expect(brief).toHaveURL(/\/demo\/brief$/);
+    await expect(brief.getByRole('heading',{name:/固态电池里的锂枝晶/})).toBeVisible();
+    await expect(brief.locator('figure a').first()).toHaveAttribute('href',/\/figures\/5$/);
+    await expect.poll(()=>brief.locator('figure img').first().evaluate(el=>el.naturalWidth)).toBeGreaterThan(0);
+    expect(new URL(page.url()).hash).toBe(hash);
+    expect(api).toEqual([]);
+    await brief.close();
+    await reachable(page.getByRole('button',{name:'刷新页面',exact:true}));
+    expect(api).toEqual([]);
+  } finally { release(); }
+  await expect(page.getByRole('heading',{name:'回到你的研究'})).toBeVisible();
+  expect(new URL(page.url()).hash).toBe(hash);
+  expect(api).toEqual(['POST /api/workspace-session','GET /api/spaces']);
+});
+
 test('a visitor can preview the demo above the form without creating a space or losing their draft',async({page,context},testInfo)=>{
   const unexpected=[];
   context.on('request',req=>{
