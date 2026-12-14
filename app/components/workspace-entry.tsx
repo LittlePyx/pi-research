@@ -67,6 +67,7 @@ function guestDraftOwner(active?: () => boolean) {
       try {
         return location.pathname === "/" && !location.hash && !location.search &&
           localStorage.getItem("pi-anonymous-workspace") === id &&
+          !localStorage.getItem("pi-workspace-exit") && !localStorage.getItem("pi-active-space") &&
           !/(?:^|;\s*)pi_workspace_(?:view|signed_out)=/.test(document.cookie);
       } catch { return false; }
     };
@@ -87,6 +88,7 @@ export function WorkspaceEntry() {
   }, []);
   const hasSpaces = !draft && Boolean(start?.data.spaces.length);
   useEffect(() => hasSpaces ? watchWorkspaceReads() : undefined, [hasSpaces]);
+  const [retryList, setRetryList] = useState<() => void>();
   const [failed, setFailed] = useState(false);
   const [locale, setLocale] = useState<Language>("zh");
   useEffect(() => {
@@ -100,6 +102,9 @@ export function WorkspaceEntry() {
     }
     if (!checkOwner()) return;
     const fresh = newVisit() || !!draftOwner.current;
+    // A retry in a new tab still has the original browser ID. Capture it
+    // before the request, never trust an ID sampled only after it resolves.
+    const original = !fresh ? guestDraftOwner() : undefined;
     let emptyGuest = false;
     // Returning researchers can download their tools while the space list loads.
     // The welcome form and account recovery do not depend on that download.
@@ -109,6 +114,8 @@ export function WorkspaceEntry() {
         draftOwner.current ??= guestDraftOwner(sameVisit);
         if (checkOwner()) setDraft(session);
       }
+    }, retry => {
+      if (emptyGuest && fresh && !abort.signal.aborted) setRetryList(() => retry);
     }).then(snapshot => {
       if (abort.signal.aborted || !checkOwner()) return;
       if (snapshot.session?.signedOut) { window.location.replace("/signed-out"); return; }
@@ -117,7 +124,13 @@ export function WorkspaceEntry() {
       catch { /* Storage may be blocked. */ }
       // Another tab may have changed the workspace while the list was in
       // flight. Do not transfer a draft or submit it into that workspace.
-      if (emptyGuest && !snapshot.data.spaces.length && !snapshot.data.deletedSpaces?.length) setDraft(undefined);
+      if (emptyGuest && !snapshot.data.spaces.length && !snapshot.data.deletedSpaces?.length) {
+        if (original && original() && snapshot.data.modelConfigured === false &&
+            Array.isArray(snapshot.data.deletedSpaces) && snapshot.data.deletionAvailable === true) {
+          draftOwner.current = original;
+        }
+        setDraft(undefined);
+      }
       setStart(snapshot);
     }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
     // Start the access check first so it never waits for a script slot.
@@ -166,6 +179,9 @@ export function WorkspaceEntry() {
   return <WorkspaceWelcome locale={locale} session={draft ?? start?.session ?? null} returnHash={returnHash}
     waiting={waiting ? failed ? "failed" : "loading" : undefined} checkOwner={checkOwner}
     accessCheck={draft ? start ? "changed" : failed ? "failed" : "pending" : undefined}
+    emptyGuest={!!start && !!draftOwner.current && !draft && start.data.modelConfigured === false &&
+      start.data.deletedSpaces?.length === 0 && start.data.deletionAvailable === true}
+    retryList={retryList && (() => { if (checkOwner()) retryList(); })}
     retryAccess={() => { setFailed(false); setAttempt(value => value + 1); }}
     onLocale={next => {
       setLocale(next);

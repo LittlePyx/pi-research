@@ -7,7 +7,7 @@ import {WorkspaceAccess} from './workspace-access';
 import {SpaceManagementList,type ManagedSpace} from './space-management-list';
 
 type Space={id:string;name:string;memberName:string;description:string;accent:string};
-export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,accessCheck,retryAccess,onCreating,onCreated,deletedSpaces=[],onRestored,demo=false,returnHash=''}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;waiting?:'loading'|'failed';checkOwner?:()=>boolean;accessCheck?:'pending'|'failed'|'changed';retryAccess?:()=>void;onCreating?:()=>void;onCreated:(space:Space,seeded?:boolean)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean;returnHash?:string}){
+export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,accessCheck,emptyGuest,retryList,retryAccess,onCreating,onCreated,deletedSpaces=[],onRestored,demo=false,returnHash=''}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;waiting?:'loading'|'failed';checkOwner?:()=>boolean;accessCheck?:'pending'|'failed'|'changed';emptyGuest?:boolean;retryList?:()=>void;retryAccess?:()=>void;onCreating?:()=>void;onCreated:(space:Space,seeded?:boolean)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean;returnHash?:string}){
  const zh=locale==='zh';
  const nameField=useRef<HTMLInputElement>(null), descriptionField=useRef<HTMLTextAreaElement>(null);
  const [hasName,setHasName]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -67,10 +67,15 @@ export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,acc
      {waiting&&<p className="pi-welcome-form-note" role="status">可以先填写。内容只保留在本页。</p>}
      <label>{zh?'空间名称':'Space name'}<input ref={nameField} form={waiting?undefined:"pi-create-space"} required readOnly={busy} maxLength={80} autoComplete="off" onInput={e=>setHasName(!!e.currentTarget.value.trim())} placeholder={zh?'例如：信息论':'e.g. Information theory'}/></label>
      <label>{zh?'研究方向（选填）':'Research direction (optional)'}<textarea ref={descriptionField} form={waiting?undefined:"pi-create-space"} autoComplete="off" readOnly={busy} maxLength={300} placeholder={zh?'你关注什么领域，或想解决什么问题？':'What field or question are you exploring?'}/></label>
-     {!waiting&&<form id="pi-create-space" onSubmit={e=>void create(e)}>
-     <p className="pi-welcome-form-note">{session?.mode==='account'
+     {!waiting&&<form id="pi-create-space" data-empty-guest={emptyGuest && !accessCheck && !busy ? "true" : undefined} onSubmit={e=>void create(e)}>
+     {accessCheck==='pending'&&retryList
+      ?<div className="pi-welcome-form-note pi-list-delayed">
+        <span role="status">{zh?'空间列表响应较慢，填写内容仍在本页。':'The list is slow. Your draft stays on this page.'}</span>
+        <button type="button" onClick={retryList}>{zh?'重新核对':'Retry list'}</button>
+       </div>
+      :<p className="pi-welcome-form-note">{session?.mode==='account'
        ?(zh?'可以手动添加论文或开始扫描。自动搜索默认关闭。':'Add a paper or start a scan. Automatic search starts off.')
-       :(zh?'添加论文无需模型。扫描时可连接 ChatGPT 使用站点 DeepSeek，或使用个人模型密钥。自动搜索默认关闭。':'Add a paper without a model. For scans, connect ChatGPT to use the site’s DeepSeek or verify a personal model key. Automatic search starts off.')}</p>
+       :(zh?'添加论文无需模型。扫描时可连接 ChatGPT 使用站点 DeepSeek，或使用个人模型密钥。自动搜索默认关闭。':'Add a paper without a model. For scans, connect ChatGPT to use the site’s DeepSeek or verify a personal model key. Automatic search starts off.')}</p>}
      {error&&<p role="alert">{error}</p>}
      {accessCheck==='failed'&&<p role="alert">{zh?'暂时无法核对空间列表。填写内容保留在本页，请检查网络和浏览器 Cookie 设置。':'Could not verify the space list. Your draft is still here. Check your connection and cookie settings.'}</p>}
      {accessCheck==='changed'&&<p role="alert">{zh?'浏览器中的工作区已变化。内容尚未提交，请先复制要保留的文字，再重新打开工作区。':'Your workspace has changed. Nothing was submitted. Copy any text you want to keep before reopening.'}</p>}

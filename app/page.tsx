@@ -20,6 +20,11 @@ const firstVisitScript = `(async () => {
         boot.addEventListener('error', fail, {once:true});
       });
     } else if (timing.responseStatus >= 400 || (!timing.responseStatus && !timing.decodedBodySize)) return;
+    // If a different entry chunk is already known missing, let the guarded
+    // reload run before creating any visitor ID or starting a session.
+    if (window.__piBootFailed || performance.getEntriesByType('resource').some(r =>
+        r.responseStatus >= 400 && r.name.startsWith(location.origin + '/_next/static/chunks/') &&
+        new URL(r.name).pathname.endsWith('.js'))) return;
     const key = 'pi-anonymous-workspace';
     const unchanged = () => !localStorage.getItem('pi-active-space') && !localStorage.getItem('pi-workspace-exit') &&
       !/(?:^|;\\s*)pi_workspace_(?:view|signed_out)=/.test(document.cookie);
@@ -48,7 +53,7 @@ const firstVisitScript = `(async () => {
     const valid = () => active() && !location.hash && !location.search;
     const reveal = setTimeout(async () => {
       const pending = () => window.__piFirstVisit === visit && valid() && !document.hidden &&
-        !document.prerendering && !document.getElementById('pi-bootstrap-retry')?.dataset.ready;
+        !document.prerendering && !window.__piBootFailed && !document.getElementById('pi-bootstrap-retry')?.dataset.ready;
       try {
         const result = await response;
         if (!pending() || !result.ok || result.bodyUsed) return;
@@ -59,6 +64,62 @@ const firstVisitScript = `(async () => {
         if (draft) draft.hidden = false;
       } catch { /* The regular access check and retry logic own all failures. */ }
     }, Math.max(0, 900 - performance.now()));
+    // Only an explicit click can open a replacement. Nothing is written
+    // to storage, the URL, the clipboard or an API. The old page retains
+    // its fields even if the new page cannot finish its own access checks.
+    const offerRetry = () => {
+      if (!draft || draft.hidden || !valid()) return;
+      const note = draft.querySelector('.pi-welcome-form-note');
+      const [name, topic] = draft.querySelectorAll('input,textarea');
+      if (!note || !name || !topic || note.querySelector('button')) return;
+      const status = document.createElement('span');
+      const again = document.createElement('button');
+      status.textContent = '在新页核对后继续填写。';
+      again.type = 'button';
+      again.textContent = '带上文字重试';
+      note.classList.add('pi-list-delayed');
+      note.replaceChildren(status, again);
+      again.onclick = () => {
+        if (!valid() || draft.hidden || !draft.isConnected || again.disabled) return;
+        const stop = () => {
+          status.textContent = '未带入文字，请从本页手动复制。';
+          again.disabled = false;
+        };
+        again.disabled = true;
+        const until = Date.now() + 30000;
+        const typedName = name.value, typedTopic = topic.value;
+        let tab;
+        try {
+          tab = window.open('about:blank', '_blank');
+          if (!tab) return stop();
+          tab.opener = null;
+          tab.location.replace('/');
+        } catch { return stop(); }
+        status.textContent = '正在新页核对空白工作区…';
+        const copy = () => {
+          try {
+            if (!valid() || draft.hidden || !draft.isConnected || Date.now() >= until || tab.closed) return stop();
+            if (tab.location.href !== 'about:blank' && tab.location.href !== location.origin + '/') return stop();
+            const form = tab.document.getElementById('pi-create-space');
+            if (!form) return setTimeout(copy, 250);
+            if (!form.dataset.emptyGuest || tab.localStorage.getItem(key) !== id) return stop();
+            const [a, b] = form.elements;
+            if (!a || !b || a.tagName !== 'INPUT' || b.tagName !== 'TEXTAREA' ||
+                a.readOnly || b.readOnly || !a.getClientRects().length || !b.getClientRects().length ||
+                a.value || b.value || form.matches(':focus-within') ||
+                a === tab.document.activeElement || b === tab.document.activeElement) return stop();
+            if (name.value !== typedName || topic.value !== typedTopic) return stop();
+            a.value = typedName;
+            b.value = typedTopic;
+            for (const field of [a,b]) field.dispatchEvent(new tab.Event('input', {bubbles:true}));
+            status.textContent = '文字已带入新页，尚未提交。';
+            if (document.activeElement === again) name.focus({preventScroll:true});
+            again.hidden = true;
+          } catch { stop(); }
+        };
+        setTimeout(copy, 250);
+      };
+    };
     const remove = () => {
       clearTimeout(reveal);
       clearTimeout(expiry);
@@ -93,7 +154,7 @@ const firstVisitScript = `(async () => {
     addEventListener('pagehide', cancel);
     addEventListener('storage', changed);
     const visit = window.__piFirstVisit = {
-      active,
+      active, offerRetry,
       take(candidate, signal) {
         remove();
         if (expired || candidate !== id || !active() || signal.aborted) { abort.abort(); return; }

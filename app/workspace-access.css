@@ -112,3 +112,7 @@
  .v2-app.pi-workspace .v2-space-modal>.pi-workspace-access{margin:0 18px 22px;padding:0}
 }
 @media(prefers-reduced-motion:reduce){.pi-workspace-welcome :is(input,textarea,button),.pi-workspace-access :is(a,button){transition:none}}
+#pi-first-draft .pi-list-delayed{padding-bottom:7px}
+.pi-workspace-welcome .pi-list-delayed{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.pi-workspace-welcome .pi-list-delayed button{flex:none;min-width:76px;min-height:44px;padding:6px 9px;background:#f5f8fc;border:1px solid #cbd7e4;border-radius:8px;color:#234b76;font:inherit;font-weight:600;cursor:pointer}
+.pi-workspace-welcome .pi-list-delayed button:hover{background:#eaf1f8}

@@ -1,4 +1,4 @@
-import {readSavedJson, SavedReadError} from "./saved-read";
+import {readWorkspaceList, SavedReadError, type SlowWorkspaceList} from "./saved-read";
 import {initializeWorkspaceSession} from "./workspace-initialization";
 import type {WorkspaceSession} from "./workspace-identity";
 
@@ -31,6 +31,7 @@ export type WorkspaceStartup = {
 export async function readWorkspaceStartup(
   demo: boolean, signal: AbortSignal, onExisting?: () => void,
   onEmptyGuest?: (session: WorkspaceSession) => void,
+  slowList?: SlowWorkspaceList,
 ): Promise<WorkspaceStartup> {
   const session = await initializeWorkspaceSession(demo, signal);
   signal.throwIfAborted();
@@ -40,10 +41,10 @@ export async function readWorkspaceStartup(
       session.linked === false && session.differentWorkspace === false && !session.canReturnToBrowser) {
     onEmptyGuest?.(session);
   }
-  const data = await readSavedJson("/api/spaces", value => {
+  const data = await readWorkspaceList(value => {
     const list = value as WorkspaceStartup["data"] | null;
     if (!list || !Array.isArray(list.spaces)) throw new SavedReadError("invalid");
     return list;
-  }, signal, true);
+  }, signal, slowList);
   return {session, data};
 }

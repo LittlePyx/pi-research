@@ -37,7 +37,12 @@ export const workspaceBootstrap = `(() => {
   };
   let failed = false;
   const onError = event => {
-    if (event.target instanceof HTMLScriptElement && localScript(event.target.src)) failed = true;
+    const el = event.target;
+    if ((el instanceof HTMLScriptElement && localScript(el.src)) ||
+        (el instanceof HTMLLinkElement && el.rel === 'modulepreload' && localScript(el.href))) {
+      failed = true;
+      window.__piBootFailed = true;
+    }
   };
   addEventListener('error', onError, true);
   addEventListener('load', () => {
@@ -47,17 +52,33 @@ export const workspaceBootstrap = `(() => {
     if (!failed && !performance.getEntriesByType('resource').some(resource =>
       localScript(resource.name) && (resource.responseStatus >= 400 ||
       (resource.responseStatus === 0 && resource.transferSize === 0 && resource.decodedBodySize === 0)))) return;
+    window.__piBootFailed = true;
     setTimeout(() => {
-      if (!button.isConnected || button.dataset.ready || document.hidden || !navigator.onLine || editing()) return;
+      if (!button.isConnected || button.dataset.ready) return;
+      const manual = () => {
+        const heading = button.closest('.pi-welcome-heading');
+        const slow = button.closest('.pi-workspace-slow');
+        const typed = editing();
+        if (heading && slow) {
+          heading.querySelector('h1').textContent = '工作区未能载入';
+          heading.querySelector('[role=status] p').textContent = typed
+            ? '文字还在本页，尚未提交。' : '部分页面文件未载入，请检查网络后刷新。';
+          slow.querySelector('p').textContent = typed
+            ? '刷新会清空本页文字，请先复制要保留的内容。' : '刷新后会重新核对当前工作区。';
+          reveal(slow, 0);
+        }
+        if (typed) window.__piFirstVisit?.offerRetry?.();
+      };
+      if (editing() || document.hidden || !navigator.onLine) return manual();
       try {
         const key = 'pi:bootstrap-reload-at';
         const now = Date.now();
         const last = Number(sessionStorage.getItem(key) || 0);
-        if (!Number.isFinite(last) || now - last < 120000) return;
+        if (!Number.isFinite(last) || now - last < 120000) return manual();
         sessionStorage.setItem(key, String(now));
-        if (sessionStorage.getItem(key) !== String(now)) return;
-      } catch { return; }
+        if (sessionStorage.getItem(key) !== String(now)) return manual();
+      } catch { return manual(); }
       window.location.reload();
-    }, 1200);
+    }, 650);
   }, {once: true});
 })();`;
