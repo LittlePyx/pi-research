@@ -1,4 +1,4 @@
-import { isPossiblyTruncatedAbstract } from './abstract-integrity';
+import { reviewableAbstract } from './discovery/abstract-audit';
 
 export const reviewRefreshSchema = `CREATE TABLE IF NOT EXISTS paper_review_refresh (
   paper_id TEXT NOT NULL, space_id TEXT NOT NULL, revision TEXT NOT NULL,
@@ -36,7 +36,7 @@ export async function reviewRefreshFromEvidence(
   db:D1Database, spaceId:string, paperId:string,
   paper:ReviewEvidence|null, recoveredAbstract?:boolean,
 ) {
-  const eligible=Boolean(paper&&paper.analysis_source==='deepseek'&&paper.llm_recommended&&paper.abstract_text.length>=120&&!isPossiblyTruncatedAbstract(paper.abstract_text));
+  const eligible=Boolean(paper&&paper.analysis_source==='deepseek'&&paper.llm_recommended&&reviewableAbstract(paper.abstract_text));
   if(!paper||!eligible)return {eligible:false,needsRefresh:false,status:'unavailable',retryAt:0};
   const revision=await evidenceRevision(paper.abstract_text);
   const row=await db.prepare('SELECT status,retry_at,lease_until,attempts FROM paper_review_refresh WHERE space_id=? AND paper_id=? AND revision=?').bind(spaceId,paperId,revision).first<Pick<RefreshState,'status'|'retry_at'|'lease_until'|'attempts'>>();

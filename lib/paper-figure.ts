@@ -123,9 +123,10 @@ export function figureDoiFromTitle(payload:unknown,title:string,authors:string):
 export function dataCiteFigurePreprint(payload:unknown,doi:string,title:string,firstAuthor:string) {
  if(figureAuthorTokens(firstAuthor).length<2||!normalizeWorkTitle(title))return null;
  const result=payload as {data?:unknown;meta?:{total?:number}}|null;
- if(!Array.isArray(result?.data)||result.meta?.total===undefined||result.meta.total>5)return null;
+ if(!Array.isArray(result?.data)||result.meta?.total===undefined||result.meta.total!==result.data.length||result.meta.total>5)return null;
  const matches=new Map<string,boolean>();
- for(const record of parseDataCiteArxivRecords(payload)){
+ for(const record of parseDataCiteArxivRecords(payload,false,{includeNotices:true,bibliographyOnly:true})){
+  if(record.conflictingJournalDois?.length||record.preprintNotice)return null;
   const id=figureArxivId('',record.dataCiteDoi);
   const confirmed=record.publishedDoi===doi;
   if(!id||record.publishedDoi&&!confirmed||!confirmed&&!sameFigureTitle(record.title,title))continue;

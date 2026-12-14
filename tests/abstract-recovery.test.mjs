@@ -57,6 +57,37 @@ test('unavailable sources differ from completed searches with no matching abstra
   assert.equal(missing.hit, null); assert.equal(missing.failed, false);
   assert.equal(failed.hit, null); assert.equal(failed.failed, true);
 });
+test('a short usable abstract from the exact DOI wins over an earlier longer draft',async()=>{
+  const text='Final measurements confirmed the smaller effect at a finite sample size. '.repeat(3).trim();
+  const result=await lookupAbstract(paper,async(raw,source)=>{
+    if(source==='crossref'&&new URL(raw).pathname!=='/works')return Response.json({message:{DOI:paper.doi,abstract:text}});
+    if(source==='datacite')return Response.json({data:[{id:'10.48550/arxiv.2506.18613',attributes:{
+      titles:[{title:paper.title}],creators:[{name:'Ada Lovelace'},{name:'Test Author'}],
+      relatedIdentifiers:[{relatedIdentifierType:'DOI',relationType:'IsVersionOf',relatedIdentifier:paper.doi}],
+      descriptions:[{descriptionType:'Abstract',description:'Earlier estimate with provisional results. '.repeat(15)}]
+    }}]});
+    return new Response(null,{status:404});
+  });
+  assert.equal(result.hit?.abstractText,text);
+  assert.equal(result.hit?.preprintUrl,undefined);
+  assert.ok(!result.attempted.includes('datacite'));
+});
+
+test('a description labelled as having all authors in common cannot match substrings or a subset',async()=>{
+  for(const authors of ['Ada Lovelace, Test Author, Alan Turing','Ada Lovelace, Test Authors','Ada Lovelace, Test Author']){
+    const title='Coding theorem for rate R < C';
+    const result=await lookupAbstract({...paper,title,authors},async(raw,source)=>{
+      if(source==='crossref'&&new URL(raw).pathname==='/works')return Response.json({message:{items:[{
+        DOI:'10.1234/other',title:[authors===paper.authors?title.replace('<','>'):title],
+        author:[{given:'Ada',family:'Lovelace'},{given:'Test',family:'Author'}],
+        abstract:'A separate paper published in an example journal. '.repeat(12)
+      }]}});
+      return new Response(null,{status:404});
+    });
+    assert.equal(result.related,null);
+  }
+});
+
 test('a fuller abstract under another DOI stays separate from the original record', async () => {
   const result = await lookupAbstract(paper, async (url, source) => {
     if (source === 'crossref' && new URL(url).pathname === '/works') return Response.json({ message: { items: [{ DOI:'10.1234/other-version', title:[paper.title], author:[{given:'Ada',family:'Lovelace'},{given:'Test',family:'Author'}], abstract:'Separate version abstract for an isolated test. '.repeat(12) }] } });

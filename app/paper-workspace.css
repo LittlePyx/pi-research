@@ -236,6 +236,7 @@
 }
 .pi-figure-rail::-webkit-scrollbar { display:none; }
 .pi-figure-slide { flex:0 0 100%; min-width:0; scroll-snap-align:start; }
+.pi-figure-slide[inert] figcaption { display:none; }
 .pi-paper-lead .pi-figure-slide :is(.pi-poster-figure,.pi-paper-figure-state) { border:0; }
 .pi-figure-slide > .pi-paper-figure-state { min-height:calc(var(--figure-image-height) + 18px); }
 .pi-figure-slide .pi-poster-figure > button .pi-figure-images {

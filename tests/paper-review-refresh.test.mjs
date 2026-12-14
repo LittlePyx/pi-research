@@ -82,3 +82,13 @@ test('a failed publication reuses the already verified checkpoint without paying
  assert.equal((await advanceReviewRefresh(flaky,'s','p',async()=>{calls++;return result()})).status,'ready');
  assert.equal(calls,1);
 }));
+
+test('re-review refuses a saved placeholder or a missing formula before calling the model',()=>fixture(async db=>{
+ let called=0;
+ for(const suffix of ['The abstract is missing.', 'For ⟦…⟧ under these assumptions.','Smith et al. (p. 4; see the Perspective by Jones) report this result.']){
+  await db.prepare("UPDATE paper_insights SET abstract_text=?").bind('Source description. '.repeat(27)+suffix).run();
+  assert.equal((await readReviewRefresh(db,'s','p')).eligible,false);
+  await assert.rejects(advanceReviewRefresh(db,'s','p',async()=>{called++;return result()}),/unavailable/);
+ }
+ assert.equal(called,0);
+}));

@@ -1,14 +1,14 @@
-import { matchesAbstractIdentity, type AbstractIdentity } from "../abstract-recovery";
+import { registeredManuscripts, selectManuscript, type AbstractIdentity } from "./preprint-abstract";
 import { arxivPublicationUrl, candidateVersion, type PublicationVersion } from "../publication-versions";
 import { fetchExternalSource } from "../external-source-throttle";
 import { normalizeWorkTitle } from "./arxiv";
-import { parseDataCiteArxivRecords } from "./datacite";
 import { abstractOutcome, failureOutcome, reviewableAbstract, type LookupReport, type AbstractCheck } from "./abstract-audit";
 
 type Item = AbstractIdentity & {
   canonicalId: string;
   source: string;
   abstractText: string;
+  abstractPreprintUrl?: string;
   venue: string;
   publishedAt: string | null;
   version?: PublicationVersion;
@@ -44,19 +44,12 @@ export async function completeAdmissionAbstracts<T extends Item>(
     try {
       const response=await request(database,endpoint,timeoutMs);
       if(!response.ok)throw response;
-      const payload=await response.json() as {meta?:{total?:number};data?:unknown[]};
-      if (!Array.isArray(payload?.data)) throw new Error("Invalid registration batch");
-      const truncated=Number(payload.meta?.total)>payload.data.length;
-      const records=parseDataCiteArxivRecords(payload);
+      const {records,partial}=registeredManuscripts(await response.json());
       for(const item of byTitle) {
-        const matches=records.filter(row=>matchesAbstractIdentity(item,{...row,doi:row.publishedDoi}));
-        const row=matches[0], id=item.canonicalId;
-        if (truncated || matches.length>1) {report(id,"datacite","ambiguous");continue}
-        if (!row) {
-          const sameTitle=records.some(r=>normalizeWorkTitle(r.title)===normalizeWorkTitle(item.title));
-          report(id,"datacite",sameTitle?"identity_mismatch":"not_found");
-          continue;
-        }
+        const id=item.canonicalId;
+        const match=selectManuscript(item,records,partial);
+        if(match.outcome!=="matched"){report(id,"datacite",match.outcome);continue}
+        const row=match.row;
         const link=arxivPublicationUrl(row.dataCiteDoi);
         const existing=candidateVersion(item).preprintUrl;
         if (!link || existing && arxivPublicationUrl(existing)!==link) {
@@ -85,6 +78,7 @@ export async function completeAdmissionAbstracts<T extends Item>(
     else if (preprint) {
       item.version={...candidateVersion(item),preprintUrl:preprint.link};
       item.abstractText=preprint.text;
+      item.abstractPreprintUrl=preprint.link;
     }
     checks.get(id)!.ready=reviewableAbstract(item.abstractText);
   }

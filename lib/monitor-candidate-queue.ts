@@ -1,3 +1,5 @@
+import { planAbstractUpdates } from "./abstract-origin.ts";
+import { compatibleManuscriptMetadata } from "./discovery/preprint-abstract.ts";
 import { registeredJournal } from "./discovery/registered-editions.ts";
 import { isAbstractPlaceholder, isPossiblyTruncatedAbstract } from "./abstract-integrity.ts";
 import {verifyPublisherGroups} from "./publisher-identity.ts";
@@ -27,6 +29,7 @@ export type MonitorCandidateInput = {
   url: string;
   publishedAt: string | null;
   abstractText: string;
+  abstractPreprintUrl?: string;
   horizon: MonitorCandidateHorizon;
   citationCount: number;
   relevanceScore: number;
@@ -474,7 +477,7 @@ async function existingRowsForTitles(database: D1Database, spaceId: string, cand
   return Array.from(rows.values());
 }
 
-function reuseExistingWorkIdentities(candidates: MonitorCandidateInput[], existingRows: ExistingIdentityRow[]) {
+function reuseExistingWorkIdentities(candidates: MonitorCandidateInput[], existingRows: ExistingIdentityRow[], observedOnly?: Set<string>) {
   const rowsByTitle = new Map<string, ExistingIdentityRow[]>();
   for (const row of existingRows) {
     const titleKey = normalizedTitleKey(row.title);
@@ -491,13 +494,38 @@ function reuseExistingWorkIdentities(candidates: MonitorCandidateInput[], existi
       } : candidateVersion({doi:row.doi,venue:row.venue,url:row.url,publishedAt:row.published_at,source:row.source});
     const asExisting = (row: ExistingIdentityRow) => {
       const previous = storedVersion(row);
-      // Rediscovering just the manuscript must not rename the stored journal
-      // article or replace its abstract with a longer, older source.
-      const manuscriptOnly = version.preprintUrl && !version.journalDoi &&
+      const archive=manuscriptUrl(candidate);
+      // A journal arriving after a preprint requires the same cross-check
+      // as the opposite order. A proposed DOI alone cannot rewrite a paper
+      // that already has a reader, notes or a decision attached to it.
+      const previousDraft=arxivPublicationUrl(previous.preprintUrl);
+      const wasManuscript=previousDraft && (/^(?:library-)?(?:arxiv|datacite)$/i.test(row.source)||arxivPublicationUrl(row.url))
+        && !previous.journalPublishedAt && !previous.journalVenue;
+      // A previously recorded relationship can identify a repeat visit
+      // without authorising any change to the saved text, review or byline.
+      const linkedDraftOnly = version.preprintUrl && !version.journalDoi &&
         previous.journalDoi && previous.journalDoi===normalizedDoi(row.doi) &&
         previous.preprintUrl===version.preprintUrl;
+      if(linkedDraftOnly && !archive) {
+        observedOnly?.add(row.canonical_id);
+        return null;
+      }
+      if(wasManuscript && !archive && version.journalDoi) {
+        if(version.preprintUrl && arxivPublicationUrl(version.preprintUrl)!==previousDraft)return null;
+        if(!compatibleManuscriptMetadata(row,candidate)){
+          const authors=bylineSignature(row.authors);
+          if(previous.journalDoi===version.journalDoi && row.canonical_id==="arxiv:"+previousDraft.slice("https://arxiv.org/abs/".length) &&
+            authors!=="unknown-author" && authors===bylineSignature(candidate.authors)) observedOnly?.add(row.canonical_id);
+          return null;
+        }
+      }
+      const manuscriptOnly=archive && previous.journalDoi && previous.journalDoi===normalizedDoi(row.doi);
+      if(manuscriptOnly && (
+        (previous.preprintUrl && arxivPublicationUrl(previous.preprintUrl)!==archive) ||
+        !compatibleManuscriptMetadata(row,candidate)))return null;
+      // Keep the stored journal citation when the feed rediscovers only the draft.
       const content = manuscriptOnly
-        ? {...candidate,title:row.title,authors:row.authors,abstractText:"",venue:row.venue}
+        ? {...candidate,title:row.title,authors:row.authors,venue:row.venue,source:row.source,url:row.url}
         : candidate;
       return preferredPublicationFields({...content,canonicalId:row.canonical_id},mergePublicationVersions(previous,version));
     };
@@ -532,9 +560,56 @@ function reuseExistingWorkIdentities(candidates: MonitorCandidateInput[], existi
   });
 }
 
+// A DOI asserted by an arXiv feed is a proposed link. Never let it
+// replace an independently retrieved journal record without a cross-check.
+function manuscriptUrl(item: MonitorCandidateInput) {
+  return arxivPublicationUrl(item.url) || arxivPublicationUrl(item.doi) ||
+    (/^(?:arxiv|datacite)$/i.test(item.source) ? arxivPublicationUrl(item.version?.preprintUrl) : null);
+}
+
+function consistentManuscripts(candidates:MonitorCandidateInput[]) {
+  const byWork=new Map<string,MonitorCandidateInput[]>();
+  const byManuscript=new Map<string,Set<string>>();
+  for(const item of candidates){
+    const group=byWork.get(item.canonicalId)||[];
+    group.push(item);
+    byWork.set(item.canonicalId,group);
+    const archive=manuscriptUrl(item);
+    if(archive&&item.version?.journalDoi){
+      const editions=byManuscript.get(archive)||new Set<string>();
+      editions.add(item.version.journalDoi);
+      byManuscript.set(archive,editions);
+    }
+  }
+  return candidates.filter(item=>{
+    const archive=manuscriptUrl(item);
+    if(!archive)return true;
+    if((byManuscript.get(archive)?.size||0)>1)return false;
+    const group=byWork.get(item.canonicalId)!;
+    return group.every(peer=>{
+      if(peer===item)return true;
+      const linked=arxivPublicationUrl(peer.version?.preprintUrl);
+      if(linked&&linked!==archive)return false;
+      return !!manuscriptUrl(peer)||!peer.version?.journalDoi||compatibleManuscriptMetadata(peer,item);
+    });
+  });
+}
+
+function representative(a:MonitorCandidateInput,b:MonitorCandidateInput){
+  const [journal,draft]=manuscriptUrl(a)?[b,a]:[a,b];
+  if(!manuscriptUrl(journal)&&candidateVersion(journal).journalDoi&&manuscriptUrl(draft)){
+    if(reviewableAbstract(journal.abstractText)||!reviewableAbstract(draft.abstractText))return journal;
+    return {...journal,abstractText:draft.abstractText,abstractPreprintUrl:manuscriptUrl(draft)!};
+  }
+  // A prior pass may already have attached a draft to journal metadata.
+  if(!a.abstractPreprintUrl&&b.abstractPreprintUrl&&reviewableAbstract(a.abstractText))return a;
+  if(!b.abstractPreprintUrl&&a.abstractPreprintUrl&&reviewableAbstract(b.abstractText))return b;
+  return b.abstractText.length>a.abstractText.length?b:a;
+}
+
 function uniqueCandidates(candidates: MonitorCandidateInput[]) {
   const byCanonicalId = new Map<string, MonitorCandidateInput>();
-  for (const candidate of candidates) {
+  for (const candidate of consistentManuscripts(candidates)) {
     const canonicalId = candidate.canonicalId.trim();
     if (!canonicalId || !candidate.title.trim()) continue;
     const current = byCanonicalId.get(canonicalId);
@@ -550,7 +625,7 @@ function uniqueCandidates(candidates: MonitorCandidateInput[]) {
     }
     const version = mergePublicationVersions(candidateVersion(current), candidateVersion(candidate));
     byCanonicalId.set(canonicalId, preferredPublicationFields({
-      ...(candidate.abstractText.length > current.abstractText.length ? candidate : current),
+      ...representative(current,candidate),
       canonicalId,
       doi: current.doi || candidate.doi,
       citationCount: Math.max(current.citationCount, candidate.citationCount),
@@ -614,6 +689,8 @@ export async function coalesceDiscoveredPublications<T extends MonitorCandidateI
   });
   const normalized = await Promise.all(consistent.map(async candidate => ({
     ...candidate, version:candidateVersion(candidate), canonicalId:await sharedCanonicalId(candidate),
+    ...(manuscriptUrl(candidate)&&reviewableAbstract(candidate.abstractText)
+      ?{abstractPreprintUrl:manuscriptUrl(candidate)!}:{}),
     // A longer broken registry fragment must not displace a complete abstract.
     abstractText: isAbstractPlaceholder(candidate.abstractText || "") || isPossiblyTruncatedAbstract(candidate.abstractText || "")
       ? "" : candidate.abstractText,
@@ -623,18 +700,18 @@ export async function coalesceDiscoveredPublications<T extends MonitorCandidateI
     preferredPublicationFields(candidate,candidateVersion(candidate))) as T[];
 }
 
-export async function resolvePublicationIdentities<T extends MonitorCandidateInput>(db: D1Database, spaceId: string, inputs: T[], persistedIds?:Map<string,string>): Promise<T[]> {
+export async function resolvePublicationIdentities<T extends MonitorCandidateInput>(db: D1Database, spaceId: string, inputs: T[], persistedIds?:Map<string,string>, observedOnly?:Set<string>): Promise<T[]> {
   const [registry,locations]=await Promise.all([
     storedJournalIdentities(db,spaceId,inputs),
     verifyPublisherGroups(db,spaceId,inputs.flatMap(input=>input.version?.registryDois || [])),
   ]);
   const linked=reuseRegistryDois(inputs,[...registry,...locations]);
   const rows=await existingRowsForTitles(db,spaceId,linked);
-  const resolved=reuseExistingWorkIdentities(linked,rows);
+  const resolved=reuseExistingWorkIdentities(linked,rows,observedOnly);
   // Both transforms above preserve input order. Capture identities before
   // uniqueCandidates collapses a journal and preprint to one stored work.
-  if (persistedIds) resolved.forEach((item,i)=>persistedIds.set(inputs[i].canonicalId,item.canonicalId));
-  return uniqueCandidates(resolved) as T[];
+  if (persistedIds) resolved.forEach((item,i)=>{if(item)persistedIds.set(inputs[i].canonicalId,item.canonicalId)});
+  return uniqueCandidates(resolved.filter((item):item is MonitorCandidateInput=>!!item)) as T[];
 }
 
 async function existingCanonicalIds(database: D1Database, spaceId: string, canonicalIds: string[]) {
@@ -662,19 +739,21 @@ export async function enqueueMonitorCandidates(
 ): Promise<MonitorCandidateQueueResult> {
   if (inputs.length) await ensurePublicationVersions(database);
   const batchCoalesced = await coalesceDiscoveredPublications(inputs);
-  const candidates = await resolvePublicationIdentities(database,spaceId,batchCoalesced,options.persistedIds);
+  const observedOnly=new Set<string>();
+  const candidates = await resolvePublicationIdentities(database,spaceId,batchCoalesced,options.persistedIds,observedOnly);
   if (!candidates.length) return {
-    candidateCount: 0,
+    candidateCount: observedOnly.size,
     newCandidateCount: 0,
     newCanonicalIds: [],
     queuedForReviewCount: 0,
     reviewingCount: 0,
     recommendedCount: 0,
     alreadyReviewedCount: 0,
-    canonicalIds: [],
+    canonicalIds: [...observedOnly],
   };
 
   const canonicalIds = candidates.map((candidate) => candidate.canonicalId);
+  for(const id of canonicalIds)observedOnly.delete(id);
   const existingIds = await existingCanonicalIds(database, spaceId, canonicalIds);
   const candidateByCanonicalId = new Map(candidates.map((candidate) => [candidate.canonicalId, candidate]));
   const paperIds = new Map<string, string>();
@@ -688,6 +767,8 @@ export async function enqueueMonitorCandidates(
        ON CONFLICT(space_id, canonical_id) DO UPDATE SET
         doi = COALESCE(monitored_papers.doi, excluded.doi), title = excluded.title, authors = excluded.authors,
         venue = excluded.venue, url = excluded.url, published_at = COALESCE(excluded.published_at, monitored_papers.published_at),
+        source = CASE WHEN monitored_papers.source IN ('arxiv','datacite','library-arxiv','library-datacite') AND excluded.source NOT IN ('arxiv','datacite')
+          AND excluded.doi IS NOT NULL THEN excluded.source ELSE monitored_papers.source END,
         horizon = excluded.horizon, last_seen_at = CURRENT_TIMESTAMP,
         citation_count = MAX(monitored_papers.citation_count, excluded.citation_count),
         relevance_score = MAX(monitored_papers.relevance_score, excluded.relevance_score)`,
@@ -702,14 +783,21 @@ export async function enqueueMonitorCandidates(
     for (const row of rows.results) paperIds.set(row.canonical_id, row.id);
   }
 
+  const updates = await planAbstractUpdates(database,spaceId,candidates.flatMap(item=>{
+    const paperId=paperIds.get(item.canonicalId);
+    return paperId&&item.abstractText&&arxivPublicationUrl(item.version?.preprintUrl)
+      ?[{paperId,abstractText:item.abstractText,abstractPreprintUrl:item.abstractPreprintUrl,journal:!!item.version?.journalDoi}]:[];
+  }));
   const insightStatements = Array.from(paperIds.entries()).flatMap(([canonicalId, paperId]) => {
     const candidate = candidateByCanonicalId.get(canonicalId);
     if (!candidate) return [];
+    const update=updates.get(paperId);
     return [database.prepare(
       `INSERT INTO paper_insights (paper_id, space_id, abstract_text, quality_score, priority_venue, analysis_source)
        VALUES (?, ?, ?, ?, ?, 'metadata')
        ON CONFLICT(paper_id) DO UPDATE SET
-        abstract_text = CASE WHEN LENGTH(excluded.abstract_text) > LENGTH(paper_insights.abstract_text)
+        abstract_text = CASE WHEN (CASE WHEN ?=1 THEN paper_insights.abstract_text=?
+          ELSE LENGTH(excluded.abstract_text) > LENGTH(paper_insights.abstract_text) END)
          THEN excluded.abstract_text ELSE paper_insights.abstract_text END,
         quality_score = MAX(paper_insights.quality_score, excluded.quality_score),
         priority_venue = MAX(paper_insights.priority_venue, excluded.priority_venue),
@@ -718,7 +806,8 @@ export async function enqueueMonitorCandidates(
         llm_recommended = CASE WHEN paper_insights.analysis_source = 'route-gap' THEN 0 ELSE paper_insights.llm_recommended END,
         updated_at = CURRENT_TIMESTAMP
        WHERE paper_insights.analysis_source IN ('metadata', 'route-gap', 'library')`,
-    ).bind(paperId, spaceId, candidate.abstractText, boundedScore(candidate.qualityScore), candidate.priorityVenue ? 1 : 0),
+    ).bind(paperId, spaceId, candidate.abstractText, boundedScore(candidate.qualityScore), candidate.priorityVenue ? 1 : 0,
+      update?1:0,update?.expected??null),
     // Keep pending reviews intact. Only an evidence hold can be reopened by
     // richer metadata, and it must go through screening from the beginning.
     database.prepare(
@@ -732,12 +821,15 @@ export async function enqueueMonitorCandidates(
             AND instr(screening_reason,'Abstract evidence unavailable after bounded enrichment')>0))
         AND COALESCE(ever_recommended, 0) = 0
         AND LENGTH(TRIM(?)) > LENGTH(TRIM(COALESCE(abstract_text, '')))
+        AND (?=0 OR abstract_text=?)
         AND NOT EXISTS (
          SELECT 1 FROM paper_feedback dismissed
          WHERE dismissed.space_id = paper_insights.space_id AND dismissed.paper_id = paper_insights.paper_id
           AND dismissed.feedback = 'not_relevant'
         )`,
-    ).bind(candidate.abstractText, paperId, spaceId, reviewableAbstract(candidate.abstractText) ? 1 : 0, candidate.abstractText)];
+    ).bind(candidate.abstractText, paperId, spaceId, reviewableAbstract(candidate.abstractText) ? 1 : 0, candidate.abstractText,
+        update?1:0,update?.expected??null),
+      ...(update?.record?[update.record]:[])];
   });
   for (let start = 0; start < insightStatements.length; start += MAX_BATCH_SIZE) {
     await database.batch(insightStatements.slice(start, start + MAX_BATCH_SIZE));
@@ -852,13 +944,13 @@ export async function enqueueMonitorCandidates(
   }
   const newCanonicalIds = canonicalIds.filter(id => !existingIds.has(id));
   return {
-    candidateCount: candidates.length,
+    candidateCount: candidates.length + observedOnly.size,
     newCandidateCount: newCanonicalIds.length,
     newCanonicalIds,
     queuedForReviewCount,
     reviewingCount,
     recommendedCount,
     alreadyReviewedCount,
-    canonicalIds,
+    canonicalIds: [...canonicalIds,...observedOnly],
   };
 }

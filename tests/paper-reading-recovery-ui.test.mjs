@@ -103,3 +103,19 @@ test('a legacy found status never turns incomplete math into a recovered or revi
  assert.match(h.text(),/摘要已补到/);assert.match(h.text(),/arXiv 预印本/);
  assert.doesNotMatch(h.text(),/暂不用于评审/);
 });
+test('a missing source formula is marked in the reader and a complete replacement clears the warning',async()=>{
+ const h=harness();
+ const profile='The following limit applies at finite sample size. '.repeat(10);
+ const paper={abstractText:profile+'For ⟦…⟧ we report the result.',analysisSource:'deepseek'};
+ h.requests.shift().resolve({paper,recovery:{status:'found',source_url:'',retry_at:0}});
+ await settle();h.render();
+ assert.match(h.text(),/⟦…⟧ 处的公式不完整/);
+ assert.match(h.text(),/暂不用于评审/);
+ assert.doesNotMatch(h.text(),/摘要已补到/);
+ assert.equal(h.requests.length,1);
+ const complete={...paper,abstractText:profile+'For $x<2$ we report the result.'};
+ h.requests.shift().resolve({paper:complete,recovery:{status:'found',source_url:'https://example.org/source',retry_at:0}});
+ await settle();h.render();
+ assert.doesNotMatch(h.text(),/公式不完整/);
+ assert.match(h.text(),/摘要已补到/);
+});

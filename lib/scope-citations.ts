@@ -1,3 +1,4 @@
+import { arxivPublicationUrl } from "./publication-versions.ts";
 import { journalSection, scopeSourceUrl } from "./discovery/scope-passages.ts";
 
 export type ReadingCriterion = { label:string; citations:{quote:string;context?:string;sourceUrl?:string}[] };
@@ -7,8 +8,9 @@ export type ReadingCriterion = { label:string; citations:{quote:string;context?:
 export function readingCriteria(paper:{
   verificationStatus:string; verificationJson:string; abstractText:string;
   doi:string|null; url:string; preprintUrl?:string|null;
-}):ReadingCriterion[] {
+},abstractPreprintUrl?:string):ReadingCriterion[] {
   if (!["verified","revised"].includes(paper.verificationStatus)) return [];
+  const source=abstractPreprintUrl&&abstractPreprintUrl===arxivPublicationUrl(paper.preprintUrl)?abstractPreprintUrl:undefined;
   const abstract=paper.abstractText.replace(/\s+/gu," ").trim();
   const preprint=scopeSourceUrl(paper.url,paper.doi,paper.preprintUrl);
   try {
@@ -32,7 +34,7 @@ export function readingCriteria(paper:{
           else if (!c.sourceDoi && preprint &&
             c.sourceUrl.startsWith(preprint+"#") && /^[a-z0-9][a-z0-9_.:-]{0,90}$/i.test(c.sourceUrl.slice(preprint.length+1)))
             citations.push({...citation,sourceUrl:c.sourceUrl});
-        } else if (abstract.includes(quote)) citations.push(citation);
+        } else if (abstract.includes(quote)) citations.push(source?{...citation,sourceUrl:source}:citation);
       }
       if (citations.length) results.push({label,citations});
     }

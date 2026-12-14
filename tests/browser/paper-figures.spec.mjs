@@ -1024,3 +1024,37 @@ test('private PDF stays readable without local storage and explains the reload l
  await expect(panel.getByRole('button',{name:/从我的 PDF 取图/})).toBeVisible();
  expect(writes).toEqual([]);
 });
+
+test('the gallery fetches only the chosen images and keeps the source while a figure is slow',async({page})=>{
+ const requested=[];
+ let release;
+ const pending=new Promise(done=>{release=done});
+ await page.route(url=>url.hostname==='figures.example.test',async route=>{
+  const file=new URL(route.request().url()).pathname;
+  requested.push(file);
+  if(file==='/2.svg')await pending;
+  return route.fulfill({contentType:'image/svg+xml',body:svg});
+ });
+ await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===paper.id,
+  route=>route.fulfill({json:galleryResult}));
+ try{
+  await page.goto('/__acceptance/start');
+  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=today');
+  const gallery=page.getByRole('region',{name:'论文原图'});
+  await gallery.scrollIntoViewIfNeeded();
+  const first=gallery.locator('.pi-figure-slide').first();
+  await expect.poll(()=>requested.includes('/2.svg')).toBe(true);
+  await expect(first.getByRole('link',{name:'查看原文图注'})).toBeVisible();
+  await expect(first.getByText(/正在载入原图/)).toBeVisible();
+  expect(requested).toEqual(['/2.svg']);
+  await expect(page.locator('.v2-paper-head h1')).toBeVisible();
+  release();
+  await expect(first.getByText(/点击放大/)).toBeVisible();
+  await gallery.getByRole('group',{name:'选择图号'}).getByRole('button').last().click();
+  await expect(gallery.getByRole('img',{name:'Instrument workflow'})).toBeInViewport();
+  await expect.poll(()=>requested).toEqual(['/2.svg','/S1.svg']);
+  await gallery.getByRole('button',{name:'图 2',exact:true}).click();
+  await expect(first.getByRole('img')).toBeInViewport();
+  expect(requested).toEqual(['/2.svg','/S1.svg']);
+ }finally{release()}
+});

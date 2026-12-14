@@ -1,3 +1,4 @@
+import { readPreprintOrigin, recoveryManuscript } from "../../../lib/abstract-origin";
 import {isAbstractPlaceholder} from "../../../lib/abstract-integrity";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { readAbstractRecovery, recoverPaperAbstract, type Recovery } from "../../../lib/abstract-recovery";
@@ -16,7 +17,7 @@ function readOwnedPaper(db: ReturnType<typeof getDatabase>, spaceId: string, pap
     LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
     LEFT JOIN paper_publication_versions v ON v.paper_id = p.id AND v.space_id = p.space_id
     WHERE p.id = ? AND p.space_id = ? AND s.owner_user_id = ? LIMIT 1`)
-    .bind(paperId, spaceId, userId).first<ExcerptPaper & { analysisSource: string | null; llmRecommended: number | null }>();
+    .bind(paperId, spaceId, userId).first<ExcerptPaper & { preprintUrl:string|null; analysisSource: string | null; llmRecommended: number | null }>();
 }
 
 type ReadingPaper = NonNullable<Awaited<ReturnType<typeof readOwnedPaper>>>;
@@ -41,8 +42,12 @@ async function readingResponse(db: ReturnType<typeof getDatabase>, spaceId: stri
       AND d.text_hash<>'' AND c.grounded=1 AND c.evidence_quote<>''
     ORDER BY c.position LIMIT 24`).bind(spaceId,paperId).all<FulltextExcerptClaim>();
   const recoveredUrl = recovery?.status === "found" ? recovery.source_url : "";
-  const readingSummary = selectReadingExcerpt(paper, recoveredUrl, claims.results);
-  const criteria=readingCriteria(paper);
+  const registered=recoveryManuscript(recoveredUrl);
+  const abstractPreprintUrl=await readPreprintOrigin(db,spaceId,paperId,paper.abstractText,paper.preprintUrl,registered)
+    .catch(()=>undefined);
+  if(registered&&!abstractPreprintUrl)recovery=null;
+  const readingSummary = selectReadingExcerpt(paper, abstractPreprintUrl || (registered?"":recoveredUrl), claims.results);
+  const criteria=readingCriteria(paper,abstractPreprintUrl);
   const gap=readingGap(paper);
   // Only the full reader requests this. A failed status lookup should not
   // hide a readable paper. The client can still use the standalone endpoint.
@@ -55,7 +60,7 @@ async function readingResponse(db: ReturnType<typeof getDatabase>, spaceId: stri
       }, recovery?.status === "found" && Boolean(recovery.source_url)).catch(() => undefined)
     : undefined;
   return Response.json({ paper: { abstractText: paper.abstractText, analysisSource: paper.analysisSource, readingSummary,
-    ...(gap?{gap}:{}), ...(criteria.length?{criteria}:{}) }, recovery, review },
+    ...(gap?{gap}:{}), ...(abstractPreprintUrl?{abstractPreprintUrl}:{}), ...(criteria.length?{criteria}:{}) }, recovery, review },
     { headers: { "Cache-Control": "private, no-store" } });
 }
 

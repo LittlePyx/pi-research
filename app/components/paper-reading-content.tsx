@@ -1,6 +1,6 @@
 import { readSavedJson, SavedReadError } from "../../lib/saved-read";
 import { PaperReviewRefresh, type ReviewRefreshStatus } from "./paper-review-refresh";
-import { needsAbstractRecovery, isPossiblyTruncatedAbstract, isAbstractPlaceholder } from "../../lib/abstract-integrity";
+import { hasMissingFormula, needsAbstractRecovery, isPossiblyTruncatedAbstract, isAbstractPlaceholder } from "../../lib/abstract-integrity";
 import { abstractRecoverySummary } from "../../lib/abstract-recovery-presentation";
 import { workspaceFetch as fetch } from "../../lib/workspace-request";
 import { useEffect, useState } from "react";
@@ -14,7 +14,7 @@ type ReadingSummary = { zh: string; en: string; sourceUrl: string } & (
   { kind: "source-excerpt"; locatorZh: string; locatorEn: string; contextZh: string; contextEn: string;
     quoteLanguage?: "zh"; contextKind?: "interpretation" | "reading-note"; expandAbstract?: true }
 );
-type ReadingResponse = { review?: ReviewRefreshStatus; paper?: { abstractText?: string; analysisSource?: string; readingSummary?: ReadingSummary; criteria?:ReadingCriterion[]; gap?:ReadingGap }; recovery?: { status: string; attempted_json?: string; source_url: string; retry_at: number; related?: { abstractText: string; sourceUrl: string; doi: string } | null } | null };
+type ReadingResponse = { review?: ReviewRefreshStatus; paper?: { abstractText?: string; abstractPreprintUrl?: string; analysisSource?: string; readingSummary?: ReadingSummary; criteria?:ReadingCriterion[]; gap?:ReadingGap }; recovery?: { status: string; attempted_json?: string; source_url: string; retry_at: number; related?: { abstractText: string; sourceUrl: string; doi: string } | null } | null };
 function SelectionGap({gap,locale}:{gap?:ReadingGap;locale:"zh"|"en"}) {
   if(!gap?.[locale]) return null;
   return <p className="pi-reading-gap"><strong>{locale==="zh"?"暂未推荐":"Not selected"}</strong> {gap[locale]}</p>;
@@ -60,7 +60,8 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
         <dt><MathText inline>{label}</MathText></dt>
         {citations.map(({quote,sourceUrl,context},j)=><dd key={j}>
           {sourceUrl?<a href={sourceUrl} target="_blank" rel="noreferrer">{journal(sourceUrl)?
-            (zh?"期刊正文 · PMC":"Journal · PMC"):(zh?"预印本正文":"Preprint")} ↗</a>:<span>{zh?"摘要":"Abstract"}</span>}
+            (zh?"期刊正文 · PMC":"Journal · PMC"):sourceUrl.startsWith("https://arxiv.org/abs/")?
+              (zh?"预印本摘要":"Preprint abstract"):(zh?"预印本正文":"Preprint")} ↗</a>:<span>{zh?"摘要":"Abstract"}</span>}
           <q className={/^\\\[[\s\S]+\\\]$/u.test(context||quote)?"pi-cited-equation":undefined}>{context && !/[\\$]/.test(context) && context.includes(quote) ?
             <>{context.slice(0,context.indexOf(quote))}<mark>{quote}</mark>{context.slice(context.indexOf(quote)+quote.length)}</>:
             <MathText inline>{context||quote}</MathText>}</q>
@@ -95,11 +96,12 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
   const [limitedEvidence, setLimitedEvidence] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [abstractPreprintUrl,setAbstractPreprintUrl]=useState<string>();
   const [recovery, setRecovery] = useState<{ status: string; attempted_json?: string; source_url: string; retry_at: number; related?: { abstractText: string; sourceUrl: string; doi: string } | null } | null>(null);
   const [searching, setSearching] = useState(false);
   const [now,setNow]=useState(()=>Date.now());
   const [identity,setIdentity]=useState(`${spaceId}:${paperId}`);
-  if(identity!==`${spaceId}:${paperId}`){setIdentity(`${spaceId}:${paperId}`);setAbstract(savedAbstract || null);setReadingPending(true);setGap(undefined);setSummary(null);setRecovery(null);setFailed(false);setLimitedEvidence(false);setReviewCurrent(false);setAnalysisSource(undefined);setReviewStatus(undefined);setSearching(false)}
+  if(identity!==`${spaceId}:${paperId}`){setIdentity(`${spaceId}:${paperId}`);setAbstract(savedAbstract || null);setReadingPending(true);setGap(undefined);setSummary(null);setRecovery(null);setAbstractPreprintUrl(undefined);setFailed(false);setLimitedEvidence(false);setReviewCurrent(false);setAnalysisSource(undefined);setReviewStatus(undefined);setSearching(false)}
   useEffect(()=>{
     if(!recovery?.retry_at)return;
     const timer=setTimeout(()=>setNow(Date.now()),Math.max(0,Math.min(2147483647,recovery.retry_at-Date.now()+50)));
@@ -119,20 +121,20 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
       setAnalysisSource(data.paper?.analysisSource);setReviewStatus(data.review);
       setGap(data.paper?.gap);
       setLimitedEvidence(showsStoredAbstract(data.paper?.readingSummary) && (isPossiblyTruncatedAbstract(data.paper?.abstractText || "") || Boolean(data.recovery?.attempted_json?.includes('"legacy_truncated"'))));
-      setSummary(data.paper?.readingSummary || null); setAbstract(data.paper?.abstractText || ""); setRecovery(data.recovery || null);
+      setSummary(data.paper?.readingSummary || null); setAbstract(data.paper?.abstractText || ""); setRecovery(data.recovery || null);setAbstractPreprintUrl(data.paper?.abstractPreprintUrl);
       if (data.paper?.analysisSource === "deepseek_screened") onReviewStage?.(paperId, "queued");
       if (showsStoredAbstract(data.paper?.readingSummary) && needsAbstractRecovery(data.paper?.abstractText || "") && (data.recovery?.status !== "found" || isPossiblyTruncatedAbstract(data.paper?.abstractText || "") || isAbstractPlaceholder(data.paper?.abstractText || "")) && (!data.recovery?.retry_at || data.recovery.retry_at <= Date.now())) {
         setSearching(true);
         const recovered = await fetch("/api/paper-reading", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spaceId, paperId, review: wantReview }), signal: controller.signal });
         if (!recovered.ok) throw new Error("recovery_failed");
         data = await recovered.json() as ReadingResponse;
-        if (!cancelled) { setAnalysisSource(data.paper?.analysisSource);setReviewStatus(data.review);setGap(data.paper?.gap);setSummary(data.paper?.readingSummary || null); setAbstract(data.paper?.abstractText || ""); setRecovery(data.recovery || null);
+        if (!cancelled) { setAnalysisSource(data.paper?.analysisSource);setReviewStatus(data.review);setGap(data.paper?.gap);setSummary(data.paper?.readingSummary || null); setAbstract(data.paper?.abstractText || ""); setRecovery(data.recovery || null);setAbstractPreprintUrl(data.paper?.abstractPreprintUrl);
       if (data.paper?.analysisSource === "deepseek_screened") onReviewStage?.(paperId, "queued"); }
       }
     })().catch(error => {
       if (cancelled) return;
       if (error instanceof SavedReadError && (error.kind==="access" || error.kind==="missing")) {
-        setAbstract(null); setSummary(null); setGap(undefined); setRecovery(null); setReviewStatus(undefined);
+        setAbstract(null); setSummary(null); setGap(undefined); setRecovery(null);setAbstractPreprintUrl(undefined); setReviewStatus(undefined);
       }
       setFailed(true);
     })
@@ -145,6 +147,8 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
   const awaitingAbstract = stage === "awaiting_evidence" || (stage === "reviewed" && reason.includes("Abstract evidence unavailable after bounded enrichment"));
   const sourceExcerpt=summary?.kind==="source-excerpt"?summary:null;
   const showAbstract=showsStoredAbstract(summary);
+  const abstractSource=abstractPreprintUrl || recovery?.source_url;
+  const abstractLink=abstractSource && abstractSource!==sourceExcerpt?.sourceUrl && /^https?:\/\//.test(abstractSource) && <a href={abstractSource} target="_blank" rel="noreferrer">{zh ? "摘要出处" : "Abstract source"}{abstractSource.startsWith("https://arxiv.org/abs/") && (zh ? " · arXiv 预印本" : " · arXiv preprint")} ↗</a>;
   const truncated = isPossiblyTruncatedAbstract(abstract || "");
   // The status endpoint uses the saved evidence revision. Wait for the
   // current paper and any recovery before mounting the status component.
@@ -161,6 +165,7 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
           target?.scrollIntoView({block:"start",behavior:"instant"});
         }}>{zh?"图表":"Figures"} <span aria-hidden="true">↓</span></button>}
       <h2>{sourceExcerpt ? (zh ? "原文节选" : "Source excerpt") : summary ? (summary.kind === "overview" ? (zh ? "文献简介" : "Paper overview") : (zh ? "摘要概述" : "Abstract summary")) : !placeholder && abstract && needsAbstractRecovery(abstract) && (recovery?.status !== "found" || truncated) ? (zh ? "已保存的简介 · 待核对" : "Saved description · needs checking") : (zh ? "论文摘要" : "Abstract")}</h2>
+      {!summary&&abstractLink}
       {sourceExcerpt ? <div className="pi-source-excerpt">
         <a className="pi-source-excerpt-location" href={sourceExcerpt.sourceUrl} target="_blank" rel="noreferrer">{zh ? sourceExcerpt.locatorZh : sourceExcerpt.locatorEn} ↗</a>
         <blockquote cite={sourceExcerpt.sourceUrl}><p lang={sourceExcerpt.quoteLanguage||"en"}><MathText>{zh ? sourceExcerpt.zh : sourceExcerpt.en}</MathText></p></blockquote>
@@ -169,17 +174,18 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
           : (sourceExcerpt.contextKind==="reading-note" ? "Reading note" : "Interpretation")}</strong>{" "}<MathText inline>{zh ? sourceExcerpt.contextZh : sourceExcerpt.contextEn}</MathText></p>
       </div> : summary ? <><p><MathText>{zh ? summary.zh : summary.en}</MathText></p><a href={summary.sourceUrl} target="_blank" rel="noreferrer">{zh ? "查看来源" : "View source"} ↗</a></> : abstract && !placeholder ? <p><MathText>{abstract}</MathText></p> : <p className="pi-paper-muted" role="status">{searching || recovery?.status === "searching" ? (zh ? "正在查找可核验摘要…" : "Looking for a verifiable abstract…") : failed ? (zh ? "摘要读取失败，已保留现有内容，可重试。" : "Reading failed. Saved content is retained; you can retry.") : recovery?.status === "source_error" ? (zh ? "尚未获取原始摘要；部分来源暂不可访问。" : "No source abstract was obtained; some sources are unavailable.") : recovery?.status === "not_found" ? (zh ? "已核对可访问来源，暂未找到匹配摘要。" : "No matching abstract was found in the accessible sources.") : abstract === null ? (zh ? "正在读取已保存摘要…" : "Loading the saved abstract…") : (zh ? "尚未获取可核验的原始摘要，可通过上方原文入口查看。" : "No verifiable source abstract is saved. Use the source link above to read the paper.")}</p>}
       {sourceExcerpt?.expandAbstract&&abstract&&!placeholder&&<details className="pi-paper-saved-description">
-        <summary>{zh?"展开已保存的摘要":"Expand saved abstract"}</summary><p><MathText>{abstract}</MathText></p>
+        <summary>{zh?"展开已保存的摘要":"Expand saved abstract"}</summary>{abstractLink}<p><MathText>{abstract}</MathText></p>
       </details>}
+      {summary&&!showAbstract&&abstractLink}
       {placeholder&&<details className="pi-paper-saved-description"><summary>{zh?'查看已保存的文献简介':'View saved paper description'}</summary><p className="pi-paper-muted">{zh?'这段内容是旧简介，未核验为原始摘要。':'This is a legacy description, not a verified source abstract.'}</p><p><MathText>{abstract!}</MathText></p></details>}
-      {(truncated || (limitedEvidence && !reviewCurrent && recovery?.status === "found" && abstract && !placeholder)) && <p className="pi-paper-muted" role="status">{truncated
-        ? (zh ? "这段摘要可能被截断，暂不用于评审。请查看原文核对结论与适用条件。" : "This abstract appears incomplete and is excluded from review. Check the paper for the claims and their scope.")
+      {(truncated || (limitedEvidence && !reviewCurrent && recovery?.status === "found" && abstract && !placeholder)) && <p className="pi-paper-muted" role="status">{hasMissingFormula(abstract || "")
+        ? (zh ? "⟦…⟧ 处的公式不完整。这段摘要暂不用于评审，请到原文核对。" : "A formula is missing at ⟦…⟧. Check the original paper. This abstract is excluded from review.")
+        : truncated ? (zh ? "这段摘要可能被截断，暂不用于评审。请查看原文核对结论与适用条件。" : "This abstract appears incomplete and is excluded from review. Check the paper for the claims and their scope.")
         : (zh ? "已重新取得摘要。此前的评审可能依据残缺的摘要，请核对结论与适用条件。" : "The abstract was retrieved again. Prior reviews may rely on an incomplete version. Check the claims and their scope.")}</p>}
       {abstract && !placeholder && searching && <p className="pi-paper-muted" role="status">{zh ? "正在查找更完整的摘要与出处…" : "Checking for a fuller abstract and its source…"}</p>}
       {abstract && !placeholder && !searching && !recovery?.related && (failed || recovery?.status === "source_error" || recovery?.status === "not_found") && <p className="pi-paper-muted" role="status">{failed || recovery?.status === "source_error" ? (zh ? "更完整摘要的来源暂时无法访问，已保留当前简介。" : "Sources for a fuller abstract are unavailable. The saved description is retained.") : (zh ? "暂未找到更完整的匹配摘要，已保留当前简介。" : "No fuller matching abstract was found. The saved description is retained.")}</p>}
       {showAbstract&&diagnostics&&(!abstract||placeholder||recovery?.status!=='found')&&<p className="pi-paper-source-status">{diagnostics}</p>}
       {recovery?.related && <section className="pi-related-abstract"><h3>{zh ? "找到另一 DOI 版本的摘要" : "Abstract found under another DOI"}</h3><p className="pi-paper-muted">{zh ? "题名及全部作者一致，但 DOI 不同。以下摘要单独提供核对，尚未用于这条记录的评审。" : "The title and all authors match, but the DOI differs. This abstract is provided separately and has not been used to review this record."}</p><p><MathText>{recovery.related.abstractText}</MathText></p><a href={recovery.related.sourceUrl} target="_blank" rel="noreferrer">{zh ? "核对摘要出处" : "Check abstract source"} · {recovery.related.doi} ↗</a></section>}
-      {recovery?.source_url && recovery.source_url!==sourceExcerpt?.sourceUrl && /^https?:\/\//.test(recovery.source_url) && <a href={recovery.source_url} target="_blank" rel="noreferrer">{zh ? "摘要出处" : "Abstract source"}{recovery.source_url.startsWith("https://arxiv.org/abs/") && (zh ? " · arXiv 预印本" : " · arXiv preprint")} ↗</a>}
       {showAbstract&&(failed||(!searching&&abstract!==null&&needsAbstractRecovery(abstract)&&(recovery?.status!=='found'||truncated||placeholder)))&&<div className="pi-paper-abstract-actions"><button type="button" disabled={searching||(coolingDown&&!failed)} onClick={()=>{setFailed(false);setSearching(true);setAttempt(value=>value+1)}}>{searching?(zh?'正在读取…':'Reading…'):coolingDown&&!failed?(zh?'等待来源恢复':'Waiting for sources'):(zh?'重试读取':'Retry')}</button>{coolingDown&&<span>{zh?'可重试时间：':'Retry after: '}{new Date(recovery!.retry_at).toLocaleString(zh?'zh-CN':'en-US')}</span>}</div>}
     </section>
     {checkReview && onReviewUpdated && <PaperReviewRefresh key={`${spaceId}:${paperId}:${attempt}`} spaceId={spaceId} paperId={paperId} locale={locale} onUpdated={onReviewUpdated} onReady={setReviewCurrent} initialStatus={reviewStatus} />}

@@ -63,6 +63,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  const zh=locale==='zh';
  const [failed,setFailed]=useState<number[]>([]),[retry,setRetry]=useState(0),[enlarged,setEnlarged]=useState(false);
  const [previewFailed,setPreviewFailed]=useState(false);
+ const [rendered,setRendered]=useState<number[]>([]);
  const artwork=useRef<HTMLElement>(null);
  const [nearViewport,setNearViewport]=useState(false);
  const [decodedOriginal,setDecodedOriginal]=useState<string>();
@@ -110,6 +111,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  const fullSizePreview=!detail&&!thumbnail&&images.length===1&&originalUrl!==previewUrl&&originalUrl!==failedOriginal;
  const displayOriginal=fullSizePreview&&(!progressive||decodedOriginal===originalUrl||previewFailed);
  const unavailable=failed.length===images.length;
+ const pending=detail&&images.some((_,i)=>!failed.includes(i)&&!rendered.includes(i));
  // Only the lead starts eagerly. Other large previews upgrade near the viewport.
  useEffect(()=>{
   if(!progressive||!lazy||!fullSizePreview||nearViewport||!artwork.current)return;
@@ -135,6 +137,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
    alt={images.length===1?plainMathText(caption)||title:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
    loading={!inDialog&&lazy?'lazy':undefined} decoding="async"
    fetchPriority={progressive&&!inDialog&&!lazy&&index===0?'high':undefined}
+   onLoad={!detail||inDialog?undefined:()=>setRendered(current=>current.includes(index)?current:[...current,index])}
    onError={inDialog?undefined:()=>{
     if(displayOriginal&&!previewFailed)setFailedOriginal(originalUrl);
     else if(displayOriginal)setFailed(current=>current.includes(index)?current:[...current,index]);
@@ -156,9 +159,9 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
    dialog.current?.setAttribute('closedby','any');
    dialog.current?.showModal();
    closeButton.current?.focus();
-  }} aria-label={zh?'放大'+title:figure.label?'Enlarge figure '+figure.label:'Enlarge first figure'}>
+  }} aria-busy={pending||undefined} aria-label={zh?'放大'+title:figure.label?'Enlarge figure '+figure.label:'Enlarge first figure'}>
    {imagePanels(false)}
-   {!thumbnail&&<span>{title} · {zh?'点击放大':'Enlarge'}</span>}
+   {!thumbnail&&<span>{title} · {pending?(zh?'正在载入原图…':'Loading figure…'):(zh?'点击放大':'Enlarge')}</span>}
   </button>
   {!thumbnail&&(readingCaption!==undefined||detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption>
    {(readingCaption||caption)&&<span className="pi-figure-caption-text"><MathText>{readingCaption||caption}</MathText></span>}
@@ -330,6 +333,10 @@ export function RouteGuidePaperFigures({spaceId,paperId,doi,url,initial,labels,l
 function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figure[];locale:'zh'|'en';onPrimaryUnavailable?:()=>void}) {
  const zh=locale==='zh';
  const [active,setActive]=useState(0);
+ // Hidden slides can still fall inside the browser's lazy-load margin.
+ // Mount the chosen image only, and keep visited slides for a quick return.
+ const [opened,setOpened]=useState([0]);
+ const openSlide=(index:number)=>setOpened(current=>current.includes(index)?current:[...current,index]);
  const rail=useRef<HTMLDivElement>(null);
  const direction=useRef(0);
  const touch=useRef<{x:number;y:number}|null>(null);
@@ -337,6 +344,7 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
   if(!rail.current||index<0||index>=figures.length)return;
   const slide=rail.current.children[index] as HTMLElement|undefined;
   if(!slide)return;
+  openSlide(index);
   direction.current=index;
   rail.current.scrollTo({left:slide.offsetLeft,
    behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
@@ -377,10 +385,13 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
     if(!width)return;
     const index=Math.max(0,Math.min(figures.length-1,Math.round(viewport.scrollLeft/width)));
     setActive(index);
-    if(Math.abs(viewport.scrollLeft-index*width)<1)direction.current=index;
+    if(Math.abs(viewport.scrollLeft-index*width)<1){
+     direction.current=index;
+     openSlide(index);
+    }
    }}>
    {figures.map((figure,index)=><div className="pi-figure-slide" key={figureKey(figure)} inert={index!==active}>
-    <OriginalFigure figure={figure} locale={locale} detail lazy={index!==0} onUnavailable={index===0?onPrimaryUnavailable:undefined}/>
+    {opened.includes(index)&&<OriginalFigure figure={figure} locale={locale} detail onUnavailable={index===0?onPrimaryUnavailable:undefined}/>}
    </div>)}
    </div>
    <button type="button" className="pi-figure-edge pi-figure-edge-prev" aria-label={zh?'上一张图':'Previous figure'} disabled={active===0} onClick={()=>jump(direction.current-1)}>

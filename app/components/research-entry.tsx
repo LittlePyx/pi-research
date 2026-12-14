@@ -217,6 +217,9 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
   <button className="primary" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续阅读与笔记':'Continue reading & notes'} →</button>
  </article>;
  if(mode==="discovery")return goal&&!demo?<ProblemDiscovery key={spaceId+goal.id} spaceId={spaceId} problemId={goal.id} locale={locale} onRead={readPaper} expanded/>:null;
+ // Keep active question actions above live progress and older unread items
+ // when there is no current issue. An automated scan can start mid-click.
+ const questionFirst=mode==="home"&&published&&!archived&&goal&&!digestPapers.length;
  const questionControls=<div className="pi-today-question">
     <header><div><h2 ref={questionHeading} tabIndex={-1}>{zh?'研究问题':'Research question'}</h2>
       {goal&&!editing&&(!topic||mode!=='home'||removing)&&<p className="pi-question-title"><MathText inline>{goal.question}</MathText></p>}</div>
@@ -250,7 +253,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
   </form>}
   </div>;
  return <section className={`pi-question-entry ${mode==="home"?"pi-home-entry":""}`} aria-label={zh?'问题与第一批阅读':'Question and first reading'}>
-  {(mode!=="home"||editing||removing)&&questionControls}
+  {(mode!=="home"||editing||removing||questionFirst)&&questionControls}
   {mode!=='home'&&(editing||!goal)&&continuation}
   {(mode==='home'||goal)&&!editing&&(mode==="home"?<>
    <section ref={digestElement} className="pi-research-digest" aria-label={zh?'阅读与发现简报':'Reading and discovery brief'}>
@@ -328,7 +331,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       </section>}
       {unreadRecommendations}
     </section>}
-    {!archived&&!editing&&!removing&&(!published||!!result||readError&&!briefLoading)&&(!fieldEdition||removed)&&questionControls}
+    {!questionFirst&&!archived&&!editing&&!removing&&(!published||!!result||readError&&!briefLoading)&&(!fieldEdition||removed)&&questionControls}
    {!archived&&resume&&<button className="pi-field-resume" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续上次阅读：':'Continue reading: '}<MathText inline>{resume.title}</MathText>{resume.readingNote&&<small><MathText inline>{resume.readingNote}</MathText></small>}<span className="pi-resume-action">{zh?'继续阅读与笔记':'Continue reading & notes'} →</span></button>}
    {!published&&showNextAction&&<section className="pi-home-next-action" aria-label={zh?'下一步':'Next step'}><div><h3>{viewProgress?(zh?'先查看当前任务与恢复进度':'Check the current task and recovery'):goal?(zh?'围绕当前问题查找可读材料':'Find reading for your research question'):(zh?'从论文库开始浏览':'Explore papers in the library')}</h3></div><button type="button" disabled={busy} onClick={()=>{if(viewProgress)onProgress();else if(goal)onDiscover();else (onLibrary||onProgress)()}}>{viewProgress?(zh?'查看进度与恢复':'View progress & recovery'):goal?(zh?'查找相关文献':'Find related papers'):(zh?'浏览论文库':'Browse paper library')} →</button></section>}
    {inactive&&<p className="pi-question-status">{zh?'此问题已暂停或结束':'This problem is paused or resolved'}</p>}

@@ -59,3 +59,11 @@ test('publisher XML alternatives, angle brackets and display environments retain
   assert.match(display?.html || '', /katex-display/);
   assert.equal(plainMathText(String.raw`Bound $x^2+y_1$`), 'Bound x²+y₁');
 });
+test('a stray apostrophe in a citation year does not hide the following mathematical condition',()=>{
+  const source="As in [Author et al. `22], for Schatten $p$-norms with $p>1$.";
+  const parts=renderMathText(source);
+  assert.equal(parts.map(p=>p.source).join(""),source);
+  assert.deepEqual(parts.filter(p=>p.html).map(p=>p.source),["$p$","$p>1$"]);
+  assert.equal(renderMathText("Code `$x$` and $y$").filter(p=>p.html).length,1);
+  assert.equal(renderMathText("Code\n```ts\nformula = '$x$'").some(p=>p.html),false);
+});

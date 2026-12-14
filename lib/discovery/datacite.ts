@@ -9,6 +9,7 @@ export type DataCiteArxivRecord = {
   arxivId: string;
   dataCiteDoi: string;
   publishedDoi: string | null;
+  conflictingJournalDois?: string[];
   title: string;
   abstract: string;
   authors: string[];
@@ -125,7 +126,7 @@ export function parseDataCiteArxivRecords(payload: unknown,requireList=false,opt
     const versionLinks = new Set((attributes.relatedIdentifiers || []).filter(related =>
       (related.relationType === "IsVersionOf" || related.relationType === "IsIdenticalTo") &&
       related.relatedIdentifierType?.toUpperCase() === "DOI")
-      .map(related => normalizePublicationDoi(related.relatedIdentifier)).filter(doi => doi && !preprintDoi(doi)));
+      .map(related => normalizePublicationDoi(related.relatedIdentifier)).filter((doi):doi is string => Boolean(doi && !preprintDoi(doi))));
     const publishedDoi = versionLinks.size === 1 ? [...versionLinks][0] || null : null;
     const title=cleanMetadataText(attributes.titles?.[0]?.title || "");
     const summary=cleanMetadataText(abstract);
@@ -137,6 +138,7 @@ export function parseDataCiteArxivRecords(payload: unknown,requireList=false,opt
       arxivId,
       dataCiteDoi,
       publishedDoi,
+      ...(versionLinks.size>1?{conflictingJournalDois:[...versionLinks]}:{}),
       title,
       abstract: summary,
       ...(preprintNotice?{preprintNotice}:{}),

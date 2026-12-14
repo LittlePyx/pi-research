@@ -1,3 +1,5 @@
+import { missingFormula } from "./publication-math.ts";
+
 // A registry may stop at an unescaped less-than sign inside inline TeX.
 // Require a dangling math term and evidence of math syntax. A missing full
 // stop, a currency amount, or balanced TeX by itself is not a truncation.
@@ -23,11 +25,15 @@ function endsInOpenFormula(value: string) {
     (/^\p{L}\p{N}?$/u.test(part.trim()) || /\\[a-zA-Z]+|[_^=≤≥]/u.test(part)));
 }
 
+export function hasMissingFormula(value: string) {
+  return value.includes(missingFormula);
+}
+
 // Legacy discovery stored a 2,200-character prefix. Detect that boundary,
 // rather than treating every abstract without a full stop as incomplete.
 export function isPossiblyTruncatedAbstract(value: string) {
   const text = value.trim();
-  return value.length === 2200 || text.length === 2200 || value.length === 12000 || text.length === 12000 || endsInOpenFormula(text);
+  return hasMissingFormula(text) || value.length === 2200 || text.length === 2200 || value.length === 12000 || text.length === 12000 || endsInOpenFormula(text);
 }
 
 export function needsAbstractRecovery(value: string) {
@@ -51,6 +57,9 @@ function solicitsContributions(value: string) {
 
 export function isAbstractPlaceholder(value: string) {
   if (solicitsContributions(value)) return true;
+  // An issue highlight may be indexed in place of the author abstract.
+  // Require the issue page and its accompanying editorial cross-reference.
+  if (/\bet al\.\s*\(p\.\s*\d+\s*;\s*see (?:also )?the Perspective by [^()]{1,100}\)/iu.test(value)) return true;
   return /(?:^|[.!?]\s+)(?:(?:the|original|paper['’]s)\s+)?abstract\s+(?:(?:is|was)\s+)?(?:missing|unavailable|not\s+(?:available|provided|found))\b/i.test(value)
     || /(?:^|[。！？；]\s*)(?:原始|论文)?摘要(?:缺失|未提供|尚未获取|暂未获取|暂不可用)/.test(value);
 }

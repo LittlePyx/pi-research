@@ -11,6 +11,8 @@ test("a library paper requires an owned space and a stable preview, keeps notes 
   for await(const name of glob("**/*.js",{cwd:root}))modules.push({type:"ESModule",path:root+name});
   const calls=[],doi="10.5555/library.001",id="2305.12345";
   const title="An example with $n<r$ and $k>n$",abstract="Only for 0 < ε < 1 and r > k. Proof in Section 3.";
+  const manualId="2305.23456",manualDoi="10.5555/linked-manual",manualTitle="Probing the feasibility of an instrument";
+  const earlier="We show that the observed signal changes with the calibration of the instrument. ".repeat(7).trim();
   const manuscriptDoi="10.5555/sample.preprint",journalDoi="10.5555/sample.journal";
   const editionTitle="Improving the uncertainty of a satellite measurement of seasonal waves";
   const draftTitle="Improving the uncertainty of a satellite measurement of seasonal surface waves";
@@ -32,6 +34,12 @@ test("a library paper requires an owned space and a stable preview, keeps notes 
       if(target.hostname==="api.crossref.org" && decodeURIComponent(target.pathname)==="/works/"+doi)
         return Response.json({message:{type:"journal-article",DOI:doi,title:[title],author:[{family:"Li",given:"Ada"}],
           abstract:"<jats:p>"+abstract+"</jats:p>","published-online":{"date-parts":[[2024,3]]},"container-title":["Fixture Journal"]}});
+      if(target.hostname==="api.datacite.org" && decodeURIComponent(target.pathname)==="/dois/10.48550/arxiv."+manualId)
+        return Response.json({data:{id:"10.48550/arxiv."+manualId,attributes:{
+          url:"https://arxiv.org/abs/"+manualId,publicationYear:2023,descriptions:[{descriptionType:"Abstract",description:earlier}],
+          titles:[{title:manualTitle}],creators:[{name:"Li, Ada",familyName:"Li",givenName:"Ada"}],
+          relatedIdentifiers:[{relatedIdentifierType:"DOI",relationType:"IsVersionOf",relatedIdentifier:manualDoi}]
+        }}});
       if(target.hostname==="api.datacite.org" && decodeURIComponent(target.pathname)==="/dois/10.48550/arxiv."+id)
         return Response.json({data:{id:"10.48550/arxiv."+id,attributes:{url:"https://arxiv.org/abs/"+id,publicationYear:2023,
           titles:[{title}],creators:[{familyName:"Li",givenName:"Ada",name:"Li, Ada"}]}}});
@@ -139,6 +147,38 @@ test("a library paper requires an owned space and a stable preview, keeps notes 
     const inaccessible=await call(endpoint,save);
     assert.ok([404,410,409].includes(inaccessible.status));await inaccessible.text();
     assert.equal(await count(),1);
+    // Manual imports use a separate atomic insert from the monitor queue.
+    // A declared DOI does not turn the text of the draft into publisher text.
+    await addSpace("manual",owner);
+    const source="https://arxiv.org/abs/"+manualId;
+    const input={spaceId:"manual",reference:source,action:"preview"};
+    const manuscriptPreview=await check(await call(endpoint,input));
+    assert.equal(manuscriptPreview.preview.relatedDoi,manualDoi);
+    const savedDraft=await check(await call(endpoint,{...input,action:"save",fingerprint:manuscriptPreview.fingerprint}));
+    const key=savedDraft.entry.paperId;
+    const readPath="/api/paper-reading?spaceId=manual&paperId="+key;
+    const readManual=async()=> (await check(await call(readPath))).paper;
+    await check(await call(readPath,undefined,visitor),404);
+    const initialManual=await readManual();
+    assert.equal(initialManual.abstractText,earlier);
+    assert.equal(initialManual.abstractPreprintUrl,source);
+    assert.equal(initialManual.readingSummary.sourceUrl,source);
+    await check(await call("/api/library",{spaceId:"manual",paperId:key,status:"reading",note:"keep this",analyze:false},owner,"PATCH"));
+    const finalText="The measurement was confirmed only under the new calibration. ".repeat(4).trim();
+    const updated={canonicalId:"doi:"+manualDoi,doi:manualDoi,title:manualTitle,authors:"Ada Li",venue:"Test Journal",
+      url:"https://doi.org/"+manualDoi,abstractText:finalText,publishedAt:"2024-05-01",source:"crossref",
+      horizon:"years",priorityVenue:false,citationCount:0,relevanceScore:60,qualityScore:60,provenance:[]};
+    await enqueueMonitorCandidates(db,"manual",[{...updated,authors:"A Different Person"}]);
+    assert.equal((await readManual()).abstractText,earlier);
+    assert.equal((await row("SELECT authors FROM monitored_papers WHERE id=?",key)).authors,"Ada Li");
+    await enqueueMonitorCandidates(db,"manual",[updated]);
+    const finalRecord=await readManual();
+    assert.equal(finalRecord.abstractText,finalText);
+    assert.equal(finalRecord.abstractPreprintUrl,undefined);
+    const restored=await check(await call("/api/library/search?spaceId=manual&q="+encodeURIComponent(manualDoi)));
+    assert.equal(restored.papers[0].readingNote,"keep this");
+    assert.equal(restored.papers[0].id,key);
+
     for(const [first,second] of [[journalDoi,manuscriptDoi],[manuscriptDoi,journalDoi]]){
       const spaceId=first===journalDoi?"journal-first":"preprint-first";
       await addSpace(spaceId,owner);

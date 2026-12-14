@@ -8,6 +8,7 @@ import {ExternalSourceCooldownError,fetchExternalSource} from './external-source
 import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from './editorial-paper-figure';
 import {publisherPaperFigure} from './paper-publisher-figure';
 import {apsPaperFigures} from './aps-paper-figure';
+import {copernicusArticle,copernicusFigures} from './copernicus-figures.ts';
 import {natureArticleUrl,naturePaperFigures} from './nature-paper-figure';
 
 export function paperFigureIdentity(paper:{doi:string|null;url:string;canonicalId?:string}) {
@@ -170,6 +171,17 @@ async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:Figur
  })().catch(()=>undefined);
  const openPublisher=(async()=>{
   if(!journalDoi)return unavailableFigure;
+  if(!open&&journalDoi.startsWith('10.5194/')){
+   const page=copernicusArticle(journalDoi,await registration);
+   if(page){
+    const response=await fetchExternalSource(page.url,
+     {redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])},
+     {database:db,sourceKey:'copernicus-figures',maxRetries:0,maxInlineWaitMs:350});
+    if(temporaryFigureStatus(response.status))return {...unavailableFigure,retryAfterMs:3000};
+    const journal=copernicusFigures(await boundedFigureHtml(response),page);
+    if(journal)return journal;
+   }
+  }
   let natureRetry=0;
   if(natureArticleUrl(journalDoi)){
    const nature=await naturePaperFigures(journalDoi,url=>fetchExternalSource(url,

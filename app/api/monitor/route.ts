@@ -1147,6 +1147,9 @@ async function normalizeArxivItem(item: ReturnType<typeof parseArxivAtom>[number
 }
 
 async function normalizeDataCiteArxivItem(item: ReturnType<typeof parseDataCiteArxivRecords>[number], horizon: Horizon): Promise<Omit<Candidate, "qualityScore" | "priorityVenue"> | null> {
+  // Keep withdrawal signals, but do not let a contradictory deposit
+  // re-enter the journal queue by the title-only fallback.
+  if (item.conflictingJournalDois?.length && !item.preprintNotice) return null;
   const title = cleanText(item.title);
   if (!title || !isResearchPaper(title) || (!item.preprintNotice && !item.abstract.trim())) return null;
   const doi = item.preprintNotice ? null : item.publishedDoi?.trim().toLocaleLowerCase() || null;

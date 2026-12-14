@@ -1,3 +1,4 @@
+import {readPreprintOrigin,recoveryManuscript} from '../lib/abstract-origin.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -98,8 +99,21 @@ test('a real D1 evidence hold survives reload and reopens only on retry or match
     assert.equal(reopened.llm_recommended,0);
     const link=id=>db.prepare('SELECT preprint_url FROM paper_publication_versions WHERE paper_id=?').bind(id).first('preprint_url');
     assert.equal(await link(second),'https://arxiv.org/abs/2504.01010');
+    const supplied=recoveryManuscript(hit.source_url);
+    assert.equal(supplied,await link(second));
+    assert.equal(await readPreprintOrigin(db,'space',second,text,supplied),supplied);
+    assert.equal(await readPreprintOrigin(db,'space',second,text+'changed',supplied,supplied),undefined);
     await recoverPaperAbstract(db,'space',second,true);
     assert.equal(calls,1);
+    const preserved=sample('short-formal');
+    preserved.abstractText='Final measurements are valid only for the stated sample size. '.repeat(4).trim();
+    await enqueueMonitorCandidates(db,'space',[preserved]);
+    provide(async source=>source==='datacite'?Response.json(fixture(preserved)):new Response(null,{status:404}));
+    const preservedId=(await row(preserved)).id;
+    const unchanged=await recoverPaperAbstract(db,'space',preservedId,true);
+    assert.notEqual(unchanged.status,'found');
+    assert.equal((await row(preserved)).abstract_text,preserved.abstractText);
+    assert.equal(await link(preservedId),null);
     const conflicts=['other-author','other-link','lost-lease','concurrent-link','concurrent-text','corrected-identity'].map(sample);
     await enqueueMonitorCandidates(db,'space',conflicts);
     for (const item of conflicts) {
@@ -116,13 +130,14 @@ test('a real D1 evidence hold survives reload and reopens only on retry or match
       const racing=scenario==='concurrent-link'?{
         prepare:q=>db.prepare(q),
         async batch(statements){
-          if(statements.length===3) await db.prepare("UPDATE paper_publication_versions SET preprint_url='https://arxiv.org/abs/2504.02020' WHERE paper_id=?").bind(id).run();
+          if(statements.length===4) await db.prepare("UPDATE paper_publication_versions SET preprint_url='https://arxiv.org/abs/2504.02020' WHERE paper_id=?").bind(id).run();
           return db.batch(statements);
         }
       }:db;
       const result=await recoverPaperAbstract(racing,'space',id,true);
       assert.notEqual(result.status,'found',scenario);
       assert.equal(result.source_url,'',scenario);
+      assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM paper_abstract_origins WHERE paper_id=?").bind(id).first("n"),0,scenario);
       assert.equal((await row(item)).abstract_text,scenario==='concurrent-text'?'new evidence':'',scenario);
       assert.equal(await link(id),scenario.endsWith('link')?'https://arxiv.org/abs/2504.02020':null,scenario);
     }

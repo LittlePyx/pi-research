@@ -1547,7 +1547,7 @@ function monitorPhaseLabel(status: MonitorStatus | undefined, locale: Locale) {
     ready: { zh: "扫描完成", en: "Scan complete" },
     error: { zh: "扫描暂时失败", en: "Scan temporarily failed" },
   };
-  return labels[status || "idle"][locale];
+  return labels[status || "idle"]?.[locale] || (locale === "zh" ? "扫描状态无法识别，请刷新页面查看进度" : "Unknown scan status. Refresh the page to check progress.");
 }
 
 function monitorErrorText(error: unknown) {
@@ -4266,6 +4266,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     {modelConnectionState==="checking"?(locale==="zh"?"正在检查模型":"Checking model"):
       needsFirstModel?(locale==="zh"?"设置扫描模型":"Set up a model"):(locale==="zh"?"开始首次扫描":"Start first scan")}</button>;
   const firstScanPrompt=showCreatedSpace?null:
+    awaitingFirstScan&&monitor&&!monitorLoadFailed&&monitor.automation?.dailySearchEnabled===true&&todayDiscoveryState==="idle"&&modelAvailable
+      ?<p className="pi-digest-empty">{locale==="zh"?"自动搜索已开启。首篇通过核验后会在这里显示。":"Automatic search is on. The first verified paper will appear here."}</p>:
     awaitingFirstScan&&monitor&&!monitorLoadFailed&&!automaticSearchSelected&&todayDiscoveryState==="idle"
       ?<div className="pi-digest-empty pi-review-result pi-first-return">
         <p>{firstScanDescription}</p>
@@ -4275,6 +4277,9 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
 
   const checkTodayMonitor = useEffectEvent(() => {
     if (monitoring || monitorActionRef.current.has(activeSpace.id) || monitorSpaceRef.current !== activeSpace.id) return;
+    // An older tab may observe a phase introduced by a newer worker.
+    // Do not turn an unknown phase into a visit-triggered scan.
+    if (!monitor || !Object.hasOwn(monitorProgressByStatus, monitor.status)) return;
     const location = readWorkspaceLocation(window.location.hash);
     if (location.view !== "today" || location.panel === "settings" || location.panel === "records" || location.todayEdition || (location.space && location.space !== activeSpace.id)) return;
     const now = Date.now();
@@ -4288,6 +4293,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   useEffect(() => {
     if (monitor?.automation?.userEnabled === false || demo || view !== "today" || todaySurface === "settings" || todaySurface === "records" || todayEdition || navigationIssue || monitorLoadFailed
       || !workspaceReady || workspaceLoadFailed || (!modelAvailable && !(activeScanJob?.id && (modelConnectionState === "checking" || modelConnectionState === "unavailable"))) || monitoring || !monitor) return;
+    if (!Object.hasOwn(monitorProgressByStatus, monitor.status)) return;
     let timer: number;
     const schedule = () => {
       window.clearTimeout(timer);

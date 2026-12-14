@@ -1,3 +1,4 @@
+import {preprintOriginStatement} from "./abstract-origin.ts";
 import {compatibleBylines} from "./discovery/work-byline.ts";
 import {lookupPublicRecord} from "./library-lookup.ts";
 import {LibraryLookupError,type LibraryRecord} from "./library-record.ts";
@@ -81,6 +82,11 @@ export async function addLibraryPaper(
   // All inserts target the fresh ID. A concurrent save must never overwrite
   // a review, a reading note, or a publication version in another record.
   const paperId=crypto.randomUUID(),check=duplicate(ref,record);
+  // A manually entered arXiv record may also carry a publisher DOI.
+  // Attribute its own text in the same transaction as the new paper.
+  const origin=ref.kind==="arxiv" && version.preprintUrl && abstractText
+    ? await preprintOriginStatement(db,spaceId,paperId,abstractText,version.preprintUrl)
+    : undefined;
   const [created]=await db.batch([
     db.prepare(`INSERT INTO monitored_papers
       (id,space_id,canonical_id,doi,title,authors,venue,url,published_at,source,horizon)
@@ -93,6 +99,7 @@ export async function addLibraryPaper(
       SELECT id,space_id,?,'library' FROM monitored_papers WHERE id=? AND space_id=?`)
       .bind(abstractText,paperId,spaceId),
     ...publicationVersionStatements(db,spaceId,paperId,version,false),
+    ...(origin?[origin]:[]),
   ]);
   if(created.meta.changes)return {kind:"saved",entry:{paperId,title}};
   const existing=await find(record);

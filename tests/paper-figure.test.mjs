@@ -97,6 +97,13 @@ test('the DataCite search chooses a unique arXiv record using the exact title an
  assert.equal(result.id,'2606.09805');
  assert.equal(result.confirmed,true);
  assert.equal(resolve(linked('Earlier title'),{...linked('Another version'),id:'10.48550/arxiv.2606.09806'}),null);
+ const conflict=dataCiteMatch({relatedIdentifiers:[transatlanticDoi,'10.1234/other'].map(relatedIdentifier=>({
+   relationType:'IsVersionOf',relatedIdentifierType:'DOI',relatedIdentifier
+ }))});
+ assert.equal(resolve(conflict),null);
+ assert.equal(resolve(conflict,dataCiteMatch()),null);
+ const partial={...dataCiteResponse(dataCiteMatch()),meta:{total:2}};
+ assert.equal(dataCiteFigurePreprint(partial,transatlanticDoi,transatlanticTitle,'Kimia Mohammadi'),null);
  assert.equal(resolve(dataCiteMatch()).id,'2606.09805');
  assert.equal(resolve(dataCiteMatch({creators:[{name:'K. Mohammadi'}]})).id,'2606.09805');
  assert.equal(resolve(dataCiteMatch({creators:[{name:'R. Mohammadi'}]})),null);
