@@ -240,6 +240,77 @@ function quantifiedMeasurement(query:string, focus:string, unreported:(s:string)
   };
 }
 
+// Strong screens can disagree only because of catalogue signals such as the
+// length of an abstract. A finding here determines review order, never a verdict.
+export function requestedReviewFinding(
+  scope: string, queries: string[], topics?: {subject:string[]; focus:string[]}[],
+) {
+  if (queries.length !== 1) return;
+  const focus = positiveResearchScope(scope);
+  const query = queries[0], group = words(query);
+  if (group.length < 6 || /\b(?:or|not)\b|[;|]/iu.test(query) ||
+      /[<>≤≥%％]|\b(?:both|also require|whether|counterexamples?)\b|同时要求|能否|是否|反例/iu.test(focus)) return;
+  // When the question and search use different languages, require the
+  // subject AND the focus to have matching aliases from one frozen topic.
+  const matchesAlias = (names:string[]) =>
+    names.some(s => /\p{Script=Han}/u.test(s) && focus.includes(s)) &&
+    names.some(s => {const t = words(s); return t.length && t.every(w => group.includes(w));});
+  const aligned = topics?.length === 1 && matchesAlias(topics[0].subject) && matchesAlias(topics[0].focus);
+  const guarantee = /\bguarantees?\b|保证/iu;
+  const sufficient = /\bsufficient conditions?\b|充分条件/iu;
+  const kind = guarantee.test(focus) ? guarantee : sufficient.test(focus) ? sufficient : undefined;
+  if (requestsMeasurement(focus)) {
+    const exact = quantifiedMeasurement(query, focus, unreportedMeasurement(focus));
+    const object = new Set(words(focus));
+    if (!exact || kind || (!aligned && group.some(t => t !== "measurement" && !object.has(t)))) return;
+    return (paper: {title:string;abstractText:string}) => {
+      if (exact(paper)) return "requested";
+      const text = paper.title + " " + paper.abstractText;
+      if (/\b(?:simulations?|synthetic|mocks?|forecasts?|projected|feasibility)\b/iu.test(text) &&
+          !/\b(?:observations?|observed|survey data|real data|measured data)\b/iu.test(text) &&
+          !paper.abstractText.split(/[.;。；]/u).some(ownMeasurement)) return "indirect";
+    };
+  }
+  if (!kind || guarantee.test(focus) && sufficient.test(focus)) return;
+  const demands = scope.split(/[。；;!！?？\n]|\.\s+/u).map(positiveResearchScope).filter(s => kind.test(s));
+  if (demands.length !== 1 || /[?？]|\b(?:both|also (?:need|require)|must also)\b|还要|同时满足/iu.test(scope)) return;
+  const demand = demands[0];
+  if (/\b(?:or|not|no|without|optional|except|exclude|unnecessary)\b|或|不需要|不要求|不必|无需|不要|可选/iu.test(demand)) return;
+  const instructions = new Set("find show prove establish need want recommend give under over guarantee sufficient condition".split(" "));
+  const terms = words(demand).filter(t => !instructions.has(t));
+  if (terms.some(t => !group.includes(t)) ||
+      (!aligned && group.some(t => !instructions.has(t) && !terms.includes(t)))) return;
+
+  // Accept a direct author claim or an explicitly numbered result in the
+  // paper's own series. A proof verb elsewhere in the abstract is insufficient.
+  const author = /^(?:(?:first|second|third|finally),\s+)?we (?:also |further |formally |then )?(?:establish|derive|prove|obtain) (?:an? |the )?(?:[a-z-]+ ){0,4}(?:guarantees?|sufficient conditions?) (?:for|on|under|of)\b/iu;
+  const indirect = /\b(?:previous\w*|prior|references?|existing|cited|according|literature|classical|known|others?|et al|reviews?|claims?|reported|revisit\w*|recall\w*|summari[sz]\w*|conjectur\w*|propos\w*|future|may|might|would|could|can|should|will|hypothe\w*|empirical\w*|numerical\w*|training|experiment\w*|simulat\w*|only|fail\w*|lack\w*|unable|never|without|no|not|cannot|neither|except|instead|unlike|but|however)\b|\[\d|[?;:]/iu;
+  const contradicted = /\b(?:impossib\w*|counterexamples?|invalid\w*|refut\w*|withdrawn|retracted|false|disprov\w*|incorrect|contradict\w*)\b/iu;
+  return (paper: {title:string;abstractText:string}) => {
+    if (!reviewableAbstract(paper.abstractText)) return;
+    const text = paper.title + " " + paper.abstractText;
+    const article = new Set(words(text));
+    if (!group.every(term => article.has(term))) {
+      if (!kind.test(text) && !/\b(?:guaranteed|theorem|bounds?|proof|sufficient)\b/iu.test(text)) return "indirect";
+      return;
+    }
+    const title = new Set(words(paper.title));
+    if (group.filter(t => title.has(t)).length < 3 || contradicted.test(text)) return;
+    const ownSeries = /\b(?:we (?:prove|establish|derive)|results? (?:is|are) established)\b/iu.test(paper.abstractText);
+    for (const line of paper.abstractText.split(/(?<=[.!?])\s+(?=[A-Z])/u)) {
+      if (!kind.test(line) || indirect.test(line)) continue;
+      const theorem = ownSeries && /\(Theorem \d+[a-z]?\)\.?$/u.test(line) &&
+        /\b(?:restores|establishes|provides|yields|achieves|is established)\b/iu.test(line);
+      if (!author.test(line.trim()) && !theorem) continue;
+      // At most one term can come from the title. All other requirements
+      // must occur together in a single original sentence.
+      const present = new Set(words(line.replace(/\bnon[- ]/giu,"non")));
+      const missing = group.filter(t => !present.has(t));
+      if (missing.length <= 1 && missing.every(t => title.has(t) && !present.has("non"+t))) return "requested";
+    }
+  };
+}
+
 // Keep the selected papers and each direction's positions. Replace a
 // misleading lead only if the same direction already has a better fit.
 // Reserved routes, verification and abstract recovery keep their slots.

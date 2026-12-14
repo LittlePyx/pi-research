@@ -53,10 +53,16 @@ test('a real D1 evidence hold survives reload and reopens only on retry or match
     await db.prepare("INSERT INTO paper_feedback(id,space_id,paper_id,feedback) VALUES('f','space',?,'not_relevant')").bind((await row(dismissed)).id).run();
     await db.prepare("UPDATE paper_insights SET abstract_text='superseding text' WHERE paper_id=?").bind((await row(stale)).id).run();
     const attempts=[{source:'crossref',outcome:'not_found'},{source:'arxiv',outcome:'timeout'}];
-    const checks=[one,two].map(x=>({id:x.canonicalId,ready:false,attempts}));
+    const checks=all.map(x=>({id:x.canonicalId,ready:false,attempts}));
+    const snapshot = async item => {
+      const saved = await db.prepare("SELECT p.id,p.url,v.journal_doi,v.preprint_url FROM monitored_papers p LEFT JOIN paper_publication_versions v ON v.paper_id=p.id WHERE p.space_id='space' AND p.canonical_id=?").bind(item.canonicalId).first();
+      assert.ok(saved,item.canonicalId);
+      return {...item,storedPaperId:saved.id,url:saved.url,version:{journalDoi:saved.journal_doi,preprintUrl:saved.preprint_url}};
+    };
+    const items = await Promise.all(all.map(snapshot));
     const pinned=new Set([active.canonicalId]);
-    assert.equal((await deferMissingScreenEvidence(db,'other',all,checks,pinned)).size,0);
-    assert.deepEqual(await deferMissingScreenEvidence(db,'space',all,checks,pinned),new Set([one.canonicalId,two.canonicalId]));
+    assert.equal((await deferMissingScreenEvidence(db,'other',items,checks,pinned)).size,0);
+    assert.deepEqual(await deferMissingScreenEvidence(db,'space',items,checks,pinned),new Set([one.canonicalId,two.canonicalId]));
     assert.equal((await row(prior)).llm_recommended,1);
     for(const item of [active,dismissed,stale]) assert.equal((await row(item)).analysis_source,'metadata');
     const counts=()=>db.prepare(qualityQueueCountsSql('1=1')).bind('2025-01-01','2025-01-01','space').first();
@@ -208,6 +214,27 @@ test('a real D1 evidence hold survives reload and reopens only on retry or match
       assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM paper_abstract_origins WHERE paper_id=?").bind(id).first("n"),0,scenario);
       assert.equal((await row(item)).abstract_text,scenario==='concurrent-text'?'new evidence':'',scenario);
       assert.equal(await link(id),scenario.endsWith('link')?'https://arxiv.org/abs/2504.02020':null,scenario);
+    }
+    // The feed can correct an edition even after a negative lookup returns.
+    // Both abstracts are empty, so comparing their text alone cannot detect it.
+    const changed = ["rename", "archive", "suspended", "existing", "feedback"].map(sample);
+    await enqueueMonitorCandidates(db, "space", changed);
+    const snapshots = await Promise.all(changed.map(snapshot));
+    const [renamed, edition, warning, blocked, hidden] = snapshots.map(c => c.storedPaperId);
+    const negative = snapshots.map(c => ({id:c.canonicalId,ready:false,attempts:[{source:"crossref",outcome:"not_found"}]}));
+    const reason = "Abstract evidence unavailable after bounded enrichment";
+    await db.batch([
+      db.prepare("UPDATE monitored_papers SET title='Revised title' WHERE id=?").bind(renamed),
+      db.prepare("UPDATE paper_publication_versions SET preprint_url='https://arxiv.org/abs/2504.01010v2' WHERE paper_id=?").bind(edition),
+      db.prepare("UPDATE paper_insights SET verification_json=? WHERE paper_id=?").bind('{"publicationHold":{"reason":"withdrawal"}}',warning),
+      db.prepare("UPDATE paper_insights SET analysis_source='deepseek_rejected',analysis_model='evidence-preflight',screening_reason=? WHERE paper_id IN (?,?)").bind(reason,blocked,hidden),
+      db.prepare("UPDATE monitored_papers SET authors='Revised author' WHERE id=?").bind(blocked),
+      db.prepare("INSERT INTO paper_feedback(id,space_id,paper_id,feedback) VALUES('late','space',?,'not_relevant')").bind(hidden),
+    ]);
+    await deferMissingScreenEvidence(db,"space",snapshots,negative,new Set());
+    for (const [i, paper] of snapshots.entries()) {
+      assert.equal((await row(paper)).analysis_source, i < 3 ? "metadata" : "deepseek_rejected", paper.canonicalId);
+      assert.equal(await db.prepare("SELECT retry_at FROM paper_abstract_recovery WHERE paper_id=?").bind(paper.storedPaperId).first("retry_at"),null,paper.canonicalId);
     }
   } finally {await mf.dispose()}
 });

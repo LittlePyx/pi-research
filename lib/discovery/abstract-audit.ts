@@ -35,7 +35,7 @@ export function matchesScholarId(id: string, externalIds?: {DOI?: string; ArXiv?
   return false;
 }
 
-export type AbstractCheck = {id: string; ready: boolean; attempts: AbstractAttempt[]};
+export type AbstractCheck = {id: string; ready: boolean; attempts: AbstractAttempt[]; unavailableRevision?: string};
 
 export function mergeAbstractChecks(previous: AbstractCheck[] = [], latest: AbstractCheck[] = []) {
   const byId = new Map(previous.map(check=>[check.id,check]));
@@ -54,7 +54,9 @@ export function parseAbstractChecks(value: unknown): AbstractCheck[] {
     const attempts = check.attempts.slice(-12).flatMap((a:AbstractAttempt)=>
       typeof a?.source === "string" && typeof a.outcome === "string" && /^[a-z_]{1,32}$/u.test(a.source) && /^[a-z_]{1,32}$/u.test(a.outcome)
         ? [{source:a.source,outcome:a.outcome}] : []);
-    return [{id:check.id.slice(0,512),ready:check.ready,attempts}];
+    const revision = check.unavailableRevision;
+    const verified = !check.ready && typeof revision === "string" && /^[0-9a-f]{64}$/u.test(revision);
+    return [{id:check.id.slice(0,512),ready:check.ready,attempts,...(verified ? {unavailableRevision:revision} : {})}];
   });
 }
 
@@ -82,4 +84,30 @@ export function queuedAbstractGuard(spaceId:string,item:AbstractSnapshot,attache
     args:[spaceId,item.storedPaperId??null,item.canonicalId,item.doi??null,item.title,item.authors,item.url,
       item.version?.journalDoi??null,previous,attached??previous],
   };
+}
+
+// Persist a digest, never a second copy of the title, authors and abstract, between
+// the lookup and the final database write. A corrected edition needs a new check.
+export async function unavailableAbstractRevision(spaceId: string, item: AbstractSnapshot) {
+  if (!item.storedPaperId || reviewableAbstract(item.abstractText)) return;
+  const snapshot = JSON.stringify([...queuedAbstractGuard(spaceId, item).args, item.abstractText]);
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot));
+  return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function checkedAbstractExclusions(
+  spaceId: string, removed: string[], checks: AbstractCheck[],
+  before: Map<string, AbstractSnapshot>, after: Map<string, AbstractSnapshot>,
+) {
+  const byId = new Map(checks.map(c => [c.id, c]));
+  const excluded: string[] = [];
+  for (const id of removed) {
+    const check = byId.get(id), initial = before.get(id), current = after.get(id);
+    if (!initial || !current || !check || check.ready || check.attempts.some(a => a.outcome === "superseded")) continue;
+    const revision = await unavailableAbstractRevision(spaceId, initial);
+    if (!revision || revision !== await unavailableAbstractRevision(spaceId, current)) continue;
+    check.unavailableRevision = revision;
+    excluded.push(id);
+  }
+  return excluded;
 }

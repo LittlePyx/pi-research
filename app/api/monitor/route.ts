@@ -17,7 +17,7 @@ import { currentReadingMemories } from "../../../lib/current-reading-memories";
 import { PROBLEM_QUERY_POLICY, parseProblemQueries, protectProblemQueries, problemSourceKey, type ProblemQueries } from "../../../lib/problem-query-plan";
 import { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, needsAbstractRecovery } from "../../../lib/abstract-integrity";
 import { abstractOutcome, failureOutcome, matchesScholarId, mergeAbstractChecks, queuedAbstractGuard, parseAbstractChecks, reviewableAbstract,
-  type AbstractCheck, type LookupReport } from "../../../lib/discovery/abstract-audit";
+  unavailableAbstractRevision, checkedAbstractExclusions, type AbstractCheck, type LookupReport } from "../../../lib/discovery/abstract-audit";
 import { parseScopeSources, scopeSourceUrl, type ScopePassage, type ScopeSource } from "../../../lib/discovery/scope-passages";
 import { prepareReviewSources, scopeLookupIds } from "../../../lib/monitor-scope-passages";
 import { publicationRestriction } from "../../../lib/verified-abstract-claims";
@@ -47,6 +47,7 @@ import { canonicalResponseId, uniqueCanonicalResponses } from "../../../lib/cano
 import { traceReviewQueue, traceReviewOutcome, traceReviewEvent, traceVerificationResponse, traceReviewPersistenceFailure } from "../../../lib/review-progress-trace.mjs";
 import { researchGapQuestion } from "../../../lib/research-gap-scope.mjs";
 import { createFirstArrivalQueue, firstArrivalPriority, orderMissingTitles, orderEvidenceForReview, shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence";
+import { preferRequestedFinding } from "../../../lib/discovery/review-preference";
 import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
 import { arxivIdFromUrl, alternativeArxivQuery, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
@@ -6749,20 +6750,34 @@ async function saveScanWorkQueue(database: D1Database, jobId: string, work: Scan
   traceReviewQueue(jobId, work);
 }
 
-async function finalizeEvidenceExcludedCandidates(database: D1Database, spaceId: string, canonicalIds: string[]) {
-  const uniqueIds = Array.from(new Set(canonicalIds)).filter(Boolean).slice(0, CANDIDATE_WORK_QUEUE_LIMIT);
-  for (let start = 0; start < uniqueIds.length; start += 70) {
-    const chunk = uniqueIds.slice(start, start + 70);
-    await database.prepare(
-      `UPDATE paper_insights SET analysis_source = 'deepseek_rejected', llm_recommended = 0,
-       screening_reason = CASE WHEN trim(screening_reason) = ''
-        THEN 'Abstract evidence unavailable after bounded enrichment'
-        WHEN instr(screening_reason, 'Abstract evidence unavailable after bounded enrichment') > 0 THEN screening_reason
-        ELSE screening_reason || ' · Abstract evidence unavailable after bounded enrichment' END,
-       updated_at = CURRENT_TIMESTAMP
-       WHERE space_id = ? AND analysis_source = 'deepseek_screened'
-        AND paper_id IN (SELECT id FROM monitored_papers WHERE space_id = ? AND canonical_id IN (${chunk.map(() => "?").join(", ")}))`,
-    ).bind(spaceId, spaceId, ...chunk).run();
+async function finalizeEvidenceExcludedCandidates(
+  database: D1Database, spaceId: string, canonicalIds: string[], checks: AbstractCheck[] = [],
+) {
+  const revisions = new Map(checks.filter(c => !c.ready && c.unavailableRevision).map(c => [c.id, c.unavailableRevision]));
+  const ids = Array.from(new Set(canonicalIds)).filter(id => revisions.has(id)).slice(0, CANDIDATE_WORK_QUEUE_LIMIT);
+  if (!ids.length) return;
+  // A paper may have been corrected, withdrawn or enriched since the precheck.
+  // Old checkpoints without a matching snapshot must not reject current work.
+  const current = await pendingCandidateQueue(database, spaceId, ids);
+  for (let start = 0; start < current.length; start += 70) {
+    const writes = [];
+    for (const item of current.slice(start, start + 70)) {
+      const revision = revisions.get(item.canonicalId);
+      if (!revision || revision !== await unavailableAbstractRevision(spaceId, item)) continue;
+      const guard = queuedAbstractGuard(spaceId, item);
+      writes.push(database.prepare(
+        `UPDATE paper_insights SET analysis_source = 'deepseek_rejected', llm_recommended = 0,
+         screening_reason = CASE WHEN trim(screening_reason) = ''
+          THEN 'Abstract evidence unavailable after bounded enrichment'
+          WHEN instr(screening_reason, 'Abstract evidence unavailable after bounded enrichment') > 0 THEN screening_reason
+          ELSE screening_reason || ' · Abstract evidence unavailable after bounded enrichment' END,
+         updated_at = CURRENT_TIMESTAMP
+         WHERE space_id = ? AND paper_id = ? AND analysis_source = 'deepseek_screened'
+          AND abstract_text = ? AND ${guard.sql}
+          AND ${monitorPaperNotDismissedSql("paper_insights.space_id", "paper_insights.paper_id")}`,
+      ).bind(spaceId, item.storedPaperId ?? null, item.abstractText, ...guard.args));
+    }
+    if (writes.length) await database.batch(writes);
   }
 }
 
@@ -6887,6 +6902,7 @@ function chooseBudgetedDeepCandidateIds(
   pinnedIds: Iterable<string> = [],
   includeContinuity = false,
   priority?: ReturnType<typeof firstArrivalPriority>,
+  focus?: {scope: string; plan?: QueryPlan; supplemental?: boolean},
 ) {
   const currentIds = new Set(currentCandidateIds);
   const pinned = new Set(pinnedIds);
@@ -6902,6 +6918,8 @@ function chooseBudgetedDeepCandidateIds(
     const evidence = priority?.(candidate);
     const evidenceBoost = evidence?.direct ? Math.min(12, 2 * evidence.score) : 0;
     return [{
+      candidate,
+      primary: screen && isPrimaryDeepCandidate(screen) ? screen : undefined,
       canonicalId: candidate.canonicalId,
       score: (screen ? deepCandidateScore(screen) : 100) + candidateScreeningPriority(candidate) * 0.18 + eligibilityBoost + evidenceBoost,
       isCurrentDiscovery: currentIds.has(candidate.canonicalId),
@@ -6914,7 +6932,10 @@ function chooseBudgetedDeepCandidateIds(
       qualityQueueFirstSeenAt: candidate.qualityQueueFirstSeenAt || null,
     }];
   });
-  return selectBudgetedDeepReviewCandidates(items, { limit, pinnedIds: pinned }).map((item) => item.canonicalId);
+  const selected = selectBudgetedDeepReviewCandidates(items, { limit, pinnedIds: pinned });
+  const ordered = focus?.plan
+    ? preferRequestedFinding(selected, items, pinned, focus.scope, focus.plan, focus.supplemental) : selected;
+  return ordered.map(item => item.canonicalId);
 }
 
 function chooseGuardedFallbackDeepCandidateIds(
@@ -8163,7 +8184,8 @@ export async function POST(request: Request) {
         if (primary.length) {
           const candidates = await pendingCandidateQueue(database, space.id, primary.map(screen => screen.canonicalId));
           const next = chooseBudgetedDeepCandidateIds(candidates.filter(candidateHasReviewableEvidence),
-            primary, work.currentCandidateIds, FRESH_LANE_DEEP_REVIEW_LIMIT);
+            primary, work.currentCandidateIds, FRESH_LANE_DEEP_REVIEW_LIMIT, [], false, undefined,
+            {scope: space.description, plan: work.frozenQueryPlan, supplemental: true});
           if (next.length) {
             // Leave the normal full-pass reserve and room for verifying/correcting each new draft.
             const budget = await readMonitorAnalysisBudget(database, user.userId, space.id,
@@ -8265,7 +8287,7 @@ export async function POST(request: Request) {
       // Re-run the guarded persistence even when route reconciliation made no
       // change: a user may have withdrawn a paper while that LLM call was in flight.
       const finalizedReviews = await persistReviewBatch(database, space.id, job.id, candidates, reconciledReviews);
-      await finalizeEvidenceExcludedCandidates(database, space.id, work.evidenceExcludedIds);
+      await finalizeEvidenceExcludedCandidates(database, space.id, work.evidenceExcludedIds, work.abstractChecks);
       const recommended = finalizedReviews.filter(isPublishedRecommendation).length;
       const verificationPending = finalizedReviews.filter((review) => review.verificationRetryable).length;
       const verificationFailed = finalizedReviews.filter((review) => review.verificationStatus === "degraded").length;
@@ -8761,8 +8783,13 @@ export async function POST(request: Request) {
         const ready=new Set(refreshed.filter(c=>reviewableAbstract(c.abstractText)).map(c=>c.canonicalId));
         for (const check of enrichment.checks) check.ready=ready.has(check.id);
         work.abstractChecks=mergeAbstractChecks(work.abstractChecks,enrichment.checks);
-        const missing=await deferMissingScreenEvidence(database,space.id,refreshed,enrichment.checks,
-          new Set([...work.deepCompletedIds,...work.verificationIds]));
+        const pinned = new Set([...work.deepCompletedIds, ...work.verificationIds]);
+        for (const candidate of refreshed) if (candidate.verificationPending) pinned.add(candidate.canonicalId);
+        // Missing now means "skip this scan", even if a stale write was declined.
+        // Persist a retry only against the exact edition that went through lookup.
+        const missing = new Set(refreshed.filter(c => !pinned.has(c.canonicalId) && !ready.has(c.canonicalId)).map(c => c.canonicalId));
+        if (missing.size) await deferMissingScreenEvidence(database, space.id,
+          candidates.filter(candidate => missing.has(candidate.canonicalId)), enrichment.checks, pinned);
         const plan=work.frozenQueryPlan;
         const queries=plan?.problemQueries ? [plan.problemQueries.days,plan.problemQueries.months,plan.problemQueries.years]
           : plan ? [...plan.queries.days,...plan.queries.months,...plan.queries.years] : [space.description];
@@ -8923,18 +8950,20 @@ export async function POST(request: Request) {
           await setStage("screening", "screening", 74, "临界论文复审完成，正在确定深度解读队列");
         }
       } else if (job.checkpoint === "enriching_abstracts") {
-        const candidates = await pendingCandidateQueue(database, space.id, work.candidateIds);
+        // Include resumed reviews in both reads, even when the original queue fills the query limit.
+        const queueIds = Array.from(new Set([...work.candidateIds, ...work.deepIds]));
+        const readQueue = async () => {
+          const rows: Candidate[] = [];
+          for (let i = 0; i < queueIds.length; i += CANDIDATE_WORK_QUEUE_LIMIT) {
+            rows.push(...await pendingCandidateQueue(database, space.id, queueIds.slice(i, i + CANDIDATE_WORK_QUEUE_LIMIT)));
+          }
+          return rows;
+        };
+        const candidates = await readQueue();
         const byId = new Map(candidates.map(candidate => [candidate.canonicalId, candidate]));
-        // Resumed jobs can have deep-review IDs outside the current screening queue.
-        const missingIds = work.deepIds.filter(id => !byId.has(id));
-        if (missingIds.length) {
-          const carryovers = await pendingCandidateQueue(database, space.id, missingIds);
-          for (const candidate of carryovers) byId.set(candidate.canonicalId, candidate);
-        }
         const deepCandidates = work.deepIds.map(id => byId.get(id)).filter((candidate): candidate is Candidate => Boolean(candidate));
         const enrichment = await enrichDeepReviewAbstracts(database, space.id, deepCandidates);
-        work.abstractChecks=mergeAbstractChecks(work.abstractChecks,enrichment.checks);
-        const refreshedCandidates = enrichment.requested ? await pendingCandidateQueue(database, space.id, work.candidateIds) : candidates;
+        const refreshedCandidates = enrichment.requested ? await readQueue() : candidates;
         const refreshedById = new Map(refreshedCandidates.map((candidate) => [candidate.canonicalId, candidate]));
         work.guardedFallbackIds = work.guardedFallbackIds.filter((id) => {
           const candidate = refreshedById.get(id);
@@ -8951,14 +8980,25 @@ export async function POST(request: Request) {
           previousDeepIds.size,
           pinnedIds,
           true,
+          undefined,
+          {scope: space.description, plan: work.frozenQueryPlan},
         ).slice(0, DEEP_REVIEW_MAX_LIMIT);
-        const removedForEvidence = [...previousDeepIds].filter((id) => !work.deepIds.includes(id) && !pinnedIds.has(id));
+        // Reallocation can displace perfectly readable papers. Only a failed check
+        // on the very same abstract belongs on the exclusion list for later waves.
+        const displaced = [...previousDeepIds].filter(id => !work.deepIds.includes(id) && !pinnedIds.has(id));
+        const removedForEvidence = await checkedAbstractExclusions(
+          space.id, displaced, enrichment.checks, byId, refreshedById,
+        );
+        work.abstractChecks = mergeAbstractChecks(work.abstractChecks, enrichment.checks);
         work.evidenceExcludedIds = Array.from(new Set([
-          ...work.evidenceExcludedIds,
+          ...work.evidenceExcludedIds.filter(id => {
+            const candidate = refreshedById.get(id);
+            return !candidate || !reviewableAbstract(candidate.abstractText);
+          }),
           ...removedForEvidence,
         ])).slice(0, CANDIDATE_WORK_QUEUE_LIMIT);
         updateDeepSelectionDiagnostics(work, refreshedCandidates);
-        const selected=work.deepIds.map(id=>refreshedById.get(id)||byId.get(id)).filter((c):c is Candidate=>!!c);
+        const selected = work.deepIds.map(id => refreshedById.get(id)).filter((c): c is Candidate => Boolean(c));
         await prepareReviewSources(database,space.id,space.description,work,selected,"review");
         await saveScanWorkQueue(database, job.id, work);
         if (removedForEvidence.length) await recordReliabilityEvent(database, {
@@ -8968,10 +9008,10 @@ export async function POST(request: Request) {
           stage: "enriching_abstracts",
           source: "bibliographic_and_abstract_evidence",
           outcome: "info",
-          message: "Candidates still lacking usable abstract evidence were replaced before expensive deep review",
+          message: "Candidates still lacking usable abstracts after lookup were held out of deep review",
           metadata: {
             removed: removedForEvidence.length,
-            replacements: work.deepIds.filter((id) => !previousDeepIds.has(id)).length,
+            replacements: Math.min(removedForEvidence.length, work.deepIds.filter(id => !previousDeepIds.has(id)).length),
             qualityGateUnchanged: true,
           },
         });
