@@ -46,7 +46,7 @@ import { matchScreeningRecords } from "../../../lib/screening-identity.mjs";
 import { canonicalResponseId, uniqueCanonicalResponses } from "../../../lib/canonical-response.mjs";
 import { traceReviewQueue, traceReviewOutcome, traceReviewEvent, traceVerificationResponse, traceReviewPersistenceFailure } from "../../../lib/review-progress-trace.mjs";
 import { researchGapQuestion } from "../../../lib/research-gap-scope.mjs";
-import { createFirstArrivalQueue, firstArrivalPriority, orderReportedMeasurements, shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence";
+import { createFirstArrivalQueue, firstArrivalPriority, orderMissingTitles, orderReportedMeasurements, shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence";
 import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
 import { arxivIdFromUrl, alternativeArxivQuery, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
@@ -5195,7 +5195,7 @@ async function fetchCrossrefAbstracts(database: D1Database, candidates: Candidat
   return abstracts;
 }
 
-async function enrichDeepReviewAbstracts(database: D1Database, spaceId: string, candidates: Candidate[]) {
+async function enrichDeepReviewAbstracts(database: D1Database, spaceId: string, candidates: Candidate[], plan?: QueryPlan) {
   const missing = candidates.filter(candidate => needsAbstractRecovery(candidate.abstractText))
     .sort((a,b)=>Number(reviewableAbstract(a.abstractText))-Number(reviewableAbstract(b.abstractText)));
   const checks = new Map<string,AbstractCheck>(missing.map(item=>[item.canonicalId,{
@@ -5241,12 +5241,26 @@ async function enrichDeepReviewAbstracts(database: D1Database, spaceId: string, 
   }
   // Give absent abstracts priority over making an already readable one longer.
   // Two workers share one deadline. A slow first request cannot starve the next paper.
-  const fallback = unresolved().filter(item=>!superseded.has(item.canonicalId))
+  const unresolvedTitles = unresolved().filter(item=>!superseded.has(item.canonicalId))
     .map(item=>improved.has(item.canonicalId)?{...item,abstractText:abstracts.get(item.canonicalId)!}:item);
+  const perTitleLimit = 4;
+  const horizon = unresolvedTitles[0]?.horizon;
+  const focus = horizon && plan?.problemQueries?.[horizon];
+  const queries = focus ? [focus] : horizon && plan?.queries[horizon];
+  // Only the first screening pass of public journal records competes.
+  // Never take a reserved lookup from a route, a known preprint, a later
+  // review or a different horizon. No search text is added to requests.
+  const fallback = queries?.length ? orderMissingTitles(unresolvedTitles, perTitleLimit, queries, item =>
+    item.horizon === horizon && item.source === "crossref" && Boolean(item.storedPaperId && item.doi) &&
+    item.doi === item.version?.journalDoi && !item.version?.preprintUrl &&
+    !item.abstractText.trim() && !!item.awaitingFirstScreen && !item.verificationPending &&
+    !item.archiveRetracted && !item.preprintNotice && !item.qualityQueueLane &&
+    !item.provenance.some(entry => entry.routeId)
+  ) : unresolvedTitles;
   const deadline = Date.now()+9_000;
   let position=0;
   async function worker() {
-    while (position < Math.min(4,fallback.length) && Date.now() < deadline) {
+    while (position < Math.min(perTitleLimit,fallback.length) && Date.now() < deadline) {
       const candidate=fallback[position++], id=candidate.canonicalId;
       if (!candidate.storedPaperId || Date.now() >= deadline) continue;
       const check=checks.get(id)!;
@@ -8742,7 +8756,7 @@ export async function POST(request: Request) {
             : `正在为 ${selected.length} 篇候选批量补全摘要证据`);
       } else if (job.checkpoint === "enriching_screening_abstracts") {
         const candidates = await pendingCandidateQueue(database, space.id, work.candidateIds);
-        const enrichment = await enrichDeepReviewAbstracts(database, space.id, candidates);
+        const enrichment = await enrichDeepReviewAbstracts(database, space.id, candidates, work.frozenQueryPlan);
         const refreshed = enrichment.requested ? await pendingCandidateQueue(database,space.id,work.candidateIds) : candidates;
         const ready=new Set(refreshed.filter(c=>reviewableAbstract(c.abstractText)).map(c=>c.canonicalId));
         for (const check of enrichment.checks) check.ready=ready.has(check.id);

@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { Miniflare } from 'miniflare';
 import {publicationVersionsDdl} from '../lib/publication-versions.ts';
+import {orderMissingTitles} from '../lib/discovery/query-evidence.ts';
 import * as integrity from '../lib/abstract-integrity.ts';
 import * as audit from '../lib/discovery/abstract-audit.ts';
 
@@ -156,4 +157,66 @@ test('the new abstract may be shorter only when the original fragment is not rev
   assert.equal(out.enriched,1);
   assert.equal(writes.length,1);
   assert.equal(writes[0].args[0],fresh);assert.equal(writes[0].args.at(-1),fragment);
+});
+
+test('only a surplus of equally strong titles can displace a weaker lookup, keeping the other topics and leading ties',()=>{
+  const rows=['river basin flow','flow','basin river flow','river flow','flow river basin','rainfall river basin','basin rainfall flow','basin river flow'].map((title,id)=>({title,id}));
+  const q='river basin flow rainfall';
+  const order=(items,queries,eligible=()=>true)=>orderMissingTitles(items,4,queries,eligible);
+  const ids=items=>items.map(x=>x.id);
+  assert.deepEqual(ids(order(rows,[q])),[0,5,2,6,4,1,3,7]);
+  assert.deepEqual(ids(rows),[0,1,2,3,4,5,6,7]);
+  assert.deepEqual(ids(order(rows,[q,'other separate topic'])),[0,5,2,6,4,1,3,7]);
+  assert.equal(order(rows,[]),rows);
+  assert.equal(order(rows,['flow river']),rows);
+  assert.equal(order(rows,[q,'flow data quality limit']),rows);
+  assert.equal(order(rows,[q+' height field plants runoff']),rows);
+  assert.equal(order(rows,[q],x=>x.id!==1),rows);
+  const short=rows.slice(0,6);
+  assert.equal(order(short,[q]),short);
+  const tied=rows.filter(x=>![1,3].includes(x.id));
+  assert.equal(order(tied,[q]),tied);
+  const another=rows.map((x,i)=>({...x,title:i===1?'other separate topic':x.title}));
+  assert.equal(order(another,[q,'other separate topic']),another);
+  assert.deepEqual(ids(order(rows,[q],x=>x.id!==5)),[0,6,2,4,3,5,1,7]);
+});
+
+test('a crowded first-screen fallback still requests four individual journal lookups with no change to the bulk providers',async()=>{
+  const titles=['river basin flow','flow','basin river flow','river flow','flow river basin','rainfall river basin','basin rainfall flow','basin river flow'];
+  const papers=titles.map((title,i)=>{
+    const doi='10.0000/qa-'+i;
+    return {title,doi,version:{journalDoi:doi},source:'crossref',horizon:'years',provenance:[],
+      awaitingFirstScreen:true,abstractText:'',storedPaperId:String(i),canonicalId:'doi:'+doi};
+  });
+  const sequence=papers.map(p=>p.storedPaperId);
+  const plan={problemQueries:{years:'river basin flow rainfall'},queries:{years:['unrelated field and review']}};
+  const run=async(rows,focus=plan)=>{
+    const calls=[],batches=[];
+    const bulk=async(_db,list)=>{batches.push(list.map(x=>x.storedPaperId));return new Map()};
+    const enrich=await loadFunction('enrichDeepReviewAbstracts',{
+      orderMissingTitles,fetchSemanticScholarAbstracts:(_db,_space,list)=>bulk(_db,list),
+      fetchOpenAlexAbstracts:bulk,fetchCrossrefAbstracts:bulk,parseAbstractAttempts:JSON.parse,
+      recoverPaperAbstract:async(_db,space,id,only,budget,_checks,snapshot)=>{
+        assert.equal(space,'fixture');assert(only&&budget>0&&budget<=6500);
+        assert.equal(snapshot.storedPaperId,id);assert.equal(snapshot.doi,'10.0000/qa-'+id);
+        calls.push(id);
+        return {status:'not_found',attempted_json:JSON.stringify([{source:'datacite',outcome:'not_found'}])};
+      },
+    });
+    const result=await enrich({},'fixture',rows,focus);
+    assert.equal(result.enriched,0);
+    assert.equal(result.requested,8);
+    assert.deepEqual(batches,[sequence,sequence,sequence]);
+    assert.equal(result.checks.filter(x=>x.attempts.some(t=>t.outcome==='deferred')).length,4);
+    return calls;
+  };
+  const expected=['0','5','2','6'],old=sequence.slice(0,4);
+  assert.deepEqual(await run(papers),expected);
+  assert.deepEqual(await run(papers,{queries:{years:['river basin flow rainfall']}}),expected);
+  assert.deepEqual(await run(papers,null),old);
+  for(const patch of [
+    {source:'datacite'},{horizon:'days'},{qualityQueueLane:'route'},{provenance:[{routeId:'track'}]},
+    {archiveRetracted:true},{preprintNotice:'withdrawn'},{awaitingFirstScreen:false},{verificationPending:true},
+    {version:{journalDoi:'10.0000/qa-1',preprintUrl:'https://example.test/paper'}},{version:{journalDoi:'10.0000/other'}},
+  ])assert.deepEqual(await run(papers.map((x,i)=>i===1?{...x,...patch}:x)),old);
 });

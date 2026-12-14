@@ -22,6 +22,53 @@ export function queryEvidenceScorer(queries: string[]) {
   };
 }
 
+// The final title-by-title lookups have a shared cap. Only break an
+// overflow tie for the strongest matches to one search. Preserve all
+// leading ties, request slots and the order of unrelated candidates.
+// This never decides whether an abstract is admissible evidence.
+export function orderMissingTitles<T extends { title:string }>(
+  items:T[], limit:number, queries:string[], eligible:(item:T)=>boolean,
+) {
+  if (limit < 1 || items.length <= limit || !queries.length) return items;
+  const groups = queries.map(words).filter(group => group.length >= 3);
+  if (!groups.length) return items;
+  const matches = items.map((item,index) => {
+    if (!eligible(item)) return;
+    const title = new Set(words(item.title));
+    const options = groups.map(group => {
+      const hits = group.filter(term => title.has(term));
+      return {group, hits:hits.join(" "), coverage:hits.length / group.length, index};
+    }).sort((a,b) => b.coverage - a.coverage);
+    if (options[1]?.coverage === options[0].coverage) return;
+    return options[0];
+  });
+  const group = matches[0]?.group;
+  if (!group) return items;
+  const same = matches.filter((m): m is NonNullable<typeof m> => m?.group === group);
+  const lead = same.filter(m => m.index < limit);
+  if (lead.length < limit) return items;
+  const best = Math.max(...same.map(m => m.coverage));
+  if (best < 0.5 || lead.every(m => m.coverage === best)) return items;
+  const strongest = same.filter(m => m.coverage === best);
+  if (strongest.length <= limit) return items;
+
+  const seen = new Set(lead.filter(m => m.coverage === best).map(m => m.hits));
+  const waiting = strongest.filter(m => m.index >= limit).map(m => {
+    const repeated = seen.has(m.hits);
+    seen.add(m.hits);
+    return {index:m.index, repeated};
+  }).sort((a,b) => Number(a.repeated)-Number(b.repeated));
+  const ordered = items.slice();
+  let next=0;
+  for (const m of lead) {
+    if (m.coverage === best) continue;
+    const swap = waiting[next++].index;
+    ordered[m.index] = items[swap];
+    ordered[swap] = items[m.index];
+  }
+  return ordered;
+}
+
 export function shortlistByQueryEvidence<T extends { title: string; abstractText: string }>(candidates: T[], queries: string[], limit: number) {
   if (limit <= 0) return [];
   const score = queryEvidenceScorer(queries);
