@@ -2,7 +2,7 @@ import { boundConflict } from "./discovery/algorithm-bounds.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
 import { nullFindingGuard } from "./discovery/null-finding.ts";
 import {isAbstractPlaceholder, isPossiblyTruncatedAbstract} from "./abstract-integrity.ts";
-import {citedResult, supportedMeasurements, supportedBilingualMeasurements, supportedErrorBars, ambiguousErrorQuote} from "./discovery/claim-measurements.ts";
+import {citedResult, supportedMeasurements, supportedBilingualMeasurements, supportedErrorBars, ambiguousErrorQuote, measurementExcerpt} from "./discovery/claim-measurements.ts";
 
 export type EvidenceVerificationVerdict = "verified" | "revise" | "insufficient";
 export type EvidenceVerificationStatus = "not_required" | "pending" | "verified" | "revised" | "degraded";
@@ -145,6 +145,7 @@ export function sanitizeEvidenceVerificationDraft(
   const submitted = Array.isArray(draft.claimChecks) ? draft.claimChecks : [];
   const citedByField = new Map<string,string[]>();
   const contextsByField = new Map<string,string[]>();
+  const measurementsByField = new Map<string,string[]>();
   const claimChecks = submitted.slice(0, 40).flatMap((raw) => {
     if (!raw || typeof raw !== "object") return [];
     const item = raw as Record<string, unknown>;
@@ -166,11 +167,13 @@ export function sanitizeEvidenceVerificationDraft(
     const documents = !numberedEvidence && normalizedQuote
       ? evidenceTexts.filter(text => text.toLowerCase().includes(normalizedQuote)) : [rawIdEvidence];
     const contexts = numberedEvidence ? [passage] : documents.map(text=>citedResult(text,evidenceQuote));
+    const excerpt = measurementExcerpt(passage,evidenceQuote);
     const quoteVerified = (numberedEvidence
       ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
       : !evidenceId && normalizedQuote.length >= 8 && contexts.length > 0)
       && supportedMeasurements(claimExcerpt,[passage]) && !contexts.some(text => reversesFinding(claimExcerpt,[text]))
       && !documents.some(text=>ambiguousErrorQuote(text,evidenceQuote))
+      && (excerpt===passage || supportedErrorBars(claimExcerpt,[excerpt]))
       && (numberedEvidence || contexts.every(text=>supportedErrorBars(claimExcerpt,[text])))
       && !boundConflict(abstractText,claimExcerpt,contexts)
       && !observationConflict(abstractText,claimExcerpt,contexts);
@@ -178,6 +181,9 @@ export function sanitizeEvidenceVerificationDraft(
       const passages=citedByField.get(field)||[];
       if(!passages.includes(passage))passages.push(passage);
       citedByField.set(field,passages);
+      const readings=measurementsByField.get(field)||[];
+      if(!readings.includes(excerpt))readings.push(excerpt);
+      measurementsByField.set(field,readings);
       // Keep the original sentence even for unnumbered historical claims.
       const sources=contextsByField.get(field) || [];
       for (const text of contexts) if (!sources.includes(text)) sources.push(text);
@@ -210,8 +216,11 @@ export function sanitizeEvidenceVerificationDraft(
     if (!requiredFields.includes(field)) return false;
     const zh=options.factDraft?.[`${field}Zh`] || "", en=options.factDraft?.[`${field}En`] || "";
     const sentences=contextsByField.get(field) || [];
-    return !supportedBilingualMeasurements(zh,en,citedByField.get(field) || []) ||
-      (!numberedEvidence && (!supportedErrorBars(zh,sentences) || !supportedErrorBars(en,sentences)));
+    const passages=citedByField.get(field)||[];
+    const readings=numberedEvidence?measurementsByField.get(field)||[]:sentences;
+    return !supportedBilingualMeasurements(zh,en,passages) ||
+      ((!numberedEvidence || readings.some(t=>!passages.includes(t))) &&
+        (!supportedErrorBars(zh,readings) || !supportedErrorBars(en,readings)));
   }) : [];
   const reversed = options.factDraft ? factFields.filter(field =>
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
