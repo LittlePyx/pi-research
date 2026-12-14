@@ -70,12 +70,14 @@ export default defineConfig(async () => {
                 // Keep the framework, retry runtime and research tools separate.
                 groups: [
                   {
+                    // Keep per-build deployment IDs out of the shared React runtime.
                     name: "route-primitives",
-                    test: /[\\/]vinext[\\/]dist[\\/](?:utils[\\/](?:record|hash|protocol-headers|deployment-id|query)|server[\\/](?:app-rsc-cache-busting|app-rsc-render-mode|app-elements)|shims[\\/](?:headers|navigation-errors))\.js$/,
+                    test: /[\\/]vinext[\\/]dist[\\/](?:utils[\\/](?:record|hash|protocol-headers|query)|server[\\/](?:app-rsc-render-mode|app-elements)|shims[\\/](?:headers|navigation-context-state|navigation-errors))\.js$/,
                   },
                   {
+                    // Recovery already changes with the current entry point.
                     name: "recovery",
-                    test: /[\\/](?:app[\\/](?:error|components[\\/]workspace-exit-boundary)\.tsx|lib[\\/](?:client-chunk-recovery|private-figure-store)\.ts)$/,
+                    test: /[\\/](?:app[\\/](?:error|components[\\/]workspace-exit-boundary)\.tsx|lib[\\/](?:client-chunk-recovery|private-figure-store)\.ts|vinext[\\/]dist[\\/](?:utils[\\/]deployment-id|server[\\/]app-rsc-cache-busting|shims[\\/]layout-segment-context)\.js)$/,
                   },
                   {
                     name: "workspace-shell",

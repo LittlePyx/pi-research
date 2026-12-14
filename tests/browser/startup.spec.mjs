@@ -13,10 +13,10 @@ test('a fresh visit reaches an editable welcome form in a small script budget', 
   await expect(name).toHaveValue('在途研究');
   await expect(page.getByRole('button', {name: '创建并进入空间', exact: true})).toBeEnabled();
   expect(reads).toEqual(['POST /api/workspace-session', 'GET /api/spaces']);
-  // Allow a little room for framework updates without returning to a waterfall
-  // of tiny shared chunks. Count preloads too, regardless of their initiator.
+  // Six startup files today. Allow two extra for framework updates and
+  // count preloads too, regardless of their initiator.
   expect(scripts.size).toBeGreaterThan(0);
-  expect(scripts.size, [...scripts].join('\n')).toBeLessThanOrEqual(10);
+  expect(scripts.size, [...scripts].join('\n')).toBeLessThanOrEqual(8);
   expect([...scripts].filter(path => /\/(?:math-rendering|research-app|paper-thumbnail)/.test(path))).toEqual([]);
 });
 
