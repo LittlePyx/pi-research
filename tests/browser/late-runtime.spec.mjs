@@ -1,0 +1,114 @@
+import {test, expect} from "@playwright/test";
+
+const runtime = /\/rolldown-runtime-[\w-]+\.js$/;
+const framework = /\/framework-[\w-]+\.js$/;
+const input = page => page.getByRole("textbox", {name:"空间名称",exact:true});
+const question = page => page.getByRole("textbox", {name:/研究方向/});
+const text = "星团的多波段光谱\n包括红外观测";
+const fresh = {mode:"browser",signedIn:false,linked:false,differentWorkspace:false,spaceCount:0};
+
+async function hold(page, {failure=false, session=fresh, second=false, target="/"}={}) {
+  const entry = Promise.withResolvers(), companion = Promise.withResolvers(), events = [];
+  const state = {visits:0,held:0,checks:0,lists:0,writes:0};
+  page.on("request", r => {if(r.isNavigationRequest()) state.visits++;});
+  await page.route(runtime, async route => {
+    state.held++;
+    await entry.promise;
+    if(failure) return route.fulfill({status:503,contentType:"text/plain",body:"unavailable"}).catch(()=>{});
+    await route.continue().catch(()=>{});
+  });
+  if (second) await page.route(framework, async route => {
+    state.held++;
+    await companion.promise;
+    await route.continue().catch(()=>{});
+  });
+  await page.route("**/api/**", route => {
+    const r=route.request(), path=new URL(r.url()).pathname;
+    events.push([r.method(),path]);
+    if (path==="/api/workspace-session" && r.method()==="POST" && r.postDataJSON().action==="initialize") {
+      state.checks++;
+      return route.fulfill({json:session});
+    }
+    if (path==="/api/spaces" && r.method()==="GET") {
+      state.lists++;
+      return route.fulfill({json:{spaces:[],deletedSpaces:[],deletionAvailable:true,modelConfigured:false}});
+    }
+    state.writes++;
+    return route.abort();
+  });
+  await page.goto(target,{waitUntil:"commit"});
+  return {state,events,release:()=>entry.resolve(),other:()=>companion.resolve()};
+}
+
+test("a lone delayed runtime lets a verified new guest type before loading the list",async({page})=>{
+  const {state,events,release}=await hold(page);
+  try {
+    await expect(input(page)).toBeVisible({timeout:4500});
+    await input(page).fill("延迟网络");
+    await question(page).fill(text);
+    await question(page).evaluate(element=>{element.setSelectionRange(2,5);window.originalField=element;});
+    await expect(page.locator("form")).toHaveCount(0);
+    expect(state).toEqual({visits:1,held:1,checks:1,lists:0,writes:0});
+  } finally {release();}
+  await expect(page.locator("#pi-create-space button[type=submit]")).toBeEnabled();
+  await expect(input(page)).toHaveValue("延迟网络");
+  await expect(question(page)).toHaveValue(text);
+  await expect(question(page)).toBeFocused();
+  expect(await question(page).evaluate(f=>[f===window.originalField,f.selectionStart,f.selectionEnd])).toEqual([true,2,5]);
+  expect(events).toEqual([["POST","/api/workspace-session"],["GET","/api/spaces"]]);
+});
+
+test("a timer cannot establish a visitor while a second startup file is pending",async({page})=>{
+  const {state,release,other}=await hold(page,{second:true});
+  try {
+    await expect.poll(()=>state.held).toBe(2);
+    await page.locator("#pi-first-draft").waitFor({state:"attached"});
+    await page.evaluate(()=>new Promise(r=>setTimeout(r,1250)));
+    expect(state.checks).toBe(0);
+    expect(await page.evaluate(()=>localStorage.getItem("pi-anonymous-workspace"))).toBeNull();
+    other();
+    await expect(input(page)).toBeVisible({timeout:4500});
+    expect(state).toEqual({visits:1,held:2,checks:1,lists:0,writes:0});
+  } finally {other();release();}
+  await expect(page.locator("#pi-create-space")).toBeVisible();
+  expect(state.lists).toBe(1);
+});
+
+test("a late runtime failure cannot discard edits or run another initialization",async({page})=>{
+  const {state,release}=await hold(page,{failure:true});
+  try {
+    await expect(input(page)).toBeVisible({timeout:4500});
+    await input(page).fill("观察网络");
+    await question(page).fill(text);
+  } finally {release();}
+  await expect(page.getByRole("button",{name:"带上文字重试",exact:true})).toBeVisible();
+  await expect(input(page)).toHaveValue("观察网络");
+  await expect(question(page)).toHaveValue(text);
+  expect(state).toEqual({visits:1,held:1,checks:1,lists:0,writes:0});
+});
+
+test("an existing identity never gets an empty draft from the delayed runtime path",async({page})=>{
+  const {state,release}=await hold(page,{session:{...fresh,mode:"locked",spaceCount:1}});
+  try {
+    await expect.poll(()=>state.checks,{timeout:4500}).toBe(1);
+    await expect(input(page)).toHaveCount(0);
+    expect(state.lists).toBe(0);
+  } finally {release();}
+  await page.waitForLoadState("load");
+  await expect(input(page)).toHaveCount(0);
+  expect(state.checks).toBe(1);
+  expect(state.lists).toBe(0);
+});
+
+test("the delayed runtime path still leaves recovery links alone",async({page})=>{
+  const {state,release}=await hold(page,{target:"/?workspace-access=1",session:{...fresh,mode:"locked"}});
+  try {
+    await page.locator("#pi-first-draft").waitFor({state:"attached"});
+    await page.evaluate(()=>new Promise(r=>setTimeout(r,1250)));
+    expect(state.checks).toBe(0);
+    expect(await page.evaluate(()=>localStorage.getItem("pi-anonymous-workspace"))).toBeNull();
+  } finally {release();}
+  await page.waitForLoadState("load");
+  await expect(input(page)).toHaveCount(0);
+  expect(state.lists).toBe(0);
+});

@@ -10,16 +10,51 @@ import spacesStyle from "./space-management.css?inline";
  */
 const firstVisitScript = `(async () => {
   try {
-    // Defer changes to browser identity until the small runtime arrives.
-    // The normal boot recovery can reload once if its download fails.
+    // Normally wait for the small runtime so a broken entry can recover
+    // before allocating a visitor. A single late request need not block
+    // access checks once every other startup module has arrived.
     const boot = document.querySelector('script[src^="/_next/static/chunks/rolldown-runtime-"]');
     if (!boot) return;
     const timing = performance.getEntriesByName(boot.src, 'resource').pop();
     if (!timing) {
-      await new Promise((ok, fail) => {
-        boot.addEventListener('load', ok, {once:true});
-        boot.addEventListener('error', fail, {once:true});
+      const ready = await new Promise(resolve => {
+        let observer;
+        const finish = ok => {
+          clearTimeout(timer);
+          observer?.disconnect();
+          boot.removeEventListener('load', loaded);
+          boot.removeEventListener('error', failed);
+          removeEventListener('pagehide', failed);
+          document.removeEventListener('readystatechange', inspect);
+          resolve(ok);
+        };
+        const loaded = () => finish(true);
+        const failed = () => finish(false);
+        const inspect = () => {
+          if (document.readyState === 'loading' || performance.getEntriesByName(boot.src, 'resource').length) return;
+          const urls = new Set([...document.querySelectorAll('script[type="module"][src],link[rel="modulepreload"]')]
+            .map(node => node.src || node.href).filter(url => url && url !== boot.src &&
+              url.startsWith(location.origin + '/_next/static/chunks/') && new URL(url).pathname.endsWith('.js')));
+          if (urls.size < 2) return;
+          for (const url of urls) {
+            const r = performance.getEntriesByName(url, 'resource').at(-1);
+            if (!(r?.decodedBodySize > 0) || (r.responseStatus !== undefined && r.responseStatus !== 200)) return;
+          }
+          loaded();
+        };
+        const timer = setTimeout(() => {
+          try {
+            observer = new PerformanceObserver(inspect);
+            observer.observe({entryTypes:['resource']});
+          } catch { /* Inspect once when resource observation is unavailable. */ }
+          document.addEventListener('readystatechange', inspect);
+          inspect();
+        }, 800);
+        boot.addEventListener('load', loaded);
+        boot.addEventListener('error', failed);
+        addEventListener('pagehide', failed);
       });
+      if (!ready) return;
     } else if (timing.responseStatus >= 400 || (!timing.responseStatus && !timing.decodedBodySize)) return;
     // If a different entry chunk is already known missing, let the guarded
     // reload run before creating any visitor ID or starting a session.
