@@ -36,12 +36,23 @@ export async function loadEntryChunk<T>(load: () => Promise<T>): Promise<T> {
 }
 
 /** A suspended tab can ask for a hashed asset removed by a later deployment. */
-export function reloadForMissingChunk(error: unknown) {
+export function reloadForMissingChunk(error: unknown, options?: {initialRoute: boolean}) {
   const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   if (!/ChunkLoadError|failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|unable to preload css/i.test(message)) return;
   try {
     const key = `pi:chunk-recovery:${window.location.pathname}:${message.slice(0, 220)}`;
     if (sessionStorage.getItem(key)) return;
+    if (options?.initialRoute) {
+      // Share the pre-hydration guard. A second failure can involve a
+      // different chunk and be handled by the other recovery mechanism.
+      if (document.hidden || !navigator.onLine) return;
+      const stamp = "pi:bootstrap-reload-at";
+      const now = Date.now();
+      const last = Number(sessionStorage.getItem(stamp) || 0);
+      if (!Number.isFinite(last) || now - last < 120000) return;
+      sessionStorage.setItem(stamp, String(now));
+      if (sessionStorage.getItem(stamp) !== String(now)) return;
+    }
     sessionStorage.setItem(key, '1');
   } catch {
     // Without a per-tab guard, keep recovery under the user's control.

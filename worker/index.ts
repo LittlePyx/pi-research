@@ -1,3 +1,4 @@
+import { retryMissingEntry } from "../lib/missing-entry";
 import { runInWorkerScope } from "../lib/worker-scope";
 import { holdSavedBalanceFailures } from "../lib/monitor-balance-hold.mjs";
 import { applyInitialSearchPauses } from "../lib/monitor-search-setting.mjs";
@@ -1087,7 +1088,8 @@ const worker = {
       }
       return response;
     }
-    return handler.fetch(request, env, ctx);
+    const response=await handler.fetch(request, env, ctx);
+    return retryMissingEntry(request,response);
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runScheduledMonitorSweep(env, ctx, "cloudflare_cron"));

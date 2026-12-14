@@ -1,3 +1,4 @@
+import {failedBootResource} from "../lib/workspace-bootstrap";
 import {WorkspaceEntry} from "./components/workspace-entry";
 import welcomeStyle from "./workspace-access.css?inline";
 import spacesStyle from "./space-management.css?inline";
@@ -22,9 +23,7 @@ const firstVisitScript = `(async () => {
     } else if (timing.responseStatus >= 400 || (!timing.responseStatus && !timing.decodedBodySize)) return;
     // If a different entry chunk is already known missing, let the guarded
     // reload run before creating any visitor ID or starting a session.
-    if (window.__piBootFailed || performance.getEntriesByType('resource').some(r =>
-        r.responseStatus >= 400 && r.name.startsWith(location.origin + '/_next/static/chunks/') &&
-        new URL(r.name).pathname.endsWith('.js'))) return;
+    if (window.__piBootFailed || performance.getEntriesByType('resource').some(${failedBootResource})) return;
     const key = 'pi-anonymous-workspace';
     const unchanged = () => !localStorage.getItem('pi-active-space') && !localStorage.getItem('pi-workspace-exit') &&
       !/(?:^|;\\s*)pi_workspace_(?:view|signed_out)=/.test(document.cookie);
@@ -50,7 +49,8 @@ const firstVisitScript = `(async () => {
     // first response should not start a second wait before typing is possible.
     // Use the existing response, never fetch a list or post
     // a draft here. These exact two DOM nodes survive client hydration.
-    let draft, slow, expired = false;
+    const draftStyle = document.querySelector('style[data-pi-welcome]');
+    let draft, slow, lost, expired = false;
     const valid = () => active() && !location.hash && !location.search;
     const reveal = setTimeout(async () => {
       const pending = () => window.__piFirstVisit === visit && valid() && !document.hidden &&
@@ -91,7 +91,7 @@ const firstVisitScript = `(async () => {
       const status = note?.querySelector('span');
       const again = note?.querySelector('button');
       if (!status || !again || !name || !topic || again.onclick) return;
-      status.textContent = '保留本页文字，改在新页加载。';
+      status.textContent = '在新页重试，本页文字保留。';
       again.hidden = false;
       again.onclick = () => {
         if (!valid() || draft.hidden || !draft.isConnected || again.disabled) return;
@@ -161,6 +161,7 @@ const firstVisitScript = `(async () => {
       if (draft) {
         draft.hidden = true;
         for (const field of draft.querySelectorAll('input,textarea')) field.value = '';
+        lost?.();
       }
     };
     const recheck = () => { if (draft && !valid()) cancel(); };
@@ -180,6 +181,17 @@ const firstVisitScript = `(async () => {
     addEventListener('storage', changed);
     const visit = window.__piFirstVisit = {
       active, offerRetry, startedAt,
+      retainDraft(target, onLoss) {
+        if (window.__piFirstVisit !== visit || !valid() || !draft || draft.hidden ||
+            draft.id !== 'pi-first-draft' || !target.isConnected) return false;
+        const fields = [...draft.querySelectorAll('input,textarea')];
+        if (fields.length !== 2 || fields.some(field => field.form) || !fields.some(field => field.value)) return false;
+        if (draftStyle && !draftStyle.isConnected) target.append(draftStyle);
+        target.append(draft);
+        lost = onLoss;
+        offerRetry();
+        return true;
+      },
       take(candidate, signal) {
         remove();
         if (expired || candidate !== id || !active() || signal.aborted) { abort.abort(); return; }

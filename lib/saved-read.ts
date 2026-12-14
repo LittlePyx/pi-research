@@ -33,6 +33,7 @@ declare global {
   interface Window {
     __piFirstVisit?: {
       active(): boolean;
+      retainDraft?(target: HTMLElement, lost: () => void): boolean;
       startedAt?: number;
       take(id: string | undefined, signal: AbortSignal): Promise<Response> | undefined;
     };

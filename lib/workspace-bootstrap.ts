@@ -1,3 +1,21 @@
+// HTML can arrive in pieces. A module may already have failed before
+// the error listener exists. Resource timing reports a completed network
+// error as an explicit zero status. A cached script can have zero transfer
+// size, and browsers without responseStatus must use normal error events.
+export const failedBootResource = `resource => {
+  if (!resource.name.startsWith(location.origin + '/_next/static/chunks/') ||
+      !new URL(resource.name).pathname.endsWith('.js')) return false;
+  if (resource.responseStatus >= 400) return true;
+  if (resource.responseStatus !== 0 || resource.transferSize !== 0 ||
+      resource.decodedBodySize !== 0 || resource.deliveryType === 'cache') return false;
+  if (document.readyState === 'complete') return true;
+  if (resource.initiatorType !== 'script' || !(resource.responseEnd > 0) ||
+      resource.encodedBodySize !== 0 || resource.workerStart !== 0) return false;
+  if (![...document.scripts].some(s => s.type === 'module' && s.src === resource.name)) return false;
+  return !performance.getEntriesByName(resource.name, 'resource').some(entry =>
+    entry.decodedBodySize > 0 || (entry.responseStatus >= 200 && entry.responseStatus < 400));
+}`;
+
 /**
  * This fixed snippet runs from server-rendered HTML even when the client runtime
  * is unavailable. Never interpolate request, workspace or user content here.
@@ -42,9 +60,7 @@ export const workspaceBootstrap = `(() => {
   const handleFailure = () => {
     if (scheduled || document.readyState === 'loading' || !button.isConnected || button.dataset.ready) return;
     // Module preloads can fail before this part of the document arrives.
-    if (!failed && !performance.getEntriesByType('resource').some(resource =>
-      localScript(resource.name) && (resource.responseStatus >= 400 ||
-      (document.readyState === 'complete' && resource.responseStatus === 0 && resource.transferSize === 0 && resource.decodedBodySize === 0)))) return;
+    if (!failed && !performance.getEntriesByType('resource').some(${failedBootResource})) return;
     scheduled = true;
     window.__piBootFailed = true;
     setTimeout(() => {
@@ -75,10 +91,33 @@ export const workspaceBootstrap = `(() => {
       window.location.reload();
     }, 650);
   };
+  // WebKit may retain a rejected module preload across reloads, even
+  // when the response was not cacheable. Revalidate the failed public
+  // link only. No HTML, credentialed API or alternate script is fetched.
+  const refreshed = new Set();
+  const releasePreload = link => {
+    if (typeof PerformanceResourceTiming !== 'undefined' && 'responseStatus' in PerformanceResourceTiming.prototype) return;
+    const path = link.getAttribute('href');
+    if (!path || !/^\\/_next\\/static\\/chunks\\/(?:workspace-shell|index)-[\\w-]{8}\\.js$/.test(path) ||
+        refreshed.has(path) || refreshed.size >= 2 || !navigator.onLine) return;
+    refreshed.add(path);
+    try {
+      fetch(path, {method:'HEAD', cache:'reload', mode:'same-origin', referrerPolicy:'no-referrer',
+        redirect:'error', signal:AbortSignal.timeout(1200)}).catch(() => {});
+    } catch { /* The normal recovery is still available. */ }
+  };
   const onError = event => {
     const el = event.target;
     if ((el instanceof HTMLScriptElement && localScript(el.src)) ||
         (el instanceof HTMLLinkElement && el.rel === 'modulepreload' && localScript(el.href))) {
+      if (el instanceof HTMLLinkElement) {
+        // Firefox may report a redundant preload as failed while a slow
+        // image is holding window.load. An independent module request
+        // already delivered the bytes. Its own error event still counts.
+        if (performance.getEntriesByName(el.href, 'resource').some(r =>
+            r.initiatorType === 'script' && r.responseStatus === 200 && r.decodedBodySize > 0)) return;
+        releasePreload(el);
+      }
       failed = true;
       window.__piBootFailed = true;
       handleFailure();

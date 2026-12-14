@@ -28,11 +28,12 @@ async function prepare(context,page,changes={}) {
     writes++;
     return r.fulfill({status:403,json:{}});
   });
-  await page.route(bundle,async r=>{await pause.promise;await missing(r)});
+  await page.route(changes.missing||bundle,async r=>{await pause.promise;await missing(r)});
   try {
     await page.goto('/',{waitUntil:'commit'});
     await first(page).fill(name);
     await second(page).fill(topic);
+    if(changes.missing)await first(page).evaluate(field=>{window.typedField=field});
   } finally {pause.resolve()}
   await expect(again(page)).toBeVisible();
   expect([checks,lists,writes]).toEqual([1,0,0]);
@@ -94,6 +95,52 @@ test('an explicit failure and a pending dependency preserve both fields on a man
   }finally{gate.resolve()}
 });
 
+// The head and the error listener do not necessarily arrive together.
+// A real, interrupted module fetch must be recognized before window.load.
+test('recover from an early disconnect during a streamed document without waiting for the entry',async({page,baseURL})=>{
+  const {createServer}=await import('node:http');
+  const html=await (await page.request.get('/')).text();
+  const cut=html.indexOf('<style data-pi-base');
+  expect(cut).toBeGreaterThan(html.indexOf('rolldown-runtime-'));
+  const lost=Promise.withResolvers(),gate=Promise.withResolvers();
+  let visits=0,entries=0,runtimes=0,checks=0,lists=0;
+  const listener=createServer(async(req,res)=>{
+    if(req.url!=='/'){res.writeHead(404).end();return}
+    res.writeHead(200,{'content-type':'text/html;charset=utf-8'});
+    if(++visits>1){res.end(html);return}
+    res.write(html.slice(0,cut));
+    await lost.promise;
+    res.end(html.slice(cut));
+  });
+  await new Promise(resolve=>listener.listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+listener.address().port;
+  page.on('requestfailed',req=>{
+    if(req.url().includes('/rolldown-runtime-'))setTimeout(lost.resolve,200);
+  });
+  await page.route('**/*',async route=>{
+    const url=new URL(route.request().url());
+    if(url.origin!==origin)return route.abort();
+    if(url.pathname==='/')return route.continue();
+    if(url.pathname==='/api/workspace-session'){checks++;return route.fulfill({json:guest})}
+    if(url.pathname==='/api/spaces'){lists++;return route.fulfill({json:empty})}
+    if(url.pathname.startsWith('/api/')||route.request().method()!=='GET')return route.abort();
+    if(url.pathname.includes('/rolldown-runtime-')&&++runtimes===1)return route.abort('connectionfailed');
+    if(url.pathname.includes('/index-')&&++entries===1){await gate.promise;return route.abort().catch(()=>{})}
+    const response=await page.request.get(new URL(url.pathname+url.search,baseURL).href);
+    await route.fulfill({response}).catch(()=>{});
+  });
+  try{
+    await page.goto(origin,{waitUntil:'commit'});
+    await expect(page.locator('#pi-create-space')).toBeVisible({timeout:10000});
+    await first(page).fill(name);
+    await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeEnabled();
+    expect({visits,runtimes,entries,checks,lists}).toEqual({visits:2,runtimes:2,entries:2,checks:1,lists:1});
+  }finally{
+    lost.resolve();gate.resolve();
+    listener.closeAllConnections();listener.close();
+  }
+});
+
 test('a missing startup chunk before typing gets a single automatic retry',async({page})=>{
   let hits=0,loads=0,lists=0;
   page.on('request',r=>{
@@ -111,6 +158,8 @@ test('a missing startup chunk before typing gets a single automatic retry',async
 test('a missing startup chunk preserves multiline text only in a newly verified empty guest tab',async({page,context})=>{
   const state=await prepare(context,page);
   await expect(again(page)).toBeInViewport();
+  await expect(again(page)).toHaveCSS('background-color','rgb(40, 80, 121)');
+  await expect(page.locator('#pi-bootstrap-retry')).not.toHaveCSS('background-color','rgb(40, 80, 121)');
   const next=context.waitForEvent('page');
   await again(page).click();
   const target=await next;
@@ -237,6 +286,116 @@ test('a blocked new tab leaves the only copy editable, and a changed owner canno
   await page.evaluate(()=>{window.open=()=>{throw Error('unexpected retry')};localStorage.setItem('pi-anonymous-workspace','changed-between-tabs')});
   await again(page).click();
   expect(state()).toEqual({checks:1,lists:0,writes:0,navigations:['/']});
+});
+
+// A missing route component, unlike the recovery bundle itself, mounts
+// React's error boundary and detaches the original server-rendered fields.
+const shell=/\/workspace-shell-[\w-]+\.js(?:\?.*)?$/;
+test('the route error boundary keeps both original fields for an explicit safe retry',async({context,page})=>{
+  const state=await prepare(context,page,{missing:shell});
+  await expect(page.getByRole('heading',{name:'工作区未能载入'})).toBeVisible();
+  await expect(first(page)).toHaveValue(name);
+  await expect(second(page)).toHaveValue(topic);
+  expect(await page.evaluate(()=>window.typedField===document.querySelector('#pi-first-draft input'))).toBe(true);
+  await expect(again(page)).toBeInViewport();
+  const next=context.waitForEvent('page');
+  await again(page).click();
+  const target=await next;
+  await expect(first(target)).toHaveValue(name);
+  await expect(second(target)).toHaveValue(topic);
+  await expect(first(page)).toHaveValue(name);
+  await expect(second(page)).toHaveValue(topic);
+  expect(await target.evaluate(()=>opener===null)).toBe(true);
+  expect(state()).toEqual({checks:2,lists:1,writes:0,navigations:['/','/']});
+});
+
+test('a replacement account cannot receive text kept by the route error boundary',async({context,page})=>{
+  const state=await prepare(context,page,{missing:shell,user:{mode:'account',signedIn:true}});
+  const next=context.waitForEvent('page');
+  await again(page).click();
+  const target=await next;
+  await expect(page.getByText(/未带入文字/)).toBeVisible();
+  await expect(first(target)).toHaveValue('');
+  await expect(second(target)).toHaveValue('');
+  await expect(second(page)).toHaveValue(topic);
+  expect(state().writes).toBe(0);
+});
+
+test('a change in another tab removes the retained route draft without submission',async({context,page})=>{
+  const state=await prepare(context,page,{missing:shell});
+  const tab=await context.newPage();
+  await tab.goto('/privacy',{waitUntil:'domcontentloaded'});
+  await tab.evaluate(()=>localStorage.setItem('pi-anonymous-workspace','new-guest-changed-fixture'));
+  await expect(again(page)).not.toBeVisible();
+  await expect(page.getByRole('button',{name:'重新加载',exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>window.typedField.value)).toBe('');
+  expect(state()).toEqual({checks:1,lists:0,writes:0,navigations:['/','/privacy']});
+});
+
+test('a delayed site icon and pending workspace do not turn completed script preloads into reloads',async({page})=>{
+  let visits=0,checks=0,lists=0;
+  page.on('request',r=>{
+    if(r.isNavigationRequest())visits++;
+    const path=new URL(r.url()).pathname;
+    if(path==='/api/workspace-session')checks++;
+    if(path==='/api/spaces')lists++;
+  });
+  const gate=Promise.withResolvers();
+  const hold=async r=>{await gate.promise;await r.continue().catch(()=>{})};
+  await page.route('**/pi-research-mark.png',hold);
+  await page.route(shell,hold);
+  try{
+    await page.goto('/',{waitUntil:'commit'});
+    await first(page).fill(name,{timeout:7000});
+    expect(await first(page).evaluate(f=>!f.form)).toBe(true);
+    expect([visits,checks,lists]).toEqual([1,1,0]);
+  }finally{gate.resolve()}
+  await expect(page.locator('#pi-create-space')).toBeVisible();
+  await expect(first(page)).toHaveValue(name);
+  expect([visits,checks,lists]).toEqual([1,1,1]);
+});
+
+for (const firstFailure of ['recovery','workspace-shell']) test('a failure in a different module after '+firstFailure+' gets a manual retry',async({page})=>{
+  const blocked=[];
+  // A new release has different chunk URLs. Give the second document a
+  // distinct set of names, including imports, so a warm module cannot
+  // satisfy the next deliberately missing URL from WebKit's memory cache.
+  const aliases=new Map();
+  const secondBuild=body=>body.replace(/([\w-]+)-([\w-]{8})\.js\b/g,(name,stem,hash)=>{
+    const alias=stem+'-'+(hash[0]==='A'?'B':'A')+hash.slice(1)+'.js';
+    aliases.set(alias,name);
+    return alias;
+  });
+  let visits=0;
+  await page.route('**/*',async r=>{
+    const req=r.request(),url=new URL(req.url());
+    if(req.isNavigationRequest()){
+      if(++visits!==2)return r.continue();
+      const response=await r.fetch();
+      return r.fulfill({response,body:secondBuild(await response.text())});
+    }
+    if(!url.pathname.startsWith('/_next/static/chunks/')||req.method()!=='GET')return r.continue();
+    const name=url.pathname.split('/').at(-1);
+    const file=name.startsWith('recovery-')?'recovery':name.startsWith('workspace-shell-')?'workspace-shell':'';
+    if(file&&visits===(firstFailure===file?1:2)){
+      blocked.push(file);return missing(r);
+    }
+    const original=aliases.get(name);
+    if(!original)return r.continue();
+    url.pathname='/_next/static/chunks/'+original;
+    const response=await r.fetch({url:url.href});
+    await r.fulfill({response,body:secondBuild(await response.text())}).catch(()=>{});
+  });
+  await page.goto('/',{waitUntil:'commit'});
+  await expect.poll(()=>new Set(blocked).size,{timeout:8000}).toBe(2);
+  const manual=page.getByRole('button',{name:/^(重新加载|刷新页面)$/});
+  await expect(manual).toBeVisible({timeout:6000});
+  // Wait past the delayed auto-reload guard on the second page.
+  await page.waitForTimeout(950);
+  expect(visits).toBe(2);
+  await manual.click();
+  await expect(page.locator('#pi-create-space')).toBeVisible();
+  expect(visits).toBe(3);
 });
 
 // The server may be reachable, but not answering the first list request.

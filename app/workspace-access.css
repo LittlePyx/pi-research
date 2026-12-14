@@ -116,3 +116,9 @@
 .pi-workspace-welcome .pi-list-delayed{display:flex;align-items:center;gap:10px;justify-content:space-between}
 .pi-workspace-welcome .pi-list-delayed button{flex:none;min-width:76px;min-height:44px;padding:6px 9px;background:#f5f8fc;border:1px solid #cbd7e4;border-radius:8px;color:#234b76;font:inherit;font-weight:600;cursor:pointer}
 .pi-workspace-welcome .pi-list-delayed button:hover{background:#eaf1f8}
+/* If a draft can be recovered, give that action priority over a reload. */
+@media(min-width:325px){.pi-welcome-layout .pi-welcome-heading[role=status]+div{margin-top:18px}}
+#pi-first-draft .pi-list-delayed button{color:white;background:#285079;border-color:#285079}
+#pi-first-draft .pi-list-delayed button:hover:not(:disabled){background:#1e4164}
+.pi-welcome-layout:has(#pi-first-draft:not([hidden]) .pi-list-delayed button:not([hidden])) #pi-bootstrap-retry{background:transparent;color:#285079;border:1px solid #b9c8d9}
+.pi-welcome-layout:has(#pi-first-draft:not([hidden]) .pi-list-delayed button:not([hidden])) #pi-bootstrap-retry:hover{background:#eaf1f8}
