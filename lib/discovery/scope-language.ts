@@ -1,3 +1,5 @@
+import { namesExplicitBound } from "./bound-direction.ts";
+
 // Discovery, prioritization and verification share one interpretation of
 // positive requirements. Keep the user's original wording for the reviewer.
 const requestZh=/找|推荐(?!系统|算法|模型|机制|技术|服务)|请(?:列出|提供|筛选|搜索|检索|给我)|想(?:看|要|了解)|(?:只|仅)(?:看|要|限|收录|关注|考虑|接受|推荐)|要求|重建|检出|探测到|测得|检测到|训练(?:时|中)|必须|需要|给出|证明|通过|比较|测量|研究问题|实测|至少|不少于|不低于|至多|不超过/u;
@@ -5,11 +7,14 @@ const requestEn=/\b(?:find|recommend|prove|show me|looking for|(?:i|we) (?:need|
 // Compact research queries often omit "find". An explicit cutoff, result
 // type or evaluation split is still a condition to be evidenced.
 const specified=/定量结果|图未(?:参与|用于)训练|相对误差|收敛(?:保证|率|界)|(?:留出|未(?:曾)?见(?:过)?|未(?:参与|用于)训练)(?:的)?(?:整张)?图(?!片|像|形)|(?:训练集以外|独立测试集).{0,22}(?:评估|测试)|\b(?:held[- ]out|excluded from training|not (?:seen|present|used) (?:at|during|in|for) training|test(?:ed|ing)? on|convergence (?:rates?|bounds?|guarantees?))\b/iu;
+// People often enter a desired result as a noun phrase instead of a
+// command. An explicit bound or guarantee still needs its own citation.
+const namedResult = /\b(?:measuring|convergence results?|coverage guarantees?|sufficient conditions? for|a (?:posteriori|priori) error (?:analysis|estimat(?:es?|ion|ors?))|(?:experimental|observational|reporting) evidence (?:for|of))\b|收敛结果|覆盖(?:率)?保证|充分条件|(?:后验|先验)误差(?:估计|分析)|(?:观测|实验)证据/iu;
 const cutoff=/(?:至少|至多|达到|超过|大于|小于|低于|高于|少于|不(?:超|低于|高于)|[<>]=?|[≥≤]|\b(?:over|under|above|below|less than|more than|at most|within|maximum|higher than|lower than))\s*\d|\b\d+(?:\.\d+)?\s*[%\w-]{0,12}(?: \w+){0,2} or (?:less|more|fewer|higher|lower)\b/iu;
 const limitStart=/^(?:至少|至多|不少于|不低于|不超过|不得超过|上限|下限|[<>]=?|[≥≤]|(?:at (?:least|most)|minimum|maximum|no (?:less|more|fewer) than)\b)/iu;
 const waived=/^(?:不是必须(?:的)?|非必须(?:的)?|非硬性(?:条件|要求)|(?:it )?(?:(?:is|are) )?not (?:required|mandatory|necessary)|(?:optional|if available))[.。]?$/iu;
 const independence=/^(?:无[须需]|不需要|不用).{0,80}(?:的(?:方法|算法|模型|系统|方案|工具|研究|实验|论文|技术)|即可|就能|也能|仍能)/u;
-const ancillary=/^(?:无[须需]|不需要|不用)(?:开源|重复实验|发表|发布|提供|给出|包括|对比|比较|附带|列出|有|限定|公开|说明|误差界|上界|数据集|代码|论文|综述|手稿)/u;
+const ancillary=/^(?:无[须需]|不需要|不用)(?:开源|重复实验|发表|发布|提供|给出|包括|对比|比较|附带|列出|有|限定|公开|说明|误差界|[上下]界|[上下]限(?!制|定)|数据集|代码|论文|综述|手稿)/u;
 const optionalTail=/^[^,，]{1,76}(?:不是(?:必须(?:的)?|硬性(?:条件|要求))|可选|\b(?:is|are) (?:optional|not required|not mandatory))[.!]?$/iu;
 const explicitOrder=/^(?:要(?:有|求|给出|提供|比较|包含|在|用)|需(?:有|提供|比较|给出|在|覆盖|用)|include\b)|\b(?:is|are) (?:required|mandatory)\b|\bmust\b|必须/iu;
 const optional=/^(?:优先|偏好|最好|希望尽量|不(?:排除|强制|要求|强求)|no need (?:for|to)\b|(?:i |we )?prefer(?:ably|red)?\b|ideally\b|if possible\b|(?:do not|don't|never) (?:exclude|require)\b)/iu;
@@ -61,7 +66,8 @@ function parts(scope:string) {
 export function requiredScopeClauses(scope="") {
   const clauses=parts(scope).filter(c=>c.kind!=="optional");
   if (!/[?？]/u.test(scope) && !clauses.some(({text,kind})=>kind!=="topic" ||
-    requestZh.test(text) || requestEn.test(text) || specified.test(text) || cutoff.test(text) || inlineExclusion.test(text))) return [];
+    requestZh.test(text) || requestEn.test(text) || specified.test(text) || namedResult.test(text) ||
+    namesExplicitBound(text) || cutoff.test(text) || inlineExclusion.test(text))) return [];
   return [...new Set(clauses.map(c=>c.text).filter(text=>text.length>=3 || (text.length===2 && /\p{Script=Han}/u.test(text))))];
 }
 

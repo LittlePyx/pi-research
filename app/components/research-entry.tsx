@@ -43,7 +43,7 @@ function checkedResult(value:unknown, requireGoal=false):Result {
 export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations,todayCovers,livePapers=[],liveJobId,scanState,pendingFullReviews=0,firstScanPrompt}: {
  scanState?:"idle"|"running"|"error";
  pendingFullReviews?:number;
- firstScanPrompt?:ReactNode;
+ firstScanPrompt?:{actions?:ReactNode;notice?:ReactNode}|null;
  spaceId:string;spaceName?:string;fieldDescription?:string;locale:'zh'|'en';demo:boolean;refreshKey:string;scanStatus:string;blocked:string;
  onDiscover:()=>void;onRead:(id:string,task?:{trackId:string;question:string})=>void;onRoute:(id:string)=>void;onSaved:()=>void;onReadingList:(ids:string[])=>void;
  resume:{id:string;title:string;readingNote:string}|null;onProgress:()=>void;
@@ -219,7 +219,12 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  if(mode==="discovery")return goal&&!demo?<ProblemDiscovery key={spaceId+goal.id} spaceId={spaceId} problemId={goal.id} locale={locale} onRead={readPaper} expanded/>:null;
  // Keep active question actions above live progress and older unread items
  // when there is no current issue. An automated scan can start mid-click.
- const questionFirst=mode==="home"&&published&&!archived&&goal&&!digestPapers.length;
+ const emptyEdition=!taskBriefError&&!digestPapers.length&&(!pendingFullReviews||currentBrief);
+ // The question request may finish during a press. Keep first-use actions
+ // above both possible results (saved question or field controls).
+ const returnActions=published&&!briefLoading&&emptyEdition&&!archived&&!emptyReview&&
+   scanState!=="running"&&scanState!=="error"&&firstScanPrompt?.actions;
+ const questionFirst=mode==="home"&&published&&!archived&&goal&&!digestPapers.length&&!returnActions;
  const questionControls=<div className="pi-today-question">
     <header><div><h2 ref={questionHeading} tabIndex={-1}>{zh?'研究问题':'Research question'}</h2>
       {goal&&!editing&&(!topic||mode!=='home'||removing)&&<p className="pi-question-title"><MathText inline>{goal.question}</MathText></p>}</div>
@@ -266,6 +271,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       </button>
       {currentBrief&&<small>{zh?"下方显示上次发布的快报。":"The last published edition follows."}</small>}
     </div>}
+    {returnActions}
     <ResearchBulletin locale={locale} compact
       field={fieldHeader&&(!archived||savedScope)?{scope:savedScope?.description?.trim()||fieldDescription?.trim()||spaceName,
         action:fieldEdition&&!archived&&<button ref={addButton} type="button" onClick={startDraft}>
@@ -288,7 +294,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       })}
       topic={topic} deck={deck} onRead={readPaper} onEvidence={usingTaskReadings?showEvidence:undefined}/>
     {published?(briefLoading?<p role="status">{zh?'正在读取已发布快报…':'Loading the published edition…'}</p>:
-      !taskBriefError&&!digestPapers.length&&(!pendingFullReviews||currentBrief)&&(
+      emptyEdition&&(
         !archived&&scanState==="running"?<div className="pi-digest-empty pi-review-result" role="status">
           <strong>{scanStatus||(zh?"正在检索和评审":"Searching and reviewing")}</strong>
           <p>{zh?"首篇通过核验后会自动显示，无需刷新。":"The first verified paper will appear here automatically."}</p>
@@ -307,7 +313,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
             {emptyLibraryAction?(zh?"查看论文库":"Open library"):(zh?"查看发现进度":"View discovery progress")} →
           </button>
         </div>:
-        !archived&&firstScanPrompt!==undefined?firstScanPrompt:
+        !archived&&firstScanPrompt!==undefined?firstScanPrompt?.notice:
         <p className="pi-digest-empty">{archived?(zh?'这期快报暂未找到。':'This edition was not found.'):blocked||
           (zh?'点击「扫描新文献」开始检索。通过核验的论文会在这里显示。':'Choose Scan for papers to start. Verified papers will appear here.')}</p>))
       :readError||!result?<p role="status">{readError?(zh?'问题关联暂未核对，推荐稍后显示。':'Question links could not be verified. Recommendations will appear when available.'):(zh?'正在整理已有阅读…':'Loading saved readings…')}</p>:

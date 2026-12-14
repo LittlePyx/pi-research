@@ -218,8 +218,21 @@
 .pi-review-result small { display:block; font-variant-numeric:tabular-nums; }
 .pi-review-result button { display:inline-flex; align-items:center; min-height:44px; padding:0; background:transparent; border:0; color:#0e615e; font-weight:600; cursor:pointer; }
 .pi-review-result button:hover { text-decoration: underline; text-underline-offset:4px; }
-.pi-first-return button.pi-first-primary { background:#285079; color:#fff; padding:0 1rem; margin-top:.5rem; border-radius:8px; }
-.pi-first-return button.pi-first-primary:disabled { background:#58728c; cursor:default; }
+.pi-return-actions { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:.55rem; }
+.v2-app.pi-workspace.pi-product .pi-return-actions button[type="button"] {
+  display:inline-flex; align-items:center; justify-content:center; min-height:44px;
+  margin:0; padding:.5rem .9rem; max-width:100%; border-radius:8px;
+  font-family:system-ui,sans-serif; border:1px solid #c7d4e2;
+}
+.v2-app.pi-workspace.pi-product .pi-return-actions button.pi-first-primary {
+  width:10.5em; background:#285079; color:#fff; border-color:transparent;
+}
+.v2-app.pi-workspace.pi-product .pi-return-actions:lang(zh) button.pi-first-primary { width:8.5em; }
+.pi-return-actions button:focus-visible { outline:2px solid #346eae; outline-offset:2px; }
+@media(max-width:540px) {
+  .pi-return-actions button { flex:1 1 100%; }
+}
+.v2-app.pi-workspace.pi-product .pi-return-actions button.pi-first-primary:disabled { background:#58728c; cursor:default; }
 .pi-field-resume small { display:block; margin-top:8px; font-size:13px !important; color:var(--pi-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media(max-width:700px) {
  .pi-home-next-action { flex-direction:column; align-items:stretch; gap:14px; }

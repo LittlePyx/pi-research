@@ -1,3 +1,5 @@
+import { cleanBoundText as clean, oppositeBound } from "./bound-direction.ts";
+
 // "A matching lower bound" can mean a tight estimate. It does not on
 // its own identify the graph matching problem. Do not block an algorithm
 // about matchings that also happens to describe the tightness of a result.
@@ -5,7 +7,6 @@ const maximum = /\bmaximum(?:[- ](?:cardinality|weight(?:ed)?|bipartite|graph)){
 const maximal = /\bmaximal(?:[- ](?:bipartite|graph))?[- ]matchings?\b|极大匹配/iu;
 const graph = /\b(?:graph|bipartite|perfect|weight(?:ed)?|induced|approximate)[- ]matchings?\b|\bmatching (?:problem|algorithm)s?\b|图匹配|二分图匹配|完美匹配/iu;
 const comparison = /\bmatching[- ](?:(?:space|time|memory)[- ])?(?:(?:upper|lower)(?:[- ]and[- ](?:upper|lower))?[- ])?(?:(?:space|time|memory)[- ])?bounds?\b/giu;
-const clean = (text:string) => text.normalize("NFKC").replace(/[‐‑–—]/gu,"-").replace(/\s+/g," ");
 
 export function graphMatching(scope:string) {
   return maximum.test(scope) || maximal.test(scope) || graph.test(scope);
@@ -49,12 +50,13 @@ function passBound(s:string, document:string) {
 }
 
 export function boundConflict(document:string, claim:string, citations:string[]) {
-  if (!citations.length || !claim || !/matchings?|bounds?|匹配|下界/iu.test(claim)) return false;
+  if (!citations.length || !claim || !/matchings?|bounds?|limits?|匹配|[上下][界限]/iu.test(claim)) return false;
   const target = clean(claim);
+  const rows = citations.filter(Boolean).map(clean);
+  if (oppositeBound(target,rows)) return true;
   if (notClaimed.test(target)) return false;
   const graphTarget = graphMatching(target);
   if (!graphTarget && !lower.test(target)) return false;
-  const rows = citations.filter(Boolean).map(clean);
   const quotes = rows.join(". ");
   if (graphTarget) {
     if (maximum.test(target) !== maximal.test(target) && !namesMatchingProblem(target,quotes) &&

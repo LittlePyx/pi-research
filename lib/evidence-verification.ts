@@ -1,3 +1,4 @@
+import { ambiguousBoundQuote } from "./discovery/bound-direction.ts";
 import { boundConflict } from "./discovery/algorithm-bounds.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
 import { nullFindingGuard } from "./discovery/null-finding.ts";
@@ -168,6 +169,9 @@ export function sanitizeEvidenceVerificationDraft(
       ? evidenceTexts.filter(text => text.toLowerCase().includes(normalizedQuote)) : [rawIdEvidence];
     const contexts = numberedEvidence ? [passage] : documents.map(text=>citedResult(text,evidenceQuote));
     const excerpt = measurementExcerpt(passage,evidenceQuote);
+    const fact = factFields.find(name=>name===field);
+    const statements = fact && options.factDraft
+      ? [claimExcerpt, options.factDraft[`${fact}Zh`] || "", options.factDraft[`${fact}En`] || ""] : [claimExcerpt];
     const quoteVerified = (numberedEvidence
       ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
       : !evidenceId && normalizedQuote.length >= 8 && contexts.length > 0)
@@ -175,6 +179,7 @@ export function sanitizeEvidenceVerificationDraft(
       && !documents.some(text=>ambiguousErrorQuote(text,evidenceQuote))
       && (excerpt===passage || supportedErrorBars(claimExcerpt,[excerpt]))
       && (numberedEvidence || contexts.every(text=>supportedErrorBars(claimExcerpt,[text])))
+      && !documents.some(text=>ambiguousBoundQuote(text,evidenceQuote,statements,documents.length>1))
       && !boundConflict(abstractText,claimExcerpt,contexts)
       && !observationConflict(abstractText,claimExcerpt,contexts);
     if(quoteVerified && verdict!=="unsupported") {

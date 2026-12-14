@@ -4273,7 +4273,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     setLibraryAddSpace(activeSpace.id);
   }}>{locale==="zh"?"添加已有论文":"Add a paper"}</button>;
   const firstScanButton=<button type="button" className="pi-first-primary"
-    aria-describedby={showCreatedSpace?"pi-first-context":undefined}
+    aria-describedby="pi-first-context"
     {...(needsFirstModel?dialogButton:{})}
     disabled={modelConnectionState==="checking"||(!needsFirstModel&&(!monitor||monitorLoadFailed||monitoring||analysisBudgetBlocked||manualCooldownBlocked))}
     onClick={()=>{if(needsFirstModel){setMobileNav(false);setModelSettingsOpen(true)}else void runManualMonitor()}}>
@@ -4281,13 +4281,15 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       needsFirstModel?(locale==="zh"?"设置扫描模型":"Set up a model"):(locale==="zh"?"开始首次扫描":"Start first scan")}</button>;
   const firstScanPrompt=showCreatedSpace?null:
     awaitingFirstScan&&monitor&&!monitorLoadFailed&&monitor.automation?.dailySearchEnabled===true&&todayDiscoveryState==="idle"&&modelAvailable
-      ?<p className="pi-digest-empty">{locale==="zh"?"自动搜索已开启。首篇通过核验后会在这里显示。":"Automatic search is on. The first verified paper will appear here."}</p>:
+      ?{notice:<p className="pi-digest-empty">{locale==="zh"?"自动搜索已开启。首篇通过核验后会在这里显示。":"Automatic search is on. The first verified paper will appear here."}</p>}:
     awaitingFirstScan&&monitor&&!monitorLoadFailed&&!automaticSearchSelected&&todayDiscoveryState==="idle"
-      ?<div className="pi-digest-empty pi-review-result pi-first-return">
-        <p>{firstScanDescription}</p>
-        {firstScanButton}
-        {manualPaperButton}
-      </div>:undefined;
+      ?{actions:<div className="pi-digest-empty pi-review-result pi-first-return">
+        <div className="pi-return-actions">
+          {firstScanButton}
+          {manualPaperButton}
+        </div>
+        <p id="pi-first-context">{firstScanDescription}</p>
+      </div>}:undefined;
 
   const checkTodayMonitor = useEffectEvent(() => {
     if (monitoring || monitorActionRef.current.has(activeSpace.id) || monitorSpaceRef.current !== activeSpace.id) return;
