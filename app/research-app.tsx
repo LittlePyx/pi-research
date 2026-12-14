@@ -1967,7 +1967,7 @@ function ResearchSynthesisWorkbench({
   reviewStages: Record<string, string|null|undefined>;
 }) {
   const zh = locale === "zh";
-  const ready = synthesis && synthesis.statements.length > 0 && ["ready", "partial", "generating"].includes(synthesis.status);
+  const ready = synthesis && !synthesis.stale && synthesis.statements.length > 0 && ["ready", "partial", "generating"].includes(synthesis.status);
   const failure = stage ? "" : error || synthesis?.error || "";
   const awaitingSummary = !stage && synthesis?.status === "generating";
   const incomplete = /^(?:Generation returned an incomplete result|Pi returned an incomplete synthesis|Pi returned an incomplete bilingual synthesis)/.test(failure);
@@ -1997,9 +1997,12 @@ function ResearchSynthesisWorkbench({
     <div className="pi-route-synthesis-head" data-ready={Boolean(ready)}>
       {!ready && <p className="pi-route-synthesis-intro">{zh ? "看多篇论文有哪些共同发现、结论在什么条件下成立、还缺什么证据。每条都能查出处。" :
         "See what the papers agree on, which conditions matter, and what evidence is missing. Each finding links to its sources."}</p>}
+      {synthesis?.stale && !stage && !awaitingSummary && <p className="pi-route-inline-status" role="status">
+        {zh ? "论文材料已变化或引文不完整，旧版小结已停用。" : "The sources changed or citations are incomplete. The previous summary is no longer in use."}
+      </p>}
       {awaitingSummary && <button type="button" className="pi-route-control" onClick={onRetryRead}>{zh ? "刷新进度" : "Refresh progress"}</button>}
       {synthesis?.canGenerate && !stage && !awaitingSummary && !failure && <button type="button" className="pi-route-control" onClick={onRefresh}>
-        {ready ? (zh ? "更新" : "Update") : (zh ? "生成论文小结" : "Summarize papers")}
+        {ready ? (zh ? "更新" : "Update") : synthesis.stale ? (zh ? "重新生成论文小结" : "Regenerate summary") : (zh ? "生成论文小结" : "Summarize papers")}
       </button>}
     </div>
     {stage && <p className="pi-route-inline-status" role="status"><InterfaceIcon name="loading" />
@@ -2024,7 +2027,7 @@ function ResearchSynthesisWorkbench({
     {ready ? <SynthesisReading synthesis={synthesis} locale={locale} figureSpaceId={figureSpaceId} onScanGap={onScanGap} /> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
       <SynthesisPreparation reviewStages={reviewStages} papers={synthesis.preparation || []} available={synthesis.availablePaperCount}
         locale={locale} onPaper={onPaper} onMaterials={onMaterials} /> :
-      !failure && <p className="pi-route-inline-status">{zh ? "尚未生成小结。" : "No summary has been generated yet."}</p>)}
+      !failure && !synthesis.stale && <p className="pi-route-inline-status">{zh ? "尚未生成小结。" : "No summary has been generated yet."}</p>)}
     {!synthesis && !stage && !failure && <p className="pi-route-inline-status">{zh ? "暂无已保存的小结。" : "There is no saved summary yet."}</p>}
     {stage !== "reading" && <nav className="pi-synthesis-actions" aria-label={zh ? "继续探索这条路线" : "Explore this route further"}>
       {savedQuestion && <p><strong>{zh ? "我的研究问题" : "My research question"}</strong> · <MathText inline>{savedQuestion}</MathText></p>}
@@ -2490,6 +2493,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const paperActions=useActionDisclosure();
   const [askContext, setAskContext] = useState<{trackId?: string; routePaperId?: string; paperId?: string; evidenceView?: "progress"}>({});
   const [askError, setAskError] = useState("");
+  const [staleQuestionTrack, setStaleQuestionTrack] = useState("");
   const askRequest = useRef(0);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
@@ -3613,7 +3617,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         if (cancelled) return;
         setResearchSynthesis(data.synthesis);
         const repairPreviousOutput = data.synthesis.status === "error" && data.synthesis.error === "Pi returned an incomplete synthesis";
-        const shouldGenerate = data.synthesis.canGenerate && (data.synthesis.status === "empty" || data.synthesis.stale || repairPreviousOutput);
+        const shouldGenerate = data.synthesis.canGenerate && !data.synthesis.stale && (data.synthesis.status === "empty" || repairPreviousOutput);
         const attemptKey = `${spaceId}:${trackId}:${data.synthesis.availableClaimCount}:${data.synthesis.updatedAt || "new"}`;
         if (!shouldGenerate || synthesisAutoAttemptRef.current.has(attemptKey)) return;
         synthesisAutoAttemptRef.current.add(attemptKey);
@@ -4151,6 +4155,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     event?.preventDefault();
     if (demo || !question.trim() || asking) return;
     const requestNumber = ++askRequest.current;
+    setStaleQuestionTrack("");
     setAsking(true);
     setAskError("");
     setAnswer("");
@@ -4177,6 +4182,12 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     } catch (error) {
       if (requestNumber !== askRequest.current) return;
       const code = error instanceof Error ? error.message : "request_failed";
+      const changedSummary = code === "context_unavailable" && askContext.evidenceView === "progress";
+      if (changedSummary && askContext.trackId === selectedResearchRouteId) {
+        setStaleQuestionTrack(askContext.trackId || "");
+        setResearchSynthesis(null);
+        setSynthesisReadRevision(value => value + 1);
+      }
       const messages: Record<string, [string,string]> = {
         model_unconfigured: ["尚未配置模型，请打开模型设置。", "Configure a model in model settings."],
         credential_invalid: ["模型凭据未通过验证，请检查模型设置。", "Check the credential in model settings."],
@@ -4184,7 +4195,9 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         daily_limit: ["今日问答额度已用完，请明天再试。", "Today's question allowance is used. Try tomorrow."],
         provider_busy: ["模型服务繁忙，请稍后重试。", "The model service is busy. Try again shortly."],
         timeout: ["本次回答超时，问题已保留，可以重试。", "The request timed out. Your question is retained; retry."],
-        context_unavailable: ["对应研究材料已变化，请重新打开论文后提问。", "The research context changed. Reopen the paper and ask again."],
+        context_unavailable: changedSummary
+          ? ["论文小结的依据已变化。问题已保留，请回到研究进展核对最新材料。", "The sources behind this summary changed. Your question is saved here. Check the latest research progress."]
+          : ["对应研究材料已变化，请重新打开论文后提问。", "The research context changed. Reopen the paper and ask again."],
         session_expired: ["当前会话已失效，请刷新页面后重试。", "Your session expired. Refresh and retry."],
         empty_response: ["模型没有返回可显示的回答，请重试。", "The model returned no answer. Please retry."],
       };
@@ -5093,7 +5106,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const askAboutResearchRoute = (thread: ResearchTrack, focus: "assessment" | "gap" | "agenda" | "follow-up" = "assessment") => {
     askRequest.current++;
     setAsking(false);
-    setAskContext({trackId:thread.id, ...(focus === "follow-up" && researchSynthesis?.statements.length ? { evidenceView: "progress" as const } : {})});
+    const followUp = focus === "follow-up" && !researchSynthesis?.stale && Boolean(researchSynthesis?.statements.length);
+    setAskContext({trackId:thread.id, ...(followUp ? { evidenceView: "progress" as const } : {})});
     setAskError("");
     setAnswer("");
     const title = locale === "zh" ? thread.titleZh : thread.titleEn;
@@ -5102,7 +5116,10 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       : focus === "agenda"
         ? (locale === "zh" ? `请把“${title}”当前的关键机会、观察信号和证据缺口拆成一个可执行的研究议程，并明确每一步应核对哪些论文证据。` : `Turn the current opportunity, watch signal, and evidence gap for “${title}” into an actionable research agenda with paper evidence to verify at every step.`)
         : (locale === "zh" ? `请基于“${title}”路线中的真实论文解释当前判断、关键机会和主要不确定性，并明确区分已确认纳入的论文、路线参考材料与已完成书目和摘要证据核对的推荐。` : `Explain the current assessment, key opportunity, and main uncertainty for “${title}” using its real papers, separating confirmed route papers, route reference material, and recommendations that passed bibliographic and abstract evidence checks.`);
-    setQuestion(focus === "follow-up" ? "" : focusPrompt);
+    if (!(followUp && staleQuestionTrack === thread.id && askContext.trackId === thread.id)) {
+      setQuestion(focus === "follow-up" ? "" : focusPrompt);
+    }
+    setStaleQuestionTrack("");
     setAskOpen(true);
   };
 
@@ -6989,7 +7006,11 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
             <DraftRecovery key={sessionDraftKey(user.userId, activeSpace.id, "ask")} storageKey={sessionDraftKey(user.userId, activeSpace.id, "ask")} current={JSON.stringify({ question, context: askContext })} base="" locale={locale} onRestore={value => { try { const draft = JSON.parse(value); if (typeof draft.question === "string" && draft.context && Object.entries(draft.context).every(([key, id]) => key === "evidenceView" ? id === "progress" : ["paperId", "trackId", "routePaperId"].includes(key) && typeof id === "string")) { setQuestion(draft.question); setAskContext(draft.context); } } catch { setAskError(locale === "zh" ? "草稿暂时无法读取" : "Draft unavailable"); } }} /><form onSubmit={submitQuestion}><textarea aria-label={locale === "zh" ? "向 Pi 提问" : "Your question for Pi"} value={question} onChange={(event) => { setQuestion(event.target.value); if (!writeSessionDraft(sessionDraftKey(user.userId, activeSpace.id, "ask"), "", JSON.stringify({ question: event.target.value, context: askContext }))) setAskError(locale === "zh" ? "无法暂存问题，请在离开前复制保留。" : "Draft storage unavailable. Copy your question before leaving."); }} placeholder={t.askExample} /><div><span className={"v2-space-avatar tiny " + activeSpace.accent}>{initials(activeSpace.name)}</span><small>{activeSpaceTitle} · {activeSpace.memberName}</small><button type="submit" disabled={demo || !question.trim() || asking}>{asking ? "···" : t.send + " ↑"}</button></div></form>
             {asking && <div className="v2-thinking"><InterfaceIcon name="loading" className="pi-state-mark" /><p>{t.thinking}<i><b /><b /><b /></i></p></div>}
             {(askContext.trackId || askContext.paperId) && <p className="pi-ask-context">{locale === "zh" ? "当前关联：" : "Attached: "}<MathText>{askContext.paperId ? (historyPapers.find(paper => paper.id === askContext.paperId)?.title || (selectedMonitorPaper?.id === askContext.paperId ? selectedMonitorPaper.title : (locale === "zh" ? "所选论文" : "Selected paper"))) : (() => { const route = researchMap.tracks.find(track => track.id === askContext.trackId); const paper = route?.papers.find(item => item.id === askContext.routePaperId); return paper?.title || (route ? locale === "zh" ? route.titleZh : route.titleEn : locale === "zh" ? "所选路线" : "Selected route"); })()}</MathText> <button type="button" disabled={asking} onClick={attachCurrentAskContext}>{locale === "zh" ? "改用当前页面" : "Use current page"}</button> <button type="button" disabled={asking} onClick={() => setAskContext({})}>{locale === "zh" ? "移除" : "Remove"}</button></p>}
-            {askError && <div className="pi-ask-error" role="alert"><p>{askError}</p><button type="button" disabled={asking} onClick={() => void submitQuestion()}>{locale === "zh" ? "重新回答" : "Retry"}</button></div>}
+            {askError && <div className="pi-ask-error" role="alert"><p>{askError}</p>
+              {staleQuestionTrack && askContext.evidenceView === "progress" && staleQuestionTrack === selectedResearchRouteId && view === "thread-detail" && researchRouteTab === "problem"
+                ? <button type="button" onClick={() => setAskOpen(false)}>{locale === "zh" ? "返回研究进展" : "Back to research progress"}</button>
+                : <button type="button" disabled={asking} onClick={() => void submitQuestion()}>{locale === "zh" ? "重新回答" : "Retry"}</button>}
+            </div>}
             {answer && <div className="v2-answer"><div><InterfaceIcon name="synthesis" className="pi-state-mark" /><p className="v2-kicker">{answerMode === "deepseek" ? t.modelAnswer : t.previewMode}</p><small>{answerMode === "deepseek" ? modelDisplayName(answerModel || connectedModel) : t.setupRequired}</small></div><Suspense fallback={<p role="status">{locale === "zh" ? "正在排版回答…" : "Formatting answer…"}</p>}><AnswerMarkdown>{answer}</AnswerMarkdown></Suspense><div><i />{t.isolated}</div></div>}
             {!answer && !asking && !askError && <div className="v2-ask-suggestions">{[t.askExample, locale === "zh" ? "这篇论文与我收藏的结果有什么直接关系？" : "How does this paper relate to results I saved?", locale === "zh" ? "这个方向最近真正改变了什么？" : "What actually changed in this field recently?"].map((item) => <button type="button" key={item} onClick={() => setQuestion(item)}>↗ {item}</button>)}</div>}
           </div>

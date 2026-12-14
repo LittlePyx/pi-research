@@ -1,3 +1,5 @@
+import { publicationNotice } from "./discovery/publication-notice.ts";
+
 /** Read-only bridge from the shared recommendation audit to research evidence.
  * It neither recommends papers nor confirms their use in a research route.
  */
@@ -15,8 +17,15 @@ async function hash(value: string) {
   return Array.from(new Uint8Array(digest), v => v.toString(16).padStart(2, "0")).join("");
 }
 
+export function publicationBlocked(title: string, abstract: string, report: string) {
+  if (publicationNotice(title, abstract)) return true;
+  if (!report) return false;
+  try { return Boolean(JSON.parse(report)?.publicationHold); }
+  catch { return true; }
+}
+
 export async function verifiedAbstractClaims(row: VerifiedAbstractRow) {
-  if (!row.ever_recommended || !["verified", "revised"].includes(row.verification_status)
+  if (publicationBlocked(row.title, row.abstract_text, row.verification_json) || !row.ever_recommended || !["verified", "revised"].includes(row.verification_status)
     || row.verification_coverage_score < 70 || normalize(row.abstract_text).length < 120) return [];
   let audit: Record<string, unknown>;
   try { audit = JSON.parse(row.verification_json); } catch { return []; }
@@ -31,7 +40,7 @@ export async function verifiedAbstractClaims(row: VerifiedAbstractRow) {
       || !fields.has(String(c.field)) || quote.length < 20 || !abstract.includes(quote) || seen.has(quote)) return [];
     seen.add(quote);
     // Use the exact source passage, not the potentially shortened audit paraphrase.
-    return [{ quote, field: String(c.field) }];
+    return [{ quote, field: String(c.field), ...(c.verdict === "qualified" ? { qualified: true } : {}) }];
   }).slice(0, 8);
   const revision = await hash(JSON.stringify([row.canonical_id, row.title, row.authors, row.url, abstract, checks, row.verification_status, row.verification_coverage_score]));
   return Promise.all(checks.map(async c => ({
@@ -40,7 +49,7 @@ export async function verifiedAbstractClaims(row: VerifiedAbstractRow) {
     venue: row.venue, published_at: row.published_at, claim_kind: c.field,
     claim_zh: c.quote, claim_en: c.quote, evidence_quote: c.quote, section_label: "Abstract",
     locator: "Abstract", source_url: /^https?:\/\//i.test(row.url) ? row.url : "",
-    confidence: Math.min(64, row.verification_coverage_score), evidence_level: "abstract" as const, text_hash: revision,
+    abstract_context: abstract, confidence: Math.min(64, row.verification_coverage_score), evidence_level: "abstract" as const, text_hash: revision,
   })));
 }
 
@@ -62,7 +71,10 @@ export async function routeVerifiedAbstractClaims(database: D1Database, spaceId:
           OR EXISTS (SELECT 1 FROM paper_reading_progress progress WHERE progress.space_id = p.space_id AND progress.paper_id = p.id AND progress.status IN ('reading','read','mastered','cited')))` : ""}))
     ORDER BY p.published_at DESC, p.id LIMIT 40`).bind(spaceId, trackId, trackId).all<VerifiedAbstractRow>();
   const claims = (await Promise.all(rows.results.map(verifiedAbstractClaims))).flat();
-  if (!selectedOnly) return claims;
+  return selectedOnly ? independentPapers(claims) : claims;
+}
+
+export function independentPapers<T extends { title: string; authors: string; canonical_id: string; paper_id: string }>(claims: T[]) {
   // Identical title/author versions cannot masquerade as independent corroboration.
   const identities = new Map<string, string>();
   return claims.filter(c => {

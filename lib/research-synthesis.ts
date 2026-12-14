@@ -123,11 +123,14 @@ export function sanitizeResearchSynthesisStatements(
   for (const draft of drafts.slice(0, 10)) {
     const kind = clean(draft.kind, 40) as ResearchSynthesisKind;
     if (!KINDS.has(kind)) continue;
-    const sourceClaimIds = Array.from(new Set(Array.isArray(draft.sourceClaimIds)
-      ? draft.sourceClaimIds.map((id) => clean(id, 120)).filter((id) => claimSources.has(id))
-      : [])).slice(0, 8);
+    // Subsetting an invalid citation list can change what a finding asserts.
+    // Discard the affected finding before independent review.
+    if (!Array.isArray(draft.sourceClaimIds) || !draft.sourceClaimIds.length || !draft.sourceClaimIds.every(
+      id => typeof id === "string" && id.trim() && claimSources.has(id) && claimSources.get(id)?.evidenceLevel !== "metadata",
+    )) continue;
+    const sourceClaimIds = Array.from(new Set<string>(draft.sourceClaimIds));
+    if (sourceClaimIds.length > 8) continue;
     const sourcePaperIds = Array.from(new Set(sourceClaimIds.map((id) => claimSources.get(id)!.paperId)));
-    if (!sourceClaimIds.length) continue;
     if ((kind === "consensus" || kind === "disagreement" || kind === "method_lineage") && sourcePaperIds.length < 2) continue;
     const titleZh = clean(draft.titleZh, 120);
     const titleEn = clean(draft.titleEn, 180);

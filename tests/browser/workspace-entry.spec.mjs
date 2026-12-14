@@ -404,6 +404,47 @@ test('route summary shows all finding groups and each exposes its sources',async
   await expect(entry).toBeVisible();
 });
 
+test('changed progress hides old claims, retains the question and requires explicit regeneration',async({page})=>{
+  let changed=false, generations=0, questions=0, body;
+  const questionText='这个结果需要哪些边界条件？';
+  const source={claimId:'ca',paperId:'a',title:'Paper A',authors:'A. Author',venue:'Fixture',publishedAt:'2025-01-01',
+    evidenceQuote:'The estimate holds in the specified regime.',locator:'Abstract',sourceUrl:'https://example.test/a',evidenceLevel:'abstract'};
+  await page.route(url=>url.pathname==='/api/research-synthesis',async route=>{
+    if(route.request().method()==='POST'){generations++;changed=false;}
+    await route.fulfill({json:{synthesis:{status:'ready',stale:changed,canGenerate:true,availablePaperCount:2,sourcePaperCount:2,
+      overviewZh:generations?'边界条件已核对。':'旧版综合依据。',nextSearchQuery:'',
+      statements:[{id:'s',kind:'qualification',titleZh:'试验条件',textZh:'原文仅限特定条件。',confidence:55,sources:[source]}]}}});
+  });
+  await page.route(url=>url.pathname==='/api/ask',async route=>{
+    questions++;body=route.request().postDataJSON();changed=true;
+    await route.fulfill({status:404,json:{code:'context_unavailable'}});
+  });
+  await page.goto('/__acceptance/start');
+  await page.goto('/#thread/acceptance-quantum/problem?space=acceptance-library');
+  await page.getByRole('navigation',{name:'路线工作台',exact:true}).getByRole('button',{name:'研究进展',exact:true}).click();
+  const evidence=page.getByRole('region',{name:'小结内容',exact:true});
+  const ask=evidence.getByRole('button',{name:'围绕这些论文追问',exact:true});
+  await expect(evidence.getByText('旧版综合依据。',{exact:true})).toBeVisible();
+  await ask.click();
+  const dialog=page.getByRole('dialog').filter({has:page.getByRole('textbox',{name:'向 Pi 提问'})});
+  const field=dialog.getByRole('textbox',{name:'向 Pi 提问'});
+  await field.fill(questionText);
+  await dialog.locator('button[type=submit]').click();
+  await expect(dialog.getByRole('alert')).toContainText('论文小结的依据已变化');
+  expect(body.evidenceView).toBe('progress');
+  await expect(field).toHaveValue(questionText);
+  await dialog.getByRole('button',{name:'返回研究进展'}).click();
+  await expect(evidence.getByText(/旧版小结已停用/)).toBeVisible();
+  await expect(evidence.getByText('旧版综合依据。')).toHaveCount(0);
+  await expect(ask).toHaveCount(0);
+  expect(generations).toBe(0);
+  await evidence.getByRole('button',{name:'重新生成论文小结'}).click();
+  await expect(evidence.getByText('边界条件已核对。',{exact:true})).toBeVisible();
+  await ask.click();
+  await expect(field).toHaveValue(questionText);
+  expect(generations).toBe(1);expect(questions).toBe(1);
+});
+
 test('route figures show both setups and only appear under matching evidence',async({page},info)=>{
   const doi='10.1038/s41467-022-33919-0', publisher='https://www.nature.com/articles/s41467-022-33919-0';
   const title='Continuous entanglement distribution over a transnational 248 km fiber link';

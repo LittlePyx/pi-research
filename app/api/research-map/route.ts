@@ -28,6 +28,8 @@ import { curateResearchTrackPaper, ResearchTrackPaperCurationError, routePaperSe
 import { claimResearchTrackIntelligence, completeResearchTrackIntelligence, defensiveResearchTrackIntelligenceStatus, deferResearchTrackIntelligence, requestResearchTrackIntelligenceRefresh } from "../../../lib/research-map-intelligence";
 import { applyStoredResearchRoutePrecisionAudits, RESEARCH_ROUTE_PRECISION_GATE_VERSION, researchRoutePrecisionAuditProgress, routePrecisionAcceptedForActiveNode, routePrecisionAuditStatement, routePrecisionAutoDeactivates, routePrecisionJudgmentIdentity, sanitizeResearchRoutePrecisionJudgments } from "../../../lib/research-map-precision";
 import { researchProblemDiscoveryQuery } from "../../../lib/research-problem";
+import { currentProblemAssessment, currentSynthesisEvidence } from "../../../lib/route-research-evidence";
+import { publicationBlocked } from "../../../lib/verified-abstract-claims";
 import { enqueueResearchGapDiscovery, settleMatchingResearchGapDiscoveries } from "../../../lib/research-gap-discovery";
 import { hasNamedResearchClassicQuery, matchesResearchClassicRecord, preferredResearchClassicCandidate, selectResearchClassicSeeds } from "../../../lib/research-classic-seeds";
 import {
@@ -353,16 +355,7 @@ type RouteEvolutionSynthesisRow = {
   next_search_query: string;
   confidence: number;
 };
-type RouteEvolutionStatementRow = {
-  id: string;
-  kind: string;
-  title_zh: string;
-  title_en: string;
-  text_zh: string;
-  text_en: string;
-  confidence: number;
-  source_paper_ids: string;
-};
+
 type RouteEvolutionRevisionRow = {
   id: string;
   track_id: string;
@@ -519,10 +512,18 @@ function parseJsonArray(value: string) {
   }
 }
 
+async function currentSynthesisGap(database: D1Database, spaceId: string, trackId: string) {
+  const saved = await database.prepare(
+    "SELECT next_search_query, id, input_revision FROM research_syntheses WHERE space_id = ? AND track_id = ? AND status IN ('ready', 'partial') AND next_search_query != '' LIMIT 1",
+  ).bind(spaceId, trackId).first<{ next_search_query: string; id: string; input_revision: string }>();
+  const current = await currentSynthesisEvidence(database, spaceId, trackId, saved);
+  return current?.nextSearchQuery || "";
+}
+
 async function activeResearchProblemDiscoverySignal(database: D1Database, spaceId: string, trackId: string) {
   const problem = await database.prepare(
     `SELECT problem.id, problem.status, problem.updated_at,
-      COALESCE(synthesis.input_revision, '') AS synthesis_revision,
+      COALESCE(synthesis.input_revision, '') AS synthesis_revision, synthesis.id AS synthesis_id,
       COALESCE((SELECT assessment.input_revision FROM research_problem_assessments assessment
        WHERE assessment.problem_id = problem.id ORDER BY assessment.created_at DESC, assessment.rowid DESC LIMIT 1), '') AS assessment_input_revision,
       COALESCE((SELECT assessment.next_search_query FROM research_problem_assessments assessment
@@ -532,10 +533,12 @@ async function activeResearchProblemDiscoverySignal(database: D1Database, spaceI
       AND synthesis.status IN ('ready', 'partial')
      WHERE problem.space_id = ? AND problem.track_id = ? AND problem.status = 'active' LIMIT 1`,
   ).bind(spaceId, trackId).first<{
-    id: string; status: string; updated_at: string; synthesis_revision: string;
+    id: string; status: string; updated_at: string; synthesis_revision: string; synthesis_id: string | null;
     assessment_input_revision: string; next_search_query: string;
   }>();
-  if (!problem) return null;
+  if (!problem?.synthesis_id) return null;
+  if (!await currentSynthesisEvidence(database, spaceId, trackId,
+    { id: problem.synthesis_id, input_revision: problem.synthesis_revision })) return null;
   const hypotheses = await database.prepare(
     `SELECT id, statement, status, updated_at FROM research_problem_hypotheses
      WHERE problem_id = ? ORDER BY id`,
@@ -1994,10 +1997,10 @@ async function structureExistingTracks(database: D1Database, workspaceId: string
 }
 
 async function routeEvolutionBasis(database: D1Database, spaceId: string, track: TrackRow) {
-  const [evidenceResult, synthesis] = await Promise.all([
+  const [evidenceResult, saved] = await Promise.all([
     database.prepare(
       `SELECT proposal.paper_id, paper.title, paper.authors, paper.venue, paper.url, paper.published_at,
-       insight.summary_zh, insight.summary_en, proposal.rationale_zh, proposal.rationale_en,
+       insight.summary_zh, insight.summary_en, proposal.rationale_zh, proposal.rationale_en, insight.abstract_text, insight.verification_json,
        COALESCE(reading.status, 'unread') AS reading_status, COALESCE(reading.note, '') AS reading_note,
        COALESCE(memory.takeaway_zh, '') AS takeaway_zh, COALESCE(memory.takeaway_en, '') AS takeaway_en,
        proposal.decided_at, proposal.updated_at, reading.updated_at AS reading_updated_at,
@@ -2010,20 +2013,22 @@ async function routeEvolutionBasis(database: D1Database, spaceId: string, track:
        WHERE proposal.space_id = ? AND proposal.track_id = ? AND proposal.status = 'confirmed'
         AND insight.ever_recommended = 1 AND insight.verification_status IN ('verified', 'revised')
         AND insight.verification_coverage_score >= 70
+        AND NOT EXISTS (SELECT 1 FROM paper_feedback f WHERE f.space_id = paper.space_id AND f.paper_id = paper.id AND f.feedback = 'not_relevant')
        ORDER BY COALESCE(proposal.decided_at, proposal.updated_at) DESC, proposal.rowid DESC LIMIT 12`,
-    ).bind(spaceId, track.id).all<RouteEvolutionEvidenceRow>(),
+    ).bind(spaceId, track.id).all<RouteEvolutionEvidenceRow & { abstract_text: string; verification_json: string }>(),
     database.prepare(
       `SELECT id, input_revision, overview_zh, overview_en, change_summary_zh, change_summary_en,
        next_search_query, confidence FROM research_syntheses
        WHERE space_id = ? AND track_id = ? AND status IN ('ready', 'partial') LIMIT 1`,
     ).bind(spaceId, track.id).first<RouteEvolutionSynthesisRow>(),
   ]);
-  const allowedPaperIds = new Set(evidenceResult.results.map((row) => row.paper_id));
-  const statementResult = synthesis ? await database.prepare(
-    `SELECT id, kind, title_zh, title_en, text_zh, text_en, confidence, source_paper_ids
-     FROM research_synthesis_statements WHERE synthesis_id = ? ORDER BY position LIMIT 16`,
-  ).bind(synthesis.id).all<RouteEvolutionStatementRow>() : { results: [] as RouteEvolutionStatementRow[] };
-  const statements = statementResult.results.filter((statement) => parseJsonArray(statement.source_paper_ids).some((paperId) => allowedPaperIds.has(paperId)));
+  const evidence = evidenceResult.results.filter(row => !publicationBlocked(row.title, row.abstract_text, row.verification_json))
+    .map(({ abstract_text, verification_json, ...row }) => row);
+  const allowedPaperIds = new Set(evidence.map(row => row.paper_id));
+  const current = await currentSynthesisEvidence(database, spaceId, track.id, saved);
+  const synthesis = saved && current && current.findings.every(item => item.sourcePaperIds.every(id => allowedPaperIds.has(id)))
+    ? { ...saved, next_search_query: current.nextSearchQuery } : null;
+  const statements = synthesis && current ? current.findings : [];
   const basis: ResearchRouteEvolutionBasis = {
     trackId: track.id,
     titleZh: track.title_zh,
@@ -2031,7 +2036,7 @@ async function routeEvolutionBasis(database: D1Database, spaceId: string, track:
     summaryZh: track.summary_zh,
     summaryEn: track.summary_en,
     searchQueries: parseJsonArray(track.search_queries),
-    evidence: evidenceResult.results.map((row) => ({
+    evidence: evidence.map((row) => ({
       paperId: row.paper_id,
       decidedAt: row.decided_at,
       updatedAt: row.updated_at,
@@ -2045,7 +2050,7 @@ async function routeEvolutionBasis(database: D1Database, spaceId: string, track:
   return {
     basis,
     inputRevision: researchRouteEvolutionInputRevision(basis),
-    evidence: evidenceResult.results,
+    evidence,
     synthesis,
     statements,
   };
@@ -2093,14 +2098,8 @@ async function proposeResearchRouteEvolution(
     takeawayEn: cleanText(row.takeaway_en).slice(0, 700),
   }));
   const statements = source.statements.map((row) => ({
-    statementId: row.id,
-    kind: row.kind,
-    titleZh: row.title_zh,
-    titleEn: row.title_en,
-    textZh: row.text_zh,
-    textEn: row.text_en,
-    confidence: row.confidence,
-    sourcePaperIds: parseJsonArray(row.source_paper_ids).filter((paperId) => source.basis.evidence.some((item) => item.paperId === paperId)),
+    statementId: row.id, kind: row.kind, titleZh: row.titleZh, titleEn: row.titleEn,
+    textZh: row.textZh, textEn: row.textEn, confidence: row.confidence, sourcePaperIds: row.sourcePaperIds,
   }));
   const parsed = await callDeepSeek<{ scopeReview?: RouteScopeReview; routeEvolution?: ResearchRouteEvolutionDraft }>(
     database,
@@ -2771,16 +2770,18 @@ export async function POST(request: Request) {
       if (topic) queries.push(topic);
     }
     if (!queries.length) throw new Error("This direction has no usable discovery queries");
-    const synthesisGap = gapExpanding ? await database.prepare(
-      "SELECT next_search_query FROM research_syntheses WHERE space_id = ? AND track_id = ? AND status IN ('ready', 'partial') AND next_search_query != '' LIMIT 1",
-    ).bind(space.id, track.id).first<{ next_search_query: string }>() : null;
+    const synthesisGap = gapExpanding ? await currentSynthesisGap(database, space.id, track.id) : "";
     const problemSignal = problemExpanding ? await activeResearchProblemDiscoverySignal(database, space.id, track.id) : null;
-    const actionQuery = actionExpanding ? await database.prepare(
-      `SELECT run.search_query FROM research_action_runs run
-       JOIN research_problem_actions action ON action.id = run.action_id AND action.status = 'accepted' AND action.kind = 'search'
+    const savedAction = actionExpanding ? await database.prepare(
+      `SELECT run.search_query, run.assessment_id, run.problem_id FROM research_action_runs run
+       JOIN research_problem_actions action ON action.id = run.action_id AND action.space_id = run.space_id AND action.track_id = run.track_id
+        AND action.assessment_id = run.assessment_id AND action.status = 'accepted' AND action.kind = 'search'
        WHERE run.id = ? AND run.space_id = ? AND run.track_id = ? AND run.status = 'ready'
         AND run.verification_status IN ('verified', 'revised') AND run.search_query != '' LIMIT 1`,
-    ).bind(payload.actionRunId?.trim() || "", space.id, track.id).first<{ search_query: string }>() : null;
+    ).bind(payload.actionRunId?.trim() || "", space.id, track.id).first<{ search_query: string; assessment_id: string; problem_id: string }>() : null;
+    const actionQuery = savedAction?.assessment_id && savedAction.assessment_id === await currentProblemAssessment(
+      database, space.id, track.id, savedAction.problem_id,
+    ) ? savedAction : null;
     if (automaticGapExpanding && request.headers.get("x-pi-scheduled-gap-discovery") !== "1") {
       return Response.json({ error: "Automatic evidence-gap discovery is scheduler-only" }, { status: 403 });
     }
@@ -2797,9 +2798,7 @@ export async function POST(request: Request) {
         : automaticGapJob.origin === "problem"
         ? (await activeResearchProblemDiscoverySignal(database, space.id, track.id))?.query || ""
         : automaticGapJob.origin === "synthesis"
-          ? (await database.prepare(
-            "SELECT next_search_query FROM research_syntheses WHERE space_id = ? AND track_id = ? AND status IN ('ready', 'partial') LIMIT 1",
-          ).bind(space.id, track.id).first<{ next_search_query: string }>())?.next_search_query.trim() || ""
+          ? await currentSynthesisGap(database, space.id, track.id)
           : parseStoredIntelligence(track)?.nextSearchQuery.trim() || "";
       if (!currentAutomaticQuery || currentAutomaticQuery !== automaticGapJob.query_text.trim()) {
         return Response.json({ error: "The evidence-gap signal changed before discovery", automaticGapSuperseded: true }, { status: 409 });
@@ -2808,7 +2807,7 @@ export async function POST(request: Request) {
     const targetedQuery = automaticGapExpanding ? automaticGapJob?.query_text.trim() || ""
       : actionExpanding ? actionQuery?.search_query.trim() || ""
       : problemExpanding ? problemSignal?.query || ""
-        : gapExpanding ? synthesisGap?.next_search_query.trim() || parseStoredIntelligence(track)?.nextSearchQuery.trim() || "" : "";
+        : gapExpanding ? synthesisGap || parseStoredIntelligence(track)?.nextSearchQuery.trim() || "" : "";
     if (targetedExpanding && !targetedQuery) {
       return Response.json({ error: actionExpanding
         ? "Run a valid search action before targeted discovery"
@@ -2929,7 +2928,7 @@ export async function POST(request: Request) {
     const inserted = new Set<string>();
     let position = existing.results.length;
     let addedCount = 0;
-    const synthesisExpanding = gapExpanding && Boolean(synthesisGap?.next_search_query.trim());
+    const synthesisExpanding = gapExpanding && Boolean(synthesisGap);
     const automaticSourceKind = automaticGapJob?.purpose === "learning" ? "learning"
       : automaticGapJob?.origin === "problem" ? "problem"
         : automaticGapJob?.origin === "synthesis" ? "synthesis" : "gap";

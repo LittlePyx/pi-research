@@ -14,6 +14,7 @@ import {
   safeAutomaticResearchGapQuery,
   supersedeResearchGapDiscovery,
 } from "../lib/research-gap-discovery.ts";
+import { researchSynthesisInputRevision } from "../lib/research-synthesis.ts";
 import { researchProblemInputRevision } from "../lib/research-problem.ts";
 import { advanceLearningDiscovery } from "../lib/learning-discovery.ts";
 import { learningDiscoveryDelay } from "../lib/learning-path.ts";
@@ -72,7 +73,7 @@ async function fixture() {
     CREATE TABLE research_problem_assessments (
       id TEXT PRIMARY KEY, problem_id TEXT, input_revision TEXT, next_search_query TEXT, created_at TEXT
     );
-    CREATE TABLE research_syntheses (space_id TEXT, track_id TEXT, input_revision TEXT);
+    CREATE TABLE research_syntheses (space_id TEXT, track_id TEXT, input_revision TEXT, id TEXT, status TEXT);
     INSERT INTO research_spaces VALUES ('space-a', 'anonymous:workspace-a');
     INSERT INTO research_tracks VALUES (
       'track-a', 'space-a', 'ready', 'active',
@@ -526,13 +527,38 @@ test("a fresh saved research problem is materialized before the broader directio
   const { sqlite, database } = await fixture();
   try {
     const hypotheses = [{ id: "hypothesis-a", statement: "The classical KLS bound is the missing baseline.", status: "confirmed", updatedAt: "2026-09-01 10:00:00" }];
+    const synthesisRevision = await researchSynthesisInputRevision(["a","b"].map(id => ({
+      claimId: id, paperId: id, evidenceLevel: "fulltext", textHash: "hash-"+id,
+    })));
     const assessmentRevision = await researchProblemInputRevision({
-      problemUpdatedAt: "2026-09-01 10:00:00", synthesisRevision: "synthesis-current", hypotheses,
+      problemUpdatedAt: "2026-09-01 10:00:00", synthesisRevision, hypotheses,
     });
     sqlite.exec(`
       INSERT INTO research_problems VALUES ('problem-a', 'space-a', 'track-a', 'active', '2026-09-01 10:00:00');
       INSERT INTO research_problem_hypotheses VALUES ('hypothesis-a', 'problem-a', 'The classical KLS bound is the missing baseline.', 'confirmed', '2026-09-01 10:00:00', 0);
-      INSERT INTO research_syntheses VALUES ('space-a', 'track-a', 'synthesis-current');
+      ALTER TABLE monitored_papers ADD venue TEXT;
+      ALTER TABLE monitored_papers ADD url TEXT;
+      ALTER TABLE paper_insights ADD abstract_text TEXT;
+      ALTER TABLE paper_insights ADD verification_status TEXT;
+      ALTER TABLE paper_insights ADD verification_coverage_score INTEGER;
+      ALTER TABLE paper_insights ADD verification_json TEXT;
+      CREATE TABLE paper_feedback(space_id, paper_id, feedback, saved);
+      CREATE TABLE paper_reading_progress(space_id, paper_id, status);
+      CREATE TABLE research_track_papers(space_id, track_id, curation_status, canonical_id, doi);
+      CREATE TABLE research_map_evidence_proposals(space_id, track_id, paper_id, status);
+      CREATE TABLE paper_evidence_documents(id,space_id,paper_id,evidence_level,text_hash,status);
+      CREATE TABLE paper_evidence_claims(id,space_id,paper_id,document_id,kind,grounded,evidence_quote,position,
+        claim_zh,claim_en,section_label,locator,source_url,confidence);
+      CREATE TABLE research_synthesis_statements(id,space_id,track_id,synthesis_id,kind,source_claim_ids,source_paper_ids,
+        title_zh,title_en,text_zh,text_en,confidence,position);
+      INSERT INTO research_syntheses VALUES ('space-a', 'track-a', '${synthesisRevision}', 's', 'ready');
+      INSERT INTO monitored_papers(id,space_id,canonical_id,title) VALUES ('a','space-a','fixture-a','A'),('b','space-a','fixture-b','B');
+      INSERT INTO research_map_evidence_proposals VALUES ('space-a','track-a','a','confirmed'),('space-a','track-a','b','confirmed');
+      INSERT INTO paper_evidence_documents VALUES ('a','space-a','a','fulltext','hash-a','ready'),('b','space-a','b','fulltext','hash-b','ready');
+      INSERT INTO paper_evidence_claims(id,space_id,paper_id,document_id,kind,grounded,evidence_quote,position)
+        VALUES ('a','space-a','a','a','method',1,'Isolated first evidence quote',0),('b','space-a','b','b','method',1,'Isolated second evidence quote',0);
+      INSERT INTO research_synthesis_statements(id,space_id,track_id,synthesis_id,kind,source_claim_ids,source_paper_ids,position)
+        VALUES ('f1','space-a','track-a','s','qualification','["a"]','["a"]',0),('f2','space-a','track-a','s','qualification','["b"]','["b"]',1);
     `);
     sqlite.prepare("INSERT INTO research_problem_assessments VALUES ('assessment-a', 'problem-a', ?, 'KLS conjecture original paper Cheeger inequality', '2026-09-01 10:01:00')")
       .run(assessmentRevision);
@@ -543,6 +569,10 @@ test("a fresh saved research problem is materialized before the broader directio
     ).get() }, {
       origin: "problem", query_text: "KLS conjecture original paper Cheeger inequality", status: "pending",
     });
+    sqlite.exec("DELETE FROM research_gap_discovery_jobs; UPDATE paper_evidence_documents SET text_hash='changed' WHERE id='a';");
+    await materializeStoredDirectionGapDiscovery(database);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM research_gap_discovery_jobs WHERE origin='problem'").get().n,0);
+    assert.equal(sqlite.prepare("SELECT origin FROM research_gap_discovery_jobs").get().origin,"direction");
   } finally {
     sqlite.close();
   }

@@ -28,6 +28,16 @@ test('source revision changes when the abstract or audit changes, stable identit
   const [a] = await verifiedAbstractClaims(row());
   const [b] = await verifiedAbstractClaims({...row(),abstract_text:row().abstract_text+' Additional qualifications apply.'});
   assert.equal(a.claim_id,b.claim_id); assert.notEqual(a.text_hash,b.text_hash);
+  const [c] = await verifiedAbstractClaims({...row(),verification_json:row().verification_json.replace('"supported"','"qualified"')});
+  assert.equal(c.claim_id,a.claim_id); assert.notEqual(c.text_hash,a.text_hash);
+});
+test('publication notices and holds block previous audited passages even with matching text',async()=>{
+  for(const override of [
+    {title:'[Withdrawn] A conditional bound'},
+    {abstract_text:'This paper has been retracted. '+row().abstract_text},
+    {verification_json:JSON.stringify({...JSON.parse(row().verification_json),publicationHold:{source:'pmc',reason:'retraction'}})}
+  ]) assert.deepEqual(await verifiedAbstractClaims({...row(),...override}),[]);
+  assert.equal((await verifiedAbstractClaims({...row(),title:'A survey of withdrawal notices'})).length,1);
 });
 test('independent synthesis review must cover every bilingual output field exactly once', () => {
   const checks=['question','overview','changeSummary','nextSearchQuery','statement:0','statement:1'].map(id=>({id,verdict:'supported'}));

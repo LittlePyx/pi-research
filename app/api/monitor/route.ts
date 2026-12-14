@@ -175,6 +175,7 @@ import { formalResearchMapEvidencePredicate, promoteAlreadyAcceptedResearchMapEv
 import { activeResearchRouteSupplyPredicate } from "../../../lib/research-map-curation";
 import { researchTrackTitleTopicalFit } from "../../../lib/research-map-reliability";
 import { researchProblemDiscoveryQuery } from "../../../lib/research-problem";
+import { currentProblemAssessment, currentSynthesisEvidence, currentSynthesisSignals } from "../../../lib/route-research-evidence";
 import { prioritizedReviewTracks } from "../../../lib/review-context";
 import { fetchSemanticScholar } from "../../../lib/semantic-scholar";
 import { getDomainProfile, inferDomainProfile } from "./domain-profiles";
@@ -1424,7 +1425,7 @@ async function routeDiscoveryQueries(
        ORDER BY revision.version DESC, revision.rowid DESC LIMIT 1), '') AS previous_title_en,
      COALESCE(behavior.passive_engagement, 0) AS passive_engagement,
      t.intelligence_json, t.intelligence_updated_at,
-     COALESCE(synthesis.overview_en, '') AS synthesis_overview_en,
+     synthesis.id AS synthesis_id,
      COALESCE(synthesis.next_search_query, '') AS synthesis_next_search_query,
      COALESCE(synthesis.confidence, 0) AS synthesis_confidence,
      COALESCE(problem.id, '') AS research_problem_id,
@@ -1440,7 +1441,8 @@ async function routeDiscoveryQueries(
        'status', hypothesis.status, 'updatedAt', hypothesis.updated_at)) FROM research_problem_hypotheses hypothesis
        WHERE hypothesis.problem_id = problem.id), '[]') AS research_problem_hypotheses_json,
      COALESCE((SELECT run.search_query FROM research_action_runs run
-       WHERE run.problem_id = problem.id AND run.status = 'ready'
+       WHERE run.problem_id = problem.id AND run.status = 'ready' AND run.assessment_id = (SELECT latest.id FROM research_problem_assessments latest
+            WHERE latest.problem_id = problem.id ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1)
         AND run.verification_status IN ('verified', 'revised') AND run.search_query != ''
        ORDER BY run.completed_at DESC, run.rowid DESC LIMIT 1), '') AS action_next_search_query,
      MAX(c.last_scanned_at) AS last_scanned_at
@@ -1463,22 +1465,12 @@ async function routeDiscoveryQueries(
       WHERE t.space_id = ? AND COALESCE(t.monitoring_status, 'active') = 'active'
       GROUP BY t.id, t.title_en, t.summary_en, t.search_queries, t.user_role, t.depth_score,
       t.interaction_score, behavior.passive_engagement, t.intelligence_json, t.intelligence_updated_at,
-      synthesis.overview_en, synthesis.next_search_query, synthesis.confidence, synthesis.input_revision,
+      synthesis.id, synthesis.next_search_query, synthesis.confidence, synthesis.input_revision,
       problem.id, problem.status, problem.question, problem.updated_at
      ORDER BY CASE WHEN MAX(c.last_scanned_at) IS NULL THEN 0 ELSE 1 END, MAX(c.last_scanned_at),
      CASE t.user_role WHEN 'core' THEN 0 WHEN 'support' THEN 1 ELSE 2 END, t.interaction_score DESC, t.depth_score DESC`,
-  ).bind(horizon.key, spaceId).all<{ id: string; title_en: string; summary_en: string; search_queries: string; user_role: string; depth_score: number; interaction_score: number; passive_engagement: number; intelligence_json: string; intelligence_updated_at: string | null; synthesis_overview_en: string; synthesis_next_search_query: string; synthesis_confidence: number; synthesis_input_revision: string; research_problem_id: string; research_problem_status: string; research_problem_question: string; research_problem_updated_at: string; problem_assessment_input_revision: string; problem_next_search_query: string; research_problem_hypotheses_json: string; action_next_search_query: string; last_scanned_at: string | null; current_revision_id: string; current_route_version: number; current_search_queries: string; previous_revision_id: string; previous_route_version: number; previous_search_queries: string; previous_title_en: string }>();
-  const routeRows = await Promise.all(rows.results.map(async (row) => ({
-    ...row,
-    problem_next_search_query: await researchProblemDiscoveryQuery({
-      problemStatus: row.research_problem_status,
-      problemUpdatedAt: row.research_problem_updated_at,
-      synthesisRevision: row.synthesis_input_revision,
-      hypotheses: parseResearchProblemHypotheses(row.research_problem_hypotheses_json),
-      assessmentInputRevision: row.problem_assessment_input_revision,
-      nextSearchQuery: row.problem_next_search_query,
-    }),
-  })));
+  ).bind(horizon.key, spaceId).all<{ id: string; title_en: string; summary_en: string; search_queries: string; user_role: string; depth_score: number; interaction_score: number; passive_engagement: number; intelligence_json: string; intelligence_updated_at: string | null; synthesis_id: string | null; synthesis_next_search_query: string; synthesis_confidence: number; synthesis_input_revision: string; research_problem_id: string; research_problem_status: string; research_problem_question: string; research_problem_updated_at: string; problem_assessment_input_revision: string; problem_next_search_query: string; research_problem_hypotheses_json: string; action_next_search_query: string; last_scanned_at: string | null; current_revision_id: string; current_route_version: number; current_search_queries: string; previous_revision_id: string; previous_route_version: number; previous_search_queries: string; previous_title_en: string }>();
+  const routeRows = rows.results;
   const coreBudget = mode === "focused" ? 2 : 2;
   const adjacentBudget = mode === "focused" ? 0 : mode === "open" ? 2 : 1;
   const chooseRoutes = (pool: typeof routeRows, budget: number) => {
@@ -1494,7 +1486,28 @@ async function routeDiscoveryQueries(
   };
   const coreRows = chooseRoutes(routeRows.filter((row) => row.user_role !== "explore"), coreBudget);
   const adjacentRows = chooseRoutes(routeRows.filter((row) => row.user_role === "explore"), adjacentBudget);
-  const selectedRows = [...coreRows.map((row) => ({ row, role: "core" as const })), ...adjacentRows.map((row) => ({ row, role: "adjacent" as const }))];
+  const selected = [...coreRows.map((row) => ({ row, role: "core" as const })), ...adjacentRows.map((row) => ({ row, role: "adjacent" as const }))];
+  // Check only routes in this round. A stale assessment cannot authorize its dependent action or query.
+  const selectedRows = await Promise.all(selected.map(async ({ row, role }) => {
+    const current = row.synthesis_id && (row.synthesis_next_search_query || row.problem_next_search_query || row.action_next_search_query)
+      ? await currentSynthesisEvidence(database, spaceId, row.id, {
+        id: row.synthesis_id, input_revision: row.synthesis_input_revision, next_search_query: row.synthesis_next_search_query,
+      }) : null;
+    const valid = Boolean(current);
+    const actionCurrent = valid && row.action_next_search_query && await currentProblemAssessment(
+      database, spaceId, row.id, row.research_problem_id, row.synthesis_input_revision,
+    );
+    const problemQuery = valid ? await researchProblemDiscoveryQuery({
+      problemStatus: row.research_problem_status,
+      problemUpdatedAt: row.research_problem_updated_at,
+      synthesisRevision: row.synthesis_input_revision,
+      hypotheses: parseResearchProblemHypotheses(row.research_problem_hypotheses_json),
+      assessmentInputRevision: row.problem_assessment_input_revision,
+      nextSearchQuery: row.problem_next_search_query,
+    }) : "";
+    return { role, row: { ...row, synthesis_next_search_query: current?.nextSearchQuery || "",
+      action_next_search_query: actionCurrent ? row.action_next_search_query : "", problem_next_search_query: problemQuery } };
+  }));
   const horizonTask = monitorRouteTaskForHorizon(horizon.key);
   const basePlans = selectedRows.map(({ row, role }) => {
       const queries = parseVenues(row.current_search_queries || row.search_queries).filter(asciiOnly);
@@ -2591,13 +2604,17 @@ async function ensureDailyQueryPlan(
     database.prepare(RECENT_CONFIRMED_ROUTE_EVIDENCE_SQL).bind(space.id).all<ConfirmedRouteEvidenceSnapshot>(),
     readPreferenceSignals(database, space.id, 28),
   ]);
+  const synthesisSignals: Awaited<ReturnType<typeof currentSynthesisSignals>> = guidance?.synthesis_revision ? await currentSynthesisSignals(database, space.id) : new Map();
+  const synthesisRevision = synthesisSignals.size
+    ? JSON.stringify([guidance?.synthesis_revision, ...Array.from(synthesisSignals, ([trackId, s]) => [trackId, s?.input_revision || "", s?.next_search_query || ""])])
+    : guidance?.synthesis_revision || "";
   const guidanceIdentity = researchGuidanceIdentity({
     tracks: guidanceTracks.results,
     preferenceRevision: guidance?.preference_revision || "",
     feedbackRevision: guidance?.feedback_revision || "",
     readingRevision: guidance?.reading_revision || "",
     confirmedEvidenceRevision: guidance?.confirmed_evidence_revision || "",
-    synthesisRevision: guidance?.synthesis_revision || "",
+    synthesisRevision,
     problemRevision: guidance?.problem_revision || "",
     problemAssessmentRevision: guidance?.problem_assessment_revision || "",
     actionRunRevision: guidance?.action_run_revision || "",
@@ -2636,12 +2653,8 @@ async function ensureDailyQueryPlan(
   const [tracks, recentCoverage, branchPerformance, activeProblems, latestYieldAttribution] = await Promise.all([
     database.prepare(
       `SELECT track.id, track.title_en, track.summary_en, track.search_queries, track.user_role, track.depth_score,
-       track.support_score, track.interaction_score, track.intelligence_json, track.intelligence_updated_at,
-       COALESCE(synthesis.overview_en, '') AS synthesis_overview_en,
-       COALESCE(synthesis.next_search_query, '') AS synthesis_next_search_query,
-       COALESCE(synthesis.confidence, 0) AS synthesis_confidence
-       FROM research_tracks track LEFT JOIN research_syntheses synthesis
-        ON synthesis.space_id = track.space_id AND synthesis.track_id = track.id AND synthesis.status IN ('ready', 'partial')
+       track.support_score, track.interaction_score, track.intelligence_json, track.intelligence_updated_at
+       FROM research_tracks track
        WHERE track.space_id = ? AND COALESCE(track.monitoring_status, 'active') = 'active'
        ORDER BY CASE track.user_role WHEN 'core' THEN 0 WHEN 'support' THEN 1 ELSE 2 END,
        track.interaction_score DESC, track.depth_score DESC LIMIT 10`,
@@ -2660,11 +2673,17 @@ async function ensureDailyQueryPlan(
         COALESCE((SELECT assessment.next_search_query FROM research_problem_assessments assessment
           WHERE assessment.problem_id = problem.id ORDER BY assessment.created_at DESC, assessment.rowid DESC LIMIT 1), '') AS next_search_query
         ,COALESCE((SELECT run.result_en FROM research_action_runs run
-          WHERE run.problem_id = problem.id AND run.status = 'ready' AND run.verification_status IN ('verified', 'revised') ORDER BY run.completed_at DESC, run.rowid DESC LIMIT 1), '') AS latest_action_result_en
+          WHERE run.problem_id = problem.id AND run.status = 'ready' AND run.assessment_id = (SELECT latest.id FROM research_problem_assessments latest
+            WHERE latest.problem_id = problem.id ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1)
+            AND run.verification_status IN ('verified', 'revised') ORDER BY run.completed_at DESC, run.rowid DESC LIMIT 1), '') AS latest_action_result_en
         ,COALESCE((SELECT run.decision_en FROM research_action_runs run
-          WHERE run.problem_id = problem.id AND run.status = 'ready' AND run.verification_status IN ('verified', 'revised') ORDER BY run.completed_at DESC, run.rowid DESC LIMIT 1), '') AS latest_action_decision_en
+          WHERE run.problem_id = problem.id AND run.status = 'ready' AND run.assessment_id = (SELECT latest.id FROM research_problem_assessments latest
+            WHERE latest.problem_id = problem.id ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1)
+            AND run.verification_status IN ('verified', 'revised') ORDER BY run.completed_at DESC, run.rowid DESC LIMIT 1), '') AS latest_action_decision_en
         ,COALESCE((SELECT run.search_query FROM research_action_runs run
-          WHERE run.problem_id = problem.id AND run.status = 'ready' AND run.verification_status IN ('verified', 'revised') AND run.search_query != '' ORDER BY run.completed_at DESC, run.rowid DESC LIMIT 1), '') AS latest_action_search_query
+          WHERE run.problem_id = problem.id AND run.status = 'ready' AND run.assessment_id = (SELECT latest.id FROM research_problem_assessments latest
+            WHERE latest.problem_id = problem.id ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1)
+            AND run.verification_status IN ('verified', 'revised') AND run.search_query != '' ORDER BY run.completed_at DESC, run.rowid DESC LIMIT 1), '') AS latest_action_search_query
        FROM research_problems problem
        JOIN research_tracks problem_track ON problem_track.id = problem.track_id AND problem_track.space_id = problem.space_id
        WHERE problem.space_id = ? AND problem.status = 'active'
@@ -2679,19 +2698,28 @@ async function ensureDailyQueryPlan(
   ]);
   const directionSignals = tracks.results.flatMap((track) => {
     const intelligence = directionDiscoverySignal(track.intelligence_json, track.intelligence_updated_at);
-    return intelligence || track.synthesis_next_search_query ? [{
+    const synthesis = synthesisSignals.get(track.id);
+    return intelligence || synthesis?.next_search_query ? [{
       trackId: track.id,
       title: track.title_en,
       role: track.user_role,
       depth: track.depth_score + track.interaction_score,
       support: track.support_score,
-      opportunity: track.synthesis_overview_en || intelligence?.opportunityEn || "",
+      opportunity: synthesis?.overview_en || intelligence?.opportunityEn || "",
       watchSignal: intelligence?.watchSignalEn || "",
       evidenceGap: intelligence?.evidenceGapEn || "",
-      nextSearchQuery: track.synthesis_next_search_query || intelligence?.nextSearchQuery || "",
-      confidence: Math.max(track.synthesis_confidence || 0, intelligence?.confidence || 0),
+      nextSearchQuery: synthesis?.next_search_query || intelligence?.nextSearchQuery || "",
+      confidence: Math.max(synthesis?.confidence || 0, intelligence?.confidence || 0),
     }] : [];
   });
+  const planningProblems = await Promise.all(activeProblems.results.map(async problem => {
+    const synthesis = synthesisSignals.get(problem.track_id);
+    const usable = synthesis && await currentProblemAssessment(
+      database, space.id, problem.track_id, problem.id, synthesis.input_revision,
+    );
+    return usable ? problem : { ...problem, uncertainty_en: "", next_decision_en: "", next_search_query: "",
+      latest_action_result_en: "", latest_action_decision_en: "", latest_action_search_query: "" };
+  }));
   let yieldCalibration: Record<string, unknown> = {};
   try {
     const parsed = latestYieldAttribution?.metadata_json ? JSON.parse(latestYieldAttribution.metadata_json) as Record<string, unknown> : {};
@@ -2734,11 +2762,11 @@ async function ensureDailyQueryPlan(
               "Move beyond yesterday's obvious wording. Cover core depth, one adjacent bridge when mode allows, unresolved questions, under-covered subdirections, methods, and representative venues. When a grounded cross-paper synthesis or direction assessment contains an evidence gap or nextSearchQuery, use at least one horizon slot to test that gap instead of merely repeating broad topic keywords. Do not include dates, API syntax, Boolean operators, journal names alone, or generic words such as research/study/paper.",
               "Also supply topicRules for admission to this space, using the user's positive scope. Return one {subject:[...],focus:[...],context:[...]} per independent research direction, usually one. Subject aliases identify the actual object studied. A named instrument, survey or technique belongs in context or focus when the question is about bodies or materials it studies; never use it as a subject alias in that case. Focus aliases identify the requested measurement, technique or phenomenon. Context aliases specify a REQUIRED named survey, dataset, population or setting only when explicitly required by the user, otherwise []. Keep these separate: an instrument or survey name alone does not identify the object studied. Prefer a precise measured quantity over an ambiguous word shared with other objects. Each array contains interchangeable specific short expressions in English AND the language of the space, common instrument/target designations and acronyms where appropriate. The title or abstract must match one subject AND one focus from the SAME rule and, if context is required, at least one context alias. Allow an empty focus only for a genuinely unrestricted subject. Never make generic words like measurement, study, detection, data, method or quality sufficient by themselves. Excluded topics, venue names and speculative tangents must not supply positive aliases.",
               "Return {\"days\":[...],\"months\":[...],\"years\":[...],\"topicRules\":[{\"subject\":[...],\"focus\":[...],\"context\":[...]}],\"rationaleZh\":\"...\",\"rationaleEn\":\"...\"}.",
-              activeProblems.results.length ? `Also return problemQueries: {problemId,trackId,days,months,years} for this exact active problem: ${JSON.stringify(activeProblems.results[0])}. Use concise English bibliographic queries: days targets recent progress, months targets the exact method, assumptions and uncertainty, years targets foundational theorems, source/model assumptions and second-order conditions where relevant. The years problem branch searches without a lower publication-date bound. These three slots are mandatory and must address this problem directly, not substitute a broad neighboring topic. Other queries retain space-wide coverage.` : "No active problem: omit problemQueries.",
+              planningProblems.length ? `Also return problemQueries: {problemId,trackId,days,months,years} for this exact active problem: ${JSON.stringify(planningProblems[0])}. Use concise English bibliographic queries: days targets recent progress, months targets the exact method, assumptions and uncertainty, years targets foundational theorems, source/model assumptions and second-order conditions where relevant. The years problem branch searches without a lower publication-date bound. These three slots are mandatory and must address this problem directly, not substitute a broad neighboring topic. Other queries retain space-wide coverage.` : "No active problem: omit problemQueries.",
               `Explicit and inferred preference evidence: ${JSON.stringify(buildPreferenceGuidance(signals))}`,
               `Existing directions and user depth: ${JSON.stringify(tracks.results.map((track) => ({ title: track.title_en, role: track.user_role, depth: track.depth_score, interaction: track.interaction_score, summary: track.summary_en, queries: parseVenues(track.search_queries).slice(0, 4) })))}`,
               `Grounded direction opportunities, watch signals, and evidence gaps; Grounded cross-paper synthesis that today's search should test: ${JSON.stringify(directionSignals)}`,
-              `User-confirmed active research problems. Give these greater weight than broad route wording; use at least one horizon slot to reduce their stated uncertainty when a safe query is available: ${JSON.stringify(activeProblems.results)}`,
+              `User-confirmed active research problems. Give these greater weight than broad route wording; use at least one horizon slot to reduce their stated uncertainty when a safe query is available: ${JSON.stringify(planningProblems)}`,
               `Recently confirmed route evidence (use its title and route role to refine queries even while Pi is rebuilding direction intelligence): ${JSON.stringify(confirmedEvidence.results.map((item) => ({ trackId: item.track_id, title: item.title, role: item.map_role, confidence: item.confidence })))}`,
               `Priority venues: ${preference.priorityVenues.join("; ")}`,
               `Tracked authors and teams: ${preference.trackedAuthors.join("; ") || "none yet"}`,
@@ -2766,8 +2794,8 @@ async function ensureDailyQueryPlan(
       ]);
       const parsed = parseJsonObject(data.choices?.[0]?.message?.content || "");
       topicRules = parseTopicRules(parsed.topicRules);
-      problemQueries = activeProblems.results.length ? parseProblemQueries(parsed.problemQueries, activeProblems.results[0]) : undefined;
-      if (activeProblems.results.length && !problemQueries) throw new Error("Active problem queries are missing or invalid");
+      problemQueries = planningProblems.length ? parseProblemQueries(parsed.problemQueries, planningProblems[0]) : undefined;
+      if (planningProblems.length && !problemQueries) throw new Error("Active problem queries are missing or invalid");
       queries = {
         days: normalizePlannedQueries(parsed.days, queryLimit),
         months: normalizePlannedQueries(parsed.months, queryLimit),
@@ -3806,13 +3834,15 @@ async function reviewCandidates(database: D1Database, space: SpaceRow, userId: s
     searchQueries: parseVenues(track.search_queries).slice(0, 3),
     intelligence: directionDiscoverySignal(track.intelligence_json, track.intelligence_updated_at),
   }));
-  const compactProblems = activeProblems.results.map((problem) => ({
-    id: problem.id,
-    track_id: problem.track_id,
-    question: cleanText(problem.question).slice(0, 260),
-    objective: cleanText(problem.objective).slice(0, 220),
-    uncertainty_en: cleanText(problem.uncertainty_en).slice(0, 260),
-    next_decision_en: cleanText(problem.next_decision_en).slice(0, 220),
+  const compactProblems = await Promise.all(activeProblems.results.map(async problem => {
+    const usable = (problem.uncertainty_en || problem.next_decision_en)
+      && await currentProblemAssessment(database, space.id, problem.track_id, problem.id);
+    return {
+      id: problem.id, track_id: problem.track_id,
+      question: cleanText(problem.question).slice(0, 260), objective: cleanText(problem.objective).slice(0, 220),
+      uncertainty_en: usable ? cleanText(problem.uncertainty_en).slice(0, 260) : "",
+      next_decision_en: usable ? cleanText(problem.next_decision_en).slice(0, 220) : "",
+    };
   }));
   const completed: PaperReview[] = [];
 
