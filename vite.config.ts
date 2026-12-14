@@ -70,14 +70,21 @@ export default defineConfig(async () => {
                 // Keep the framework, retry runtime and research tools separate.
                 groups: [
                   {
-                    // Keep per-build deployment IDs out of the shared React runtime.
+                    // Keep the generic dynamic-import helper stable. Putting it with
+                    // the deployment ID changes its importers on every server release.
                     name: "route-primitives",
-                    test: /[\\/]vinext[\\/]dist[\\/](?:utils[\\/](?:record|hash|protocol-headers|query)|server[\\/](?:app-rsc-render-mode|app-elements)|shims[\\/](?:headers|navigation-context-state|navigation-errors))\.js$/,
+                    test: /(?:vite[\\/]preload-helper\.js|[\\/]vinext[\\/]dist[\\/](?:utils[\\/](?:record|hash|protocol-headers|query)|server[\\/](?:app-rsc-render-mode|app-elements)|shims[\\/](?:headers|navigation-context-state|navigation-errors))\.js)$/,
                   },
                   {
                     // Recovery already changes with the current entry point.
                     name: "recovery",
                     test: /[\\/](?:app[\\/](?:error|components[\\/]workspace-exit-boundary)\.tsx|lib[\\/](?:client-chunk-recovery|private-figure-store)\.ts|vinext[\\/]dist[\\/](?:utils[\\/]deployment-id|server[\\/]app-rsc-cache-busting|shims[\\/]layout-segment-context)\.js)$/,
+                  },
+                  {
+                    // These small helpers are needed together when opening a space.
+                    // Leave the actual math engine and research UI on demand.
+                    name: "workspace-text",
+                    test: /[\\/](?:app[\\/]components[\\/](?:math-text|interface-icon)\.tsx|lib[\\/](?:publication-text|registry-doi)\.ts)$/,
                   },
                   {
                     name: "workspace-shell",

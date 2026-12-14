@@ -13,7 +13,7 @@ export default function ErrorPage({ error }: { error: Error }) {
       setRetained(true);
       return;
     }
-    reloadForMissingChunk(error, {initialRoute:true});
+    reloadForMissingChunk(error);
   }, [error]);
   return <>
     <main className="pi-workspace-welcome" hidden={!retained}>

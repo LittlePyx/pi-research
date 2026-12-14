@@ -53,7 +53,6 @@ import { QualityReviewStatus, type AbstractPaperStatus } from "./components/qual
 import { supplementaryReading, fieldBriefReading } from "../lib/supplementary-reading.mjs";
 
 import { FormEvent, type DOMAttributes, type ReactNode, lazy, Suspense, useEffect, useEffectEvent, useCallback, useMemo, useRef, useState } from "react";
-import Image from "next/image";
 import { MathText } from "./components/math-text";
 import { InterfaceIcon, type InterfaceIconName } from "./components/interface-icon";
 import { LearningGoalPlanner, LearningPathHeader } from "./components/learning-goal-planner";
@@ -6009,7 +6008,10 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     <div className="v2-app pi-workspace pi-product">
       <a className="pi-skip-link" href="#workspace-content" onClick={event => { event.preventDefault(); focusWorkspaceContent(); }}>{locale === "zh" ? "跳到主要内容" : "Skip to content"}</a>
       <div className={"v2-sidebar " + (mobileNav ? "open" : "")} data-pi-dialog={mobileNav ? "mobile" : undefined} role={mobileNav ? "dialog" : "complementary"} aria-modal={mobileNav ? true : undefined} aria-label={locale === "zh" ? "功能导航" : "Workspace navigation"} tabIndex={-1}>
-        <div className="v2-logo"><span className="v2-product-mark"><Image src="/pi-research-mark.png" width={38} height={32} alt="Pi Research logo" priority /></span><div><strong>Pi Research</strong><small>RESEARCH AGENT</small></div><button type="button" aria-label={t.close} onClick={() => setMobileNav(false)}>×</button></div>
+        <div className="v2-logo"><span className="v2-product-mark"><img
+          src="/pi-research-mark.png" width={38} height={32} alt="Pi Research logo" fetchPriority="high" decoding="async"
+          srcSet="/_next/image?url=%2Fpi-research-mark.png&amp;w=48&amp;q=75 1x, /_next/image?url=%2Fpi-research-mark.png&amp;w=96&amp;q=75 2x"
+        /></span><div><strong>Pi Research</strong><small>RESEARCH AGENT</small></div><button type="button" aria-label={t.close} onClick={() => setMobileNav(false)}>×</button></div>
         <button className="v2-space-switch" type="button" {...dialogButton}
           aria-label={locale === "zh" ? `切换或管理研究空间 · ${activeSpaceTitle}` : `Switch or manage workspaces · ${activeSpaceTitle}`}
           title={activeSpaceTitle} onClick={() => { setMobileNav(false); setSpaceDialog(true); }}>
@@ -6760,7 +6762,10 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
 <ResearchPreferencesPanel key={activeSpace.id} spaceId={activeSpace.id} locale={locale} demo={demo} onToggle={updateMemorySignal} onRecords={() => selectMemorySection('reading')} onPaper={id => void openRoutePaper(id, "memory")} />
               <p className="pi-memory-scope">{locale === "zh" ? "这些记录仅用于当前研究空间。" : "These records belong to this research space."}<button type="button" {...dialogButton} onClick={() => setSpaceDialog(true)}>{t.switchSpace} →</button></p>
             </div>}
-            <footer className="v2-lab-attribution"><span>{locale === "zh" ? "研究团队" : "Research team"}</span><Image src="/pi-lab-logo.png" width={78} height={25} alt="P&amp;I Lab" /></footer>
+            <footer className="v2-lab-attribution"><span>{locale === "zh" ? "研究团队" : "Research team"}</span><img
+              src="/pi-lab-logo.png" width={78} height={25} alt="P&amp;I Lab" loading="lazy" decoding="async"
+              srcSet="/_next/image?url=%2Fpi-lab-logo.png&amp;w=96&amp;q=75 1x, /_next/image?url=%2Fpi-lab-logo.png&amp;w=256&amp;q=75 2x"
+            /></footer>
           </main>
         )}
 

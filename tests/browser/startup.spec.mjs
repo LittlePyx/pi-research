@@ -436,6 +436,70 @@ test('first use can create exactly once before the research tools load and resto
   expect(initializations).toHaveLength(2);
 });
 
+test('a plain empty workspace does not wait on a separate logo or formula helper',async({page})=>{
+  const scripts=new Set();
+  page.on('request',r=>{
+    const path=new URL(r.url()).pathname;
+    if(path.endsWith('.js'))scripts.add(path);
+  });
+  await page.goto('/');
+  await page.getByRole('textbox',{name:'空间名称'}).fill('首次打开');
+  expect([...scripts].filter(p=>/\/workspace-text-/.test(p))).toEqual([]);
+  scripts.clear();
+  await page.getByRole('button',{name:'创建并进入空间',exact:true}).click();
+  await expect(page.locator('.pi-first-scan')).toBeVisible();
+  expect([...scripts].some(p=>/\/research-app-/.test(p))).toBe(true);
+  expect([...scripts].filter(p=>/\/(?:math-rendering|math-text-|image-)/.test(p))).toEqual([]);
+  // Five workspace files plus three for the empty home, with room for two more.
+  expect(scripts.size,[...scripts].join('\n')).toBeLessThanOrEqual(10);
+  const menu=page.getByRole('button',{name:'菜单',exact:true});
+  if(await menu.isVisible())await menu.click();
+  const logo=page.getByRole('img',{name:'Pi Research logo'});
+  await expect(logo).toBeVisible();
+  await expect.poll(()=>logo.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+});
+
+test('an entry failure and a workspace failure share one automatic reload',async({page})=>{
+  let pages=0,creates=0,started=0;
+  const blocked=[];
+  page.on('request',r=>{
+    if(r.isNavigationRequest()&&r.frame()===page.mainFrame())pages++;
+    if(r.method()==='POST'){
+      const path=new URL(r.url()).pathname;
+      if(path==='/api/spaces')creates++;
+      if(path==='/api/monitor')started++;
+    }
+  });
+  await page.route(/\/(recovery|workspace-text)-[\w-]+\.js$/,route=>{
+    const req=route.request();
+    if(req.method()!=='GET')return route.continue();
+    const entry=req.url().includes('/recovery-');
+    if((entry&&pages===1)||(!entry&&pages===2)){
+      blocked.push(entry?'entry':'workspace');
+      return route.fulfill({status:500,headers:{'Cache-Control':'no-store'},body:''});
+    }
+    return route.continue();
+  });
+  await page.goto('/',{waitUntil:'commit'});
+  await page.getByRole('textbox',{name:'空间名称'}).fill('故障时只提交一次');
+  await page.getByRole('button',{name:'创建并进入空间',exact:true}).click();
+  const retry=page.getByRole('button',{name:'重新加载页面',exact:true});
+  await expect(retry).toBeVisible();
+  await page.waitForTimeout(950);
+  await expect(retry).toBeVisible();
+  expect([...new Set(blocked)]).toEqual(['entry','workspace']);
+  expect({pages,creates,started}).toEqual({pages:2,creates:1,started:0});
+  const location=page.url();
+  await retry.click();
+  // A recovered space uses the returning view. Exercise its actual next action.
+  await expect(page.locator('main.pi-today-home')).toBeVisible();
+  await expect(page.locator('.v2-space-switch').first()).toHaveAttribute('title','故障时只提交一次');
+  await expect(page).toHaveURL(location);
+  await page.getByRole('button',{name:'添加已有论文',exact:true}).click();
+  await expect(page.locator('.pi-library-add :focus')).toBeVisible();
+  expect({pages,creates,started}).toEqual({pages:3,creates:1,started:0});
+});
+
 test('a temporary missing dependency recovers automatically without starting new work',async({page})=>{
   let creates=0,checks=0,downloads=0;
   const navigations=[],assets=[];
