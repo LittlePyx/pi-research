@@ -9,7 +9,7 @@ import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { applyInitialSearchPauses, AUTOMATIC_CLAIM_GUARD, RESUME_VERIFIED_SEARCH_SQL, SET_SPACE_SEARCH_SQL } from "../../../lib/monitor-search-setting.mjs";
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import {comparisonEligibility} from '../../../lib/comparison-eligibility';
-import {prepareLegacyEditionPreservation,prepareTaskBriefCapture} from '../../../lib/task-brief';
+import {prepareLegacyEditionPreservation,prepareTaskBriefCapture,withheldBriefText} from '../../../lib/task-brief';
 import {librarySearchWhere,librarySearchOrder,libraryUserStateSql} from '../../../lib/library-search.mjs';
 import {paperUserStateView} from '../../../lib/paper-user-state.mjs';
 import { readingNoteHash } from "../../../lib/reading-note-consistency.mjs";
@@ -20,6 +20,7 @@ import { abstractOutcome, failureOutcome, matchesScholarId, mergeAbstractChecks,
   type AbstractCheck, type LookupReport } from "../../../lib/discovery/abstract-audit";
 import { parseScopeSources, scopeSourceUrl, type ScopePassage, type ScopeSource } from "../../../lib/discovery/scope-passages";
 import { prepareReviewSources, scopeLookupIds } from "../../../lib/monitor-scope-passages";
+import { publicationRestriction } from "../../../lib/verified-abstract-claims";
 import { publicationHolds } from "../../../lib/monitor-publication-integrity";
 import type { PublicationHold } from "../../../lib/discovery/publication-integrity";
 import {partitionPreprintNotices} from "../../../lib/discovery/preprint-integrity";
@@ -441,6 +442,8 @@ type PaperRow = {
   verification_status: EvidenceVerificationStatus;
   verification_coverage_score: number;
   verification_json: string;
+  publicationStatus?: string;
+  publicationWarning?: {zh:string; en:string};
   track_id: string;
   discovery_provider: string;
   discovery_channels: string;
@@ -5306,6 +5309,34 @@ function monitorVerificationPhase(status: EvidenceVerificationStatus, rawReport:
   return "awaiting_audit" as const;
 }
 
+// This view can include historical recommendations that predate a withdrawal.
+// Downgrade the response only. Keep the library, notes and frozen audit intact.
+function currentPaperReview<T extends PaperRow>(paper:T):T {
+  const status = publicationRestriction(paper.title, paper.abstract_text, paper.verification_json)
+    || (paper.llm_recommended && paper.analysis_source === "deepseek" && !["verified","revised"].includes(paper.verification_status) ? "unverified" : null);
+  if (!status) return paper;
+  const [zh,en] = status === "withdrawal" ? ["该论文标注为已撤回。","This paper is marked as withdrawn."]
+    : status === "retraction" ? ["该论文有撤稿标记。","This paper is marked as retracted."]
+    : status === "notice" ? ["这是撤稿或撤回通知。","This is a retraction or withdrawal notice."]
+    : status === "hold" ? ["该论文有出版状态警示。","This paper has a publication alert."]
+    : ["原有核验已不可用。","The previous evidence check is unavailable."];
+  const publicationWarning = {
+    zh: zh + "已暂停推荐，请先核对原始记录。",
+    en: en + " Recommendation paused. Check the original record before using it.",
+  };
+  return {
+    ...paper, publicationStatus:status, publicationWarning,
+    quality_stage:"reviewed", verification_status:"degraded", verification_coverage_score:0,
+    verification_json:"", screening_reason:"", llm_recommended:0, llm_relevance_score:0,
+    summary_zh:"", summary_en:"", why_read_zh:"", why_read_en:"",
+    contribution_zh:"", contribution_en:"", limitations_zh:"", limitations_en:"",
+    reading_focus_zh:"", reading_focus_en:"", research_questions_zh:"[]", research_questions_en:"[]",
+    problem_zh:"", problem_en:"", method_zh:"", method_en:"",
+    research_problem_impact_zh:"", research_problem_impact_en:"", research_decision_zh:"", research_decision_en:"",
+    discovery_route_impact_zh:"", discovery_route_impact_en:"",
+  };
+}
+
 function toPaper(paper: PaperRow, now: number) {
   const originKind = monitorRouteOriginKind(paper.discovery_source_key, paper.discovery_route_id);
   const discoveryType = originKind === "route_gap" ? "gap" as const
@@ -5335,6 +5366,7 @@ function toPaper(paper: PaperRow, now: number) {
         : null;
   return {
     id: paper.id,
+    ...(paper.publicationStatus ? {publicationStatus:paper.publicationStatus,publicationWarning:paper.publicationWarning} : {}),
     doi: paper.journal_doi || paper.doi,
     title: paper.title,
     authors: paper.authors,
@@ -5423,7 +5455,7 @@ function toPaper(paper: PaperRow, now: number) {
   };
 }
 
-const LIBRARY_PAPER_SELECT = `SELECT v.journal_doi, v.journal_venue, v.journal_url, v.journal_published_online, v.journal_published_at, v.preprint_url, v.preprint_published_at, p.id, p.canonical_id, p.doi, p.title, p.authors, p.venue, p.url, p.published_at, p.horizon,
+const libraryPaperSelect = (checkRestrictions=false) => `SELECT v.journal_doi, v.journal_venue, v.journal_url, v.journal_published_online, v.journal_published_at, v.preprint_url, v.preprint_published_at, p.id, p.canonical_id, p.doi, p.title, p.authors, p.venue, p.url, p.published_at, p.horizon,
        p.source AS discovery_provider,
        COALESCE((SELECT group_concat(DISTINCT candidate_source.channel) FROM monitor_candidate_sources candidate_source
         WHERE candidate_source.space_id = p.space_id AND candidate_source.paper_id = p.id), '') AS discovery_channels,
@@ -5517,6 +5549,7 @@ const LIBRARY_PAPER_SELECT = `SELECT v.journal_doi, v.journal_venue, v.journal_u
           AND route_paper.track_id = COALESCE(audit_route_origin.route_id, fallback_route_origin.route_id)
          ORDER BY route_paper.position LIMIT 1), '') AS discovery_route_impact_en,
        CASE
+        ${checkRestrictions ? "WHEN p.id IN (SELECT value FROM json_each(?)) THEN 'reviewed'" : ""}
         WHEN i.llm_recommended = 1 AND i.analysis_source = 'deepseek' THEN 'recommended'
         WHEN i.ever_recommended = 1 AND i.analysis_source = 'manual_editorial' AND i.verification_status = 'verified' THEN 'recommended'
         WHEN EXISTS (
@@ -5563,34 +5596,57 @@ const LIBRARY_PAPER_SELECT = `SELECT v.journal_doi, v.journal_venue, v.journal_u
         ON route_track.id = COALESCE(audit_route_origin.route_id, fallback_route_origin.route_id)
         AND route_track.space_id = p.space_id`;
 
-async function readLibraryCounts(database:D1Database,spaceId:string) {
+const LIBRARY_PAPER_SELECT = libraryPaperSelect();
+
+// The inbox and page boundaries must use the same decision as the detail view.
+// SQLite narrows the records transferred. Only the shared notice parser decides
+// whether prose describes this paper or merely mentions another withdrawal.
+async function restrictedLibraryIds(database:D1Database, spaceId:string) {
+  const candidates = await database.prepare(`SELECT p.id,p.title,i.abstract_text,i.verification_json,
+      CASE WHEN i.llm_recommended=1 AND i.analysis_source='deepseek'
+        AND COALESCE(i.verification_status,'') NOT IN ('verified','revised') THEN 1 ELSE 0 END AS missing_review
+    FROM monitored_papers p LEFT JOIN paper_insights i ON i.space_id=p.space_id AND i.paper_id=p.id
+    WHERE p.space_id=? AND (
+      missing_review=1 OR instr(p.title,'撤') OR instr(lower(p.title),'retract') OR instr(lower(p.title),'withdraw')
+      OR instr(i.abstract_text,'撤') OR instr(lower(i.abstract_text),'retract') OR instr(lower(i.abstract_text),'withdraw')
+      OR CASE WHEN COALESCE(i.verification_json,'')='' THEN 0 WHEN NOT json_valid(i.verification_json) THEN 1
+        ELSE COALESCE(json_type(i.verification_json,'$.publicationHold'),'null') NOT IN ('null','false') END)`)
+    .bind(spaceId).all<Pick<PaperRow,"id"|"title"|"abstract_text"|"verification_json"> & {missing_review:number}>();
+  return candidates.results.flatMap(row=>row.missing_review || publicationRestriction(row.title,row.abstract_text,row.verification_json) ? [row.id] : []);
+}
+
+async function readLibraryCounts(database:D1Database,spaceId:string,restricted:string) {
  const inbox="(quality_stage IN ('recommended','reviewing') OR saved=1 OR (feedback IS NOT NULL AND feedback<>'') OR reading_status<>'unread') AND user_state NOT IN ('accepted','dismissed')";
- return database.prepare(`WITH library AS (${LIBRARY_PAPER_SELECT} WHERE p.space_id=?), classified AS (SELECT *,${libraryUserStateSql} AS user_state FROM library)
+ return database.prepare(`WITH library AS (${libraryPaperSelect(true)} WHERE p.space_id=?), classified AS (SELECT *,${libraryUserStateSql} AS user_state FROM library)
  SELECT COUNT(*) AS total,SUM(CASE WHEN user_state='accepted' THEN 1 ELSE 0 END) AS accepted,SUM(CASE WHEN user_state='dismissed' THEN 1 ELSE 0 END) AS dismissed,SUM(saved) AS saved,
  SUM(CASE WHEN ${inbox} THEN 1 ELSE 0 END) AS inbox,
  ${['unseen','seen','snoozed'].map(state=>`SUM(CASE WHEN ${inbox} AND user_state='${state}' THEN 1 ELSE 0 END) AS ${state}`).join(',')}
- FROM classified`).bind(spaceId).first<{total:number;accepted:number;dismissed:number;saved:number;inbox:number;unseen:number;seen:number;snoozed:number}>();
+ FROM classified`).bind(restricted,spaceId).first<{total:number;accepted:number;dismissed:number;saved:number;inbox:number;unseen:number;seen:number;snoozed:number}>();
 }
 export async function readLibraryPage(database:D1Database,spaceId:string,options:ReturnType<typeof import('../../../lib/library-search.mjs').librarySearchOptions>) {
  const where=librarySearchWhere(options,ABSTRACT_BLOCK_REASON);
- const base=`WITH library AS (${LIBRARY_PAPER_SELECT} WHERE p.space_id=?), classified AS (SELECT *,${libraryUserStateSql} AS user_state FROM library)`;
+ const restricted=JSON.stringify(await restrictedLibraryIds(database,spaceId));
+ const base=`WITH library AS (${libraryPaperSelect(true)} WHERE p.space_id=?), classified AS (SELECT *,${libraryUserStateSql} AS user_state FROM library)`;
  const [count,rows,counts]=await Promise.all([
-  database.prepare(`${base} SELECT COUNT(*) AS total FROM classified WHERE ${where.sql}`).bind(spaceId,...where.values).first<{total:number}>(),
-  database.prepare(`${base} SELECT * FROM classified WHERE ${where.sql} ORDER BY ${librarySearchOrder(options.sort)} LIMIT 60 OFFSET ?`).bind(spaceId,...where.values,options.offset).all<PaperRow>(),
-  readLibraryCounts(database,spaceId),
+  database.prepare(`${base} SELECT COUNT(*) AS total FROM classified WHERE ${where.sql}`).bind(restricted,spaceId,...where.values).first<{total:number}>(),
+  database.prepare(`${base} SELECT * FROM classified WHERE ${where.sql} ORDER BY ${librarySearchOrder(options.sort)} LIMIT 60 OFFSET ?`).bind(restricted,spaceId,...where.values,options.offset).all<PaperRow>(),
+  readLibraryCounts(database,spaceId,restricted),
  ]);
  const total=count?.total||0;
- return {papers:rows.results.map(p=>({...toPaper(p,Date.now()),canonicalId:p.canonical_id,comparisonEligibility:comparisonEligibility({recommended:p.ever_recommended||0,verified:['verified','revised'].includes(p.verification_status)?1:0,abstractText:p.abstract_text,excluded:p.feedback==='not_relevant'?1:0})})),total,offset:options.offset,nextOffset:options.offset+rows.results.length<total?options.offset+rows.results.length:null,counts:{total:counts?.total||0,inbox:counts?.inbox||0,accepted:counts?.accepted||0,dismissed:counts?.dismissed||0}};
+ return {papers:rows.results.map(currentPaperReview).map(p=>({...toPaper(p,Date.now()),canonicalId:p.canonical_id,comparisonEligibility:comparisonEligibility({recommended:p.ever_recommended||0,verified:['verified','revised'].includes(p.verification_status)?1:0,abstractText:p.abstract_text,excluded:p.feedback==='not_relevant'?1:0})})),total,offset:options.offset,nextOffset:options.offset+rows.results.length<total?options.offset+rows.results.length:null,counts:{total:counts?.total||0,inbox:counts?.inbox||0,accepted:counts?.accepted||0,dismissed:counts?.dismissed||0}};
 }
 export async function libraryExportRows(database:D1Database,spaceId:string,after:string,cutoff:number,scope:string) {
  const condition=scope==='accepted'?"AND (f.saved=1 OR f.feedback='relevant' OR r.status IN ('queued','reading','read','mastered','cited'))":'';
  const rows=await database.prepare(`${LIBRARY_PAPER_SELECT} WHERE p.space_id=? AND p.id>? AND p.rowid<=? ${condition} ORDER BY p.id LIMIT 100`).bind(spaceId,after,cutoff).all<PaperRow & {feedback_reason_code:string|null;feedback_note:string;reading_started_at:string|null;reading_completed_at:string|null;reading_updated_at:string|null}>();
- return rows.results.map(row=>({...toPaper(row,Date.now()),canonicalId:row.canonical_id,abstractText:row.abstract_text,feedbackReasonCode:row.feedback_reason_code,feedbackNote:row.feedback_note,readingStartedAt:row.reading_started_at,readingCompletedAt:row.reading_completed_at,readingUpdatedAt:row.reading_updated_at}));
+ return rows.results.map(row=>({...toPaper(currentPaperReview(row),Date.now()),canonicalId:row.canonical_id,abstractText:row.abstract_text,feedbackReasonCode:row.feedback_reason_code,feedbackNote:row.feedback_note,readingStartedAt:row.reading_started_at,readingCompletedAt:row.reading_completed_at,readingUpdatedAt:row.reading_updated_at}));
 }
 
 async function readState(database: D1Database, space: SpaceRow, extra: Record<string, unknown> = {}, focusPaperId: string | null = null) {
   const preference = await ensurePreference(database, space);
-  const dailyReview = await readDailyReviewProgress(database, space.id, Date.now());
+  const [dailyReview, restricted] = await Promise.all([
+    readDailyReviewProgress(database, space.id, Date.now()),
+    restrictedLibraryIds(database, space.id),
+  ]);
   const abstractDetails = await database.prepare(qualityAbstractDetailsSql(activeResearchRouteSupplyPredicate("p")))
     .bind(space.id, MONITOR_REVIEW_PIPELINE_RELEASED_AT, MONITOR_REVIEW_PIPELINE_RELEASED_AT)
     .all<{ id: string; title: string; status: string; attempted_json: string; retry_at: number; updated_at: string | null }>();
@@ -5607,7 +5663,7 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
         WHERE p.space_id = ?
         ORDER BY CASE WHEN p.id = ? THEN 0 ELSE 1 END, p.discovered_at DESC, i.quality_score DESC LIMIT 2000`,
     ).bind(space.id, focusPaperId).all<PaperRow>(),
-    readLibraryCounts(database,space.id),
+    readLibraryCounts(database,space.id,JSON.stringify(restricted)),
     database.prepare(
       `SELECT id, status, current_horizon, current_source, progress, discovered_count, new_candidate_count,
        duplicate_count, reviewed_count, recommended_count, rejected_count, attempt, trigger_source,
@@ -5847,7 +5903,8 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
   ]);
   const automationCounters = await readAutomationCounters(database, space.id);
   const now = Date.now();
-  const duePapers = papers.results
+  const currentPapers = papers.results.map(currentPaperReview);
+  const duePapers = currentPapers
     .filter((paper) => paper.quality_stage === "recommended" && [MONITOR_MODEL, "deepseek-v4-pro"].includes(paper.analysis_model) && isPaperDue(paper, now))
     .sort((left, right) => databaseTime(right.last_recommended_at) - databaseTime(left.last_recommended_at)
       || left.show_count - right.show_count || right.discovery_route_interaction - left.discovery_route_interaction
@@ -5861,8 +5918,8 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
   );
   // The paper library is a durable discovery archive, not a synonym for today's recommendation queue.
   // Keep every discovered paper visible while quality_stage makes clear how far Pi has evaluated it.
-  const historyPapers = papers.results.map((paper) => toPaper(paper, now));
-  const savedCandidatePapers = papers.results
+  const historyPapers = currentPapers.map((paper) => toPaper(paper, now));
+  const savedCandidatePapers = currentPapers
     .filter((paper) => paper.quality_stage === "reviewing")
     .sort((left, right) => right.llm_relevance_score - left.llm_relevance_score
       || right.quality_score - left.quality_score || databaseTime(right.discovered_at) - databaseTime(left.discovered_at))
@@ -5972,6 +6029,18 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
     error: dailyBriefRow.error,
     updatedAt: dailyBriefRow.updated_at,
   } : null;
+  if (dailyBrief) {
+    const held = new Set([...restricted,...currentPapers.filter(p => p.publicationStatus).map(p => p.id)]);
+    if (dailyBrief.paperIds.some(id => held.has(id))) {
+      const ids = dailyBrief.paperIds;
+      const keep = (_: string, index: number) => Boolean(ids[index] && !held.has(ids[index]));
+      Object.assign(dailyBrief, withheldBriefText, {
+        paperIds: ids.filter(keep), signalsZh: dailyBrief.signalsZh.filter(keep), signalsEn: dailyBrief.signalsEn.filter(keep),
+        readingPlanZh: dailyBrief.readingPlanZh.filter(keep), readingPlanEn: dailyBrief.readingPlanEn.filter(keep),
+        watchlistZh: [], watchlistEn: [],
+      });
+    }
+  }
   const todaySelectedPapers = selected.map(paper => toPaper(paper, now));
   const weeklyReview = weeklyReviewRow ? {
     weekKey: weeklyReviewRow.week_key,
@@ -6401,7 +6470,7 @@ export async function GET(request: Request) {
       const row = await context.database.prepare(`${LIBRARY_PAPER_SELECT} WHERE p.space_id=? AND p.id=? LIMIT 1`)
         .bind(context.space.id,resolved.id).first<PaperRow>();
       if (!row) return Response.json({error:"Paper not found in this space"},{status:404});
-      const paper = toPaper(row,Date.now());
+      const paper = toPaper(currentPaperReview(row),Date.now());
       const savedAbstract = row.analysis_source === "library" && reviewableAbstract(row.abstract_text)
         ? row.abstract_text : undefined;
       return Response.json({monitor:{resolvedPaperId:row.id,historyPapers:[{...paper,savedAbstract}]}},

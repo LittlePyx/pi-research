@@ -306,6 +306,29 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.equal(catalog.items.find(p=>p.id===workbookSources[0].id).comparisonEligibility,'excluded');
       await sql([{sql:"DELETE FROM paper_feedback WHERE id='selection-excluded'"}]);
       overview=(await request(path+'&overview=1')).overview;assert.equal(overview.materials[0].eligibility,'eligible');
+      const chosen=workbookSources[0].id;
+      const [original]=await sql([{sql:"SELECT verification_json FROM paper_insights WHERE paper_id=?",values:[chosen]}]);
+      await sql([{sql:"UPDATE paper_insights SET verification_json=? WHERE paper_id=?",
+        values:[JSON.stringify({publicationHold:{reason:'withdrawal',source:'record'}}),chosen]}]);
+      try{
+        const unavailable=(await request(eligibility)).materials[0];
+        assert.equal(unavailable.eligibility,'unverified');
+        assert.equal(unavailable.whyReadZh,'');
+        const selection=await request(path+'&selection=1&paperId='+encodeURIComponent(chosen));
+        assert(!selection.workbook.candidates.some(p=>p.id===chosen));
+        const item=(await request('/api/library-catalog?spaceId=math&trackId=kls&scope=all')).items.find(p=>p.id===chosen);
+        assert(!item.verified&&!item.recommended);
+        assert(!('report' in item));
+        assert.equal(item.comparisonEligibility,'not_recommended');
+        const history=await request('/api/library/search?spaceId=math');
+        const stored=history.papers.find(p=>p.id===chosen);
+        assert.equal(stored.publicationStatus,'withdrawal');
+        assert.equal(stored.comparisonEligibility,'unverified');
+        assert.equal(stored.qualityStage,'reviewed');
+      }finally{
+        await sql([{sql:"UPDATE paper_insights SET verification_json=? WHERE paper_id=?",values:[original.results[0].verification_json,chosen]}]);
+      }
+      assert.equal((await request(eligibility)).materials[0].eligibility,'eligible');
       await sql([{sql:"DELETE FROM research_track_papers WHERE id='selectable-route-source'"}]);
       cookie='pi_anonymous_workspace=workbook-other-owner-0000001';await request(eligibility,null,404);cookie='pi_anonymous_workspace=workbook-fixture-owner-00001';
       assert.equal(calls,before);assert.equal((await sql([{sql:'SELECT COUNT(*) n FROM paper_reading_progress'}]))[0].results[0].n,0);

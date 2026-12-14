@@ -1,3 +1,4 @@
+import {publicationBlocked} from '../../../lib/verified-abstract-claims';
 import {bindResultLinks} from '../../../lib/workbook-result-links';
 import { focusedWorkbookQuestion, storedWorkbookQuestion, workbookFocus, graphSelection } from "../../../lib/graph-task";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
@@ -39,6 +40,8 @@ function evidenceGuard(ctx: Context, selected: WorkbookSource[]) {
         WHERE p.id = ? AND p.space_id = ? AND p.canonical_id = ? AND p.title = ? AND p.authors = ? AND p.url = ?
         AND substr(i.abstract_text, 1, 7000) = ? AND i.reading_focus_zh = ? AND i.reading_focus_en = ?
         AND i.ever_recommended = 1 AND i.verification_status IN ('verified', 'revised')
+        AND CASE WHEN COALESCE(i.verification_json,'')='' THEN 1 WHEN json_valid(i.verification_json)
+          THEN COALESCE(json_type(i.verification_json,'$.publicationHold'),'null') IN ('null','false') ELSE 0 END
         AND NOT EXISTS (SELECT 1 FROM paper_feedback f WHERE f.space_id = p.space_id AND f.paper_id = p.id AND f.feedback = 'not_relevant'))`).join(" ")}`,
     values: [ctx.trackId, ctx.spaceId, ctx.track.title_zh, ctx.track.title_en, ctx.track.summary_zh, ctx.track.summary_en, ctx.track.question,
       ...selected.flatMap(s => [s.id, ctx.spaceId, s.canonicalId, s.title, s.authors, s.url, s.abstractText, s.readingFocusZh, s.readingFocusEn])],
@@ -50,15 +53,16 @@ async function sources(ctx: Context, canonicalIds:string[]=[], paperIds:string[]
   const ids=paperIds.slice(0,4);
   const priority=[...(canonical.length?[`lower(p.canonical_id) IN (${canonical.map(()=>'?').join(',')})`]:[]),...(ids.length?[`p.id IN (${ids.map(()=>'?').join(',')})`]:[])].join(' OR ')||'0';
   const rows = await ctx.database.prepare(`SELECT p.id, p.canonical_id, p.title, p.authors, p.url,
-      i.abstract_text, i.reading_focus_zh, i.reading_focus_en,
+      i.abstract_text, i.verification_json, i.reading_focus_zh, i.reading_focus_en,
       CASE WHEN EXISTS (SELECT 1 FROM research_track_papers r WHERE r.space_id = p.space_id AND r.track_id = ?
         AND r.curation_status = 'active' AND lower(r.canonical_id) = lower(p.canonical_id)) THEN 1 ELSE 0 END AS route_member
     FROM monitored_papers p JOIN paper_insights i ON i.space_id = p.space_id AND i.paper_id = p.id
     WHERE p.space_id = ? AND i.ever_recommended = 1 AND i.verification_status IN ('verified', 'revised')
       AND NOT EXISTS (SELECT 1 FROM paper_feedback f WHERE f.space_id = p.space_id AND f.paper_id = p.id AND f.feedback = 'not_relevant')
     ${exactOnly ? "AND ("+priority+") ORDER BY" : "ORDER BY CASE WHEN "+priority+" THEN 0 ELSE 1 END,"}
-      route_member DESC, p.id LIMIT 2000`).bind(ctx.trackId, ctx.spaceId,...canonical,...ids).all<SourceRow>();
-  return rankWorkbookSources(ctx.question, rows.results.map(r => ({ id: r.id, canonicalId: r.canonical_id, title: r.title,
+      route_member DESC, p.id LIMIT 2000`).bind(ctx.trackId, ctx.spaceId,...canonical,...ids).all<SourceRow & {verification_json:string}>();
+  const allowed = rows.results.filter(r => !publicationBlocked(r.title,r.abstract_text,r.verification_json));
+  return rankWorkbookSources(ctx.question, allowed.map(r => ({ id: r.id, canonicalId: r.canonical_id, title: r.title,
     authors: r.authors, url: r.url, abstractText: r.abstract_text.slice(0, 7000), readingFocusZh: r.reading_focus_zh,
     readingFocusEn: r.reading_focus_en, routeMember: Boolean(r.route_member) })));
 }
@@ -126,8 +130,8 @@ async function projection(original: Context, row: Row | null, preferred: string[
 }
 
 async function comparisonMaterials(ctx:Context,candidates:WorkbookSource[],requested?:string[]) {
-  type MaterialRow={canonicalId:string;paperId:string|null;recommended:number;verified:number;excluded:number;abstractText:string;readingStatus:string;whyReadZh:string;whyReadEn:string};
-  const rows=await ctx.database.prepare(`SELECT ${requested?'p.canonical_id':'r.canonical_id'} AS canonicalId,p.id AS paperId,
+  type MaterialRow={title:string;report:string;canonicalId:string;paperId:string|null;recommended:number;verified:number;excluded:number;abstractText:string;readingStatus:string;whyReadZh:string;whyReadEn:string};
+  const rows=await ctx.database.prepare(`SELECT ${requested?'p.canonical_id':'r.canonical_id'} AS canonicalId,p.id AS paperId,p.title,i.verification_json AS report,
     COALESCE(i.ever_recommended,0) AS recommended,CASE WHEN i.verification_status IN ('verified','revised') THEN 1 ELSE 0 END AS verified,
     COALESCE(i.abstract_text,'') AS abstractText,COALESCE(i.why_read_zh,'') AS whyReadZh,COALESCE(i.why_read_en,'') AS whyReadEn,
     COALESCE(pr.status,'unread') AS readingStatus,
@@ -141,9 +145,11 @@ async function comparisonMaterials(ctx:Context,candidates:WorkbookSource[],reque
   return ids.map(canonicalId=>{
     const available=candidates.find(s=>s.canonicalId.toLowerCase()===canonicalId.toLowerCase());
     const row=rows.results.find(r=>r.canonicalId.toLowerCase()===canonicalId.toLowerCase()&&(!available||r.paperId===available.id));
-    const reason=comparisonEligibility(row?.paperId?row:null);
-    const material:ComparisonMaterial={canonicalId,paperId:row?.paperId||null,eligibility:available?'eligible':reason==='eligible'?'unavailable':reason,
-      readingStatus:row?.readingStatus||'unread',whyReadZh:available?row?.whyReadZh||'':'',whyReadEn:available?row?.whyReadEn||'':''};
+    const reason=row?.paperId&&publicationBlocked(row.title,row.abstractText,row.report)
+      ? 'unverified' : comparisonEligibility(row?.paperId?row:null);
+    const eligible=available&&reason==='eligible';
+    const material:ComparisonMaterial={canonicalId,paperId:row?.paperId||null,eligibility:eligible?'eligible':reason==='eligible'?'unavailable':reason,
+      readingStatus:row?.readingStatus||'unread',whyReadZh:eligible?row?.whyReadZh||'':'',whyReadEn:eligible?row?.whyReadEn||'':''};
     return material;
   });
 }

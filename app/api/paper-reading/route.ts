@@ -1,3 +1,4 @@
+import {publicationBlocked} from "../../../lib/verified-abstract-claims";
 import { readPreprintOrigin, recoveryManuscript } from "../../../lib/abstract-origin";
 import {isAbstractPlaceholder} from "../../../lib/abstract-integrity";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
@@ -9,7 +10,7 @@ import { reviewRefreshFromEvidence } from "../../../lib/paper-review-refresh";
 import { readingGap } from "../../../lib/reading-gap";
 
 function readOwnedPaper(db: ReturnType<typeof getDatabase>, spaceId: string, paperId: string, userId: string) {
-  return db.prepare(`SELECT p.doi, p.url, p.source, v.preprint_url AS preprintUrl, COALESCE(i.abstract_text, '') AS abstractText, i.analysis_source AS analysisSource, i.llm_recommended AS llmRecommended,
+  return db.prepare(`SELECT p.title, p.doi, p.url, p.source, v.preprint_url AS preprintUrl, COALESCE(i.abstract_text, '') AS abstractText, i.analysis_source AS analysisSource, i.llm_recommended AS llmRecommended,
       COALESCE(i.verification_status, '') AS verificationStatus, COALESCE(i.verification_json, '{}') AS verificationJson,
       COALESCE(i.method_zh, '') AS methodZh, COALESCE(i.method_en, '') AS methodEn,
       COALESCE(i.contribution_zh, '') AS contributionZh, COALESCE(i.contribution_en, '') AS contributionEn
@@ -17,13 +18,14 @@ function readOwnedPaper(db: ReturnType<typeof getDatabase>, spaceId: string, pap
     LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
     LEFT JOIN paper_publication_versions v ON v.paper_id = p.id AND v.space_id = p.space_id
     WHERE p.id = ? AND p.space_id = ? AND s.owner_user_id = ? LIMIT 1`)
-    .bind(paperId, spaceId, userId).first<ExcerptPaper & { preprintUrl:string|null; analysisSource: string | null; llmRecommended: number | null }>();
+    .bind(paperId, spaceId, userId).first<ExcerptPaper & { title:string; preprintUrl:string|null; analysisSource: string | null; llmRecommended: number | null }>();
 }
 
 type ReadingPaper = NonNullable<Awaited<ReturnType<typeof readOwnedPaper>>>;
 
-function savedEditorialExcerpt({ doi, abstractText, analysisSource }: ReadingPaper) {
-  if (analysisSource !== "manual_editorial") return null;
+function savedEditorialExcerpt(paper: ReadingPaper) {
+  const { doi, abstractText, analysisSource } = paper;
+  if (analysisSource !== "manual_editorial" || publicationBlocked(paper.title,abstractText,paper.verificationJson)) return null;
   const editorial = quantumEditorial(doi);
   if (!editorial || abstractText.trim() !== editorial.excerpt + " […]") return null;
   const { text, ...reference } = editorial.readingExcerpt;
@@ -33,6 +35,13 @@ function savedEditorialExcerpt({ doi, abstractText, analysisSource }: ReadingPap
 }
 
 async function readingResponse(db: ReturnType<typeof getDatabase>, spaceId: string, paperId: string, paper: ReadingPaper, recovery: Recovery | null, includeReview: boolean) {
+  if (publicationBlocked(paper.title,paper.abstractText,paper.verificationJson)) {
+    // The saved abstract remains readable. Do not turn a historical review
+    // into current guidance, or restart any evidence recovery for this paper.
+    return Response.json({paper:{abstractText:paper.abstractText,analysisSource:paper.analysisSource,readingSummary:null,publicationRestricted:true},
+      recovery:null,review:{eligible:false,needsRefresh:false,status:"unavailable",retryAt:0}},
+      {headers:{"Cache-Control":"private, no-store"}});
+  }
   if (isAbstractPlaceholder(paper.abstractText)) paper = {...paper, abstractText: ""};
   const claims = await db.prepare(`SELECT c.kind, c.evidence_quote AS quote, c.claim_zh AS claimZh, c.claim_en AS claimEn,
       c.section_label AS section, c.locator, COALESCE(NULLIF(c.source_url,''), d.source_url) AS url
@@ -53,7 +62,7 @@ async function readingResponse(db: ReturnType<typeof getDatabase>, spaceId: stri
   // hide a readable paper. The client can still use the standalone endpoint.
   const review = includeReview && paper.analysisSource === "deepseek"
     ? await reviewRefreshFromEvidence(db, spaceId, paperId, {
-        abstract_text: paper.abstractText,
+        title: paper.title, abstract_text: paper.abstractText,
         analysis_source: paper.analysisSource,
         llm_recommended: paper.llmRecommended,
         verification_json: paper.verificationJson,
@@ -93,6 +102,9 @@ export async function POST(request: Request) {
   const db = getDatabase(); await ensureSchema(db);
   const owned = await readOwnedPaper(db, spaceId, paperId, user.userId);
   if (!owned) return Response.json({ error: "Paper not found" }, { status: 404 });
+  if (publicationBlocked(owned.title,owned.abstractText,owned.verificationJson)) {
+    return readingResponse(db,spaceId,paperId,owned,null,false);
+  }
   const excerpt = savedEditorialExcerpt(owned);
   if (excerpt) return excerpt;
   const recovery = await recoverPaperAbstract(db, spaceId, paperId);

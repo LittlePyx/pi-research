@@ -28,6 +28,7 @@ test('old preprint with an explicit version relationship is repaired once; froze
   const {db,sql,paper}=fixture(),requests=[];
   const read=async url=>{requests.push(url);return url.includes('datacite.org')?deposit():publication()};
   try{
+    sql.exec("CREATE TABLE paper_insights(paper_id TEXT,space_id TEXT,abstract_text TEXT,verification_json TEXT)");
     const [first]=await repairPublicationVersions(db,'s',[paper()],read);
     assert.deepEqual(requests.map(u=>new URL(u).hostname),['api.datacite.org','api.crossref.org']);
     assert.equal(first.status,'repaired');assert.equal(first.journalPublishedOnline,'2026-12-09');assert.equal(paper().url,'https://doi.org/'+doi);

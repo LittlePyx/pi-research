@@ -1,3 +1,4 @@
+import {publicationBlocked} from "./verified-abstract-claims";
 import { reviewableAbstract } from './discovery/abstract-audit';
 
 export const reviewRefreshSchema = `CREATE TABLE IF NOT EXISTS paper_review_refresh (
@@ -17,13 +18,14 @@ export async function evidenceRevision(text:string) {
   return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
 }
 async function insight(db:D1Database,spaceId:string,paperId:string) {
-  return db.prepare(`SELECT abstract_text,${fields.join(',')},analysis_source,llm_recommended FROM paper_insights WHERE space_id=? AND paper_id=?`).bind(spaceId,paperId).first<Insight>();
+  return db.prepare(`SELECT p.title,i.abstract_text,${fields.map(f=>'i.'+f).join(',')},i.analysis_source,i.llm_recommended FROM paper_insights i JOIN monitored_papers p ON p.id=i.paper_id AND p.space_id=i.space_id WHERE i.space_id=? AND i.paper_id=?`).bind(spaceId,paperId).first<Insight>();
 }
 export async function readReviewRefresh(db:D1Database,spaceId:string,paperId:string) {
   return reviewRefreshFromEvidence(db,spaceId,paperId,await insight(db,spaceId,paperId));
 }
 
 type ReviewEvidence = {
+  title?: string|number;
   abstract_text: string;
   analysis_source?: string|number|null;
   llm_recommended?: string|number|null;
@@ -36,7 +38,8 @@ export async function reviewRefreshFromEvidence(
   db:D1Database, spaceId:string, paperId:string,
   paper:ReviewEvidence|null, recoveredAbstract?:boolean,
 ) {
-  const eligible=Boolean(paper&&paper.analysis_source==='deepseek'&&paper.llm_recommended&&reviewableAbstract(paper.abstract_text));
+  const eligible=Boolean(paper&&paper.analysis_source==='deepseek'&&paper.llm_recommended&&reviewableAbstract(paper.abstract_text)
+    &&!publicationBlocked(String(paper.title||''),paper.abstract_text,String(paper.verification_json||'')));
   if(!paper||!eligible)return {eligible:false,needsRefresh:false,status:'unavailable',retryAt:0};
   const revision=await evidenceRevision(paper.abstract_text);
   const row=await db.prepare('SELECT status,retry_at,lease_until,attempts FROM paper_review_refresh WHERE space_id=? AND paper_id=? AND revision=?').bind(spaceId,paperId,revision).first<Pick<RefreshState,'status'|'retry_at'|'lease_until'|'attempts'>>();
@@ -53,7 +56,7 @@ export async function reviewRefreshFromEvidence(
 export type Audited = {recommended:boolean;verificationStatus:string;verificationCoverageScore:number;verificationRetryable:boolean;verificationReport:Record<string,unknown>} & Record<string,unknown>;
 export async function advanceReviewRefresh(db:D1Database,spaceId:string,paperId:string,audit:(draft?:Audited)=>Promise<Audited>) {
   const paper=await insight(db,spaceId,paperId);
-  const state=await readReviewRefresh(db,spaceId,paperId);
+  const state=await reviewRefreshFromEvidence(db,spaceId,paperId,paper);
   if(!paper||!state.eligible)throw Error('unavailable');
   if(state.status==='ready')return state;
   const revision=state.revision!;
@@ -75,7 +78,7 @@ export async function advanceReviewRefresh(db:D1Database,spaceId:string,paperId:
         .bind(JSON.stringify(result),spaceId,paperId,revision,token).run();
       return readReviewRefresh(db,spaceId,paperId);
     }
-    if(!result.recommended||!['verified','revised'].includes(result.verificationStatus))throw Error('verification_failed');
+    if(result.verificationReport.publicationHold||!result.recommended||!['verified','revised'].includes(result.verificationStatus))throw Error('verification_failed');
     await db.prepare('UPDATE paper_review_refresh SET result_json=? WHERE space_id=? AND paper_id=? AND revision=? AND lock_token=?').bind(JSON.stringify(result),spaceId,paperId,revision,token).run();
     const values=fields.map(f=>{
       if(f==='verification_json')return JSON.stringify({...result.verificationReport,evidenceRevision:revision});
@@ -91,8 +94,9 @@ export async function advanceReviewRefresh(db:D1Database,spaceId:string,paperId:
     // Notes, feedback, reading state, scores and recommendation history are not written.
     const update=db.prepare(`UPDATE paper_insights SET ${fields.map(f=>f+'=?').join(',')},updated_at=CURRENT_TIMESTAMP
       WHERE space_id=? AND paper_id=? AND abstract_text=? AND analysis_source=? AND llm_recommended=? AND ${fields.map(f=>f+' IS ?').join(' AND ')}
+      AND EXISTS(SELECT 1 FROM monitored_papers p WHERE p.id=paper_insights.paper_id AND p.space_id=paper_insights.space_id AND p.title=?)
       AND EXISTS(SELECT 1 FROM paper_review_refresh WHERE space_id=? AND paper_id=? AND revision=? AND lock_token=? AND lease_until>?)`)
-      .bind(...values,spaceId,paperId,paper.abstract_text,paper.analysis_source,paper.llm_recommended,...fields.map(f=>snapshot[f]),spaceId,paperId,revision,token,Date.now());
+      .bind(...values,spaceId,paperId,paper.abstract_text,paper.analysis_source,paper.llm_recommended,...fields.map(f=>snapshot[f]),paper.title,spaceId,paperId,revision,token,Date.now());
     const results=await db.batch([update,db.prepare(`UPDATE paper_review_refresh SET status=CASE WHEN changes()>0 THEN 'ready' ELSE 'conflict' END,lock_token=NULL,lease_until=0,updated_at=CURRENT_TIMESTAMP WHERE space_id=? AND paper_id=? AND revision=? AND lock_token=?`).bind(spaceId,paperId,revision,token)]);
     if(!results[0].meta.changes)throw Error('source_changed');
     return readReviewRefresh(db,spaceId,paperId);

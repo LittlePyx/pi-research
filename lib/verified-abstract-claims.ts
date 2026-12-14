@@ -17,11 +17,24 @@ async function hash(value: string) {
   return Array.from(new Uint8Array(digest), v => v.toString(16).padStart(2, "0")).join("");
 }
 
+/** A historical approval cannot override a notice now in the local record.
+ * A damaged review needs a new check, never a claim that a paper was retracted. */
+export function publicationRestriction(title: string, abstract: string, report: string) {
+  const notice = publicationNotice(title, abstract);
+  if (notice) return notice;
+  if (!report || report === "{}") return;
+  try {
+    const hold = JSON.parse(report)?.publicationHold;
+    if (!hold) return;
+    if (hold.reason === "retraction") return "retraction" as const;
+    if (hold.reason === "withdrawal") return "withdrawal" as const;
+    if (hold.reason === "notice") return "notice" as const;
+    return "hold" as const;
+  } catch { return "unreadable" as const; }
+}
+
 export function publicationBlocked(title: string, abstract: string, report: string) {
-  if (publicationNotice(title, abstract)) return true;
-  if (!report) return false;
-  try { return Boolean(JSON.parse(report)?.publicationHold); }
-  catch { return true; }
+  return Boolean(publicationRestriction(title, abstract, report));
 }
 
 export async function verifiedAbstractClaims(row: VerifiedAbstractRow) {

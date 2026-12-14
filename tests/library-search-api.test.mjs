@@ -94,7 +94,19 @@ test('full-library search and exports find oldest notes beyond display limits an
   }
   assert.equal(chronological[1].id,'p0001');
   await sql([insert('paper_insights',{space_id:'s',paper_id:'p0001',llm_recommended:1,analysis_source:'deepseek',quality_score:90}),insert('paper_insights',{space_id:'s',paper_id:'p0002',analysis_source:'deepseek_rejected',screening_reason:'Abstract evidence unavailable after bounded enrichment'}),insert('paper_insights',{space_id:'s',paper_id:'p0003',analysis_source:'deepseek_verification_pending'})]);
+  const pending=await search('stage=evaluated');
+  assert.equal(pending.papers.find(p=>p.id==='p0001')?.publicationStatus,'unverified');
+  assert.deepEqual((await search('q=Sequence&filter=inbox')).papers.map(p=>p.id),['p0003']);
+  await sql([{sql:"UPDATE paper_insights SET verification_status='verified' WHERE paper_id='p0001'"}]);
   assert.deepEqual((await search('stage=evaluated')).papers.map(p=>p.id),['p0001','p0003']);
+  assert.equal((await search('q=Sequence&filter=inbox')).total,2);
+  await sql([{sql:"UPDATE paper_insights SET verification_json=? WHERE paper_id='p0001'",values:[JSON.stringify({publicationHold:{reason:'withdrawal'}})]}]);
+  const held=await search('q=Sequence&filter=inbox');
+  assert.equal(held.total,1);
+  assert.equal(held.counts.inbox,1);
+  assert.equal((await (await call('/api/monitor?spaceId=s')).json()).monitor.historyCounts.inbox,held.counts.inbox);
+  assert.equal((await search('stage=evaluated')).papers.find(p=>p.id==='p0001')?.publicationStatus,'withdrawal');
+  await sql([{sql:"UPDATE paper_insights SET verification_json='{}' WHERE paper_id='p0001'"}]);
   assert.equal((await search('q=Sequence&filter=inbox')).total,2);
   assert.equal((await search('filter=accepted')).total,1);
   const updated=(await (await call('/api/monitor?spaceId=s')).json()).monitor;

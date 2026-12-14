@@ -1,3 +1,4 @@
+import {publicationBlocked} from './verified-abstract-claims';
 import {monitorPaperNotDismissedSql} from './monitor-route-planning';
 
 export type LivePaper = {
@@ -33,12 +34,13 @@ export async function readLiveRecommendations(db:D1Database, spaceId:string):Pro
         SELECT prior.id FROM lineage l JOIN monitor_scan_jobs child ON child.id=l.id
         JOIN monitor_scan_jobs prior ON prior.id=child.resume_of_job_id AND prior.space_id=?1 AND prior.status='error'
       ), audits AS (
-        SELECT a.paper_id,a.space_id,a.reviewed_at,a.is_paper,a.decision,a.recommended,a.verification_status,
+        SELECT a.paper_id,a.space_id,a.reviewed_at,a.is_paper,a.decision,a.recommended,a.verification_status,a.verification_json,
           a.rowid AS auditOrder,ROW_NUMBER() OVER (
           PARTITION BY a.paper_id ORDER BY datetime(a.reviewed_at) DESC,a.rowid DESC
         ) AS latest FROM lineage l JOIN recommendation_audit_events a ON a.scan_job_id=l.id AND a.space_id=?1
       )
-      SELECT p.id,p.title,p.authors,p.venue,p.published_at AS publishedAt,p.doi,p.url,
+      SELECT i.abstract_text AS abstractText,i.verification_json AS report,a.verification_json AS audit,
+      p.id,p.title,p.authors,p.venue,p.published_at AS publishedAt,p.doi,p.url,
       COALESCE(NULLIF(i.contribution_zh,''),i.summary_zh) AS contributionZh,
       COALESCE(NULLIF(i.contribution_en,''),i.summary_en) AS contributionEn,
       i.why_read_zh AS whyZh,i.why_read_en AS whyEn,i.reading_focus_zh AS focusZh,i.reading_focus_en AS focusEn,
@@ -51,8 +53,10 @@ export async function readLiveRecommendations(db:D1Database, spaceId:string):Pro
         AND ${monitorPaperNotDismissedSql('p.space_id','p.id')}
         AND NOT EXISTS (SELECT 1 FROM paper_delivery_state d WHERE d.space_id=p.space_id AND d.paper_id=p.id
           AND julianday(d.snoozed_until)>julianday('now'))
-      ORDER BY datetime(a.reviewed_at),a.auditOrder LIMIT 6`).bind(spaceId,jobId).all<LivePaper>();
-    papers = result.results;
+      ORDER BY datetime(a.reviewed_at),a.auditOrder LIMIT 6`).bind(spaceId,jobId).all<LivePaper & {abstractText:string;report:string;audit:string}>();
+    // Consult both current paper and job-specific notices. Only return public card fields.
+    papers = result.results.flatMap(({abstractText,report,audit,...card}) =>
+      publicationBlocked(card.title,abstractText,report) || publicationBlocked("","",audit) ? [] : [card]);
   }
   return {jobId, running:Boolean(jobId && run?.jobStatus!=='error'), lastRunAt:run?.lastRunAt || null, papers};
 }

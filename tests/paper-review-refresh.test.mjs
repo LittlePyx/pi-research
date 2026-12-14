@@ -10,6 +10,8 @@ async function fixture(run){
  try{
   const db=await mf.getD1Database('DB');
   await db.batch([db.prepare(reviewRefreshSchema),db.prepare(`CREATE TABLE paper_insights(space_id TEXT,paper_id TEXT,abstract_text TEXT,${textFields.map(f=>f+" TEXT DEFAULT 'Original evidence-grounded draft'").join(',')},verification_json TEXT DEFAULT '{}',verification_status TEXT DEFAULT 'verified',verification_coverage_score INTEGER DEFAULT 95,analysis_source TEXT DEFAULT 'deepseek',llm_recommended INTEGER DEFAULT 1,updated_at TEXT,reading_note TEXT DEFAULT 'User note',reading_status TEXT DEFAULT 'reading',quality_score INTEGER DEFAULT 88,PRIMARY KEY(space_id,paper_id))`)]);
+  await db.prepare("CREATE TABLE monitored_papers (space_id TEXT, id TEXT, title TEXT)").run();
+  await db.prepare("INSERT INTO monitored_papers VALUES ('s','p','An observation')").run();
   await db.prepare("CREATE TABLE paper_abstract_recovery (space_id TEXT, paper_id TEXT, status TEXT, source_url TEXT)").run();
   await db.prepare('INSERT INTO paper_insights(space_id,paper_id,abstract_text) VALUES (?,?,?)').bind('s','p','An independently identified source abstract. '.repeat(20)).run();
   await run(db);
@@ -91,4 +93,27 @@ test('re-review refuses a saved placeholder or a missing formula before calling 
   await assert.rejects(advanceReviewRefresh(db,'s','p',async()=>{called++;return result()}),/unavailable/);
  }
  assert.equal(called,0);
+}));
+
+test('explicit notices prevent refresh and a title change during an audit cannot publish an old result',()=>fixture(async db=>{
+ let calls=0;
+ const check=async()=>{
+  assert.equal((await readReviewRefresh(db,'s','p')).eligible,false);
+  await assert.rejects(advanceReviewRefresh(db,'s','p',async()=>{calls++;return result()}),/unavailable/);
+ };
+ await db.prepare("UPDATE monitored_papers SET title='[Withdrawn] An observation'").run();
+ await check();
+ await db.prepare("UPDATE monitored_papers SET title='An observation'").run();
+ await db.prepare("UPDATE paper_insights SET verification_json=?").bind(JSON.stringify({publicationHold:{reason:'retraction'}})).run();
+ await check();assert.equal(calls,0);
+ await db.prepare("UPDATE paper_insights SET verification_json='{}'").run();
+ assert.equal((await readReviewRefresh(db,'s','p')).eligible,true);
+ await assert.rejects(advanceReviewRefresh(db,'s','p',async()=>{
+  await db.prepare("UPDATE monitored_papers SET title='Retraction notice: An observation'").run();
+  return result();
+ }),/source_changed/);
+ await check();assert.equal(calls,0);
+ const saved=await db.prepare('SELECT summary_en,reading_note FROM paper_insights').first();
+ assert.equal(saved.summary_en,'Original evidence-grounded draft');
+ assert.equal(saved.reading_note,'User note');
 }));

@@ -1,3 +1,4 @@
+import {publicationBlocked} from "./verified-abstract-claims.ts";
 import {validatedSources,type SourceCounts} from "./discovery/query-coverage.ts";
 type Candidate={canonicalId:string;title:string;authors:string;venue:string;doi:string|null;url:string;publishedAt:string|null;abstractText:string;source:string;horizon:string;provenance?:{channel:string;queryText?:string;sourceKey:string}[]};
 type Review={canonicalId:string;recommended:boolean;isPaper:boolean;verificationStatus:string;verificationRetryable?:boolean;verificationCoverageScore:number;screeningReason:string;researchProblemId:string;summaryZh:string;summaryEn:string;contributionZh:string;contributionEn:string;whyReadZh:string;whyReadEn:string;readingFocusZh:string;readingFocusEn:string;limitationsZh:string;limitationsEn:string};
@@ -83,23 +84,51 @@ const strings=(value:string):string[]=>{
  try{const items=JSON.parse(value);return Array.isArray(items)?items.filter(item=>typeof item==='string'):[]}catch{return []}
 };
 
-/** Read current bibliographic versions into the display copy. Audit reads and capture use frozen records. */
+// Combined prose may depend on a withheld paper even when it is not named.
+export const withheldBriefText = {
+  headlineZh:"本期有论文需复核", headlineEn:"Some papers need review",
+  overviewZh:"因出版或核验状态有变化，已暂停展示相关推荐和本期综合结论。原始记录仍可在文献库查阅。",
+  overviewEn:"Publication or review status has changed. Affected recommendations and the combined conclusions are on hold. The original records remain in the library.",
+};
+
+/** Only the display copy changes. Capture, audit and edition history keep their original records. */
 export async function projectBriefPublicationVersions(db:D1Database,spaceId:string,issue:TaskBriefView|null) {
  if(!issue)return null;
  const ids=[...new Set(issue.records.flatMap(r=>r.paperId?[r.paperId]:[]))];
- if(!ids.length||!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_publication_versions'").first())return issue;
- const versions=await db.prepare(`SELECT paper_id AS id,journal_doi AS journalDoi,journal_venue AS venue,journal_url AS url,
-   journal_published_online AS journalPublishedOnline,preprint_url AS preprintUrl,preprint_published_at AS preprintPublishedAt
-   FROM paper_publication_versions WHERE space_id=? AND journal_doi<>'' AND journal_published_online<>''
-   AND paper_id IN (${ids.map(()=>'?').join(',')})`).bind(spaceId,...ids)
-   .all<{id:string;journalDoi:string;venue:string;url:string;journalPublishedOnline:string;preprintUrl:string;preprintPublishedAt:string}>();
- if(!versions.results.length)return issue;
- const byPaper=new Map(versions.results.map(v=>[v.id,v]));
- return {...issue,records:issue.records.map(record=>{
+ if(!ids.length)return issue;
+ const versions=await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_publication_versions'").first();
+ type Current={id:string;title:string;abstractText:string;report:string;journalDoi?:string;venue?:string;url?:string;journalPublishedOnline?:string;preprintUrl?:string;preprintPublishedAt?:string};
+ const fields=versions?`,v.journal_doi AS journalDoi,v.journal_venue AS venue,v.journal_url AS url,
+   v.journal_published_online AS journalPublishedOnline,v.preprint_url AS preprintUrl,v.preprint_published_at AS preprintPublishedAt`:"";
+ const join=versions?"LEFT JOIN paper_publication_versions v ON v.space_id=p.space_id AND v.paper_id=p.id":"";
+ const current=await db.prepare(`SELECT p.id,p.title,i.abstract_text AS abstractText,i.verification_json AS report ${fields}
+   FROM monitored_papers p LEFT JOIN paper_insights i ON i.space_id=p.space_id AND i.paper_id=p.id ${join}
+   WHERE p.space_id=? AND p.id IN (SELECT value FROM json_each(?))`).bind(spaceId,JSON.stringify(ids)).all<Current>();
+ const byPaper=new Map(current.results.map(row=>[row.id,row]));
+ const withheld=new Set<string>();
+ for(const r of issue.records){
+   if(!r.paperId)continue;
+   const now=byPaper.get(r.paperId);
+   if(publicationBlocked(r.title,r.abstractText,"") || now && publicationBlocked(now.title,now.abstractText,now.report)){
+     withheld.add(r.paperId);
+   }
+ }
+ const selected=issue.records.filter(r=>r.selected);
+ const affected=selected.some(r=>r.paperId&&withheld.has(r.paperId));
+ const keep=(r:TaskBriefRecord)=>!r.paperId||!withheld.has(r.paperId);
+ const records=issue.records.filter(keep).map(record=>{
    const v=record.paperId&&byPaper.get(record.paperId);
-   return v?{...record,journalDoi:v.journalDoi,doi:v.journalDoi,venue:v.venue||record.venue,url:v.url||record.url,
+   return v&&v.journalDoi&&v.journalPublishedOnline?{...record,journalDoi:v.journalDoi,doi:v.journalDoi,venue:v.venue||record.venue,url:v.url||record.url,
      publishedAt:v.journalPublishedOnline,journalPublishedOnline:v.journalPublishedOnline,preprintUrl:v.preprintUrl,preprintPublishedAt:v.preprintPublishedAt}:record;
- })};
+ });
+ if (!withheld.size) return {...issue,records};
+ // Use the surviving records' own signals. Positional arrays can drift after removing a paper.
+ const published=records.filter(r=>r.selected);
+ const summary=affected?{...issue.summary,...withheldBriefText,
+   signalsZh:published.map(r=>r.signalZh),signalsEn:published.map(r=>r.signalEn),
+   readingPlanZh:published.map(r=>r.actionZh),readingPlanEn:published.map(r=>r.actionEn),
+ }:issue.summary;
+ return {...issue,records,summary,currentStates:issue.currentStates.filter(s=>!withheld.has(s.paperId))};
 }
 
 async function readLegacyEdition(db:D1Database,spaceId:string,id:string):Promise<TaskBriefView|null>{

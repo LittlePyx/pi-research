@@ -68,6 +68,48 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
   assert.equal((await call(auditPath.replace('jobId=new','jobId=missing'))).status,404);
   await sql([{sql:"UPDATE recommendation_audit_events SET recommended=1,decision='recommended',verification_status='revised' WHERE id='a2'"}]);
   assert.deepEqual((await live()).papers.map(p=>p.id),['p'],'an independently verified paper is readable before the current job has an edition');
+  // An old, independently approved audit and a saved note must survive a later notice.
+  const prior=(await get('jobId=old&evidence=1')).records;
+  for(const [title,text,report,blocked,kind] of [
+    ['[Withdrawn] '+candidate.title,candidate.abstractText,'{}',true,'withdrawal'],
+    ['Retraction notice: '+candidate.title,candidate.abstractText,'{}',true,'notice'],
+    [candidate.title,'This preprint has been retracted. '+candidate.abstractText,'{}',true,'retraction'],
+    [candidate.title,candidate.abstractText,JSON.stringify({publicationHold:{reason:'withdrawal'}}),true,'withdrawal'],
+    [candidate.title,candidate.abstractText,'{incomplete',true,'unreadable'],
+    [candidate.title,candidate.abstractText+' This study discusses a retracted paper.','{}',false,undefined],
+    [candidate.title,candidate.abstractText,'{}',false,undefined],
+  ]){
+    await sql([{sql:"UPDATE monitored_papers SET title=? WHERE id='p'",values:[title]},
+      {sql:"UPDATE paper_insights SET abstract_text=?,verification_json=? WHERE paper_id='p'",values:[text,report]}]);
+    const current=await live();
+    assert.deepEqual(current.papers.map(p=>p.id),blocked?[]:['p']);
+    assert(!current.papers.some(p=>'report' in p||'audit' in p||'abstractText' in p));
+    const view=await get('jobId=old');
+    assert.deepEqual(view.records.map(r=>r.paperId),blocked?[]:['p']);
+    assert.equal(view.summary.overviewEn===summary.overviewEn,!blocked);
+    assert.equal(view.summary.signalsZh.length,blocked?0:1);
+    assert.deepEqual((await get('jobId=old&evidence=1')).records,prior);
+    const read=await call('/api/monitor?spaceId=s&view=paper&paperId=p');
+    assert.equal(read.status,200,await read.clone().text());
+    const paper=(await read.json()).monitor.historyPapers[0];
+    assert.equal(paper.readingNote,'User note stays untouched');
+    assert.equal(paper.publicationStatus,kind);
+    if(blocked){
+      const response=await call('/api/paper-reading?spaceId=s&paperId=p&review=1');
+      assert.equal(response.status,200);
+      const reading=await response.json();
+      assert.equal(reading.paper.abstractText,text);
+      assert.equal(reading.paper.publicationRestricted,true);
+      assert.equal(reading.paper.readingSummary,null);
+      assert.equal(reading.review.eligible,false);
+    }
+    assert.equal(paper.qualityStage,blocked?'reviewed':'recommended');
+    assert.equal(paper.verificationStatus,blocked?'degraded':'verified');
+    assert.equal(Boolean(paper.publicationWarning?.zh&&paper.publicationWarning?.en),blocked);
+  }
+  await sql([{sql:"UPDATE recommendation_audit_events SET verification_json=? WHERE id='a2'",values:[JSON.stringify({publicationHold:{reason:'notice'}})]}]);
+  assert.deepEqual((await live()).papers,[],'an alert in the actual job audit also withholds its card');
+  await sql([{sql:"UPDATE recommendation_audit_events SET verification_json='{}' WHERE id='a2'"}]);
   assert.equal((await call('/api/task-brief?spaceId=s&live=1',null,'other-owner-000000000000')).status,404);
   await sql([{sql:"UPDATE monitor_scan_jobs SET status='error' WHERE id='new'"},
     {sql:"UPDATE monitor_runs SET active_job_id=NULL,status='error' WHERE id='r'"}]);

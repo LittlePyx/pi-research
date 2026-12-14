@@ -14,7 +14,7 @@ type ReadingSummary = { zh: string; en: string; sourceUrl: string } & (
   { kind: "source-excerpt"; locatorZh: string; locatorEn: string; contextZh: string; contextEn: string;
     quoteLanguage?: "zh"; contextKind?: "interpretation" | "reading-note"; expandAbstract?: true }
 );
-type ReadingResponse = { review?: ReviewRefreshStatus; paper?: { abstractText?: string; abstractPreprintUrl?: string; analysisSource?: string; readingSummary?: ReadingSummary; criteria?:ReadingCriterion[]; gap?:ReadingGap }; recovery?: { status: string; attempted_json?: string; source_url: string; retry_at: number; related?: { abstractText: string; sourceUrl: string; doi: string } | null } | null };
+type ReadingResponse = { review?: ReviewRefreshStatus; paper?: { publicationRestricted?: boolean; abstractText?: string; abstractPreprintUrl?: string; analysisSource?: string; readingSummary?: ReadingSummary; criteria?:ReadingCriterion[]; gap?:ReadingGap }; recovery?: { status: string; attempted_json?: string; source_url: string; retry_at: number; related?: { abstractText: string; sourceUrl: string; doi: string } | null } | null };
 function SelectionGap({gap,locale}:{gap?:ReadingGap;locale:"zh"|"en"}) {
   if(!gap?.[locale]) return null;
   return <p className="pi-reading-gap"><strong>{locale==="zh"?"暂未推荐":"Not selected"}</strong> {gap[locale]}</p>;
@@ -92,6 +92,7 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
   const [reviewCurrent, setReviewCurrent] = useState(false);
   const wantReview = Boolean(onReviewUpdated);
   const [reviewStatus, setReviewStatus] = useState<ReviewRefreshStatus>();
+  const [publicationRestricted, setPublicationRestricted] = useState(false);
   const [analysisSource, setAnalysisSource] = useState<string>();
   const [limitedEvidence, setLimitedEvidence] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -101,7 +102,7 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
   const [searching, setSearching] = useState(false);
   const [now,setNow]=useState(()=>Date.now());
   const [identity,setIdentity]=useState(`${spaceId}:${paperId}`);
-  if(identity!==`${spaceId}:${paperId}`){setIdentity(`${spaceId}:${paperId}`);setAbstract(savedAbstract || null);setReadingPending(true);setGap(undefined);setSummary(null);setRecovery(null);setAbstractPreprintUrl(undefined);setFailed(false);setLimitedEvidence(false);setReviewCurrent(false);setAnalysisSource(undefined);setReviewStatus(undefined);setSearching(false)}
+  if(identity!==`${spaceId}:${paperId}`){setIdentity(`${spaceId}:${paperId}`);setAbstract(savedAbstract || null);setReadingPending(true);setGap(undefined);setSummary(null);setRecovery(null);setAbstractPreprintUrl(undefined);setFailed(false);setLimitedEvidence(false);setReviewCurrent(false);setAnalysisSource(undefined);setPublicationRestricted(false);setReviewStatus(undefined);setSearching(false)}
   useEffect(()=>{
     if(!recovery?.retry_at)return;
     const timer=setTimeout(()=>setNow(Date.now()),Math.max(0,Math.min(2147483647,recovery.retry_at-Date.now()+50)));
@@ -118,18 +119,18 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
       }, controller.signal, true);
       if (cancelled) return;
       setReadingPending(false);setFailed(false);setNow(Date.now());
-      setAnalysisSource(data.paper?.analysisSource);setReviewStatus(data.review);
+      setAnalysisSource(data.paper?.analysisSource);setPublicationRestricted(!!data.paper?.publicationRestricted);setReviewStatus(data.review);
       setGap(data.paper?.gap);
       setLimitedEvidence(showsStoredAbstract(data.paper?.readingSummary) && (isPossiblyTruncatedAbstract(data.paper?.abstractText || "") || Boolean(data.recovery?.attempted_json?.includes('"legacy_truncated"'))));
       setSummary(data.paper?.readingSummary || null); setAbstract(data.paper?.abstractText || ""); setRecovery(data.recovery || null);setAbstractPreprintUrl(data.paper?.abstractPreprintUrl);
-      if (data.paper?.analysisSource === "deepseek_screened") onReviewStage?.(paperId, "queued");
-      if (showsStoredAbstract(data.paper?.readingSummary) && needsAbstractRecovery(data.paper?.abstractText || "") && (data.recovery?.status !== "found" || isPossiblyTruncatedAbstract(data.paper?.abstractText || "") || isAbstractPlaceholder(data.paper?.abstractText || "")) && (!data.recovery?.retry_at || data.recovery.retry_at <= Date.now())) {
+      if (!data.paper?.publicationRestricted && data.paper?.analysisSource === "deepseek_screened") onReviewStage?.(paperId, "queued");
+      if (!data.paper?.publicationRestricted && showsStoredAbstract(data.paper?.readingSummary) && needsAbstractRecovery(data.paper?.abstractText || "") && (data.recovery?.status !== "found" || isPossiblyTruncatedAbstract(data.paper?.abstractText || "") || isAbstractPlaceholder(data.paper?.abstractText || "")) && (!data.recovery?.retry_at || data.recovery.retry_at <= Date.now())) {
         setSearching(true);
         const recovered = await fetch("/api/paper-reading", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spaceId, paperId, review: wantReview }), signal: controller.signal });
         if (!recovered.ok) throw new Error("recovery_failed");
         data = await recovered.json() as ReadingResponse;
-        if (!cancelled) { setAnalysisSource(data.paper?.analysisSource);setReviewStatus(data.review);setGap(data.paper?.gap);setSummary(data.paper?.readingSummary || null); setAbstract(data.paper?.abstractText || ""); setRecovery(data.recovery || null);setAbstractPreprintUrl(data.paper?.abstractPreprintUrl);
-      if (data.paper?.analysisSource === "deepseek_screened") onReviewStage?.(paperId, "queued"); }
+        if (!cancelled) { setAnalysisSource(data.paper?.analysisSource);setPublicationRestricted(!!data.paper?.publicationRestricted);setReviewStatus(data.review);setGap(data.paper?.gap);setSummary(data.paper?.readingSummary || null); setAbstract(data.paper?.abstractText || ""); setRecovery(data.recovery || null);setAbstractPreprintUrl(data.paper?.abstractPreprintUrl);
+      if (!data.paper?.publicationRestricted && data.paper?.analysisSource === "deepseek_screened") onReviewStage?.(paperId, "queued"); }
       }
     })().catch(error => {
       if (cancelled) return;
@@ -152,7 +153,7 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
   const truncated = isPossiblyTruncatedAbstract(abstract || "");
   // The status endpoint uses the saved evidence revision. Wait for the
   // current paper and any recovery before mounting the status component.
-  const checkReview = showAbstract && !searching && !failed && analysisSource==="deepseek" &&
+  const checkReview = !publicationRestricted && showAbstract && !searching && !failed && analysisSource==="deepseek" &&
     !!abstract && abstract.length>=120 && !placeholder && !truncated;
   return <>
     {stage!=="recommended"&&!reviewCurrent&&<SelectionGap gap={gap} locale={locale}/>}
@@ -186,10 +187,10 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
       {abstract && !placeholder && !searching && !recovery?.related && (failed || recovery?.status === "source_error" || recovery?.status === "not_found") && <p className="pi-paper-muted" role="status">{failed || recovery?.status === "source_error" ? (zh ? "更完整摘要的来源暂时无法访问，已保留当前简介。" : "Sources for a fuller abstract are unavailable. The saved description is retained.") : (zh ? "暂未找到更完整的匹配摘要，已保留当前简介。" : "No fuller matching abstract was found. The saved description is retained.")}</p>}
       {showAbstract&&diagnostics&&(!abstract||placeholder||recovery?.status!=='found')&&<p className="pi-paper-source-status">{diagnostics}</p>}
       {recovery?.related && <section className="pi-related-abstract"><h3>{zh ? "找到另一 DOI 版本的摘要" : "Abstract found under another DOI"}</h3><p className="pi-paper-muted">{zh ? "题名及全部作者一致，但 DOI 不同。以下摘要单独提供核对，尚未用于这条记录的评审。" : "The title and all authors match, but the DOI differs. This abstract is provided separately and has not been used to review this record."}</p><p><MathText>{recovery.related.abstractText}</MathText></p><a href={recovery.related.sourceUrl} target="_blank" rel="noreferrer">{zh ? "核对摘要出处" : "Check abstract source"} · {recovery.related.doi} ↗</a></section>}
-      {showAbstract&&(failed||(!searching&&abstract!==null&&needsAbstractRecovery(abstract)&&(recovery?.status!=='found'||truncated||placeholder)))&&<div className="pi-paper-abstract-actions"><button type="button" disabled={searching||(coolingDown&&!failed)} onClick={()=>{setFailed(false);setSearching(true);setAttempt(value=>value+1)}}>{searching?(zh?'正在读取…':'Reading…'):coolingDown&&!failed?(zh?'等待来源恢复':'Waiting for sources'):(zh?'重试读取':'Retry')}</button>{coolingDown&&<span>{zh?'可重试时间：':'Retry after: '}{new Date(recovery!.retry_at).toLocaleString(zh?'zh-CN':'en-US')}</span>}</div>}
+      {showAbstract&&(failed||(!publicationRestricted&&!searching&&abstract!==null&&needsAbstractRecovery(abstract)&&(recovery?.status!=='found'||truncated||placeholder)))&&<div className="pi-paper-abstract-actions"><button type="button" disabled={searching||(coolingDown&&!failed)} onClick={()=>{setFailed(false);setSearching(true);setAttempt(value=>value+1)}}>{searching?(zh?'正在读取…':'Reading…'):coolingDown&&!failed?(zh?'等待来源恢复':'Waiting for sources'):(zh?'重试读取':'Retry')}</button>{coolingDown&&<span>{zh?'可重试时间：':'Retry after: '}{new Date(recovery!.retry_at).toLocaleString(zh?'zh-CN':'en-US')}</span>}</div>}
     </section>
     {checkReview && onReviewUpdated && <PaperReviewRefresh key={`${spaceId}:${paperId}:${attempt}`} spaceId={spaceId} paperId={paperId} locale={locale} onUpdated={onReviewUpdated} onReady={setReviewCurrent} initialStatus={reviewStatus} />}
-    {showReview && showAbstract && stage !== "recommended" && <section className="pi-paper-review"><h2>{zh ? "评审情况" : "Review status"}</h2>
+    {showReview && !publicationRestricted && showAbstract && stage !== "recommended" && <section className="pi-paper-review"><h2>{zh ? "评审情况" : "Review status"}</h2>
       <p>{awaitingAbstract ? (abstract && !placeholder && !truncated && abstract.trim().length >= 120 ? (zh ? "摘要已补到，等待重新评审" : "Abstract recovered; awaiting review") : (zh ? "材料不足，暂无法完成评审" : "Materials incomplete; review cannot finish yet")) : stage === "reviewed" ? (zh ? "未通过本空间的推荐评审" : "Not selected for this workspace") : stage === "reviewing" ? (zh ? "正在核对评审结果" : "Review results are being checked") : stage === "queued" ? (zh ? "等待质量评审" : "Awaiting quality review") : (zh ? "尚未形成推荐评审结果" : "No recommendation review result yet")}</p>
       {reason ? <div><small>{zh ? "已保存的评审记录" : "SAVED REVIEW RECORD"}</small><p><MathText>{reason}</MathText></p></div> : <p className="pi-paper-muted">{zh ? "当前记录未提供具体评审原因。" : "No specific review reason is available in this record."}</p>}
     </section>}

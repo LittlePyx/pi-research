@@ -236,6 +236,7 @@ type MonitorPaper = {
   researchProblemImpactEn: string;
   researchDecisionZh: string;
   researchDecisionEn: string;
+  publicationWarning?: {zh:string; en:string};
   verificationStatus: "not_required" | "pending" | "verified" | "revised" | "degraded";
   verificationCoverageScore: number;
   verificationPhase?: "not_required" | "awaiting_audit" | "awaiting_correction" | "awaiting_recheck" | "verified" | "revised" | "withheld";
@@ -6777,11 +6778,12 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
             <button className="v2-back" type="button" onClick={() => navigate(paperReturnView)}>← {paperReturnView === "thread-detail" ? (locale === "zh" ? "返回原路线" : "Return to original route") : paperReturnView === "workbook" ? (locale === "zh" ? "返回原比较项与学习任务" : "Return to comparison and learning task") : paperReturnView === "memory" ? t.memory : paperReturnView === "threads" ? t.threads : paperReturnView === "learn" ? (comparisonPractice?(locale === "zh" ? "返回原核查任务" : "Return to original check"):t.learn) : paperReturnView === "library" ? t.library : t.paperBack}</button>
             {(paperReturnView === "workbook"||paperReturnView==="learn"&&Boolean(comparisonPractice)) && <p className="pi-workbook-error"><strong>{locale === "zh" ? "当前核查：" : "Current check: "}</strong><MathText>{workbookPaperFocus}</MathText></p>}
             {['thread-detail','today'].includes(paperReturnView)&&workbookPaperFocus&&<aside className="pi-paper-study-context"><details><summary><strong>{locale==='zh'?'当前研究问题':'Current research question'}</strong><span>{workbookPaperFocus}</span></summary><p><MathText inline>{workbookPaperFocus}</MathText></p></details><button type="button" disabled={readingComparisonBusy} onClick={()=>void compareFromReading()}>{readingComparisonBusy?(locale==='zh'?'正在核对材料…':'Checking sources…'):(locale==='zh'?'选择论文开始比较':'Choose papers to compare')} →</button></aside>}
-            <section className="v2-paper-head"><div className="v2-paper-top"><span className={`v2-tier-badge ${selectedMonitorPaper.qualityStage === "recommended" ? selectedMonitorPaper.recommendationTier || "browse" : selectedMonitorPaper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{demo ? (locale === "zh" ? "演示文献" : "Sample paper") : selectedMonitorPaper.analysisSource === "manual_editorial" ? (locale === "zh" ? "人工选编" : "Editorial selection") : selectedMonitorPaper.qualityStage === "recommended" ? recommendationTierLabel(selectedMonitorPaper.recommendationTier || "browse", locale) : selectedMonitorPaper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(selectedMonitorPaper, locale) : archiveQualityStagePresentation(selectedMonitorPaper.analysisSource==="library"?"library":selectedMonitorPaper.qualityStage, locale).label}</span>{isRecommendationQualityStage(selectedMonitorPaper.qualityStage) && <span>{readDepthLabel(selectedMonitorPaper.readDepth || "focused", locale)} · {selectedMonitorPaper.readMinutes || 15} min</span>}</div><h1><MathText inline>{selectedMonitorPaper.title}</MathText></h1><p>{selectedMonitorPaper.authors}</p>
+            <section className="v2-paper-head"><div className="v2-paper-top"><span className={`v2-tier-badge ${selectedMonitorPaper.qualityStage === "recommended" ? selectedMonitorPaper.recommendationTier || "browse" : selectedMonitorPaper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{selectedMonitorPaper.publicationWarning ? (locale === "zh" ? "暂停推荐" : "Recommendation paused") : demo ? (locale === "zh" ? "演示文献" : "Sample paper") : selectedMonitorPaper.analysisSource === "manual_editorial" ? (locale === "zh" ? "人工选编" : "Editorial selection") : selectedMonitorPaper.qualityStage === "recommended" ? recommendationTierLabel(selectedMonitorPaper.recommendationTier || "browse", locale) : selectedMonitorPaper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(selectedMonitorPaper, locale) : archiveQualityStagePresentation(selectedMonitorPaper.analysisSource==="library"?"library":selectedMonitorPaper.qualityStage, locale).label}</span>{isRecommendationQualityStage(selectedMonitorPaper.qualityStage) && <span>{readDepthLabel(selectedMonitorPaper.readDepth || "focused", locale)} · {selectedMonitorPaper.readMinutes || 15} min</span>}</div><h1><MathText inline>{selectedMonitorPaper.title}</MathText></h1><p>{selectedMonitorPaper.authors}</p>
               <small>
                 {selectedMonitorPaper.venue && <span>{selectedMonitorPaper.venue}</span>}{" "}
                 <span className="pi-paper-date">{preprintDateOnly && (locale === "zh" ? "预印本 · " : "Preprint · ")}{formatPaperDate(selectedMonitorPaper.publishedAt,locale)}</span>
               </small>
+              {selectedMonitorPaper.publicationWarning && <p role="status" className="pi-publication-warning"><strong>{selectedMonitorPaper.publicationWarning[locale]}</strong></p>}
             </section>
             {paperReturnView === "learn" && activeLearningState.path && (() => {
               const steps = activeLearningState.path.steps;
@@ -6847,7 +6849,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                   <summary>{locale==="zh"?"来源与书目信息":"Discovery and bibliographic details"}</summary>
                   <dl>
                     <div><dt>{locale==="zh"?"评审状态":"Review state"}</dt><dd>
-                      {demo ? (locale==="zh"?"演示文献，未运行自动评审":"Sample paper · No automated review")
+                      {selectedMonitorPaper.publicationWarning ? (locale==="zh"?"暂停推荐":"Recommendation paused")
+                        : demo ? (locale==="zh"?"演示文献，未运行自动评审":"Sample paper · No automated review")
                         : selectedMonitorPaper.analysisSource==="manual_editorial" ? (locale==="zh"?"人工选编":"Editorial selection")
                         : selectedMonitorPaper.qualityStage==="recommended" ? (locale==="zh"?"已入选推荐":"Selected for recommendation")
                         : selectedMonitorPaper.qualityStage==="reviewing" ? (locale==="zh"?"评审进行中":"Review in progress")
