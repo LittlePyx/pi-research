@@ -17,7 +17,7 @@ type StartupRead = { slowList?: SlowWorkspaceList; startedAt?: number };
 
 // A stalled first access check may use its existing retry sooner. Keep
 // the full allowance for a slow connection, a backgrounded page or a
-// response already arriving. Never start two requests in parallel.
+// response making progress. Never start two requests in parallel.
 function canRetryAccessSooner() {
   try {
     if (document.hidden || !navigator.onLine) return false;
@@ -94,7 +94,48 @@ async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortS
         if(status===408||status===429||status>=500)throw new SavedReadError('unavailable',retryDelay(response));
         throw new SavedReadError([401,403].includes(status)?'access':[404,410].includes(status)?'missing':'invalid');
       }
-      let value:unknown;try{value=await response.json()}catch{throw new SavedReadError('invalid')}
+      let value:unknown;
+      // A 200 can arrive before any data, or a transfer can stop partway.
+      // Only the first startup read gets an idle timer. Each actual chunk
+      // restarts it, without extending the original total deadline.
+      const body=startup && response.body;
+      if (body && typeof response.clone==='function' && typeof body.getReader==='function' && !body.locked && !response.bodyUsed && typeof TextDecoder==='function') {
+        const progress=()=>{
+          if(controller.signal.aborted)return;
+          clearTimeout(soft);
+          soft=setTimeout(()=>{if(canRetryAccessSooner())expire()},8000);
+        };
+        // Reading a slow native fetch stream directly can leave Chromium
+        // reporting the completed request as aborted. Consume the copy and
+        // release the other branch immediately so it never queues the list.
+        const reader=response.clone().body!.getReader();
+        void response.body?.cancel().catch(()=>{});
+        const stop=()=>{void reader.cancel().catch(()=>{})};
+        const utf8=new TextDecoder();
+        let json="";
+        controller.signal.addEventListener("abort",stop,{once:true});
+        progress();
+        try{
+          for (;;) {
+            const {done,value:chunk}=await reader.read();
+            if (done) break;
+            if (chunk.byteLength) progress();
+            json+=utf8.decode(chunk,{stream:true});
+          }
+          json+=utf8.decode();
+        }catch{throw new SavedReadError(controller.signal.aborted?'cancelled':'unavailable')}
+        finally{
+          controller.signal.removeEventListener("abort",stop);
+          reader.releaseLock();
+        }
+        if(controller.signal.aborted)throw new SavedReadError('cancelled');
+        // A completed but malformed payload cannot be fixed by pretending
+        // the network failed. Keep it out of the connection retry path.
+        try{value=JSON.parse(json)}catch{throw new SavedReadError('invalid')}
+      } else {
+        try{value=await response.json()}catch{throw new SavedReadError('invalid')}
+      }
+      if(controller.signal.aborted)throw new SavedReadError('cancelled');
       return decode(value);
     })();
     return await Promise.race([work,stopped]);

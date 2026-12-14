@@ -1,3 +1,4 @@
+import { ambiguousMethodQuote, methodConflict } from "./discovery/method-attribution.ts";
 import { referenceOnly } from "./discovery/evidence-locator.ts";
 import { ambiguousMeasurementQuote, measurementConflict } from "./discovery/measurement-attribution.ts";
 import { ambiguousBoundQuote } from "./discovery/bound-direction.ts";
@@ -183,9 +184,11 @@ export function sanitizeEvidenceVerificationDraft(
       && (excerpt===passage || supportedErrorBars(claimExcerpt,[excerpt]))
       && (numberedEvidence || contexts.every(text=>supportedErrorBars(claimExcerpt,[text])))
       && !documents.some(text=>ambiguousBoundQuote(text,evidenceQuote,statements,documents.length>1))
+      && !documents.some(text=>ambiguousMethodQuote(text,evidenceQuote,statements,documents.length>1))
       && !documents.some(text=>ambiguousMeasurementQuote(text,evidenceQuote,statements,documents.length>1))
       && !boundConflict(abstractText,claimExcerpt,contexts)
       && !observationConflict(abstractText,claimExcerpt,contexts)
+      && !methodConflict(abstractText || documents.join(" "),claimExcerpt,contexts)
       && !measurementConflict(claimExcerpt,contexts);
     if(quoteVerified && verdict!=="unsupported") {
       const passages=citedByField.get(field)||[];
@@ -244,11 +247,15 @@ export function sanitizeEvidenceVerificationDraft(
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
       measurementConflict(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
   ) : [];
+  const confusedMethods = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      methodConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
+  ) : [];
   const confusedBounds = options.factDraft ? factFields.filter(field =>
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
       boundConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
   ) : [];
-  const allFieldsCovered = !confusedBounds.length && uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length && !misattributed.length;
+  const allFieldsCovered = !confusedMethods.length && !confusedBounds.length && uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length && !misattributed.length;
   // One grounded item never cancels an unsupported or malformed sibling,
   // even if both checks concern the same field or the list was oversized.
   const invalidChecks = submitted.length !== claimChecks.length || claimChecks.some(item => !item.grounded);
@@ -263,6 +270,7 @@ export function sanitizeEvidenceVerificationDraft(
       ...(coverageScore < minimumCoverageScore ? [`coverage ${coverageScore} below ${minimumCoverageScore}`] : []),
       ...(uncoveredFields.length ? ["missing grounded coverage: " + uncoveredFields.join(", ")] : []),
       ...(ungroundedNumbers.length ? ["unsupported or inconsistent measurements in: " + ungroundedNumbers.join(", ")] : []),
+      ...(confusedMethods.length ? ["unsupported use of method or convergence result in: " + confusedMethods.join(", ")] : []),
       ...(confusedBounds.length ? ["unsupported algorithm or bound in: " + confusedBounds.join(", ")] : []),
       ...(reversed.length ? ["non-detection stated as a positive result in: " + reversed.join(", ")] : []),
       ...(misattributed.length ? ["unsupported measurement or attribution in: " + misattributed.join(", ")] : []),

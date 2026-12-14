@@ -192,6 +192,126 @@ test('a late hydration on a metered connection never shortens a pending request'
   assert.equal(h.pending.length,0);
 });
 
+function bodyInFlight(){
+  let sink, cancelled=false;
+  const response=new Response(new ReadableStream({
+    start(controller){sink=controller},
+    cancel(){cancelled=true},
+  }));
+  return {
+    response,
+    push(value){sink.enqueue(typeof value==='string'?new TextEncoder().encode(value):value)},
+    end(){sink.close()},
+    drop(){sink.error(new TypeError('connection closed'))},
+    get cancelled(){return cancelled},
+  };
+}
+
+for(const kind of ['init','list'])test('stalled '+kind+' bytes retry once, without using a header-only answer or replaying a write',async t=>{
+  const h=fixture(t),body=bodyInFlight(),result=h[kind]();
+  h.pending[0].resolve(body.response);
+  await settle();
+  if(kind==='list') {body.push('{"spaces":[');await settle()}
+  await h.tick(7999);
+  assert.equal(h.pending[0].init.signal.aborted,false);
+  await h.tick(1);
+  assert.equal(h.pending[0].init.signal.aborted,true);
+  assert.equal(body.cancelled,true);
+  assert.equal(h.pending.length,1);
+  await h.tick(500);
+  assert.equal(h.pending.length,2);
+  assert.equal(h.pending[0].url,h.pending[1].url);
+  assert.equal(h.pending[0].init.body,h.pending[1].init.body);
+  assert.deepEqual(h.decoded,[]);
+  assert.deepEqual(h.shown,[]);
+  const next=bodyInFlight();
+  h.pending[1].resolve(next.response);
+  await settle();
+  await h.tick(11000);
+  assert.equal(h.pending[1].init.signal.aborted,false);
+  next.push('{"recovered":true}');next.end();
+  assert.deepEqual(await result,{recovered:true});
+  assert.deepEqual(h.decoded,[{recovered:true}]);
+});
+
+test('progress protects a slow initial answer including a split Chinese character',async t=>{
+  const h=fixture(t),body=bodyInFlight(),result=h.list();
+  h.pending[0].resolve(body.response);await settle();
+  const text=new TextEncoder().encode('{"title":"测试研究"}');
+  for (const chunk of [text.slice(0,11),text.slice(11,15),text.slice(15)]) {
+    await h.tick(6100);
+    body.push(chunk);await settle();
+    assert.equal(h.pending.length,1);
+    assert.equal(h.pending[0].init.signal.aborted,false);
+  }
+  body.end();
+  assert.deepEqual(await result,{title:'测试研究'});
+  await h.tick(30000);
+  assert.equal(h.pending[0].init.signal.aborted,false);
+});
+
+test('a fresh byte extends only the idle deadline, never the total limit',async t=>{
+  const h=fixture(t),body=bodyInFlight(),result=h.init();
+  h.pending[0].resolve(body.response);await settle();
+  for(let i=0;i<3;i++){await h.tick(6000);body.push(' ');await settle()}
+  await h.tick(1999);assert.equal(h.pending[0].init.signal.aborted,false);
+  await h.tick(1);assert.equal(h.pending[0].init.signal.aborted,true);
+  await h.tick(500);h.pending[1].resolve(ok('fallback'));
+  assert.equal(await result,'fallback');
+});
+
+test('a dropped transfer is retried but a received invalid JSON document is final',async t=>{
+  const h=fixture(t),body=bodyInFlight(),result=h.init();
+  h.pending[0].resolve(body.response);await settle();
+  body.push('{"bad":');await settle();body.drop();await settle();
+  await h.tick(499);assert.equal(h.pending.length,1);
+  await h.tick(1);assert.equal(h.pending.length,2);
+  h.pending[1].resolve(ok('received'));
+  assert.equal(await result,'received');
+  const invalid=h.list();
+  h.pending[2].resolve(new Response('{"bad":'));
+  await assert.rejects(invalid,{kind:'invalid'});
+  await h.tick(21000);
+  assert.equal(h.pending.length,3);
+  assert.deepEqual(h.decoded,['received']);
+});
+
+test('no earlier idle deadline after a visibility, connection, or navigation change',async t=>{
+  const h=fixture(t);
+  for(const kind of ['hidden','offline','metered','slow','late','other']){
+    h.document.hidden=false;h.navigator.onLine=true;h.navigator.connection={effectiveType:'4g'};h.nav.responseStart=900;
+    const result=kind==='other'?h.other():h.list(),body=bodyInFlight();
+    const request=h.pending.at(-1);
+    request.resolve(body.response);await settle();
+    body.push('{"ok":');await settle();
+    h.document.hidden=kind==='hidden';
+    h.navigator.onLine=kind!=='offline';
+    h.navigator.connection={saveData:kind==='metered',effectiveType:kind==='slow'?'3g':'4g'};
+    if(kind==='late')h.nav.responseStart=2600;
+    await h.tick(17999);
+    assert.equal(request.init.signal.aborted,false,kind);
+    body.push('true}');body.end();
+    assert.deepEqual(await result,{ok:true});
+  }
+  assert.equal(h.pending.length,6);
+});
+
+test('an adopted body gets a fresh idle deadline and a late stream cannot outlive cancellation',async t=>{
+  const h=fixture(t),first=firstVisit(t,h,13000),body=bodyInFlight();
+  first.resolve(body.response);
+  const result=h.init();await settle();
+  await h.tick(7300);assert.equal(h.pending.length,0);
+  body.push('{"ready":');await settle();
+  await h.tick(3500);assert.equal(first.signal.aborted,false);
+  h.controller.abort();
+  await assert.rejects(result,{kind:'cancelled'});
+  await h.tick(26000);
+  assert.equal(first.signal.aborted,true);
+  assert.equal(body.cancelled,true);
+  assert.equal(h.pending.length,0);
+  assert.deepEqual(h.decoded,[]);
+});
+
 test('a late application respects an early refusal without a retry',async t=>{
   const h=fixture(t),initial=firstVisit(t,h,13600);
   initial.resolve({ok:false,status:403});

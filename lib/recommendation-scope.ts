@@ -1,3 +1,4 @@
+import { methodConflict } from "./discovery/method-attribution.ts";
 import { referenceOnly } from "./discovery/evidence-locator.ts";
 import { measurementConflict } from "./discovery/measurement-attribution.ts";
 import { boundConflict } from "./discovery/algorithm-bounds.ts";
@@ -250,6 +251,8 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
     const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
     const clause = clauses[condition.criterion-1];
     const requested = positiveResearchScope(clause);
+    if (methodConflict(abstract, requested, excerpts))
+      failures.push("Criterion "+condition.criterion+": the evidence conflicts with the requested method or convergence result");
     if (boundConflict(abstract, requested, excerpts))
       failures.push("Criterion "+condition.criterion+": the cited object, resource or bound does not establish the requested result");
     if (observationConflict(abstract, requested, excerpts, clause))

@@ -88,6 +88,44 @@ for(const back of [false,true])test('a late source save cannot change '+(back?'a
  }finally{release()}
 });
 
+for(const delayed of ['discovery records','review panel'])test(`${delayed} arriving during a press leave the source button under the pointer`,async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:720});
+ const hold=Promise.withResolvers();
+ const records=delayed==='discovery records';
+ let waiting=false;
+ if(!records)await page.route(url=>/\/quality-review-status-[^/]+\.js$/.test(url.pathname),async route=>{
+   waiting=true;
+   await hold.promise;
+   await route.continue();
+ });
+ const question='Which measurements support the result?';
+ await page.route(url=>url.pathname==='/api/research-entry',async route=>{
+   if(records){waiting=true;await hold.promise}
+   await route.fulfill({json:{goal:records?{id:'test-goal',trackId:'test-track',question,scope:question,status:'active',monitoringStatus:'active'}:null,papers:[]}}).catch(()=>{});
+ });
+ await page.route(url=>url.pathname==='/api/problem-discovery',route=>route.fulfill({json:{job:null}}));
+ try{
+   await workspaceFixture(page);
+   const button=page.getByRole('button',{name:'设置重点来源',exact:true});
+   await expect(button).toBeEnabled();
+   await expect.poll(()=>waiting).toBe(true);
+   const loading=page.locator('.pi-today-discovery .pi-deferred-surface');
+   await expect(loading).toHaveCount(records?0:1);
+   await button.scrollIntoViewIfNeeded();
+   const box=await button.boundingBox();
+   const x=box.x+box.width/2,y=box.y+box.height/2;
+   await page.mouse.move(x,y);
+   await page.mouse.down();
+   hold.resolve();
+   if(records)await expect(page.locator('.pi-question-discovery')).toContainText('最近任务没有保存');
+   await expect(loading).toHaveCount(0);
+   const onTarget=await button.evaluate((el,[x,y])=>el.contains(document.elementFromPoint(x,y)),[x,y]);
+   await page.mouse.up();
+   expect(onTarget).toBe(true);
+   await expect(page.locator('[data-pi-dialog="sources"]')).toBeVisible();
+ }finally{hold.resolve()}
+});
+
 test('selecting the current workspace keeps its saved content available',async({page})=>{
  const {a,sources,switchTo}=await workspaceFixture(page);
  await sources(a);await page.keyboard.press('Escape');

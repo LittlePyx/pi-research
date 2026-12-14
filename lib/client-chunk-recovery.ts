@@ -1,3 +1,10 @@
+declare global {
+  interface Window {
+    /** Installed by the static workspace bootstrap before hydration. */
+    __piLeaving?: () => boolean;
+  }
+}
+
 const failedPreloads = new Set<string>();
 
 /** Track the local split bundles only. Never retry a user or document URL. */
@@ -44,7 +51,7 @@ export function reloadForMissingChunk(error: unknown) {
     if (sessionStorage.getItem(key)) return;
     // The HTML, route and first workspace import can fail in sequence.
     // They share one automatic retry per tab, even for different files.
-    if (window.document.hidden || !window.navigator.onLine) return;
+    if (window.__piLeaving?.() || window.document.hidden || !window.navigator.onLine) return;
     const stamp = "pi:bootstrap-reload-at";
     const now = Date.now();
     const last = Number(sessionStorage.getItem(stamp) || 0);
@@ -78,6 +85,6 @@ export function reloadWorkspacePage() {
   refreshing = true;
   void Promise.allSettled([...failedPreloads].map(refresh)).then(() => {
     refreshing = false;
-    if (window.location.href === href) window.location.reload();
+    if (window.location.href === href && !window.__piLeaving?.()) window.location.reload();
   });
 }

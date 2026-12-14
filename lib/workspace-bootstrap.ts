@@ -24,6 +24,16 @@ export const failedBootResource = `resource => {
 export const workspaceBootstrap = `(() => {
   const button = document.getElementById('pi-bootstrap-retry');
   if (!button) return;
+  // A preload can start before the component waiting for it mounts.
+  // Remember departures at the page level, including during that gap.
+  if (!window.__piLeaving) {
+    let leaving;
+    window.__piLeaving = () => !!leaving && !leaving.defaultPrevented;
+    const mark = event => { leaving = event; };
+    addEventListener('beforeunload', mark);
+    addEventListener('pagehide', mark);
+    addEventListener('pageshow', event => { if (event.persisted) leaving = undefined; });
+  }
   // Some browsers keep CSS animation clocks paused while a module is
   // outstanding. Finish just the two visibility timers without changing
   // server-rendered markup before hydration.
@@ -93,6 +103,7 @@ export const workspaceBootstrap = `(() => {
         }
         if (typed) window.__piFirstVisit?.offerRetry?.();
       };
+      if (window.__piLeaving()) return;
       if (editing() || document.hidden || !navigator.onLine) return manual();
       try {
         const key = 'pi:bootstrap-reload-at';
@@ -130,7 +141,7 @@ export const workspaceBootstrap = `(() => {
         // already delivered the bytes. Its own error event still counts.
         if (performance.getEntriesByName(el.href, 'resource').some(r =>
             r.initiatorType === 'script' && r.responseStatus === 200 && r.decodedBodySize > 0)) return;
-        releasePreload(el);
+        if (!window.__piLeaving()) releasePreload(el);
       }
       failed = true;
       window.__piBootFailed = true;

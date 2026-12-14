@@ -69,7 +69,10 @@ test("Today groups recommended reading and keeps scan records expandable", async
   assert.match(today, /v2-monitor-run-funnel/);
   assert.match(scanDetails, /v2-monitor-run-funnel[\s\S]*v2-horizon-strip[\s\S]*v2-source-profile/);
   assert.match(today, /<details className="v2-route-changes v2-route-changes-compact">/);
-  assert.match(today, /<ResearchEntry [^>]*\bunreadRecommendations=\{unreadRecommendations\}/);
+  const todayEntry = app.slice(app.indexOf('const todayEntry ='), app.indexOf('</DeferredWorkspacePanel>', app.indexOf('const todayEntry =')));
+  assert.match(todayEntry, /view === "today"[^;]+<ResearchEntry [^>]*\bunreadRecommendations=\{unreadRecommendations\}/);
+  assert.match(today, /todaySurface==="home" && todayEntry[\s\S]+pi-today-legacy-brief/);
+  assert.match(today, /v2-monitor-compact[\s\S]+<QualityReviewStatus [\s\S]+todaySurface==="discovery" && todayEntry/);
   assert.doesNotMatch(today, /today-more-reading|pi-today-reading-tools/);
   assert.match(today, /discoveryBrief&&<TaskBriefEvidence/);
   assert.match(entry, /<section id="today-recommendations"[\s\S]*?<section id="today-issue-reading"[\s\S]*?\{unreadRecommendations\}/);

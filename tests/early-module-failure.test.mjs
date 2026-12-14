@@ -40,7 +40,7 @@ test('do not reload on delay, missing timing fields, cache reuse, or an unrelate
 
 // Exercise the actual inline handler. Never infer a failure from elapsed
 // time or a redirect alone, even if a different request is still pending.
-function pauseBeforeReload(resources,explicit=false){
+function pauseBeforeReload(resources,explicit=false,exercise=undefined){
   const tasks=[],listeners={};
   const button={isConnected:true,dataset:{},closest:()=>null,addEventListener(){}};
   const document={readyState:'interactive',scripts:[moduleTag],
@@ -48,12 +48,13 @@ function pauseBeforeReload(resources,explicit=false){
   class HTMLScriptElement{src=src}
   class HTMLLinkElement{}
   const ctx={URL,location:{origin,href:origin+'/'},document,window:{},HTMLScriptElement,HTMLLinkElement,
-    performance:{getEntriesByType:t=>{assert.equal(t,'resource');return resources}},
+    performance:{getEntriesByName:name=>resources.filter(r=>r.name===name),getEntriesByType:t=>{assert.equal(t,'resource');return resources}},
     setTimeout:(fn,delay)=>tasks.push({fn,delay}),
     addEventListener:(name,fn)=>{listeners[name]=fn}};
   vm.runInNewContext(workspaceBootstrap,ctx);
   if(explicit)listeners.error({target:new HTMLScriptElement()});
   assert.ok(tasks.length<=1);
+  exercise?.(ctx,listeners,tasks[0]?.fn);
   return tasks[0]?.delay;
 }
 
@@ -74,5 +75,26 @@ test('only a confirmed failed script counts same-origin redirect time toward rec
 test('redirects and slow download times never initiate a reload',()=>{
   for(const responseStatus of [undefined,200,304]){
     assert.equal(pauseBeforeReload([{...failed,responseStatus,redirectStart:1,redirectEnd:8000}]),undefined);
+  }
+});
+test('navigation starts before a failed module is consumed, but a cancelled exit or restored page can still recover',()=>{
+  for(const type of ['beforeunload','pagehide','cancelled','restored']) {
+    pauseBeforeReload([failed],false,(ctx,listeners,run)=>{
+      const saved=new Map();
+      let reloads=0;
+      ctx.window.location={reload(){reloads++}};
+      ctx.navigator={onLine:true};
+      ctx.sessionStorage={getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)};
+      const event=new Event(type==='pagehide'||type==='restored'?'pagehide':'beforeunload',{cancelable:true});
+      listeners[event.type](event);
+      assert.equal(ctx.window.__piLeaving(),true);
+      listeners.pageshow({persisted:false});
+      if(type==='cancelled')event.preventDefault();
+      if(type==='restored')listeners.pageshow({persisted:true});
+      run();
+      const expected=Number(type==='cancelled'||type==='restored');
+      assert.equal(reloads,expected,type);
+      assert.equal(saved.size,expected,type);
+    });
   }
 });
