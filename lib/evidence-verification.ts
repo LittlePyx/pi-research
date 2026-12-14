@@ -1,3 +1,4 @@
+import { boundConflict } from "./discovery/algorithm-bounds.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
 import { nullFindingGuard } from "./discovery/null-finding.ts";
 import {isAbstractPlaceholder, isPossiblyTruncatedAbstract} from "./abstract-integrity.ts";
@@ -143,6 +144,7 @@ export function sanitizeEvidenceVerificationDraft(
   const numberedEvidence = options.evidenceById !== undefined || options.allowedEvidenceIds !== undefined;
   const submitted = Array.isArray(draft.claimChecks) ? draft.claimChecks : [];
   const citedByField = new Map<string,string[]>();
+  const contextsByField = new Map<string,string[]>();
   const claimChecks = submitted.slice(0, 40).flatMap((raw) => {
     if (!raw || typeof raw !== "object") return [];
     const item = raw as Record<string, unknown>;
@@ -168,11 +170,16 @@ export function sanitizeEvidenceVerificationDraft(
       ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
       : !evidenceId && normalizedQuote.length >= 8 && contexts.length > 0)
       && supportedMeasurements(claimExcerpt,[passage]) && !contexts.some(text => reversesFinding(claimExcerpt,[text]))
+      && !boundConflict(abstractText,claimExcerpt,contexts)
       && !observationConflict(abstractText,claimExcerpt,contexts);
     if(quoteVerified && verdict!=="unsupported") {
       const passages=citedByField.get(field)||[];
       if(!passages.includes(passage))passages.push(passage);
       citedByField.set(field,passages);
+      // Keep the original sentence even for unnumbered historical claims.
+      const sources=contextsByField.get(field) || [];
+      for (const text of contexts) if (!sources.includes(text)) sources.push(text);
+      contextsByField.set(field,sources);
     }
     return [{
       field,
@@ -210,7 +217,11 @@ export function sanitizeEvidenceVerificationDraft(
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
       observationConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", citedByField.get(field) || []))
   ) : [];
-  const allFieldsCovered = uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length;
+  const confusedBounds = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      boundConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
+  ) : [];
+  const allFieldsCovered = !confusedBounds.length && uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length;
   // One grounded item never cancels an unsupported or malformed sibling,
   // even if both checks concern the same field or the list was oversized.
   const invalidChecks = submitted.length !== claimChecks.length || claimChecks.some(item => !item.grounded);
@@ -225,6 +236,7 @@ export function sanitizeEvidenceVerificationDraft(
       ...(coverageScore < minimumCoverageScore ? [`coverage ${coverageScore} below ${minimumCoverageScore}`] : []),
       ...(uncoveredFields.length ? ["missing grounded coverage: " + uncoveredFields.join(", ")] : []),
       ...(ungroundedNumbers.length ? ["unsupported or inconsistent measurements in: " + ungroundedNumbers.join(", ")] : []),
+      ...(confusedBounds.length ? ["unsupported algorithm or bound in: " + confusedBounds.join(", ")] : []),
       ...(reversed.length ? ["non-detection stated as a positive result in: " + reversed.join(", ")] : []),
       ...(simulated.length ? ["simulated evidence or measurement capability presented as observed data in: " + simulated.join(", ")] : []),
       ...(!groundedFields.size ? ["no grounded claim checks"] : []),

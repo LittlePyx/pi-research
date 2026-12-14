@@ -1,3 +1,4 @@
+import { comparesBoundsOnly, graphMatching, namesMatchingProblem } from "./algorithm-bounds.ts";
 import { deniedRequestedFinding } from "./null-finding.ts";
 import { describesWorkOfOthers, measurementCapability, ownMeasurement, requestsMeasurement } from "./measurement-results.ts";
 import { isAbstractPlaceholder, isPossiblyTruncatedAbstract } from "../abstract-integrity.ts";
@@ -95,7 +96,7 @@ function resultDefinitions(abstract: string) {
       definitions.set(key, {phrase, after: match.index + match[0].length, terms: new Set(words(phrase))});
     }
   }
-  return (sentence: string) => {
+  return (sentence: string, requiredKey?:string) => {
     const hits = new Set<Set<string>>();
     if (!/\b(?:we|our|here|this (?:work|study|paper))\b/i.test(sentence) ||
         /\b(?:not|never|no|prior|previous(?:ly)?|earlier|other studies|literature|et al|compared? (?:to|with)|unlike|instead of|without|fail(?:ed)? to|neither|in contrast|forecasts?|would|might|baseline|contrast to|rather than)\b/i.test(sentence)) return hits;
@@ -103,6 +104,7 @@ function resultDefinitions(abstract: string) {
     if (!/[A-Z]{3}/.test(sentence) || /…|\.{3}/.test(sentence)) return hits;
     const start = abstract.indexOf(sentence);
     for (const hit of sentence.matchAll(/(?<![\p{L}\p{N}_/+^‐‑–—−-])[A-Z]{3,8}(?![\p{L}\p{N}_/+^‐‑–—−-])/gu)) {
+      if (requiredKey && hit[0] !== requiredKey) continue;
       const def = definitions.get(hit[0]);
       if (def && start >= def.after) hits.add(def.terms);
     }
@@ -147,6 +149,8 @@ function unreportedMeasurement(scope:string) {
 // Use the paper's own completed findings for priority. These scores schedule review only.
 export function firstArrivalPriority(scope: string, queries: string[], purpose: "selection" | "review" = "review") {
   const positiveScope = positiveResearchScope(scope);
+  const matching = purpose === "review" && graphMatching(positiveScope) &&
+    queries.length > 0 && queries.every(graphMatching);
   const observations = purpose === "review" && requestsMeasurement(positiveScope);
   const unreported = observations ? unreportedMeasurement(positiveScope) : undefined;
   const coverage = queryEvidenceScorer(queries);
@@ -189,6 +193,7 @@ export function firstArrivalPriority(scope: string, queries: string[], purpose: 
     });
     return {
       direct: concrete.length > 0 && overall >= 0.5 && support >= 0.55 &&
+        !(matching && comparesBoundsOnly(article)) &&
         (!abbreviations.length || abbreviations.some(term => usedAcronyms.has(term.toLowerCase()))),
       ...(observations ? {reported} : {}),
       score: 4 * support + 2 * bestStatement + specificity + overall,
@@ -197,18 +202,59 @@ export function firstArrivalPriority(scope: string, queries: string[], purpose: 
   };
 }
 
-// Keep all selected papers and each direction's positions. Swap only a
-// misleading lead for a direct observation within that same direction.
+// Only order already selected papers. Count "we measured" as the one
+// measurement term when the authors quantify a requested quantity in
+// the same clause as their own, previously defined subject.
+function quantifiedMeasurement(query:string, focus:string, unreported:(s:string)=>boolean) {
+  const group = words(query);
+  if (group.length < 5 || !group.includes("measurement")) return;
+  const required = focus.match(/\b[A-Z][A-Z0-9]{1,7}\b/g) || [];
+  const unreliable = /\b(?:simulat\w*|synthetic|mocks?|forecast\w*|protocol|predict\w*|expected|planned|feasibility|proposed|possible|projected|future|hypothetical|artificial)\b/iu;
+  const qualification = /\b(?:if|but|when|while|whereas|than|against|using|provided|only|assum\w*|can|could|should|requires?|may|might|likely|possibly|potential|limits?|indirect|estimate[ds]?|model\w*|theoretical)\b|[;:?]/iu;
+  const comparison = /\b(?:reference|adopted|reported|published|taken|set to|review|injected|uncorrected|noise|calibration|control|fiducial|benchmark|unrelated|different|another|relative|proxy|input|external|others?|background|artifacts?|compar\w*)\b/iu;
+  return ({title,abstractText}:{title:string; abstractText:string}) => {
+    const text = title+" "+abstractText;
+    const article = new Set(words(text));
+    const acronyms = new Set(text.match(/\b[A-Z][A-Z0-9]{1,7}\b/g));
+    const headline = new Set(words(title));
+    if (!reviewableAbstract(abstractText) || !group.every(t => article.has(t)) || group.filter(t => headline.has(t)).length/group.length < 0.5 ||
+        unreliable.test(text) || required.some(t => !acronyms.has(t))) return false;
+    const definitions = resultDefinitions(abstractText);
+    for (const sentence of abstractText.split(/(?<=[.!?。；;])\s+(?=[A-Z(])|[。；]/)) {
+      const action = /^\s*[Ww]e (?:have |also |directly |independently |experimentally ){0,2}measure(?:d)? (?:the |our )?(?:[a-z]{4,18} ){0,2}([A-Z]{3,8}) /.exec(sentence);
+      if (!action || qualification.test(sentence) || comparison.test(sentence) || !ownMeasurement(sentence) || unreported(sentence)) continue;
+      const object = sentence.slice(action[0].length);
+      // The same measured quantity must name the value and its error.
+      // Allow a short mathematical symbol between the name and the '='.
+      const value = /(?:^|, (?:and )?the )(?:[a-z]{4,18} ){0,2}([a-z]{3,30})\s*(?:\$[a-zA-Z](?:_[a-zA-Z0-9])?(?:\([a-zA-Z0-9_\\{}]{1,28}\))?\s*)?=\s*\(?[+-]?\d+(?:\.\d+)?\s*(?:±|\\pm)\s*\d+(?:\.\d+)?(?!\d|\.\d)/g;
+      for (const result of object.matchAll(value)) {
+        const endpoint = words(result[1])[0];
+        if (!endpoint || endpoint==="measurement" || !group.includes(endpoint)) continue;
+        for (const def of definitions(sentence,action[1])) {
+          if (def.has(endpoint) || group.filter(t => t!=="measurement" && def.has(t)).length < 2) continue;
+          if (group.filter(t => t==="measurement" || t===endpoint || def.has(t)).length/group.length >= 0.55) return true;
+        }
+      }
+    }
+    return false;
+  };
+}
+
+// Keep the selected papers and each direction's positions. Replace a
+// misleading lead only if the same direction already has a better fit.
 // Reserved routes, verification and abstract recovery keep their slots.
-export function orderReportedMeasurements<T extends {title:string; abstractText:string}>(
+export function orderEvidenceForReview<T extends {title:string; abstractText:string}>(
   selected:T[], scope:string, queries:string[], direction:(paper:T)=>string,
 ) {
   if (selected.length < 2 || queries.length === 0) return selected;
   const focus = positiveResearchScope(scope);
-  if (!requestsMeasurement(focus)) return selected;
+  const observations = requestsMeasurement(focus);
+  const matching = !observations && graphMatching(focus) && queries.every(graphMatching);
+  if (!observations && !matching) return selected;
   const unreported = unreportedMeasurement(focus);
   const assess = firstArrivalPriority(scope,queries);
   const coverage = firstArrivalPriority(scope,queries,"selection");
+  const exact = observations && queries.length === 1 ? quantifiedMeasurement(queries[0],focus,unreported) : undefined;
   const first = new Map<string,number>();
   const ordered = selected.slice();
   selected.forEach((paper,index) => {
@@ -216,11 +262,16 @@ export function orderReportedMeasurements<T extends {title:string; abstractText:
     const key = direction(paper);
     const lead = first.get(key);
     if (lead === undefined) {
-      const {evidence} = coverage(paper);
-      first.set(key, unreported(evidence) ? index : -1);
+      const misleading = matching
+        ? comparesBoundsOnly(paper.title + ". " + paper.abstractText)
+        : unreported(coverage(paper).evidence);
+      first.set(key, misleading ? index : -1);
     } else if (lead >= 0) {
       const match = assess(paper);
-      if (match.direct && match.reported) {
+      const supported = matching
+        ? namesMatchingProblem(focus,paper.title + ". " + paper.abstractText)
+        : match.reported;
+      if ((match.direct && supported) || exact?.(paper)) {
         ordered[lead] = paper;
         ordered[index] = selected[lead];
         first.set(key,-1);

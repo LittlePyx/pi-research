@@ -1,3 +1,4 @@
+import { boundConflict } from "./discovery/algorithm-bounds.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
 import { nullFindingGuard } from "./discovery/null-finding.ts";
 import { supportsApproximation } from "./discovery/approximation-result.ts";
@@ -247,6 +248,8 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
     const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
     const clause = clauses[condition.criterion-1];
     const requested = positiveResearchScope(clause);
+    if (boundConflict(abstract, requested, excerpts))
+      failures.push("Criterion "+condition.criterion+": the cited object, resource or bound does not establish the requested result");
     if (observationConflict(abstract, requested, excerpts, clause))
       failures.push("Criterion "+condition.criterion+": simulated data or a possible measurement cannot establish the requested observation");
     if (reversesFinding(requested, excerpts))

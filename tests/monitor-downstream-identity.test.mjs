@@ -62,6 +62,35 @@ async function verify(records, correction = false, draftFields = {}, evidenceTex
   } finally { assert.deepEqual(inputReview, before); }
 }
 
+test('the final recommendation and a corrected draft cannot use a tight norm bound for graph matching',async()=>{
+  const text='The streaming algorithm produces a lower bound on memory for estimating a vector norm and a matching upper bound.';
+  const quote='lower bound on memory';
+  const evaluate=async(scope,correction,summary)=>{
+    const fields={summaryEn:summary};
+    const audit={...verdict,
+      scopeChecks:requiredScopeClauses(scope).map((_,i)=>({criterion:i+1,verdict:'supported',evidenceId:'abstract-1',quote})),
+      claimChecks:verdict.claimChecks.map(x=>({...x,claimExcerpt:quote,evidenceQuote:quote}))};
+    const entry=correction?{canonicalId:id,corrected:fields,verification:audit}:{canonicalId:id,...audit};
+    return (await verify([entry],correction,fields,text,scope))[0];
+  };
+  const error='The paper proves a lower bound on working memory for maximum matching in streaming algorithms.';
+  const trueResult='The paper proves a lower bound on working memory for estimating a vector norm in streaming algorithms.';
+  const matching='Find a lower bound for maximum matching in streaming algorithms.';
+  const norm='Find a lower bound for estimating a vector norm in streaming algorithms.';
+  for(const correction of [false,true]){
+    const misplaced=await evaluate(matching,correction,trueResult);
+    assert.equal(misplaced.recommended,false);
+    assert.equal(misplaced.verificationStatus,'degraded');
+    assert.equal(misplaced.summaryEn,'');
+    const changed=await evaluate(norm,correction,error);
+    assert.equal(changed.verificationStatus,correction?'degraded':'pending');
+    if(correction)assert.equal(changed.recommended,false);
+    const good=await evaluate(norm,correction,trueResult);
+    assert.equal(good.recommended,true);
+    assert.equal(good.verificationStatus,correction?'revised':'verified');
+  }
+});
+
 test('a matched retraction prevents publication even with a complete draft and sufficient abstract',async()=>{
   let attempts=0;
   const hold={source:'openalex',reason:'retraction'};

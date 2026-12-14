@@ -46,7 +46,7 @@ import { matchScreeningRecords } from "../../../lib/screening-identity.mjs";
 import { canonicalResponseId, uniqueCanonicalResponses } from "../../../lib/canonical-response.mjs";
 import { traceReviewQueue, traceReviewOutcome, traceReviewEvent, traceVerificationResponse, traceReviewPersistenceFailure } from "../../../lib/review-progress-trace.mjs";
 import { researchGapQuestion } from "../../../lib/research-gap-scope.mjs";
-import { createFirstArrivalQueue, firstArrivalPriority, orderMissingTitles, orderReportedMeasurements, shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence";
+import { createFirstArrivalQueue, firstArrivalPriority, orderMissingTitles, orderEvidenceForReview, shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence";
 import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
 import { arxivIdFromUrl, alternativeArxivQuery, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
@@ -4968,7 +4968,7 @@ function selectHorizonScreeningCandidates(candidates: Candidate[], limit: number
   const seededIds = new Set(seeded.map((candidate) => candidate.canonicalId));
   const remaining = ranked.filter((candidate) => !seededIds.has(candidate.canonicalId));
   const selected = [...seeded, ...selectBalancedByGroup(remaining, candidateDirectionKey, Math.max(0, limit - seeded.length))];
-  return focus?.queries.length ? orderReportedMeasurements(selected,focus.scope,focus.queries,candidateDirectionKey) : selected;
+  return focus?.queries.length ? orderEvidenceForReview(selected,focus.scope,focus.queries,candidateDirectionKey) : selected;
 }
 
 function researchLeadLane(candidate: Candidate) {
@@ -5018,7 +5018,7 @@ function selectFreshLaneScreeningCandidates(candidates: Candidate[], limit: numb
     candidates.filter((candidate) => !reservedIds.has(candidate.canonicalId)),
     Math.max(0, limit - reservedIds.size),
   );
-  const papers = orderReportedMeasurements([...matches,...fill],scope,queries,candidateDirectionKey);
+  const papers = orderEvidenceForReview([...matches,...fill],scope,queries,candidateDirectionKey);
   return [...routeCandidates, ...papers].slice(0, limit);
 }
 
