@@ -1,3 +1,4 @@
+import { ambiguousMeasurementQuote, measurementConflict } from "./discovery/measurement-attribution.ts";
 import { ambiguousBoundQuote } from "./discovery/bound-direction.ts";
 import { boundConflict } from "./discovery/algorithm-bounds.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
@@ -180,8 +181,10 @@ export function sanitizeEvidenceVerificationDraft(
       && (excerpt===passage || supportedErrorBars(claimExcerpt,[excerpt]))
       && (numberedEvidence || contexts.every(text=>supportedErrorBars(claimExcerpt,[text])))
       && !documents.some(text=>ambiguousBoundQuote(text,evidenceQuote,statements,documents.length>1))
+      && !documents.some(text=>ambiguousMeasurementQuote(text,evidenceQuote,statements,documents.length>1))
       && !boundConflict(abstractText,claimExcerpt,contexts)
-      && !observationConflict(abstractText,claimExcerpt,contexts);
+      && !observationConflict(abstractText,claimExcerpt,contexts)
+      && !measurementConflict(claimExcerpt,contexts);
     if(quoteVerified && verdict!=="unsupported") {
       const passages=citedByField.get(field)||[];
       if(!passages.includes(passage))passages.push(passage);
@@ -235,11 +238,15 @@ export function sanitizeEvidenceVerificationDraft(
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
       observationConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", citedByField.get(field) || []))
   ) : [];
+  const misattributed = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      measurementConflict(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
+  ) : [];
   const confusedBounds = options.factDraft ? factFields.filter(field =>
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
       boundConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
   ) : [];
-  const allFieldsCovered = !confusedBounds.length && uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length;
+  const allFieldsCovered = !confusedBounds.length && uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length && !misattributed.length;
   // One grounded item never cancels an unsupported or malformed sibling,
   // even if both checks concern the same field or the list was oversized.
   const invalidChecks = submitted.length !== claimChecks.length || claimChecks.some(item => !item.grounded);
@@ -256,6 +263,7 @@ export function sanitizeEvidenceVerificationDraft(
       ...(ungroundedNumbers.length ? ["unsupported or inconsistent measurements in: " + ungroundedNumbers.join(", ")] : []),
       ...(confusedBounds.length ? ["unsupported algorithm or bound in: " + confusedBounds.join(", ")] : []),
       ...(reversed.length ? ["non-detection stated as a positive result in: " + reversed.join(", ")] : []),
+      ...(misattributed.length ? ["unsupported measurement or attribution in: " + misattributed.join(", ")] : []),
       ...(simulated.length ? ["simulated evidence or measurement capability presented as observed data in: " + simulated.join(", ")] : []),
       ...(!groundedFields.size ? ["no grounded claim checks"] : []),
       ...(invalidChecks ? ["unsupported, unlinked or incomplete claim checks"] : []),

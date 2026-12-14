@@ -1,3 +1,4 @@
+import { measurementConflict } from "./discovery/measurement-attribution.ts";
 import { boundConflict } from "./discovery/algorithm-bounds.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
 import { nullFindingGuard } from "./discovery/null-finding.ts";
@@ -252,6 +253,8 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
       failures.push("Criterion "+condition.criterion+": the cited object, resource or bound does not establish the requested result");
     if (observationConflict(abstract, requested, excerpts, clause))
       failures.push("Criterion "+condition.criterion+": simulated data or a possible measurement cannot establish the requested observation");
+    if (measurementConflict(requested, excerpts))
+      failures.push("Criterion "+condition.criterion+": the citations do not establish the requested measurement by this study");
     if (reversesFinding(requested, excerpts))
       failures.push("Criterion "+condition.criterion+": the reported non-detection does not establish the requested positive finding");
   }

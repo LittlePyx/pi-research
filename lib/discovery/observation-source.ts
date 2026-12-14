@@ -1,3 +1,4 @@
+import { physicalReading } from "./measurement-attribution.ts";
 import { measurementCapability, requestsMeasurement } from "./measurement-results.ts";
 import { citedResult } from "./claim-measurements.ts";
 
@@ -68,7 +69,16 @@ export function observationConflict(document:string, claim:string, citations:str
   if ((observedClaim || requestsMeasurement(claim)) && !measurementCapability(claim) &&
       !/\b(?:would|will|hypothetical|proposed|plans? to|forecasts?|not yet|not (?:observed|measured|detected)|how to|could|whether)\b|计划|拟测|能否|如何|有待|预计|尚未|未曾|是否/iu.test(claim) &&
       citations.every(c=>c.trim() && measurementCapability(citedResult(document,c.trim())))) return true;
-  if (!observedClaim && (claim || !disallow.test(exclusion))) return false;
+  if (!observedClaim && claim) {
+    // An unqualified "we measured pressure" must not be backed exclusively
+    // by measurements on mock samples. Calibration and comparisons can
+    // legitimately accompany an independent physical reading.
+    return physicalReading(claim) && citations.every(c=>{
+      const line = citedResult(document,c.trim());
+      return !validation.test(line) && !comparison.test(line) && simulationPassage(document,c);
+    });
+  }
+  if (!observedClaim && !disallow.test(exclusion)) return false;
   return citations.some(c => {
     // A faithful quote describing both steps does not transfer the outcome
     // of one step to the other. A shortened claim still requires checking.

@@ -3070,7 +3070,7 @@ async function recommendationVerificationEvidence(
   };
 }
 
-const SCOPE_EVIDENCE_RULE = "Treat the user's explicit inclusion criteria, required evidence types and exclusions as binding. If the user specifically wants measurements, the paper itself must report the requested measured outcome with the requested data or method. Predictions, feasibility, calibration on known values and observing plans alone are adjacent. Apply the analogous distinction in other fields. Methods and theory can qualify when the actual scope asks for them.";
+const SCOPE_EVIDENCE_RULE = "Treat the user's explicit inclusion criteria, required evidence types and exclusions as binding. If the user specifically wants measurements, the paper itself must report the requested measured outcome with the requested data or method. Quote enough context to identify who measured what. Explaining prior measurements, making predictions, testing feasibility, calibrating on known values or planning observations alone is adjacent. Apply the analogous distinction in other fields. Methods and theory can qualify when the actual scope asks for them.";
 
 async function verifyRecommendationBatch(input: {
   researchScope: string;
