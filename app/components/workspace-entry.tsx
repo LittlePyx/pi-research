@@ -9,7 +9,11 @@ import {WorkspaceLoading} from "./workspace-loading";
 import {WorkspacePanelBoundary} from "./workspace-panel-boundary";
 import {WorkspaceWelcome} from "./workspace-welcome";
 
-const loadWorkspace = () => import("../research-app");
+// A second dynamic import can see a pending stylesheet as already loaded.
+// Share the original promise, including its CSS load or failure. Only a
+// confirmed workspace may request recovery through loadEntryChunk below.
+let workspaceModule: Promise<typeof import("../research-app")> | undefined;
+const loadWorkspace = () => workspaceModule ??= import("../research-app");
 function warmWorkspace() {
   void loadWorkspace().catch(() => { /* Only a mounted workspace can request recovery. */ });
 }

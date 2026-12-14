@@ -57,6 +57,20 @@ export const workspaceBootstrap = `(() => {
   // The parser has to finish first so a typed draft can be detected.
   // A missing entry must not wait for unrelated scripts or images to
   // finish. Never infer failure just because a download is slow.
+  // Count time already spent following redirects for a failed startup
+  // script. Never use timing to diagnose failure or skip the final edit check.
+  const failureDelay = () => {
+    let waited = 0;
+    try {
+      for (const entry of performance.getEntriesByType('resource')) {
+        if (entry.redirectEnd > entry.redirectStart &&
+            (entry.responseStatus === 404 || (failed && entry.responseStatus === undefined)) &&
+            localScript(entry.name))
+          waited = Math.max(waited, entry.redirectEnd - entry.redirectStart);
+      }
+    } catch { return 650; }
+    return Math.max(160, 650 - waited);
+  };
   const handleFailure = () => {
     if (scheduled || document.readyState === 'loading' || !button.isConnected || button.dataset.ready) return;
     // Module preloads can fail before this part of the document arrives.
@@ -89,7 +103,7 @@ export const workspaceBootstrap = `(() => {
         if (sessionStorage.getItem(key) !== String(now)) return manual();
       } catch { return manual(); }
       window.location.reload();
-    }, 650);
+    }, failureDelay());
   };
   // WebKit may retain a rejected module preload across reloads, even
   // when the response was not cacheable. Revalidate the failed public

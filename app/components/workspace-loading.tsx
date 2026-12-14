@@ -6,11 +6,11 @@ type LoadingProps = {
   opening?: boolean;
 };
 
-export function WorkspaceLoading(props: LoadingProps) {
+export function WorkspaceLoading({children,...props}: LoadingProps & {children?: React.ReactNode}) {
   return <main className="pi-workspace-welcome">
     <header><div className="pi-welcome-brand"><span className="pi-welcome-mark" aria-hidden="true"/><strong>Pi Research</strong></div></header>
     <section className="pi-welcome-layout">
-      <WorkspaceLoadingHeading {...props}/>
+      {children ?? <WorkspaceLoadingHeading {...props}/>}
     </section>
   </main>;
 }
