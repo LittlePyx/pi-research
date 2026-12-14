@@ -40,24 +40,61 @@ const firstVisitScript = `(async () => {
     const active = () => {
       try { return location.pathname === '/' && unchanged() && localStorage.getItem(key) === id; } catch { return false; }
     };
+    // Long tail only. Use the existing response, never fetch a list or post
+    // a draft here. These exact two DOM nodes survive client hydration.
+    let draft, expired = false;
+    const valid = () => active() && !location.hash && !location.search;
+    const reveal = setTimeout(async () => {
+      const pending = () => window.__piFirstVisit === visit && valid() && !document.hidden &&
+        !document.prerendering && !document.getElementById('pi-bootstrap-retry')?.dataset.ready;
+      try {
+        const result = await response;
+        if (!pending() || !result.ok || result.bodyUsed) return;
+        const s = await result.clone().json();
+        if (!pending() || !s || s.mode !== 'browser' || s.signedOut || s.signedIn !== false ||
+            s.linked !== false || s.differentWorkspace !== false || s.canReturnToBrowser || s.spaceCount !== 0) return;
+        draft = document.getElementById('pi-first-draft');
+        if (draft) draft.hidden = false;
+      } catch { /* The regular access check and retry logic own all failures. */ }
+    }, 1250);
     const remove = () => {
+      clearTimeout(reveal);
       clearTimeout(expiry);
+      removeEventListener('focus', recheck);
+      removeEventListener('hashchange', recheck);
+      document.removeEventListener('visibilitychange', recheck);
       removeEventListener('pagehide', cancel);
       removeEventListener('storage', changed);
       delete window.__piFirstVisit;
     };
-    const cancel = () => { remove(); abort.abort(); };
+    const cancel = () => {
+      remove();
+      abort.abort();
+      if (draft) {
+        draft.hidden = true;
+        for (const field of draft.querySelectorAll('input,textarea')) field.value = '';
+      }
+    };
+    const recheck = () => { if (draft && !valid()) cancel(); };
     const changed = e => {
       if (!e.key || [key, 'pi-workspace-exit','pi-active-space'].includes(e.key)) cancel();
     };
-    const expiry = setTimeout(cancel, 20000);
+    const expiry = setTimeout(() => {
+      // Keep the owner check for a slow writer, but do not reuse an old session.
+      if (!draft || !valid()) return cancel();
+      expired = true;
+      abort.abort();
+    }, 20000);
+    addEventListener('focus', recheck);
+    addEventListener('hashchange', recheck);
+    document.addEventListener('visibilitychange', recheck);
     addEventListener('pagehide', cancel);
     addEventListener('storage', changed);
-    window.__piFirstVisit = {
+    const visit = window.__piFirstVisit = {
       active,
       take(candidate, signal) {
         remove();
-        if (candidate !== id || !active() || signal.aborted) { abort.abort(); return; }
+        if (expired || candidate !== id || !active() || signal.aborted) { abort.abort(); return; }
         signal.addEventListener('abort', () => abort.abort(), { once:true });
         return response;
       }

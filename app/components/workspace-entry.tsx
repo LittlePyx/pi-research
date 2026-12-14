@@ -1,6 +1,6 @@
 "use client";
 
-import {lazy, Suspense, useEffect, useState} from "react";
+import {lazy, Suspense, useCallback, useEffect, useRef, useState} from "react";
 import {watchWorkspaceReads} from "../../lib/workspace-request";
 import {loadEntryChunk, watchChunkPreloads} from "../../lib/client-chunk-recovery";
 import {readWorkspaceStartup, type WorkspaceSpace, type WorkspaceStartup} from "../../lib/workspace-startup";
@@ -60,22 +60,38 @@ export function WorkspaceEntry() {
   const [start, setStart] = useState<WorkspaceStartup>();
   const [draft, setDraft] = useState<NonNullable<WorkspaceStartup["session"]>>();
   const [attempt, setAttempt] = useState(0);
+  const draftOwner = useRef<(() => boolean) | undefined>(undefined);
+  const [ownerLost, setOwnerLost] = useState(false);
+  const checkOwner = useCallback(() => {
+    if (!draftOwner.current || draftOwner.current()) return true;
+    setOwnerLost(true);
+    return false;
+  }, []);
   const hasSpaces = !draft && Boolean(start?.data.spaces.length);
   useEffect(() => hasSpaces ? watchWorkspaceReads() : undefined, [hasSpaces]);
   const [failed, setFailed] = useState(false);
   const [locale, setLocale] = useState<Language>("zh");
   useEffect(() => {
     const abort = new AbortController();
-    const fresh = newVisit();
+    const firstDraft = document.getElementById("pi-first-draft");
+    if (!draftOwner.current && firstDraft && !firstDraft.hidden) {
+      // Hold only a check, never the text. A different browser identity must
+      // mount a different set of fields, even if its own space list is empty.
+      const sameVisit = window.__piFirstVisit?.active;
+      draftOwner.current = () => !!sameVisit?.() && !location.hash && !location.search;
+    }
+    if (!checkOwner()) return;
+    const fresh = newVisit() || !!draftOwner.current;
     let emptyGuest = false;
     // Returning researchers can download their tools while the space list loads.
     // The welcome form and account recovery do not depend on that download.
     void readWorkspaceStartup(false, abort.signal, warmWorkspace, session => {
       emptyGuest = true;
-      if (fresh && !abort.signal.aborted && !window.location.hash && !window.location.search) setDraft(session);
+      if (fresh && !abort.signal.aborted && checkOwner() && !window.location.hash && !window.location.search) setDraft(session);
     }).then(snapshot => {
-      if (abort.signal.aborted) return;
+      if (abort.signal.aborted || !checkOwner()) return;
       if (snapshot.session?.signedOut) { window.location.replace("/signed-out"); return; }
+      if (draftOwner.current && !emptyGuest) { setOwnerLost(true); return; }
       try { if (localStorage.getItem("pi-locale") === "en") setLocale("en"); }
       catch { /* Storage may be blocked. */ }
       // Another tab may have changed the workspace while the list was in
@@ -86,10 +102,24 @@ export function WorkspaceEntry() {
     // Start the access check first so it never waits for a script slot.
     if (returningBrowser()) warmWorkspace();
     return () => abort.abort();
-  }, [attempt]);
+  }, [attempt, checkOwner]);
   useEffect(() => { document.documentElement.lang = locale === "zh" ? "zh-CN" : "en"; }, [locale]);
 
-  if (!start && !draft) return <WorkspaceLoading locale={locale} failed={failed}/>;
+  useEffect(() => {
+    if (hasSpaces || !draftOwner.current) return;
+    window.addEventListener("storage", checkOwner);
+    window.addEventListener("focus", checkOwner);
+    window.addEventListener("hashchange", checkOwner);
+    document.addEventListener("visibilitychange", checkOwner);
+    return () => {
+      window.removeEventListener("storage", checkOwner);
+      window.removeEventListener("focus", checkOwner);
+      window.removeEventListener("hashchange", checkOwner);
+      document.removeEventListener("visibilitychange", checkOwner);
+    };
+  }, [hasSpaces, checkOwner]);
+
+  if (ownerLost) return <WorkspaceLoading locale={locale} failed/>;
   if (start?.data.spaces.length && !draft) {
     return <WorkspacePanelBoundary locale={locale} initial>
       <Suspense fallback={<WorkspaceLoading locale={locale} opening/>}>
@@ -97,10 +127,12 @@ export function WorkspaceEntry() {
       </Suspense>
     </WorkspacePanelBoundary>;
   }
-  const location = readWorkspaceLocation(window.location.hash);
-  const returnHash = location.view === "today" && location.space ? workspaceHash(location) : "";
+  const waiting = !start && !draft;
+  const target = waiting ? undefined : readWorkspaceLocation(window.location.hash);
+  const returnHash = target?.view === "today" && target.space ? workspaceHash(target) : "";
   const enter = (space: WorkspaceSpace, invite: boolean) => {
     if (!start || draft) return;
+    draftOwner.current = undefined;
     try { localStorage.setItem("pi-active-space", space.id); } catch { /* The link still identifies the selected space. */ }
     window.history.replaceState(window.history.state, "", workspaceHash({view: "today", space: space.id}));
     setStart({
@@ -110,6 +142,7 @@ export function WorkspaceEntry() {
     });
   };
   return <WorkspaceWelcome locale={locale} session={draft ?? start?.session ?? null} returnHash={returnHash}
+    waiting={waiting ? failed ? "failed" : "loading" : undefined} checkOwner={checkOwner}
     accessCheck={draft ? start ? "changed" : failed ? "failed" : "pending" : undefined}
     retryAccess={() => { setFailed(false); setAttempt(value => value + 1); }}
     onLocale={next => {

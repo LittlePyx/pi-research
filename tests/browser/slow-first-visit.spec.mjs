@@ -1,0 +1,162 @@
+import {expect, test} from '@playwright/test';
+
+const script = /\/index-[^/]+\.js$/;
+const name = page => page.getByRole('textbox',{name:'空间名称',exact:true});
+const topic = page => page.getByRole('textbox',{name:/研究方向/});
+const guest = {mode:'browser',signedIn:false,spaceCount:0,linked:false,differentWorkspace:false};
+
+async function stall(page, fail = false) {
+  const hold = Promise.withResolvers();
+  await page.route(script, async route => {
+    await hold.promise;
+    if (fail) await route.abort('failed'); else await route.continue();
+  });
+  return hold.resolve;
+}
+
+test('a confirmed new guest can type locally before the entry module and retain selection through hydration',async({page})=>{
+  const release=await stall(page);
+  const requests=[],errors=[];
+  page.on('request',r=>{
+    const path=new URL(r.url()).pathname;
+    if(path.startsWith('/api/'))requests.push(r.method()+' '+path);
+  });
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(m.type()==='error'&&/hydration|hydrated|Minified React/.test(m.text()))errors.push(m.text())});
+  const spaces=Promise.withResolvers();
+  await page.route('**/api/spaces',async r=>{
+    if(r.request().method()!=='GET')return r.abort();
+    await spaces.promise;
+    await r.fulfill({json:{spaces:[]}});
+  });
+  let first,second,position;
+  try{
+    await page.goto('/',{waitUntil:'commit'});
+    await expect(name(page)).toBeVisible();
+    await expect(page.locator('form')).toHaveCount(0);
+    await expect(page.getByText('登录 ChatGPT')).toHaveCount(0);
+    await expect(page.getByText(/内容只保留在本页/)).toBeVisible();
+    await name(page).fill('首次观测');
+    await name(page).press('Enter');
+    await topic(page).fill('红外观测和光谱');
+    first=await name(page).elementHandle();second=await topic(page).elementHandle();
+    await second.evaluate(el=>{
+      el.setSelectionRange(2,4);
+      el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'观测'}));
+    });
+    position=await second.evaluate(el=>el.getBoundingClientRect().top+scrollY);
+    expect(await first.evaluate(el=>el.form===null)).toBe(true);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+    expect(requests).toEqual(['POST /api/workspace-session']);
+    release();
+    await expect(page.locator('#pi-create-space button')).toBeDisabled();
+    expect(await second.evaluate(el=>[el.isConnected,document.activeElement===el,el.selectionStart,el.selectionEnd])).toEqual([true,true,2,4]);
+    const after=await second.evaluate(el=>el.getBoundingClientRect().top+scrollY);
+    expect(Math.abs(after-position)).toBeLessThanOrEqual(3);
+    await second.evaluate(el=>el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'观测'})));
+    await page.keyboard.insertText('测量');
+    await name(page).press('Enter');
+    expect(requests).toEqual(['POST /api/workspace-session','GET /api/spaces']);
+    await topic(page).focus();
+  }finally{release();spaces.resolve()}
+  await expect(page.locator('#pi-create-space button[type=submit]')).toBeEnabled();
+  await expect(topic(page)).toBeFocused();
+  await expect(topic(page)).toHaveValue('红外测量和光谱');
+  await expect(name(page)).toHaveValue('首次观测');
+  expect(await first.evaluate(el=>el.isConnected&&el.form?.id==='pi-create-space')).toBe(true);
+  expect(await second.evaluate(el=>el.isConnected&&el.form?.id==='pi-create-space')).toBe(true);
+  expect(await page.evaluate(()=>[localStorage,sessionStorage].some(store=>JSON.stringify(store).includes('首次观测')||JSON.stringify(store).includes('红外')))).toBe(false);
+  expect(requests).toEqual(['POST /api/workspace-session','GET /api/spaces']);
+  expect(errors).toEqual([]);
+});
+
+test('a failed module never reloads over a draft, and a cancelled manual reload keeps the text',async({page})=>{
+  const release=await stall(page,true);
+  let loads=0;
+  page.on('request',r=>{if(r.isNavigationRequest())loads++});
+  try{
+    await page.goto('/',{waitUntil:'commit'});
+    await name(page).fill('等待的输入');
+  }finally{release()}
+  await page.waitForLoadState('load');
+  await page.waitForTimeout(1750);
+  expect(loads).toBe(1);
+  await expect(name(page)).toHaveValue('等待的输入');
+  let warning='';
+  page.on('dialog',async d=>{warning=d.message();await d.dismiss()});
+  await page.locator('#pi-bootstrap-retry').click();
+  expect(warning).toContain('清空');
+  expect(loads).toBe(1);
+  await expect(name(page)).toHaveValue('等待的输入');
+});
+
+test('different guest credentials before hydration cannot inherit typed text or submit',async({page})=>{
+  const release=await stall(page);
+  let writes=0;
+  await page.route('**/api/spaces',r=>{
+    if(r.request().method()!=='GET')writes++;
+    return r.fulfill({json:{spaces:[]}});
+  });
+  try{
+    await page.goto('/',{waitUntil:'commit'});
+    await name(page).fill('不交给其他人');
+    await page.evaluate(()=>localStorage.setItem('pi-anonymous-workspace','replacement-identity-fixture'));
+  }finally{release()}
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(name(page)).toHaveCount(0);
+  await expect(page.locator('form')).toHaveCount(0);
+  expect(writes).toBe(0);
+});
+
+test('nonempty, account, recovery, ambiguous and rejected sessions stay neutral without the module',async({page})=>{
+  test.setTimeout(85000);
+  const release=await stall(page);
+  const samples=[{...guest,spaceCount:2},{...guest,mode:'account'}, {...guest,signedIn:true}, {...guest,linked:true},
+     {...guest,canReturnToBrowser:true}, {...guest,differentWorkspace:true}, {...guest,signedOut:true}, {mode:'browser'}, null];
+  let n=0;
+  await page.route('**/api/workspace-session',r=>{
+    const json=samples[n++];
+    return r.fulfill({json:json||guest,status:json?200:403});
+  });
+  try{
+    for(let i=0;i<samples.length;i++){
+      if(i)await page.evaluate(()=>localStorage.clear());
+      const access=page.waitForResponse(r=>r.url().endsWith('/api/workspace-session'));
+      await page.goto('/',{waitUntil:'commit'});
+      await access;
+      await page.waitForTimeout(1470);
+      await expect(name(page)).toHaveCount(0);
+      await expect(page.locator('form')).toHaveCount(0);
+    }
+    expect(n).toBe(samples.length);
+  }finally{release()}
+});
+
+test('Enter submits the current fields exactly once only after the space list is verified',async({page})=>{
+  const release=await stall(page);
+  const submitted=[];
+  await page.route('**/api/spaces',r=>{
+    if(r.request().method()==='GET')return r.fulfill({json:{spaces:[]}});
+    submitted.push(r.request().postDataJSON());
+    return r.fulfill({status:503,json:{error:'try again'}});
+  });
+  try{
+    await page.goto('/',{waitUntil:'commit'});
+    await name(page).fill('交接前');
+    await topic(page).fill('仅页面草稿');
+    await name(page).press('Enter');
+    expect(submitted).toEqual([]);
+  }finally{release()}
+  await expect(page.getByRole('button',{name:'创建并进入空间'})).toBeEnabled();
+  await topic(page).fill('提交这一版');
+  await name(page).fill('交接后');
+  await name(page).press('Enter');
+  await expect(page.getByText(/创建暂未确认/)).toBeVisible();
+  expect(submitted).toEqual([{name:'交接后',description:'提交这一版',preferredLocale:'zh'}]);
+  await expect(topic(page)).toHaveValue('提交这一版');
+  await expect(name(page)).toHaveValue('交接后');
+  await page.evaluate(()=>localStorage.setItem('pi-anonymous-workspace','different-local-identity'));
+  await name(page).press('Enter');
+  await expect(name(page)).toHaveCount(0);
+  expect(submitted).toHaveLength(1);
+});

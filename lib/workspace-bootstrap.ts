@@ -20,8 +20,14 @@ export const workspaceBootstrap = `(() => {
   };
   reveal(document.querySelector('.pi-wait-sample'), 2500);
   reveal(button.closest('.pi-workspace-slow'), 8000);
+  const editing = () => {
+    const draft = document.getElementById('pi-first-draft');
+    return draft && !draft.hidden && [...draft.querySelectorAll('input,textarea')].some(field =>
+      field.value || field === document.activeElement);
+  };
   button.addEventListener('click', event => {
     event.stopPropagation();
+    if (editing() && !window.confirm('刷新会清空本页填写的内容。确认刷新？')) return;
     window.location.reload();
   });
   const localScript = value => {
@@ -42,7 +48,7 @@ export const workspaceBootstrap = `(() => {
       localScript(resource.name) && (resource.responseStatus >= 400 ||
       (resource.responseStatus === 0 && resource.transferSize === 0 && resource.decodedBodySize === 0)))) return;
     setTimeout(() => {
-      if (!button.isConnected || button.dataset.ready || document.hidden || !navigator.onLine) return;
+      if (!button.isConnected || button.dataset.ready || document.hidden || !navigator.onLine || editing()) return;
       try {
         const key = 'pi:bootstrap-reload-at';
         const now = Date.now();

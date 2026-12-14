@@ -28,11 +28,24 @@
 .pi-workspace-welcome h1{font:600 clamp(28px,3vw,36px)/1.35 Arial,"Microsoft YaHei",sans-serif;letter-spacing:-.03em;margin:0 0 12px}
 .pi-workspace-welcome p{font-size:15px;line-height:1.75;color:#57677c;margin:0}
 .pi-welcome-layout>p a{display:inline-block;padding-block:4px}
+/* Keep both fields at the same coordinates when the form becomes active.
+   The note occupies the tabs' space. Slow-load controls follow the draft. */
+.pi-workspace-welcome:has(#pi-first-draft:not([hidden]))>header{min-height:44px}
+.pi-welcome-layout:has(#pi-first-draft:not([hidden])){display:flex;flex-direction:column}
+.pi-welcome-layout:has(#pi-first-draft:not([hidden])) .pi-welcome-heading{display:contents}
+.pi-welcome-layout:has(#pi-first-draft:not([hidden])) .pi-wait-sample{margin:0 auto 18px;padding:0;border:none;animation:none}
+.pi-welcome-layout:has(#pi-first-draft:not([hidden])) .pi-wait-sample p{display:none}
+.pi-welcome-layout:has(#pi-first-draft:not([hidden])) .pi-workspace-slow{order:1}
+#pi-first-draft .pi-welcome-form-note{margin:0;display:flex;align-items:center;min-height:44px;border-bottom:1px solid #e5e9ef}
+@media(min-width:621px){#pi-first-draft .pi-welcome-form-note{margin-bottom:6px}}
+@media(max-width:800px){.pi-workspace-welcome:has(#pi-first-draft:not([hidden]))>header{grid-template-rows:44px 45px}}
+@media(max-width:620px){.pi-welcome-layout:has(#pi-first-draft:not([hidden])) .pi-wait-sample{margin-bottom:12px}}
+@media(max-width:324px){.pi-welcome-layout:has(#pi-first-draft:not([hidden])) [role=status] p{min-height:3.5em}}
 .pi-welcome-card{background:#fff;border:1px solid #e2e6ec;border-radius:12px;padding:30px 34px;box-shadow:0 8px 32px #263c5a05}
 .pi-welcome-intent{display:flex;gap:16px;border-bottom:1px solid #e5e9ef;margin-bottom:28px}
 .pi-welcome-intent button{flex:1;min-width:0;min-height:44px;padding:0 0 14px;margin-bottom:-1px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:#57677c;font-size:15px;line-height:1.5;cursor:pointer}
 .pi-welcome-intent button[aria-pressed=true]{color:#234b76;border-bottom-color:#355d85;font-weight:600}
-.pi-workspace-welcome form{display:grid;gap:22px;margin:0}
+.pi-workspace-welcome form,.pi-create-fields{display:grid;gap:22px;margin:0}
 .pi-workspace-welcome label{display:grid;gap:9px;font-size:14px;font-weight:500;color:#34455c}
 .pi-workspace-welcome input,.pi-workspace-welcome textarea{width:100%;box-sizing:border-box;padding:12px 14px;background:#fff;border:1px solid #ccd5e0;border-radius:6px;font-family:inherit;font-size:16px;line-height:1.6;color:#243243;transition:border-color .15s}
 .pi-workspace-welcome :is(input,textarea)::placeholder{color:#616f83;opacity:1}
@@ -90,7 +103,7 @@
  .pi-workspace-welcome>header button{padding:0 8px}
  .pi-welcome-layout{margin-top:16px}.pi-welcome-heading{margin-bottom:12px}
  .pi-welcome-card{padding:20px 18px}.pi-welcome-intent{gap:16px;margin-bottom:18px}
- .pi-workspace-welcome form{gap:18px}
+ .pi-workspace-welcome form,.pi-create-fields{gap:18px}
  .pi-workspace-welcome textarea{min-height:92px}
  .pi-welcome-intent button{font-size:14px}
  .pi-access-actions>*{width:100%}
