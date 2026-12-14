@@ -1,6 +1,5 @@
 'use client';
 
-import {plainMathText} from "../../lib/math-text";
 import { activityDay } from "../../lib/workspace-time";
 import { useEffect, useRef } from 'react';
 import { SAVED_COMPARISON_PAGE_SIZE } from '../../lib/research-memory-view';
@@ -53,7 +52,7 @@ export function MemoryResume({ spaceId, routes, locale, location, onLocationChan
       <label>{zh ? '研究路线' : 'Research route'}<select value={trackId} onChange={event => changeFilters({ memoryTrack: event.target.value || undefined })}>
         <option value="">{zh ? '全部路线' : 'All routes'}</option>
         {trackId && !routes.some(route => route.id === trackId) && <option value={trackId}>{zh ? '当前路线' : 'Current route'}</option>}
-        {routes.map(route => <option key={route.id} value={route.id}>{plainMathText(route.title)}</option>)}
+        {routes.map(route => <option key={route.id} value={route.id}><MathText plain>{route.title}</MathText></option>)}
       </select></label>
     </div>
     {read.loading && <p role="status">{result ? (zh ? '正在更新，暂时显示上次载入的比较。' : 'Updating. Previously loaded comparisons are shown.') : (zh ? '正在载入比较记录…' : 'Loading saved comparisons…')}</p>}

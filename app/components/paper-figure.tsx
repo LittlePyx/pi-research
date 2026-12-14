@@ -1,10 +1,9 @@
 'use client';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
-import {MathText} from './math-text';
+import {MathText,usePlainMathText} from './math-text';
 import {currentFigureView,readPrivateCrop,removePrivateCrop,savePrivateCrop,type LocalCrop} from '../../lib/private-figure-store';
 import {enqueueTodayFigure} from './today-figures';
-import {plainMathText} from '../../lib/math-text';
 import {editorialPaperFigure,figureDoi} from '../../lib/editorial-paper-figure';
 import {guideFigureSource,guideOriginals} from '../../lib/route-guide-figures';
 import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,figureArxivId,localFigureThumbnailUrl,type PaperFigure as Figure,type PaperFigureLink,type PaperFigureResult,type PaperFigurePdf} from '../../lib/paper-figure';
@@ -98,6 +97,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  };
  const title=figure.label==='GA'?(zh?'图文摘要':'Graphical abstract'):figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
  const caption=(!zh&&figure.captionEn)||figure.caption;
+ const captionLabel=usePlainMathText(caption);
  const optica=figure.license==='optica-vor-oa';
  const license=optica?(zh?'Optica 开放获取协议 · 限非商业用途':'Optica Open Access Agreement · Noncommercial use'):figure.license==='cc0/1.0'?'CC0 1.0':figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
  const credit=figure.credit&&https(figure.creditUrl)?<a href={figure.creditUrl} target="_blank" rel="noreferrer">{figure.credit}</a>:figure.credit;
@@ -149,7 +149,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
    return failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
    {zh?'分图未加载':'Panel unavailable'} · {index+1}
   </span>:<img key={index+':'+retry} src={retry&&!url.startsWith('data:')?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
-   alt={images.length===1?plainMathText(caption)||title:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
+   alt={images.length===1?captionLabel||title:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
    loading={!inDialog&&lazy?'lazy':undefined} decoding="async"
    fetchPriority={progressive&&!inDialog&&!lazy&&index===0?'high':undefined}
    onLoad={!detail||inDialog?undefined:()=>setRendered(current=>current.includes(index)?current:[...current,index])}

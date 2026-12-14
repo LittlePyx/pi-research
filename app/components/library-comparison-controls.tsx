@@ -1,6 +1,5 @@
 import {MathText} from "./math-text";
 import {InterfaceIcon} from "./interface-icon";
-import {plainMathText} from "../../lib/math-text";
 import {useEffect,useEffectEvent,useState} from 'react';
 import { workspaceFetch as fetch } from '../../lib/workspace-request';
 import type {RouteSelection} from './use-route-selection';
@@ -33,7 +32,7 @@ export function LibraryComparisonControls({spaceId,trackId,locale,selection,onTr
       <select value={trackId} disabled={!loaded||!remote.routes.length} onChange={event=>onTrack(event.target.value)}>
         <option value="">{zh?'选择研究路线…':'Choose a research route…'}</option>
         {trackId&&!route&&<option value={trackId}>{zh?'当前路线暂未载入':'Current route unavailable'}</option>}
-        {loaded&&remote.routes.map(item=><option key={item.id} value={item.id}>{plainMathText(zh?item.titleZh:item.titleEn)}</option>)}
+        {loaded&&remote.routes.map(item=><option key={item.id} value={item.id}><MathText plain>{zh?item.titleZh:item.titleEn}</MathText></option>)}
       </select>
     </label>
     {remote.spaceId===spaceId&&remote.failed?<p className="pi-library-route-status" role="alert">{zh?'路线暂未载入，搜索和已有选择仍保留。':'Routes could not load. Search and selections are preserved.'}<button type="button" onClick={()=>setRetry(n=>n+1)}>{zh?'重试加载路线':'Retry routes'}</button></p>:loaded&&!remote.routes.length?<p className="pi-library-route-status">{zh?'先建立一条研究路线，即可把比较保存在对应问题下。':'Create a route to save a comparison under its research question.'}<button type="button" onClick={onResearch}>{zh?'前往研究路线':'Open research routes'}</button></p>:!loaded?<p className="pi-library-route-status" role="status">{zh?'正在读取研究路线…':'Loading research routes…'}</p>:null}

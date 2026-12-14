@@ -439,7 +439,9 @@ test('first use can create exactly once before the research tools load and resto
 test('a temporary missing dependency recovers automatically without starting new work',async({page})=>{
   let creates=0,checks=0,downloads=0;
   const navigations=[],assets=[];
-  const dependency=/\/math-rendering~[^/]*research-app[^/]*\.js$/;
+  // The formula renderer no longer blocks this entry. Exercise a
+  // dependency the confirmed workspace still needs on every visit.
+  const dependency=/\/paper-thumbnail-[\w-]+\.js$/;
   page.on('request',r=>{
     const path=new URL(r.url()).pathname;
     if(path==='/api/spaces'&&r.method()==='POST')creates++;
@@ -452,7 +454,7 @@ test('a temporary missing dependency recovers automatically without starting new
   });
   await page.goto('/');
   const name=page.getByRole('textbox',{name:'空间名称'});
-  await name.fill('公式显示恢复');
+  await name.fill('工作区依赖恢复');
   page.on('request',r=>{if(r.isNavigationRequest()&&r.frame()===page.mainFrame())navigations.push(r.url())});
   // A failed non-bundle link must never turn into a recovery request.
   await page.evaluate(()=>{

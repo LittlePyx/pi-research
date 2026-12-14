@@ -193,6 +193,10 @@ await db.batch([
     id:'share-fixture-'+edition,space_id:shareSpace,status:'ready',
     started_at:'2026-10-2'+(index+1)+'T07:00:00Z',completed_at:'2026-10-2'+(index+1)+'T08:00:00Z',
   })),
+  insert('share_snapshots',{id:'math-share-format-fixture',token:'math-share-format-regression',space_id:shareSpace,kind:'paper',locale:'en',
+    title:'Measured $m_{1}$',payload:JSON.stringify({version:1,kind:'paper',locale:'en',spaceName:'Formula example',createdAt:'2026-10-21T08:00:00Z',papers:[{
+      ...sharePapers[0],title:'Measured $m_{1}$',summaryEn:'The ratio is $z_{2}=\\frac{1}{2}$.',summaryZh:'比值为 $z_{2}=\\frac{1}{2}$。',
+    }]})}),
   insert('share_snapshots',{id:'old-share-format-fixture',token:'legacy-share-format-regression',space_id:shareSpace,kind:'paper',locale:'zh',
     title:'旧版论文快照',payload:JSON.stringify({version:1,kind:'paper',locale:'zh',spaceName:'分享验收空间',createdAt:'2026-10-21T08:00:00Z',papers:[{
       ...sharePapers[0],summaryZh:'旧版保存的速览',whyReadZh:'旧版推荐理由',

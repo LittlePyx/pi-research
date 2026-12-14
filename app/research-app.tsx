@@ -1,7 +1,6 @@
 "use client";
 import "./workspace-theme.css";
 import { routeScopeRevisionPrefix } from "../lib/research-route-evolution";
-import {plainMathText} from "../lib/math-text";
 import './workspace-access.css';
 import {WorkspaceWelcome} from './components/workspace-welcome';
 import {WorkspaceLoading} from './components/workspace-loading';
@@ -6348,7 +6347,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                 setLibraryViewState(current=>({...current,neighbor:undefined}));
               }}>
                 <option value="">{locale==="zh"?"论文库焦点":"Library focus"}</option>
-                {researchMap.tracks.map(track=><option key={track.id} value={track.id}>{plainMathText(locale==="zh"?track.titleZh:track.titleEn)}</option>)}
+                {researchMap.tracks.map(track=><option key={track.id} value={track.id}><MathText plain>{locale==="zh"?track.titleZh:track.titleEn}</MathText></option>)}
               </select>
             </label>}
             {researchMapMode === "papers" && graphSurface === "library" && <DeferredWorkspacePanel locale={locale}>
@@ -6392,7 +6391,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                       <label>{locale==="zh"?"焦点论文":"Focus paper"}<select
                         value={eligibleNetworkPaperNodes.some(node=>!node.external&&node.paper.id===selectedNetworkPaperId)?selectedNetworkPaperId||"":graphDeskOrigin?.paper.id||""}
                         onChange={event=>{const node=eligibleNetworkPaperNodes.find(item=>item.paper.id===event.target.value);if(node)focusRouteGraphPaper(node);}}>
-                        {eligibleNetworkPaperNodes.filter(node=>!node.external).map(node=><option key={node.paper.id} value={node.paper.id}>{plainMathText(node.paper.title)}</option>)}
+                        {eligibleNetworkPaperNodes.filter(node=>!node.external).map(node=><option key={node.paper.id} value={node.paper.id}><MathText plain>{node.paper.title}</MathText></option>)}
                       </select></label>
                     </div>}
                     {view==="threads"&&<>{paperNetworkMode==="similarity"?<RouteSimilarityExplorer nodes={eligibleNetworkPaperNodes}

@@ -1,6 +1,5 @@
 'use client';
 import {MathText} from "./math-text";
-import {plainMathText} from "../../lib/math-text";
 import { workspaceFetch as fetch } from "../../lib/workspace-request";
 
 import { useEffect, useRef, useState } from 'react';
@@ -32,7 +31,7 @@ export function GraphResearchDesk({spaceId,mode,papers,origins,originId,context,
     finally{if(abort.current===controller)setBusy(false);}
   };
   return <section className="pi-graph-desk">
-    <div className="pi-graph-question"><p className="pi-workflow-caption">{zh?"1. 选择起点并说明问题":"1. Choose a starting paper and question"}</p><label>{zh?'围绕哪篇论文展开':'Starting paper'}<select value={originId} onChange={e=>onOrigin(e.target.value)}><option value="" disabled>{zh?'选择起点':'Choose a starting paper'}</option>{origins.map(p=><option key={p.id} value={p.id}>{plainMathText(p.title)}</option>)}</select></label>
+    <div className="pi-graph-question"><p className="pi-workflow-caption">{zh?"1. 选择起点并说明问题":"1. Choose a starting paper and question"}</p><label>{zh?'围绕哪篇论文展开':'Starting paper'}<select value={originId} onChange={e=>onOrigin(e.target.value)}><option value="" disabled>{zh?'选择起点':'Choose a starting paper'}</option>{origins.map(p=><option key={p.id} value={p.id}><MathText plain>{p.title}</MathText></option>)}</select></label>
       {context.question&&<p><MathText>{context.question}</MathText></p>}
       <div className="pi-graph-desk-actions"><button type="button" className="primary" disabled={!originId||expanding} onClick={onExpand}>{expanding?(zh?'正在读取邻近论文…':'Loading neighbors…'):mode==='citations'?(zh?'展开外部引用邻居':'Expand external citation neighbors'):(zh?'发现相关论文':'Discover related papers')}</button><button type="button" onClick={()=>void assess()} disabled={busy||context.question.trim().length<6||!relevant.length}>{busy?(zh?'正在核对摘要…':'Reviewing abstracts…'):(zh?'按问题核对前 12 篇':'Review first 12 against question')}</button></div>
     </div>

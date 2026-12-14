@@ -5,7 +5,7 @@ import { cache } from "react";
 import { getDatabase } from "../../../db/repository";
 import { getShareSnapshot, type SharePaper } from "../../../db/share-snapshots";
 import { readSharePaperFigures, shareFigureLookupUrl, type ShareFigure } from "../../../lib/share-paper-figures";
-import { MathText } from "../../components/math-text";
+import { MathText } from "../../components/typeset-text";
 import { plainMathText } from "../../../lib/math-text";
 import ShareActions from "./share-actions";
 import SharedFigure from "./share-figure";
