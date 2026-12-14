@@ -3,6 +3,7 @@ import { needsAbstractRecovery, isPossiblyTruncatedAbstract, isAbstractPlacehold
 import { publisherAbstractUrl, parsePublisherAbstract } from "./publisher-abstract";
 import { bylineSignature } from "./discovery/work-byline";
 import { reviewableAbstract } from "./discovery/abstract-audit";
+import { openAlexTokens } from "./discovery/source-abstract";
 import { compatibleManuscriptMetadata, registeredManuscripts, selectManuscript, type AbstractIdentity } from "./discovery/preprint-abstract";
 export { matchesAbstractIdentity, type AbstractIdentity } from "./discovery/preprint-abstract";
 import { arxivIdFromUrl, normalizeWorkTitle, parseArxivAtom } from "./discovery/arxiv";
@@ -70,9 +71,7 @@ export async function lookupAbstract(paper: AbstractIdentity, request: (url: str
       hit = await attempt("openalex", endpoint, async response => {
         const row = await response.json() as { doi?: string; abstract_inverted_index?: Record<string, number[]> };
         if (!row.doi || doiKey(row.doi) !== doiKey(paper.doi!)) return null;
-        const words: string[] = [];
-        for (const [word, positions] of Object.entries(row.abstract_inverted_index || {})) for (const position of positions) if (Number.isInteger(position) && position >= 0 && position < 10000) words[position] = word;
-        return valid(words.join(" "), endpoint);
+        return valid(openAlexTokens(row.abstract_inverted_index), endpoint);
       });
     }
   }

@@ -1,10 +1,12 @@
 import { publicationText } from "../../../lib/publication-text";
+import { completeSourceAbstract, openAlexTokens } from "../../../lib/discovery/source-abstract";
+import { publicationAlerts, publicationNotice } from "../../../lib/discovery/publication-integrity";
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { readDesignReview, readRouteChoice } from "../../../lib/route-design";
 import { scholarlyReferenceProfiles, sharedReferenceEvidence, type ScholarlyReference } from "../../../lib/research-network";
 import { schemaInitializer } from "../../../lib/schema-initialization";
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
-import { BACKGROUND_ROLE_UPDATE_SQL, ROUTE_ROLE_EVIDENCE_PROMPT } from "../../../lib/route-role-evidence";
+import { BACKGROUND_ROLE_UPDATE_SQL, ROUTE_ROLE_EVIDENCE_PROMPT, routeClaimsConflict, routeSelectionSources } from "../../../lib/route-role-evidence";
 import { recoverPaperAbstract } from "../../../lib/abstract-recovery";
 import { ensureRouteMaintenanceSchema } from "../../../db/research-maintenance-schema";
 import { ensureSchema, getApiUser, getDatabase, getRuntimeEnv } from "../../../db/repository";
@@ -24,7 +26,7 @@ import { defensiveResearchTrackBuildStatus, RESEARCH_TRACK_CLASSIC_RESCUE_ATTEMP
 import { AUTOMATIC_RESEARCH_MAP_ACCEPTANCE_ID_PREFIX, automaticRouteWorkSql, formalResearchMapEvidencePredicate, openRouteCandidateSql, reconcileConfirmedResearchMapEvidence, researchEvidenceHorizon } from "../../../lib/research-map-evidence";
 import { curateResearchTrackPaper, ResearchTrackPaperCurationError, routePaperSelectionContradiction, type ResearchTrackPaperCurationReasonCode, type ResearchTrackPaperCurationStatus } from "../../../lib/research-map-curation";
 import { claimResearchTrackIntelligence, completeResearchTrackIntelligence, defensiveResearchTrackIntelligenceStatus, deferResearchTrackIntelligence, requestResearchTrackIntelligenceRefresh } from "../../../lib/research-map-intelligence";
-import { applyStoredResearchRoutePrecisionAudits, RESEARCH_ROUTE_PRECISION_GATE_VERSION, researchRoutePrecisionAuditProgress, routePrecisionAcceptedForActiveNode, routePrecisionAutoDeactivates, routePrecisionJudgmentIdentity, sanitizeResearchRoutePrecisionJudgments } from "../../../lib/research-map-precision";
+import { applyStoredResearchRoutePrecisionAudits, RESEARCH_ROUTE_PRECISION_GATE_VERSION, researchRoutePrecisionAuditProgress, routePrecisionAcceptedForActiveNode, routePrecisionAuditStatement, routePrecisionAutoDeactivates, routePrecisionJudgmentIdentity, sanitizeResearchRoutePrecisionJudgments } from "../../../lib/research-map-precision";
 import { researchProblemDiscoveryQuery } from "../../../lib/research-problem";
 import { enqueueResearchGapDiscovery, settleMatchingResearchGapDiscoveries } from "../../../lib/research-gap-discovery";
 import { hasNamedResearchClassicQuery, matchesResearchClassicRecord, preferredResearchClassicCandidate, selectResearchClassicSeeds } from "../../../lib/research-classic-seeds";
@@ -187,6 +189,7 @@ type CrossrefItem = {
 };
 type CrossrefPage = { items: CrossrefItem[] };
 type OpenAlexWork = {
+  is_retracted?: boolean;
   id?: string;
   doi?: string | null;
   title?: string;
@@ -653,10 +656,15 @@ async function titleFingerprint(title: string) {
   return "title:" + Array.from(new Uint8Array(digest)).map((value) => value.toString(16).padStart(2, "0")).join("");
 }
 
-async function normalizeItem(item: CrossrefItem, directionKey: string, proposedRole: ResearchTrackRole): Promise<MapCandidate | null> {
+async function normalizeItem(item: CrossrefItem, directionKey: string, proposedRole: ResearchTrackRole, held?: Set<string>): Promise<MapCandidate | null> {
   const title = cleanText(item.title?.[0] || "");
-  if (title.length < 12 || !PAPER_TYPES.has(item.type || "") || NON_PAPER_PHRASES.test(title)) return null;
   const doi = item.DOI?.trim().toLocaleLowerCase() || null;
+  const abstractText = completeSourceAbstract(item.abstract);
+  if (publicationNotice(title,abstractText) || (doi && publicationAlerts([item],[doi],"crossref").has(doi))) {
+    if (doi) held?.add("doi:"+doi);
+    return null;
+  }
+  if (title.length < 12 || !PAPER_TYPES.has(item.type || "") || NON_PAPER_PHRASES.test(title)) return null;
   const authors = (item.author || []).slice(0, 8).map((author) => cleanText(author.name || [author.given, author.family].filter(Boolean).join(" "))).filter(Boolean).join(", ");
   const venue = cleanText(item["container-title"]?.[0] || "");
   return {
@@ -669,7 +677,7 @@ async function normalizeItem(item: CrossrefItem, directionKey: string, proposedR
     url: item.URL || (doi ? "https://doi.org/" + doi : ""),
     publishedAt: publicationDate(item),
     citationCount: Math.max(0, Math.round(item["is-referenced-by-count"] || 0)),
-    abstractText: cleanText(item.abstract || "").slice(0, 700),
+    abstractText,
     proposedRole,
     source: "crossref",
   };
@@ -844,13 +852,6 @@ async function fetchCrossref(database: D1Database, query: string, role: Research
   return crossrefSearchItems(database,endpoint);
 }
 
-function openAlexAbstract(index: Record<string, number[]> | null | undefined) {
-  if (!index) return "";
-  const words: Array<[number, string]> = [];
-  for (const [word, positions] of Object.entries(index)) for (const position of positions) words.push([position, word]);
-  return cleanText(words.sort((left, right) => left[0] - right[0]).map((entry) => entry[1]).join(" ")).slice(0, 1200);
-}
-
 async function fetchOpenAlex(database: D1Database, query: string, role: ResearchTrackRole, offset: number, rows: number) {
   const dates = roleDates(role);
   const endpoint = new URL("https://api.openalex.org/works");
@@ -859,7 +860,7 @@ async function fetchOpenAlex(database: D1Database, query: string, role: Research
   endpoint.searchParams.set("page", String(Math.floor(offset / rows) + 1));
   endpoint.searchParams.set("per-page", String(rows));
   endpoint.searchParams.set("sort", role === "frontier" ? "relevance_score:desc" : "cited_by_count:desc");
-  endpoint.searchParams.set("select", "id,doi,title,display_name,relevance_score,publication_date,cited_by_count,authorships,primary_location,abstract_inverted_index");
+  endpoint.searchParams.set("select", "id,doi,title,display_name,relevance_score,publication_date,cited_by_count,authorships,primary_location,abstract_inverted_index,is_retracted");
   endpoint.searchParams.set("mailto", "pi-research@qiudao-pika.chatgpt.site");
   const options: RequestInit = {
     headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
@@ -884,7 +885,7 @@ async function fetchOpenAlexClassic(database: D1Database, title: string, rows = 
   endpoint.searchParams.set("filter", "is_paratext:false");
   endpoint.searchParams.set("per-page", String(rows));
   endpoint.searchParams.set("sort", "relevance_score:desc");
-  endpoint.searchParams.set("select", "id,doi,title,display_name,relevance_score,publication_date,cited_by_count,authorships,primary_location,abstract_inverted_index");
+  endpoint.searchParams.set("select", "id,doi,title,display_name,relevance_score,publication_date,cited_by_count,authorships,primary_location,abstract_inverted_index,is_retracted");
   endpoint.searchParams.set("mailto", "pi-research@qiudao-pika.chatgpt.site");
   const response = await fetchExternalSource(endpoint, {
     headers: { Accept: "application/json", "User-Agent": "PiResearch/1.0 (mailto:pi-research@qiudao-pika.chatgpt.site)" },
@@ -894,10 +895,15 @@ async function fetchOpenAlexClassic(database: D1Database, title: string, rows = 
   return (await response.json() as OpenAlexResponse).results || [];
 }
 
-async function normalizeOpenAlexItem(item: OpenAlexWork, directionKey: string, proposedRole: ResearchTrackRole): Promise<MapCandidate | null> {
+async function normalizeOpenAlexItem(item: OpenAlexWork, directionKey: string, proposedRole: ResearchTrackRole, held?: Set<string>): Promise<MapCandidate | null> {
   const title = cleanText(item.display_name || item.title || "");
-  if (title.length < 12 || NON_PAPER_PHRASES.test(title)) return null;
   const doi = item.doi?.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "").trim().toLocaleLowerCase() || null;
+  const abstractText = completeSourceAbstract(openAlexTokens(item.abstract_inverted_index));
+  if (item.is_retracted === true || publicationNotice(title,abstractText)) {
+    if (doi) held?.add("doi:"+doi);
+    return null;
+  }
+  if (title.length < 12 || NON_PAPER_PHRASES.test(title)) return null;
   return {
     directionKey,
     canonicalId: doi ? "doi:" + doi : await titleFingerprint(title),
@@ -908,7 +914,7 @@ async function normalizeOpenAlexItem(item: OpenAlexWork, directionKey: string, p
     url: item.primary_location?.landing_page_url || item.doi || item.id || "",
     publishedAt: item.publication_date || null,
     citationCount: Math.max(0, Math.round(item.cited_by_count || 0)),
-    abstractText: openAlexAbstract(item.abstract_inverted_index),
+    abstractText,
     proposedRole,
     source: "openalex",
   };
@@ -944,7 +950,7 @@ async function normalizeArxivItem(item: ReturnType<typeof parseArxivAtom>[number
     url: item.url || `https://arxiv.org/abs/${item.arxivId}`,
     publishedAt: item.publishedAt,
     citationCount: 0,
-    abstractText: cleanText(item.abstract || "").slice(0, 1200),
+    abstractText: completeSourceAbstract(item.abstract),
     proposedRole,
     source: "arxiv",
   };
@@ -956,6 +962,7 @@ function routeSourceError(error: unknown) {
 }
 
 async function discoverClassicRescueCandidates(database: D1Database, direction: DirectionDraft, limit = 4) {
+  const held = new Set<string>();
   const seeds = selectResearchClassicSeeds(direction, limit);
   const batches = await Promise.all(seeds.map(async (seed, index) => {
     const candidates: MapCandidate[] = [];
@@ -967,8 +974,8 @@ async function discoverClassicRescueCandidates(database: D1Database, direction: 
       const source = `${provider}:classic-rescue:${seed.id}`;
       try {
         const normalized = provider === "crossref"
-          ? await Promise.all((await fetchCrossrefClassic(database, seed.title)).map((item) => normalizeItem(item, direction.key, seed.role)))
-          : await Promise.all((await fetchOpenAlexClassic(database, seed.title)).map((item) => normalizeOpenAlexItem(item, direction.key, seed.role)));
+          ? await Promise.all((await fetchCrossrefClassic(database, seed.title)).map((item) => normalizeItem(item, direction.key, seed.role, held)))
+          : await Promise.all((await fetchOpenAlexClassic(database, seed.title)).map((item) => normalizeOpenAlexItem(item, direction.key, seed.role, held)));
         const records = normalized.filter((item): item is MapCandidate => Boolean(item));
         const exact = records.filter((candidate) => matchesResearchClassicRecord(seed, candidate));
         topicalRejectedCount += records.length - exact.length;
@@ -984,7 +991,8 @@ async function discoverClassicRescueCandidates(database: D1Database, direction: 
   }));
   const sources = batches.flatMap((batch) => batch.sources);
   return {
-    candidates: batches.flatMap((batch) => batch.candidates),
+    candidates: batches.flatMap((batch) => batch.candidates).filter(item=>!held.has(item.canonicalId)),
+    held,
     sources,
     errors: sources.flatMap((source) => source.error ? [source.error] : []),
     topicalRejectedCount: batches.reduce((sum, batch) => sum + batch.topicalRejectedCount, 0),
@@ -993,6 +1001,9 @@ async function discoverClassicRescueCandidates(database: D1Database, direction: 
 }
 
 async function discoverCandidates(database: D1Database, directions: DirectionDraft[], offset: number, rows: number, attemptCount: number) {
+  // A reported withdrawal vetoes all copies of that DOI in this discovery,
+  // including a longer duplicate or a saved fallback from an earlier run.
+  const held = new Set<string>();
   const discovered: MapCandidate[] = [];
   const sources: ResearchTrackSourceReport[] = [];
   let topicalRejectedCount = 0;
@@ -1001,9 +1012,9 @@ async function discoverCandidates(database: D1Database, directions: DirectionDra
     const settled = await Promise.allSettled(plan.map(async ({ provider, role }) => {
       const query = direction.searchQueries[(role === "foundation" ? 0 : role === "milestone" ? 1 : 2) % direction.searchQueries.length];
       const normalized = provider === "crossref"
-        ? await Promise.all((await fetchCrossref(database, query, role, offset, rows)).map((item) => normalizeItem(item, direction.key, role)))
+        ? await Promise.all((await fetchCrossref(database, query, role, offset, rows)).map((item) => normalizeItem(item, direction.key, role, held)))
         : provider === "openalex"
-          ? await Promise.all((await fetchOpenAlex(database, query, role, offset, rows)).map((item) => normalizeOpenAlexItem(item, direction.key, role)))
+          ? await Promise.all((await fetchOpenAlex(database, query, role, offset, rows)).map((item) => normalizeOpenAlexItem(item, direction.key, role, held)))
           : await Promise.all((await fetchArxiv(query, role, offset, rows)).map((item) => normalizeArxivItem(item, direction.key, role)));
       const paperCandidates = normalized.filter((item): item is MapCandidate => Boolean(item));
       const accepted = paperCandidates.filter((item) => researchTrackTopicalFit(direction, item).accepted);
@@ -1017,6 +1028,7 @@ async function discoverCandidates(database: D1Database, directions: DirectionDra
   }
   const unique = new Map<string, MapCandidate>();
   for (const candidate of discovered) {
+    if (held.has(candidate.canonicalId)) continue;
     const key = candidate.directionKey + ":" + candidate.canonicalId;
     const previous = unique.get(key);
     unique.set(key, preferredResearchClassicCandidate(previous, candidate));
@@ -1028,7 +1040,7 @@ async function discoverCandidates(database: D1Database, directions: DirectionDra
       capped.push(...values.filter((item) => item.directionKey === direction.key && item.proposedRole === role).slice(0, 8));
     }
   }
-  return { candidates: capped, sources, errors: sources.flatMap((source) => source.error ? [source.error] : []), topicalRejectedCount };
+  return { candidates: capped, held, sources, errors: sources.flatMap((source) => source.error ? [source.error] : []), topicalRejectedCount };
 }
 
 function baselineRole(publishedAt: string | null): ResearchTrackRole {
@@ -1071,7 +1083,7 @@ async function protectedBaselineCandidates(
   return rows.results.map((row) => {
     const fit = researchTrackTitleTopicalFit(direction.titleEn, { title: row.title, abstractText: row.abstract_text, venue: row.venue });
     return { row, fit };
-  }).filter(({ row, fit }) => !excludedCanonicalIds.has(row.canonical_id) && fit.accepted)
+  }).filter(({ row, fit }) => !excludedCanonicalIds.has(row.canonical_id) && fit.accepted && !publicationNotice(row.title,row.abstract_text))
     .sort((left, right) => right.row.route_candidate - left.row.route_candidate
       || right.fit.totalMatchCount - left.fit.totalMatchCount || right.row.relevance_score - left.row.relevance_score
       || right.row.quality_score - left.row.quality_score || right.row.citation_count - left.row.citation_count)
@@ -1102,6 +1114,7 @@ async function selectPapers(
   apiKey: string,
   existingEvidence: Array<{ canonicalId: string; title: string; publishedAt: string | null; role: ResearchTrackRole; summaryEn: string; rationaleEn: string; provenance: "system_curated" | "user_confirmed" }> = [],
 ) {
+  const sources = routeSelectionSources(candidates);
   const compact = candidates.map((item) => ({
     directionKey: item.directionKey,
     canonicalId: item.canonicalId,
@@ -1111,7 +1124,7 @@ async function selectPapers(
     venue: item.venue,
     publishedAt: item.publishedAt,
     citations: item.citationCount,
-    abstract: item.abstractText,
+    abstract: sources.get(item.directionKey + ":" + item.canonicalId) || "",
   }));
   const selectionPrompt = [
       "Return {\"selections\":[...],\"directionIntelligence\":[...]} using only supplied canonicalId and directionKey values.",
@@ -1127,6 +1140,7 @@ async function selectPapers(
       "Reject publication information, mastheads, editorials, corrections, calls for papers, vague matches, and records whose title/abstract do not establish a substantive research paper.",
       "Citation count is a noisy signal, not proof. Prefer intellectual representativeness and direct fit. A famous paper outside the exact direction must be rejected.",
       "Summary must explain the paper's question, approach, and evidenced contribution. Rationale must explain why it occupies this exact position in the development route. Never invent results not supported by metadata.",
+      "Check the closing scope conditions, limitations and null results in the complete supplied abstract. Do not select a paper without an abstract or infer absence from missing evidence.",
       `Research space: ${space.name} — ${space.description}`,
       `Research memory and preference evidence: ${memory || "none"}`,
       `Directions: ${JSON.stringify(directions)}`,
@@ -1168,7 +1182,7 @@ async function selectPapers(
   const precisionJudgments = sanitizeResearchRoutePrecisionJudgments(
     precisionResponses.flatMap((response) => Array.isArray(response.judgments) ? response.judgments : []),
     allowed,
-    new Map(candidates.map(c => [c.directionKey+":"+c.canonicalId,c.abstractText])),
+    sources,
   );
   if (precisionJudgments.length !== allowed.size) throw new Error("Route semantic precision audit returned incomplete coverage");
   const precisionByIdentity = new Map(precisionJudgments.map((judgment) => [routePrecisionJudgmentIdentity(judgment), judgment]));
@@ -1182,8 +1196,13 @@ async function selectPapers(
     rationaleEn: cleanText(item.rationaleEn || "").slice(0, 950),
   })).filter((item) => allowed.has(item.directionKey + ":" + item.canonicalId) && item.summaryZh && item.summaryEn
     && item.rationaleZh && item.rationaleEn && !routePaperSelectionContradiction(item)
-    && routePrecisionAcceptedForActiveNode(precisionByIdentity.get(item.directionKey + ":" + item.canonicalId))
-    && precisionByIdentity.get(item.directionKey + ":" + item.canonicalId)?.roleEvidence)
+  ).filter(item => {
+    const key = item.directionKey + ":" + item.canonicalId;
+    const audit = precisionByIdentity.get(key);
+    return audit?.roleEvidence && routePrecisionAcceptedForActiveNode(audit)
+      && !routePaperSelectionContradiction({rationaleZh:audit.reasonZh,rationaleEn:audit.reasonEn})
+      && !routeClaimsConflict(sources.get(key) || "", audit.roleEvidence.quote, item.summaryZh, item.summaryEn);
+  })
     .map(item => { const audit=precisionByIdentity.get(item.directionKey+":"+item.canonicalId)!; return {...item,role:audit.roleEvidence!.role,rationaleZh:audit.reasonZh,rationaleEn:audit.reasonEn}; });
   const allowedEvidence = new Set([...selections.map((item) => item.canonicalId), ...existingEvidence.map((item) => item.canonicalId)]);
   const intelligence = directions.map((direction) => sanitizeIntelligence(
@@ -1289,13 +1308,7 @@ async function auditExistingResearchRoutePrecision(
       for (const judgment of judgments) {
         const paper = paperByIdentity.get(routePrecisionJudgmentIdentity(judgment));
         if (!paper || !judgment.roleEvidence) { auditDegraded=true; continue; }
-        statements.push(database.prepare(
-          `INSERT INTO research_track_paper_precision_audits
-           (id, space_id, track_id, track_paper_id, gate_version, verdict, confidence, reason_zh, reason_en, evidence_json, model, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'shadow')`,
-        ).bind(crypto.randomUUID(), space.id, paper.track_id, paper.id, RESEARCH_ROUTE_PRECISION_GATE_VERSION,
-          judgment.verdict, judgment.confidence, judgment.reasonZh, judgment.reasonEn,
-          JSON.stringify({terms:judgment.evidenceTerms,roleEvidence:judgment.roleEvidence}), MODEL));
+        statements.push(routePrecisionAuditStatement(database,space.id,paper.track_id,paper.id,judgment,MODEL));
         if (judgment.roleEvidence.role === "background" && judgment.verdict !== "off_topic" && judgment.confidence >= 80) {
           statements.push(database.prepare(BACKGROUND_ROLE_UPDATE_SQL)
             .bind(judgment.reasonZh,judgment.reasonEn,paper.id,space.id,paper.role,paper.abstract_text,paper.title,paper.track_title_en,paper.track_title_zh));
@@ -2857,7 +2870,7 @@ export async function POST(request: Request) {
       ? classicRescueDiscovery
       : await discoverCandidates(database, [direction], offset, hydrating ? 14 : 16,
         hydrating ? track.build_attempt_count : automaticGapJob ? automaticAttemptIndex : 0);
-    const existingIds = new Set(allExistingIds.results.map((row) => row.canonical_id));
+    const existingIds = new Set([...allExistingIds.results.map((row) => row.canonical_id), ...discovery.held]);
     let candidates = discovery.candidates.filter((item) => !existingIds.has(item.canonicalId));
     const sourceStatuses = [...discovery.sources];
     const needsProtectedBaseline = hydrating
@@ -2981,22 +2994,19 @@ export async function POST(request: Request) {
         if (!candidate || inserted.has(selection.canonicalId)) continue;
         inserted.add(selection.canonicalId);
         const precision = precisionByCandidate.get(`${selection.directionKey}:${selection.canonicalId}`);
-        if (!precision || !routePrecisionAcceptedForActiveNode(precision)) continue;
+        if (!precision?.roleEvidence || !routePrecisionAcceptedForActiveNode(precision)) continue;
         const trackPaperId = crypto.randomUUID();
-        const insertion = await database.prepare(
+        const paper = database.prepare(
           `INSERT OR IGNORE INTO research_track_papers
            (id, track_id, space_id, canonical_id, doi, title, authors, venue, url, published_at, citation_count, role, summary_zh, summary_en, rationale_zh, rationale_en, position)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(trackPaperId, track.id, space.id, candidate.canonicalId, candidate.doi, candidate.title, candidate.authors, candidate.venue,
           candidate.url, candidate.publishedAt, candidate.citationCount, selection.role, selection.summaryZh, selection.summaryEn,
-          selection.rationaleZh, selection.rationaleEn, position++).run();
+          selection.rationaleZh, selection.rationaleEn, position++);
+        const [insertion] = await database.batch([
+          paper, routePrecisionAuditStatement(database,space.id,track.id,trackPaperId,precision,MODEL),
+        ]);
         if (!Number(insertion.meta.changes || 0)) continue;
-        await database.prepare(
-          `INSERT INTO research_track_paper_precision_audits
-           (id, space_id, track_id, track_paper_id, gate_version, verdict, confidence, reason_zh, reason_en, evidence_json, model, status)
-           VALUES (?, ?, ?, ?, ?, 'direct', ?, ?, ?, ?, ?, 'shadow')`,
-        ).bind(crypto.randomUUID(), space.id, track.id, trackPaperId, RESEARCH_ROUTE_PRECISION_GATE_VERSION,
-          precision.confidence, precision.reasonZh, precision.reasonEn, JSON.stringify({terms:precision.evidenceTerms,roleEvidence:precision.roleEvidence}), MODEL).run();
         addedCount += 1;
       }
     }

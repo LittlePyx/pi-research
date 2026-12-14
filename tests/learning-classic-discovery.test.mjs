@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { crossrefPublicationDate } from "../lib/discovery/crossref.ts";
+import { completeSourceAbstract, openAlexTokens } from "../lib/discovery/source-abstract.ts";
+import { publicationNotice } from "../lib/discovery/publication-notice.ts";
 import {createCrossrefReader} from "../lib/discovery/crossref-reader.ts";
 import { hasNamedResearchClassicQuery, learningClassicSearchQuery, matchesResearchClassicRecord, selectResearchClassicSeeds } from "../lib/research-classic-seeds.ts";
 
@@ -64,7 +66,7 @@ async function routeFunctions(dependencies = {}) {
   const injected = {
     createCrossrefReader: request=>createCrossrefReader(request),
     cleanText: (value) => String(value || "").replace(/\s+/g, " ").trim(),
-    selectResearchClassicSeeds, matchesResearchClassicRecord,
+    selectResearchClassicSeeds, matchesResearchClassicRecord, completeSourceAbstract, openAlexTokens, publicationNotice,
     NON_PAPER_PHRASES: /^(?:erratum|correction)\b/i,
     normalizeItem: async (item, directionKey, proposedRole) => ({ ...item, directionKey, proposedRole, source: "crossref" }),
     ...dependencies,

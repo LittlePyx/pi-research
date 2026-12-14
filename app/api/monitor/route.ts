@@ -1,4 +1,5 @@
 import { publicationText } from "../../../lib/publication-text";
+import { openAlexTokens } from "../../../lib/discovery/source-abstract";
 import { checkScopeEvidence, requiredScopeClauses } from "../../../lib/recommendation-scope";
 import { discoveryAdmission, promisingTitle, parseTopicRules, positiveResearchScope, type TopicRule } from "../../../lib/discovery/admission";
 import { crossrefJournalIdentity } from "../../../lib/registry-identities";
@@ -1095,10 +1096,7 @@ async function normalizeSemanticScholarItem(item: SemanticScholarPaper, horizon:
 }
 
 function openAlexAbstract(index: Record<string, number[]> | null | undefined) {
-  if (!index) return "";
-  const words: Array<[number, string]> = [];
-  for (const [word, positions] of Object.entries(index)) for (const position of positions) words.push([position, word]);
-  return cleanText(words.sort((left, right) => left[0] - right[0]).map((entry) => entry[1]).join(" ")).slice(0, 12000);
+  return cleanText(openAlexTokens(index)).slice(0, 12000);
 }
 
 async function normalizeOpenAlexItem(item: OpenAlexWork, horizon: Horizon): Promise<Omit<Candidate, "qualityScore" | "priorityVenue"> | null> {
