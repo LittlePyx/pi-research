@@ -51,7 +51,8 @@ function returningBrowser() {
 function newVisit() {
   try {
     return window.location.pathname === "/" && !window.location.hash && !window.location.search && !document.hidden &&
-      !localStorage.getItem("pi-anonymous-workspace") && !localStorage.getItem("pi-active-space") &&
+      (!localStorage.getItem("pi-anonymous-workspace") || Boolean(window.__piFirstVisit?.active())) &&
+      !localStorage.getItem("pi-active-space") &&
       !/(?:^|;\s*)pi_workspace_(?:view|signed_out)=/.test(document.cookie);
   } catch { return false; }
 }

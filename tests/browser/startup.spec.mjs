@@ -20,6 +20,158 @@ test('a fresh visit reaches an editable welcome form in a small script budget', 
   expect([...scripts].filter(path => /\/(?:math-rendering|research-app|paper-thumbnail)/.test(path))).toEqual([]);
 });
 
+test('a fresh home starts one access check while the entry script loads, never the space list',async({page})=>{
+  let release;
+  const wait=new Promise(resolve=>{release=resolve});
+  const calls=[];
+  await page.route(/\/index-[^/]+\.js$/,async r=>{await wait;await r.continue()});
+  page.on('request',r=>{
+    const path=new URL(r.url()).pathname;
+    if(path.startsWith('/api/'))calls.push([r.method(),path]);
+  });
+  try{
+    const access=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/workspace-session',{timeout:12000});
+    await page.goto('/',{waitUntil:'commit'});
+    expect((await access).status()).toBe(200);
+    expect(calls).toEqual([['POST','/api/workspace-session']]);
+    await expect(page.getByRole('textbox',{name:'空间名称'})).toHaveCount(0);
+  }finally{release()}
+  await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeDisabled();
+  await page.getByRole('textbox',{name:'空间名称'}).fill('首次研究');
+  await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeEnabled();
+  expect(calls).toEqual([['POST','/api/workspace-session'],['GET','/api/spaces']]);
+  expect(await page.evaluate(()=>Boolean(window.__piFirstVisit))).toBe(false);
+});
+
+test('a delayed runtime failure leaves identity untouched until the single successful reload',async({page})=>{
+  let loads=0,checks=0,reads=0;
+  const runtime=Promise.withResolvers();
+  page.on('request',r=>{
+    const path=new URL(r.url()).pathname;
+    if(path==='/api/workspace-session')checks++;
+    if(path==='/api/spaces')reads++;
+  });
+  await page.route(/\/rolldown-runtime-[^/]+\.js(?:\?.*)?$/,async r=>{
+    if(++loads>1)return r.continue();
+    await runtime.promise;
+    return r.abort('connectionfailed');
+  });
+  try{
+    await page.goto('/',{waitUntil:'commit'});
+    await expect(page.locator('.pi-workspace-welcome')).toBeVisible();
+    await expect.poll(()=>loads).toBe(1);
+    expect(await page.evaluate(()=>localStorage.getItem('pi-anonymous-workspace'))).toBeNull();
+    expect([checks,reads]).toEqual([0,0]);
+  }finally{runtime.resolve()}
+  await expect(page.getByRole('textbox',{name:'空间名称'})).toBeVisible({timeout:20000});
+  await expect.poll(()=>reads).toBe(1);
+  expect([loads,checks]).toEqual([2,1]);
+});
+
+test('changed browser identity discards an early response before the shell reads anything',async({page})=>{
+  let release;
+  const wait=new Promise(resolve=>{release=resolve});
+  const calls=[];let lists=0;
+  await page.route(/\/index-[^/]+\.js$/,async r=>{await wait;await r.continue()});
+  await page.route('**/api/spaces',async r=>{lists++;await r.fulfill({json:{spaces:[]}})});
+  await page.route('**/api/workspace-session',async r=>{
+    calls.push(r.request().postDataJSON().legacyWorkspaceId);
+    await r.fulfill({json:{mode:calls.length===1?'browser':'locked',signedIn:false,spaceCount:0,linked:false,differentWorkspace:false}});
+  });
+  try{
+    const access=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/workspace-session',{timeout:12000});
+    await page.goto('/',{waitUntil:'commit'});
+    await access;
+    await page.evaluate(()=>localStorage.setItem('pi-anonymous-workspace','changed-identity-fixture-0001'));
+  }finally{release()}
+  await page.waitForLoadState('load');
+  await expect.poll(()=>calls.length).toBe(2);
+  await expect(page.locator('.pi-workspace-welcome')).toBeVisible();
+  await expect(page.getByRole('textbox',{name:'空间名称'})).toHaveCount(0);
+  expect(calls[1]).toBe('changed-identity-fixture-0001');
+  expect(calls[0]).not.toBe(calls[1]);expect(lists).toBe(0);
+});
+
+test('a transient early initialization follows the normal retry and a denial is final',async({page})=>{
+  const ids=[];let denied=false,reads=0;
+  await page.route('**/api/workspace-session',async r=>{
+    const id=r.request().postDataJSON().legacyWorkspaceId;
+    ids.push(id);
+    if(denied)return r.fulfill({status:403,json:{error:'Forbidden'}});
+    if(ids.length===1)return r.fulfill({status:503,json:{error:'Busy'}});
+    return r.continue();
+  });
+  page.on('request',r=>{if(new URL(r.url()).pathname==='/api/spaces')reads++});
+  await page.goto('/');
+  await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeDisabled();
+  await page.getByRole('textbox',{name:'空间名称'}).fill('首次研究');
+  await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeEnabled();
+  expect(ids).toHaveLength(2);expect(ids[0]).toBe(ids[1]);expect(reads).toBe(1);
+  denied=true;
+  await page.evaluate(()=>localStorage.clear());
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('研究空间暂时未能载入');
+  expect(ids).toHaveLength(3);expect(reads).toBe(1);
+});
+
+test('hiding the tab after initialization reuses the access result and waits for the full list',async({page})=>{
+  const entry=Promise.withResolvers(),list=Promise.withResolvers();
+  let checks=0,reads=0;
+  await page.route(/\/index-[^/]+\.js$/,async r=>{await entry.promise;await r.continue()});
+  await page.route('**/api/spaces',async r=>{
+    reads++;await list.promise;await r.fulfill({json:{spaces:[]}});
+  });
+  await page.route('**/api/workspace-session',r=>{
+    checks++;return r.fulfill({json:{mode:'browser',signedIn:false,spaceCount:0,linked:false,differentWorkspace:false}});
+  });
+  try{
+    const access=page.waitForResponse('**/api/workspace-session',{timeout:12000});
+    await page.goto('/',{waitUntil:'commit'});
+    await access;
+    await page.evaluate(()=>Object.defineProperty(document,'hidden',{value:true,configurable:true}));
+    entry.resolve();
+    await expect.poll(()=>reads).toBe(1);
+    await expect(page.locator('.pi-welcome-card form')).toHaveCount(0);
+    await page.evaluate(()=>{delete document.hidden});
+  }finally{entry.resolve();list.resolve()}
+  await expect(page.getByRole('textbox',{name:'空间名称'})).toBeVisible();
+  expect(checks).toBe(1);expect(reads).toBe(1);
+});
+
+test('shared links, recovery, exit, blocked storage and remembered visits skip pre-initialization',async({page,context,baseURL})=>{
+  const calls=[];
+  await page.route('**/api/workspace-session',r=>{
+    calls.push(r.request().postDataJSON().action);
+    return r.fulfill({status:403,json:{error:'Forbidden'}});
+  });
+  for(const [i,target] of ['/#today?space=kept','/?workspace-access=1','/','/','/'].entries()){
+    const entry=Promise.withResolvers();
+    const hold=async r=>{await entry.promise;await r.continue()};
+    const script=/\/index-[^/]+\.js$/;
+    if(i)await page.evaluate(()=>localStorage.clear());
+    if(i===2)await page.evaluate(()=>localStorage.setItem('pi-anonymous-workspace','browser-with-existing-identity'));
+    // Leave the previous document before changing its view cookie. A live
+    // workspace correctly replaces the page on an identity change.
+    if(i>=3)await page.goto('about:blank');
+    if(i===3)await context.addCookies([{url:baseURL,name:'pi_workspace_view',value:'new-browser'}]);
+    if(i===4){
+      await context.clearCookies();
+      await page.addInitScript(()=>Object.defineProperty(window,'localStorage',{get(){throw new DOMException('disabled','SecurityError')}}));
+    }
+    await page.route(script,hold);
+    try{
+      await page.goto(target,{waitUntil:'commit'});
+      await expect(page.locator('.pi-workspace-welcome')).toBeVisible();
+      expect(await page.evaluate(()=>Boolean(window.__piFirstVisit))).toBe(false);
+      expect(calls).toHaveLength(i);
+    }finally{entry.resolve()}
+    await expect(page.getByRole('alert')).toContainText('研究空间暂时未能载入');
+    expect(calls).toHaveLength(i+1);
+    await page.waitForLoadState('load');
+    await page.unroute(script,hold);
+  }
+});
+
 test('a new guest can type before the list arrives without submitting or losing input', async ({page})=>{
   let release;
   const pending=new Promise(resolve=>{release=resolve});

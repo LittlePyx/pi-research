@@ -12,7 +12,17 @@ function retryDelay(response:Response) {
   return Number.isFinite(ms)?Math.max(0,ms):undefined;
 }
 
-async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,init:RequestInit,decodeGone?:(value:unknown)=>T):Promise<T>{
+type FirstAttempt = (signal: AbortSignal) => Promise<Response> | undefined;
+declare global {
+  interface Window {
+    __piFirstVisit?: {
+      active(): boolean;
+      take(id: string | undefined, signal: AbortSignal): Promise<Response> | undefined;
+    };
+  }
+}
+
+async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,init:RequestInit,decodeGone?:(value:unknown)=>T,first?:FirstAttempt):Promise<T>{
   if(signal.aborted)throw new SavedReadError('cancelled');
   const controller=new AbortController();let timer:ReturnType<typeof setTimeout> | undefined;
   let cancel=()=>{};
@@ -24,7 +34,7 @@ async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortS
   try{
     const work=(async()=>{
       let response:Response;
-      try{response=await workspaceFetch(url,{...init,cache:'no-store',signal:controller.signal})}
+      try{response=await (first?.(controller.signal) ?? workspaceFetch(url,{...init,cache:'no-store',signal:controller.signal}))}
       catch{throw new SavedReadError('unavailable')}
       if(!response.ok){
         const status=response.status;
@@ -39,10 +49,10 @@ async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortS
   }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
 }
 /** Saved GETs have a deadline even when fetch ignores cancellation. */
-async function readWithRetry<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,retryTransient:boolean,init:RequestInit,decodeGone?:(value:unknown)=>T):Promise<T>{
+async function readWithRetry<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,retryTransient:boolean,init:RequestInit,decodeGone?:(value:unknown)=>T,first?:FirstAttempt):Promise<T>{
   const delays=retryTransient?[500,1500]:[];
   for(let attempt=0;;attempt++){
-    try{return await readAttempt(url,decode,signal,init,decodeGone)}
+    try{return await readAttempt(url,decode,signal,init,decodeGone,attempt===0?first:undefined)}
     catch(error){
       if(signal.aborted||attempt>=delays.length||!(error instanceof SavedReadError)
         ||(error.kind!=='unavailable'&&error.kind!=='timeout')||(error.kind==='timeout'&&attempt>0))throw error;
@@ -72,9 +82,12 @@ export function readComparisonStatus<T>(
 
 // Initializing reads the current binding. Explicit login, logout and account changes use separate requests.
 export function readWorkspaceInitialization<T>(legacyWorkspaceId:string|undefined,decode:(value:unknown)=>T,signal:AbortSignal){
+  // Only attempt zero may adopt the same navigation's pending response.
+  // HTTP errors, parsing, cancellation, access checks and retries stay unchanged.
+  const pending = typeof window === "undefined" ? undefined : window.__piFirstVisit;
   return readWithRetry('/api/workspace-session',decode,signal,true,{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'initialize',legacyWorkspaceId}),
-  });
+  },undefined,pending ? stop => pending.take(legacyWorkspaceId,stop) : undefined);
 }
 export function savedReadFailure(error:unknown):SavedReadFailure{return error instanceof SavedReadError?error.kind:'unavailable'}
 
