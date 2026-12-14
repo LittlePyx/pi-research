@@ -1101,3 +1101,50 @@ test('the gallery fetches only the chosen images and keeps the source while a fi
   expect(requested).toEqual(['/2.svg','/S1.svg']);
  }finally{release()}
 });
+
+test('a stalled figure allows a deliberate retry of just the unfinished panel without losing the source',async({page},testInfo)=>{
+ if(testInfo.project.name==='mobile')await page.setViewportSize({width:320,height:740});
+ const requested=[];
+ let release;
+ const stalled=new Promise(done=>{release=done});
+ const lead={...galleryResult.figure,additionalUrls:[images+'panel.svg?edition=1']};
+ await page.route(url=>url.hostname==='figures.example.test',async route=>{
+  const u=new URL(route.request().url());
+  requested.push(u.pathname+u.search);
+  if(u.pathname==='/panel.svg'&&!u.searchParams.has('pi-figure-retry'))await stalled;
+  await route.fulfill({contentType:'image/svg+xml',body:svg});
+ });
+ await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===paper.id,
+  route=>route.fulfill({json:{...galleryResult,figure:lead}}));
+ try{
+  await page.goto('/__acceptance/start');
+  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=today');
+  const gallery=page.getByRole('region',{name:'论文原图'});
+  await gallery.scrollIntoViewIfNeeded();
+  const first=gallery.locator('.pi-figure-slide').first();
+  const enlarge=first.getByRole('button',{name:'放大原文图 2'});
+  const retry=first.getByRole('button',{name:'重新加载未完成的图片'});
+  await expect(first.getByText(/正在载入原图/)).toBeVisible();
+  await expect(enlarge).toBeDisabled();
+  await expect(retry).toHaveCount(0);
+  await expect(retry).toBeVisible();
+  await expect(first.getByRole('status')).toContainText('图片还没加载完整');
+  await expect(first.getByRole('link',{name:'查看原文图注'})).toHaveAttribute('href',lead.sourceUrl);
+  expect(requested.slice().sort()).toEqual(['/2.svg','/panel.svg?edition=1']);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  await retry.click();
+  await expect(first.getByText(/点击放大/)).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await expect(enlarge).toBeEnabled();
+  expect(requested.slice().sort()).toEqual(['/2.svg','/panel.svg?edition=1','/panel.svg?edition=1&pi-figure-retry=1']);
+  release();
+  await expect.poll(()=>first.locator('img').evaluateAll(nodes=>nodes.filter(n=>n.complete&&n.naturalWidth>0).length)).toBe(2);
+  await enlarge.click();
+  const dialog=page.getByRole('dialog',{name:'原文图 2'});
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('img').last()).toHaveAttribute('src',/edition=1&pi-figure-retry=1$/);
+  await dialog.getByRole('button',{name:'关闭图片'}).click();
+  await expect(enlarge).toBeFocused();
+  await expect(first.getByRole('status')).toHaveCount(0);
+ }finally{release()}
+});

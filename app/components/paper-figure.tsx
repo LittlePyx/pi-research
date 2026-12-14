@@ -61,7 +61,8 @@ function FigureSourceLink({item,zh}:{item:PaperFigureLink;zh:boolean}) {
 
 function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progressive=false,links,onUnavailable,readingCaption}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean;thumbnail?:boolean;progressive?:boolean;links?:PaperFigureLink[];onUnavailable?:()=>void;readingCaption?:string}) {
  const zh=locale==='zh';
- const [failed,setFailed]=useState<number[]>([]),[retry,setRetry]=useState(0),[enlarged,setEnlarged]=useState(false);
+ const [failed,setFailed]=useState<number[]>([]),[retries,setRetries]=useState<number[]>([]),[enlarged,setEnlarged]=useState(false);
+ const [slow,setSlow]=useState(false);
  const [previewFailed,setPreviewFailed]=useState(false);
  const [rendered,setRendered]=useState<number[]>([]);
  const artwork=useRef<HTMLElement>(null);
@@ -112,6 +113,19 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  const displayOriginal=fullSizePreview&&(!progressive||decodedOriginal===originalUrl||previewFailed);
  const unavailable=failed.length===images.length;
  const pending=detail&&images.some((_,i)=>!failed.includes(i)&&!rendered.includes(i));
+ // A large progressive image can have dimensions long before all of its
+ // evidence is visible. Keep the original transfer alive until asked to retry.
+ useEffect(()=>{
+  if(!pending)return;
+  const timer=setTimeout(()=>setSlow(true),8000);
+  return ()=>clearTimeout(timer);
+ },[pending,retries]);
+ const retryUnfinished=()=>{
+  setSlow(false);
+  setRetries(previous=>images.map((_,i)=>(previous[i]||0)+(rendered.includes(i)?0:1)));
+  setFailed([]);
+  setFailedOriginal(undefined);
+ };
  // Only the lead starts eagerly. Other large previews upgrade near the viewport.
  useEffect(()=>{
   if(!progressive||!lazy||!fullSizePreview||nearViewport||!artwork.current)return;
@@ -130,6 +144,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  useEffect(()=>{if(unavailable)onUnavailable?.()},[unavailable,onUnavailable]);
  const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
   {images.map((preview,index)=>{
+   const retry=retries[index]||0;
    const url=index>0?preview:inDialog||displayOriginal?originalUrl:previewUrl;
    return failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
    {zh?'分图未加载':'Panel unavailable'} · {index+1}
@@ -148,11 +163,11 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
  </div>;
  if(unavailable)return thumbnail?null:<div className="pi-paper-figure-state" role="status" data-status="unavailable">
   <strong>{title}</strong><p>{zh?'图像暂时未加载。':'The image could not be loaded.'}</p>
-  <button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([]);setFailedOriginal(undefined)}}>{zh?'重新加载':'Reload figure'}</button>
+  <button type="button" onClick={retryUnfinished}>{zh?'重新加载':'Reload figure'}</button>
   {figure.sourceUrl&&<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图':'View original figure'}</a>}
  </div>;
  return <figure ref={artwork} className={thumbnail?'pi-poster-figure pi-figure-thumbnail':'pi-poster-figure'}>
-  <button type="button" onClick={event=>{
+  <button type="button" disabled={pending} onClick={event=>{
    // WebKit does not always focus a tapped button before showModal.
    event?.currentTarget?.focus({preventScroll:true});
    setEnlarged(true);
@@ -164,6 +179,10 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
    {!thumbnail&&<span>{title} · {pending?(zh?'正在载入原图…':'Loading figure…'):(zh?'点击放大':'Enlarge')}</span>}
   </button>
   {!thumbnail&&(readingCaption!==undefined||detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption>
+   {pending&&slow&&<div className="pi-figure-delay">
+    <span role="status">{zh?'图片还没加载完整。请稍候，或重新加载。':'The figure is incomplete. Keep waiting or retry.'}</span>
+    <button type="button" onClick={retryUnfinished}>{zh?'重新加载未完成的图片':'Retry unfinished images'}</button>
+   </div>}
    {(readingCaption||caption)&&<span className="pi-figure-caption-text"><MathText>{readingCaption||caption}</MathText></span>}
    <small>
    {credit&&<>{credit}{(version||license||figure.sourceUrl)&&' · '}</>}
@@ -171,7 +190,7 @@ function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,progres
    {figure.method==='pdf_crop'&&(zh?'原文 PDF 裁图 · ':'Cropped from the source PDF · ')}
    {license&&<><a href={optica?'https://doi.org/10.1364/OA_License_v2#VOR-OA':figure.license==='cc0/1.0'?'https://creativecommons.org/publicdomain/zero/1.0/':'https://creativecommons.org/licenses/'+figure.license+'/'}>{license}</a>{!sourceAlreadyLinked&&' · '}</>}
    {figure.sourceUrl&&!sourceAlreadyLinked&&<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原文图注':'View original figure caption')}</a>}
-   {failed.length>0&&<button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([])}}>{zh?'重载分图':'Reload panels'}</button>}
+   {failed.length>0&&!pending&&<button type="button" onClick={retryUnfinished}>{zh?'重载分图':'Reload panels'}</button>}
   </small>
    {links?.map(item=><small key={item.sourceUrl}><FigureSourceLink item={item} zh={zh}/></small>)}
   </figcaption>}

@@ -59,6 +59,9 @@
 .pi-figure-images[data-multiple=true] { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .pi-poster-figure>button img { width:100%; height:auto; max-height:310px; object-fit:contain; display:block; }
 .pi-poster-figure>button>span { display:block; margin-top:16px; text-align:left; font-size:12px; }
+.pi-poster-figure>button[aria-busy=true] { cursor:progress; }
+.pi-figure-delay { display:grid; justify-items:start; gap:4px; padding:10px 12px; margin-bottom:10px; color:#354f70; background:#f3f7fc; border-radius:8px; font-size:13px; line-height:1.6; }
+.pi-figure-delay button { min-height:44px; padding:6px 0; border:0; background:none; color:#145598; text-align:start; text-decoration:underline; text-underline-offset:3px; }
 .pi-route-original-figure { max-width: 560px; margin-block: 12px 0; }
 .pi-route-original-figure > .pi-poster-figure { min-width: 0; margin: 0; }
 .pi-route-original-figure .pi-poster-figure > button { padding: 8px 10px; border: 1px solid #dce5ef; border-radius: 7px; }
