@@ -61,8 +61,13 @@ async function workspaceHandler(request:Request,env:Env,ctx:ExecutionContext){
   if(busy)return busy;
   throw error;
  }
- const response = await nativeHandler.fetch(request,env,ctx);
  const url = new URL(request.url);
+ const pending = nativeHandler.fetch(request,env,ctx);
+ // A quick navigation can disconnect the caller while the bounded PDF fetch
+ // holds a source lease. Finish it in this invocation so the lease is released.
+ if(request.method==='GET'&&url.pathname==='/api/paper-figure'&&url.searchParams.get('pdf')==='1')
+   ctx.waitUntil(Promise.resolve(pending).then(()=>undefined,()=>undefined));
+ const response = await pending;
  if (env.IMAGES && request.method === "POST" && url.pathname === "/api/shares" && response.status === 201) {
    const copy = response.clone();
    ctx.waitUntil((async () => {

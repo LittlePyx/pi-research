@@ -1,7 +1,7 @@
 import {publisherPdfHost} from '../../../lib/registered-publication-pdf';
 import {archivePdfHost} from '../../../lib/alternate-figure-sources';
 import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
-import {fetchExternalSource} from '../../../lib/external-source-throttle';
+import {ExternalSourceCooldownError,fetchExternalSource,retryAfterMilliseconds} from '../../../lib/external-source-throttle';
 import {MAX_FIGURE_PDF_PAGES,pdfFigureLabel,hasThirdPartyFigureCredit,figureArxivId,selectPaperFigures} from '../../../lib/paper-figure';
 import {guideOriginals} from '../../../lib/route-guide-figures';
 import {lookupFigures,paperFigureIdentity,readCachedPaperFigureCatalog} from '../../../lib/paper-figure-lookup';
@@ -10,6 +10,12 @@ import {PDF_CROP_BYTES,PDF_THUMBNAIL_BYTES,pdfCropKey,readPaperThumbnailMetadata
 function ownedPaper(db:D1Database,spaceId:string,paperId:string,userId:string) {
  return db.prepare('SELECT p.id,p.url,p.doi,p.title,p.authors,p.canonical_id AS canonicalId FROM monitored_papers p JOIN research_spaces s ON s.id=p.space_id WHERE p.id=? AND p.space_id=? AND s.owner_user_id=?')
   .bind(paperId,spaceId,userId).first<{id:string;url:string;doi:string|null;title:string;authors:string;canonicalId:string}>();
+}
+
+function pdfError(status:number,code:string,retrySeconds?:number) {
+ const headers:Record<string,string>={'Cache-Control':'private, no-store'};
+ if(retrySeconds)headers['Retry-After']=String(Math.ceil(retrySeconds));
+ return Response.json({error:status===413?'PDF exceeds limits':'PDF source unavailable',code},{status,headers});
 }
 
 async function serveFigurePdf(db:D1Database,url:string) {
@@ -21,13 +27,25 @@ async function serveFigurePdf(db:D1Database,url:string) {
  const preprint=source.hostname==='arxiv.org'&&source.pathname.startsWith('/pdf/')&&Boolean(figureArxivId(url,null));
  const archive=source.hostname==='pmc.ncbi.nlm.nih.gov'&&/^\/articles\/PMC\d+\/pdf\/[\w.-]+\.pdf$/.test(source.pathname);
  if(source.protocol!=='https:'||source.port||source.username||source.password||(source.search&&!optica&&!publisher)||source.hash||!(optica||aps||preprint||archive||cloud||publisher))
-  return Response.json({error:'PDF source unavailable'},{status:404});
+  return pdfError(404,'unverified_source');
+ // arxiv.org also occurs in the archive host list. A publisher's busy lease
+ // must never prevent a separately verified copy on a different host.
+ const sourceKey=source.hostname==='arxiv.org'?'arxiv-figure-pdf':cloud?'pmc-figure-archive-pdf':
+  optica?'optica-figure-pdf':aps?'aps-figure-pdf':archive?'pmc-figure-pdf':'figure-pdf-'+source.hostname.replaceAll('.','-');
  const response=await fetchExternalSource(url,{redirect:'manual',headers:{Accept:'application/pdf'},signal:AbortSignal.timeout(9000)},
-  {database:db,sourceKey:publisher?'registered-publisher-pdf':cloud?'pmc-figure-archive-pdf':optica?'optica-figure-pdf':aps?'aps-figure-pdf':preprint?'arxiv-figure-pdf':'pmc-figure-pdf',maxRetries:0,maxInlineWaitMs:500});
+  {database:db,sourceKey,maxRetries:0,maxInlineWaitMs:500,requestLeaseMs:12000});
  const limit=12_000_000;
  const type=response.headers.get('content-type')?.toLowerCase().split(';')[0].trim();
- if(!response.ok||!(type==='application/pdf'||(cloud||publisher)&&type?.endsWith('/octet-stream'))||!response.body||Number(response.headers.get('content-length'))>limit)
-  return Response.json({error:'PDF source unavailable'},{status:502});
+ const oversized=Number(response.headers.get('content-length'))>limit;
+ if(!response.ok||!(type==='application/pdf'||(cloud||publisher)&&type?.endsWith('/octet-stream'))||!response.body||oversized){
+  await response.body?.cancel().catch(()=>{});
+  if(response.status>=500||[408,425,429].includes(response.status)){
+   const wait=response.headers.has('Retry-After')?retryAfterMilliseconds(response,0,Date.now())/1000:2;
+   return pdfError(502,'download_failed',wait);
+  }
+  if(!response.ok)return pdfError(404,'no_download');
+  return oversized?pdfError(413,'oversized'):pdfError(422,'not_pdf');
+ }
  const reader=response.body.getReader(),chunks:Uint8Array[]=[];
  let size=0;
  try {
@@ -35,14 +53,14 @@ async function serveFigurePdf(db:D1Database,url:string) {
    const {done,value}=await reader.read();
    if(done)break;
    size+=value.length;
-   if(size>limit){await reader.cancel();return Response.json({error:'PDF exceeds limits'},{status:413})}
+   if(size>limit){await reader.cancel();return pdfError(413,'oversized')}
    chunks.push(value);
   }
  }finally{reader.releaseLock()}
  const data=new Uint8Array(size);
  let offset=0;
  for(const chunk of chunks){data.set(chunk,offset);offset+=chunk.length}
- if(new TextDecoder().decode(data.subarray(0,5))!=='%PDF-')return Response.json({error:'PDF source unavailable'},{status:502});
+ if(new TextDecoder().decode(data.subarray(0,5))!=='%PDF-')return pdfError(422,'not_pdf');
  return new Response(data,{headers:{'Content-Type':'application/pdf','Content-Disposition':'attachment','X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'}});
 }
 
@@ -92,7 +110,10 @@ export async function GET(request:Request) {
   const requested=params.get('pdfSource');
   const pdf=requested?[result.pdf,...result.alternatePdfs||[]].find(item=>item?.url===requested):result.pdf;
   if(!pdf)return Response.json({error:'No verified reusable PDF'},{status:404});
-  try{return await serveFigurePdf(db,pdf.url)}catch{return Response.json({error:'PDF source unavailable'},{status:502})}
+  try{return await serveFigurePdf(db,pdf.url)}catch(error){
+   if(error instanceof ExternalSourceCooldownError)return pdfError(429,'source_busy',error.retryAfterSeconds);
+   return pdfError(502,'download_failed',2);
+  }
  }
  if(!result.figure&&editorialCrop&&editorial)result={...result,...editorial};
  else if(!result.figure&&!result.pdf&&editorial?.status==='source_only')result={...editorial,retryAfterMs:result.retryAfterMs};

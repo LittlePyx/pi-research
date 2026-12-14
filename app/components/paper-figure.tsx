@@ -413,22 +413,24 @@ function PdfRecoveredFigure({pdf,alternates,endpoint,locale,detail,thumbnail,tod
  const [recovered,setRecovered]=useState<Figure|null|undefined>(undefined);
  const [attempt,setAttempt]=useState(0);
  const [saveFailed,setSaveFailed]=useState(false);
- const [pageLink,setPageLink]=useState<{label:string;page:number;url:string}>();
+ const [pageLink,setPageLink]=useState<{label:string;page:number;url:string;version:PaperFigurePdf['version']}>();
+ const [readable,setReadable]=useState<PaperFigurePdf>();
  useEffect(()=>{
   const abort=new AbortController();
   let retryTimer:ReturnType<typeof setTimeout>|undefined;
-  const recover=(allowRetry:boolean)=>{
+  const recover=(allowRetry:boolean,sources:PaperFigurePdf[])=>{
    const run=()=>{
     return import('../../lib/paper-pdf-crop').then(async module=>{
-     let lastError:unknown;
-     for(const source of [pdf,...alternates||[]]){
+     const retry:PaperFigurePdf[]=[];
+     let delay=1500;
+     for(const source of sources){
       if(abort.signal.aborted)return;
       const target=source===pdf?endpoint:endpoint+'&pdfSource='+encodeURIComponent(source.url);
       try{
        const sourceSignal=AbortSignal.any([abort.signal,AbortSignal.timeout(20_000)]);
        const figure=await module.cropPaperPdf(target,source,sourceSignal,(label,page)=>{
-        if(!sourceSignal.aborted)setPageLink(current=>current||{label,page,url:(source.sourceUrl||source.url)+'#page='+page});
-       });
+        if(!sourceSignal.aborted)setPageLink(current=>current||{label,page,version:source.version,url:(source.sourceUrl||source.url)+'#page='+page});
+       },()=>{if(!sourceSignal.aborted)setReadable(current=>current||source)});
        if(abort.signal.aborted)return;
        if(figure){
         setRecovered(figure);
@@ -437,30 +439,45 @@ function PdfRecoveredFigure({pdf,alternates,endpoint,locale,detail,thumbnail,tod
         });
         return;
        }
-      }catch(error){lastError=error}
+      }catch(error){
+       if(abort.signal.aborted)return;
+       const wait=error instanceof module.FigurePdfRetry?error.retryAfterMs:1500;
+       // A long provider cooldown should leave the reader with a usable link.
+       if(allowRetry&&wait<=12000){retry.push(source);delay=Math.max(delay,wait)}
+      }
      }
-     if(lastError)throw lastError;
-     if(!abort.signal.aborted)setRecovered(null);
+     if(abort.signal.aborted)return;
+     if(retry.length)retryTimer=setTimeout(()=>recover(false,retry),delay);
+     else setRecovered(null);
     }).catch(()=>{
      if(abort.signal.aborted)return;
-     if(allowRetry)retryTimer=setTimeout(()=>recover(false),1500);
+     if(allowRetry)retryTimer=setTimeout(()=>recover(false,sources),1500);
      else setRecovered(null);
     });
    };
    if(today)enqueueTodayFigure(abort.signal,run);
    else void run();
   };
-  recover(detail);
+  recover(detail,[pdf,...alternates||[]]);
   return()=>{abort.abort();clearTimeout(retryTimer)};
  },[endpoint,pdf,alternates,detail,attempt,today]);
  if(recovered)return <><OriginalFigure figure={recovered} locale={locale} detail={detail} thumbnail={thumbnail}/>
   {detail&&saveFailed&&<button type="button" onClick={()=>{setSaveFailed(false);setAttempt(value=>value+1)}}>{locale==='zh'?'重试保存配图':'Retry saving figure'}</button>}</>;
  if(thumbnail)return null;
  const zh=locale==='zh';
+ const available=readable||pdf;
+ const label=pageLink?(zh?'原文图 '+pageLink.label+' · 第 '+pageLink.page+' 页':'Figure '+pageLink.label+' · page '+pageLink.page):
+  available===pdf?(zh?'到原文 PDF 查看图表':'View figures in the source PDF'):
+  available.version==='preprint'?(zh?'查看预印本 PDF':'View preprint PDF'):
+  available.version==='accepted'?(zh?'查看接收稿 PDF':'View accepted manuscript PDF'):
+  (zh?'查看发表版 PDF':'View published PDF');
  return <div className="pi-paper-figure-state" role="status">
   <p>{recovered===undefined?(zh?'正在从开放 PDF 定位原图…':'Locating the original figure in the open PDF…'):
-   pageLink?(zh?'已在原文定位图号，可打开对应页查看。':'The figure was located on the linked PDF page.'):(zh?'已找到原文 PDF，暂未能定位可展示的图。':'The source PDF is available. An inline figure could not be located.')}</p>
-  <a href={pageLink?.url||pdf.sourceUrl||pdf.url} target="_blank" rel="noreferrer">{pageLink?(zh?'原文图 '+pageLink.label+' · 第 '+pageLink.page+' 页':'Figure '+pageLink.label+' · page '+pageLink.page):zh?'到原文 PDF 查看图表':'View figures in the source PDF'} ↗</a>
+   pageLink?(zh?'已在原文定位图号，可打开对应页查看。':'The figure was located on the linked PDF page.'):
+   readable?(zh?'暂未能定位可展示的图，可打开 PDF 核对。':'No inline figure could be located. Check the PDF.'):
+   (zh?'暂时无法读取 PDF，可打开来源核对。':'The PDF could not be read. Check the source.')}</p>
+  <a href={pageLink?.url||available.sourceUrl||available.url} target="_blank" rel="noreferrer">
+   {pageLink?.version==='preprint'&&(zh?'预印本 · ':'Preprint · ')}{label} ↗</a>
   {detail&&recovered===null&&<button type="button" onClick={()=>{setRecovered(undefined);setAttempt(value=>value+1)}}>{zh?'重新定位原图':'Retry PDF figure'}</button>}
   {recovered===null&&localFallback}
  </div>;
@@ -589,7 +606,7 @@ export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=fals
  const recoverImage=preview?()=>{setSavedCoverFailed(true);setVisible(true);setRetry(1)}:
   result?.figure&&storedThumbnail(result.figure.url)?()=>{if(!retry)setRetry(1)}:
   tryOpen||(openFallback&&!openChecked?undefined:result?.pdf?()=>setCropFallback(true):undefined);
- if((!today||coversReady&&lookupReady)&&(!thumbnail||lookupReady)&&result?.pdf&&(!result.figure||cropFallback))return <PdfRecoveredFigure key={result.pdf.url} localFallback={localFallback} pdf={result.pdf} alternates={result.alternatePdfs} locale={locale} detail={detail} thumbnail={thumbnail} today={today}
+ if((!today||coversReady&&lookupReady)&&(!thumbnail||lookupReady)&&result?.pdf&&(!result.figure||cropFallback))return <PdfRecoveredFigure key={JSON.stringify([spaceId,paperId,result.pdf.url])} localFallback={localFallback} pdf={result.pdf} alternates={result.alternatePdfs} locale={locale} detail={detail} thumbnail={thumbnail} today={today}
   endpoint={'/api/paper-figure?'+new URLSearchParams({spaceId,paperId,pdf:'1',...(openFallback?{tier:'open'}:{})})}/>;
  if(result?.figure){
   const figures=[result.figure,...result.moreFigures||[]];

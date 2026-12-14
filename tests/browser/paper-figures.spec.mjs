@@ -757,6 +757,49 @@ test('a failed open figure automatically requests an approved PDF and retains it
  await expect(page.getByRole('button',{name:'重新定位原图'})).toBeVisible();
 });
 
+test('a busy PDF does not re-download a readable preprint without a matching figure',async({page})=>{
+ const journal='https://www.mdpi.com/1099-4300/19/7/364/pdf',backup='https://arxiv.org/pdf/1706.02458';
+ const fixture=fileURLToPath(new URL('../fixtures/paper-figure-recovery.pdf',import.meta.url));
+ const downloads=[];
+ await page.route(target=>target.pathname==='/api/paper-figure'&&target.searchParams.get('paperId')===paper.id,route=>{
+  const query=new URL(route.request().url()).searchParams;
+  if(route.request().method()==='POST'){downloads.push('unexpected save');return route.abort()}
+  if(query.has('pdf')){
+   const url=query.get('pdfSource')||journal;
+   downloads.push(url);
+   return url===backup?route.fulfill({path:fixture,contentType:'application/pdf'}):route.fulfill({status:429,headers:{'Retry-After':'90'}});
+  }
+  return route.fulfill({json:{status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:journal,
+   pdf:{url:journal,version:'published',credit:'A. Author',figures:[]},
+   alternatePdfs:[{url:backup,version:'preprint',credit:'A. Author',figures:[{label:'9',caption:'Missing figure'}]}]}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ await expect(page.getByRole('button',{name:'重新定位原图'})).toBeVisible();
+ expect(downloads).toEqual([journal,backup]);
+ await expect(page.getByRole('link',{name:'查看预印本 PDF'})).toHaveAttribute('href',backup);
+ await expect(page.locator('.pi-paper-figure-state').filter({hasText:'查看预印本 PDF'})).toContainText('未能定位');
+});
+
+test('a short PDF Retry-After delays the one automatic recovery',async({page})=>{
+ const url='https://arxiv.org/pdf/2610.00440v2',times=[];
+ const fixture=fileURLToPath(new URL('../fixtures/paper-figure-recovery.pdf',import.meta.url));
+ await page.route(target=>target.pathname==='/api/paper-figure'&&target.searchParams.get('paperId')===paper.id,route=>{
+  if(route.request().method()==='POST')return route.fulfill({status:204});
+  if(new URL(route.request().url()).searchParams.has('pdf')){
+   times.push(Date.now());
+   return times.length===1?route.fulfill({status:429,headers:{'Retry-After':'3'}}):route.fulfill({path:fixture,contentType:'application/pdf'});
+  }
+  return route.fulfill({json:{status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:url,
+   pdf:{url,version:'preprint',credit:'A. Author',figures:[]}}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ await expect(page.getByRole('img',{name:'Circuit layout for robust verification.'})).toBeVisible();
+ expect(times).toHaveLength(2);
+ expect(times[1]-times[0]).toBeGreaterThanOrEqual(2950);
+});
+
 test('a temporary PDF download failure recovers with the bundled PDF renderer',async({page})=>{
  const fixture=fileURLToPath(new URL('../fixtures/paper-figure-recovery.pdf',import.meta.url));
  const url='https://arxiv.org/pdf/2610.00440v2';

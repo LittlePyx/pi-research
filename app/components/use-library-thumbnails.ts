@@ -46,10 +46,15 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
     if(thumbnail)return {thumbnail};
    }
    if(!result?.pdf)return {retryAfterMs:result?.retryAfterMs};
-   const {cropPaperPdf,persistPaperPdfCrop}=await import('../../lib/paper-pdf-crop');
+   const {cropPaperPdf,persistPaperPdfCrop,FigurePdfRetry}=await import('../../lib/paper-pdf-crop');
    const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(25000)]);
    const endpoint='/api/paper-figure?'+new URLSearchParams({spaceId,paperId,pdf:'1',...(failedUrl?{tier:'open'}:{})});
-   const crop=await cropPaperPdf(endpoint,result.pdf,signal);
+   let crop;
+   try{crop=await cropPaperPdf(endpoint,result.pdf,signal)}
+   catch(error){
+    if(error instanceof FigurePdfRetry)return {retryAfterMs:error.retryAfterMs};
+    throw error;
+   }
    if(crop)void persistPaperPdfCrop(endpoint,result.pdf,crop,AbortSignal.timeout(12000)).catch(()=>undefined);
    return {thumbnail:thumbnailFor(crop??undefined,failedUrl)};
   };

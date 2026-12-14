@@ -143,7 +143,17 @@ function boundedCropPng(original:HTMLCanvasElement) {
   }
 }
 
-export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:AbortSignal,onPage?:(label:string,page:number)=>void):Promise<PaperFigure|null>{
+export class FigurePdfRetry extends Error {
+  readonly retryAfterMs:number;
+  constructor(response:Response){
+    super('PDF source temporarily unavailable');
+    const delay=response.headers.get('Retry-After')?.trim();
+    const ms=delay&&/^\d+$/.test(delay)?Number(delay)*1000:delay?Date.parse(delay)-Date.now():0;
+    this.retryAfterMs=Math.max(1500,ms||0);
+  }
+}
+
+export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:AbortSignal,onPage?:(label:string,page:number)=>void,onRead?:()=>void):Promise<PaperFigure|null>{
   signal.throwIfAborted();
   const cacheKey=JSON.stringify([endpoint,source.url,source.sourceUrl,source.credit,source.version,source.license,source.figures]);
   const cached=recoveredFigures.get(cacheKey);
@@ -156,10 +166,12 @@ export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:
     if(saved?.method==='pdf_crop'&&saved.url?.startsWith('data:image/png;base64,')&&saved.url.length<=1_000_000)return saved;
   }
   const response=await workspaceFetch(endpoint,{signal});
-  if(response.status===408||response.status===425||response.status===429||response.status>=500)throw new Error('PDF source temporarily unavailable');
+  if(response.status===408||response.status===425||response.status===429||response.status>=500)throw new FigurePdfRetry(response);
   if(!response.ok||!response.headers.get('content-type')?.startsWith('application/pdf'))return null;
   const data=await response.arrayBuffer();
   const crop=await cropPdfDocument(data,source.figures,signal,undefined,onPage);
+  signal.throwIfAborted();
+  onRead?.();
   if(!crop)return null;
   const {url,label,caption,pageNumber}=crop;
   const figure:PaperFigure={url,label,caption,credit:source.credit,version:source.version,method:'pdf_crop',license:source.license,
