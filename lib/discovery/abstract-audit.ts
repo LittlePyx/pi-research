@@ -57,3 +57,29 @@ export function parseAbstractChecks(value: unknown): AbstractCheck[] {
     return [{id:check.id.slice(0,512),ready:check.ready,attempts}];
   });
 }
+
+export type AbstractSnapshot = {
+  storedPaperId?:string; canonicalId:string; doi:string|null; title:string; authors:string; url:string; abstractText:string;
+  version?: {journalDoi?:string|null;preprintUrl?:string|null};
+};
+
+// The ID alone can survive a metadata correction. Recheck the saved edition and
+// its publication status inside the statement that commits the network result.
+// A later statement in this batch may observe the just-attached manuscript.
+export function queuedAbstractGuard(spaceId:string,item:AbstractSnapshot,attached?:string) {
+  const previous=item.version?.preprintUrl??null;
+  return {
+    sql:`EXISTS(
+      SELECT 1 FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id
+      LEFT JOIN paper_publication_versions v ON v.space_id=p.space_id AND v.paper_id=p.id
+      WHERE p.space_id=? AND p.id=? AND p.canonical_id=? AND p.doi IS ?
+        AND p.title=? AND p.authors=? AND p.url=?
+        AND v.journal_doi IS ? AND (v.preprint_url IS ? OR v.preprint_url IS ?)
+        AND COALESCE(i.ever_recommended,0)=0
+        AND CASE WHEN COALESCE(i.verification_json,'')='' THEN 1 WHEN json_valid(i.verification_json)
+          THEN COALESCE(json_type(i.verification_json,'$.publicationHold'),'null') IN ('null','false') ELSE 0 END
+    )`,
+    args:[spaceId,item.storedPaperId??null,item.canonicalId,item.doi??null,item.title,item.authors,item.url,
+      item.version?.journalDoi??null,previous,attached??previous],
+  };
+}

@@ -114,6 +114,74 @@ test('a real D1 evidence hold survives reload and reopens only on retry or match
     assert.notEqual(unchanged.status,'found');
     assert.equal((await row(preserved)).abstract_text,preserved.abstractText);
     assert.equal(await link(preservedId),null);
+    const candidates=['found-now','warning','approved-during','previously-approved','prior-warning','same-again','journal-shift'].map(sample);
+    await enqueueMonitorCandidates(db,'space',candidates);
+    for(const p of candidates){
+      const id=(await row(p)).id, scenario=p.doi.split('/').at(-1);
+      const stored=await db.prepare("SELECT p.url,v.preprint_url,v.journal_doi FROM monitored_papers p LEFT JOIN paper_publication_versions v ON p.id=v.paper_id AND p.space_id=v.space_id WHERE p.id=?").bind(id).first();
+      assert.equal(stored.url,"https://doi.org/"+p.doi);
+      const snapshot={...p,url:stored.url,storedPaperId:id,version:{journalDoi:stored.journal_doi,preprintUrl:stored.preprint_url}};
+      const warn=()=>db.prepare("UPDATE paper_insights SET verification_json=? WHERE paper_id=?").bind(JSON.stringify({publicationHold:{reason:'withdrawal'}}),id).run();
+      const approve=()=>db.prepare("UPDATE paper_insights SET ever_recommended=1 WHERE paper_id=?").bind(id).run();
+      if(scenario==='previously-approved')await approve();
+      if(scenario==='prior-warning')await warn();
+      let hits=0;
+      provide(async source=>{
+        hits++;
+        if(source!=='datacite')return new Response(null,{status:404});
+        if(scenario==='approved-during')await approve();
+        if(scenario==='warning')await warn();
+        if(scenario==='journal-shift')await db.prepare("UPDATE paper_publication_versions SET journal_doi='10.1234/new-edition' WHERE paper_id=?").bind(id).run();
+        return Response.json(fixture(p));
+      });
+      if (scenario==='found-now') {
+        const beforeDeposit=await recoverPaperAbstract(db,'space',id,true,3000,[],{...snapshot,url:p.url});
+        assert.equal(beforeDeposit.status,'superseded');
+        assert.equal(hits,0);
+      }
+      const found=await recoverPaperAbstract(db,'space',id,true,3000,[],snapshot);
+      const ok=['found-now','same-again'].includes(scenario);
+      assert.equal(Boolean(found?.applied),ok,scenario);
+      assert.equal(hits,['previously-approved','prior-warning'].includes(scenario)?0:1,scenario);
+      assert.equal((await row(p)).abstract_text,ok?text:'',scenario);
+      assert.equal(await link(id),ok?'https://arxiv.org/abs/2504.01010':null,scenario);
+      if(!ok){
+        assert.equal(found.status,'superseded',scenario);
+        assert.equal(found.source_url,'',scenario);
+        assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM paper_abstract_origins WHERE paper_id=?').bind(id).first('n'),0,scenario);
+      }else{
+        assert.equal(await readPreprintOrigin(db,'space',id,text,await link(id)),'https://arxiv.org/abs/2504.01010');
+        assert.equal((await recoverPaperAbstract(db,'space',id,true,3000,[],snapshot)).status,'superseded');
+        assert.equal(hits,1,'a stale retry does not use another request');
+      }
+    }
+    // A failed lookup belongs to the old paper, too. It must not leave
+    // a retry block or a screening verdict on a corrected record.
+    const corrected=sample('changed-while-unavailable');
+    await enqueueMonitorCandidates(db,'space',[corrected]);
+    const correctedId=(await row(corrected)).id;
+    const requested={...corrected,storedPaperId:correctedId,url:'https://doi.org/'+corrected.doi,version:{journalDoi:corrected.doi,preprintUrl:null}};
+    let offline=0;
+    provide(async source=>{
+      offline++;
+      if(source==='datacite')await db.prepare("UPDATE monitored_papers SET title='Corrected title' WHERE id=?").bind(correctedId).run();
+      return new Response(null,{status:404});
+    });
+    const absent=await recoverPaperAbstract(db,'space',correctedId,true,3000,[],requested);
+    assert.equal(offline,2);
+    assert.equal(absent.status,'superseded');
+    assert.equal(absent.retry_at,0);
+    const diagnostic={id:corrected.canonicalId,ready:false,attempts:[{source:'saved_abstract',outcome:'superseded'}]};
+    assert.deepEqual(await deferMissingScreenEvidence(db,'space',[corrected],[diagnostic],new Set()),new Set([corrected.canonicalId]));
+    assert.equal((await row(corrected)).analysis_source,'metadata');
+    assert.equal(await db.prepare('SELECT retry_at FROM paper_abstract_recovery WHERE paper_id=?').bind(correctedId).first('retry_at'),0);
+
+    const latest={...requested,title:'Corrected title'};
+    provide(async source=>source==='datacite'?Response.json(fixture(latest)):new Response(null,{status:404}));
+    const retry=await recoverPaperAbstract(db,'space',correctedId,true,3000,[],latest);
+    assert.equal(retry.applied,true,'the corrected record can be looked up immediately');
+    assert.equal((await row(corrected)).abstract_text,text);
+
     const conflicts=['other-author','other-link','lost-lease','concurrent-link','concurrent-text','corrected-identity'].map(sample);
     await enqueueMonitorCandidates(db,'space',conflicts);
     for (const item of conflicts) {

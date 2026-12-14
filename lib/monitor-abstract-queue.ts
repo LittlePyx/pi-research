@@ -6,11 +6,14 @@ type Pending = {canonicalId:string; abstractText:string; verificationPending?:bo
 // Missing source text is a recoverable evidence state, not a model's opinion
 // of the work. Use the existing marker so old and new library views agree.
 export async function deferMissingScreenEvidence(db:D1Database,spaceId:string,candidates:Pending[],checks:AbstractCheck[],pinnedIds:Set<string>) {
-  const pending = candidates.filter(p=>!p.verificationPending && !pinnedIds.has(p.canonicalId) && !reviewableAbstract(p.abstractText));
-  if (!pending.length) return new Set<string>();
+  const missing = candidates.filter(p=>!p.verificationPending && !pinnedIds.has(p.canonicalId) && !reviewableAbstract(p.abstractText));
+  if (!missing.length) return new Set<string>();
   const byId=new Map(checks.map(check=>[check.id,check]));
   const now=Date.now();
-  const outcome=new Set<string>();
+  // Remove an outdated lookup from this scan without rejecting the new
+  // evidence revision or delaying its next attempt.
+  const outcome=new Set(missing.filter(p=>byId.get(p.canonicalId)?.attempts.some(a=>a.outcome==="superseded")).map(p=>p.canonicalId));
+  const pending=missing.filter(p=>!outcome.has(p.canonicalId));
   for(let start=0;start<pending.length;start+=30) {
     const chunk=pending.slice(start,start+30);
     const results=await db.batch(chunk.flatMap(candidate=>{

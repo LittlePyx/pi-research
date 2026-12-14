@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
 import { Miniflare } from 'miniflare';
+import {publicationVersionsDdl} from '../lib/publication-versions.ts';
 import * as integrity from '../lib/abstract-integrity.ts';
 import * as audit from '../lib/discovery/abstract-audit.ts';
 
@@ -21,7 +22,7 @@ test('abstract enrichment continues past short evidence and uses a healthy DOI s
   const writes = [];
   const fresh = 'Structured abstract evidence. '.repeat(20);
   const database = { prepare(sql) { return { bind(...args) { return { sql, args }; } }; },
-    async batch(statements) { writes.push(...statements); } };
+    async batch(statements) { writes.push(...statements); return statements.map(()=>({meta:{changes:1}})); } };
   const enrich = await loadFunction('enrichDeepReviewAbstracts', {
     fetchSemanticScholarAbstracts: async () => new Map([['short', 'Too short']]),
     fetchOpenAlexAbstracts: async (_db, candidates) => { calls.push(['openalex', candidates.map(c => c.canonicalId)]); return new Map(); },
@@ -50,10 +51,10 @@ test('a slow first provider lookup cannot prevent the second candidate reaching 
       calls.push(id);
       if(id==='first')await started.promise;
       if(id==='second')started.resolve();
-      return {status:id==='second'?'found':'source_error',attempted_json:JSON.stringify([{source:'datacite',outcome:id==='second'?'found':'timeout'}])};
+      return {applied:id==='second',status:id==='second'?'found':'source_error',attempted_json:JSON.stringify([{source:'datacite',outcome:id==='second'?'found':'timeout'}])};
     },
   });
-  const result=await enrich(db,'space',['first','second','third','fourth','later'].map(id=>({canonicalId:id,abstractText:'',doi:id})));
+  const result=await enrich(db,'space',['first','second','third','fourth','later'].map(id=>({canonicalId:id,storedPaperId:id,abstractText:'',doi:id})));
   assert.equal(result.requested,5);assert.equal(result.enriched,1);
   assert.deepEqual(calls,['first','second','third','fourth']);
   assert.equal(result.checks[1].ready,true);
@@ -89,7 +90,7 @@ test('actual D1 enrichment preserves longer stored evidence and never promotes a
     const definitions = [...repository.matchAll(/database\.prepare\("(CREATE TABLE IF NOT EXISTS [^"]*)"\)/g)]
       .map(match => match[1]).filter(sql => ['research_spaces', 'monitored_papers', 'paper_insights'].some(table => sql.startsWith(`CREATE TABLE IF NOT EXISTS ${table} `)));
     assert.equal(definitions.length, 3);
-    await database.batch(definitions.map(sql => database.prepare(sql)));
+    await database.batch([...definitions,publicationVersionsDdl[0]].map(sql => database.prepare(sql)));
     await database.prepare("INSERT INTO research_spaces (id,owner_user_id,name,member_name) VALUES ('qa','qa','QA only','QA')").run();
     const stored = 'Already persisted structured evidence. '.repeat(10);
     await database.prepare("INSERT INTO monitored_papers (id,space_id,canonical_id,title,authors,venue,url,source,horizon) VALUES ('qa','qa','doi:qa','QA','QA','QA','https://example.org','crossref','years')").run();
@@ -102,9 +103,43 @@ test('actual D1 enrichment preserves longer stored evidence and never promotes a
       recoverPaperAbstract: async () => null,
     });
     // A stale caller snapshot must not overwrite evidence already enriched in D1.
-    await enrich(database, 'qa', [{ canonicalId: 'doi:qa', doi: 'qa', abstractText: '' }]);
+    await enrich(database, 'qa', [{ canonicalId: 'doi:qa', storedPaperId:'qa', doi:null, title:'QA', authors:'QA', url:'https://example.org', abstractText: '' }]);
     assert.equal((await database.prepare("SELECT abstract_text FROM paper_insights WHERE paper_id='qa'").first()).abstract_text, stored);
     assert.deepEqual(await database.prepare("SELECT analysis_source,ever_recommended,quality_score,verification_status FROM paper_insights WHERE paper_id='qa'").first(), before);
+
+    const sample=id=>({canonicalId:'doi:10.1234/'+id,storedPaperId:id,doi:'10.1234/'+id,abstractText:'',
+      title:'An experiment on '+id,authors:'Example Author',url:'https://example.org/'+id});
+    const items=['title','doi','authors','link','journal','draft','newer','approved','warning','valid','broken'].map(sample);
+    const late='Earlier network result found a longer matching abstract before a metadata update. '.repeat(9);
+    await database.batch(items.flatMap(p=>[
+      database.prepare("INSERT INTO monitored_papers (id,space_id,canonical_id,doi,title,authors,venue,url,source,horizon) VALUES (?,'qa',?,?,?,?,'QA',?,'crossref','years')")
+        .bind(p.storedPaperId,p.canonicalId,p.doi,p.title,p.authors,p.url),
+      database.prepare("INSERT INTO paper_insights(paper_id,space_id,abstract_text) VALUES(?,'qa','')").bind(p.storedPaperId)
+    ]));
+    const simultaneous=await loadFunction('enrichDeepReviewAbstracts',{
+      fetchSemanticScholarAbstracts:async()=>{
+        await database.batch([
+          database.prepare("UPDATE monitored_papers SET title='[Withdrawn] Revised' WHERE id='title'"),
+          database.prepare("UPDATE monitored_papers SET doi='10.1234/changed' WHERE id='doi'"),
+          database.prepare("UPDATE monitored_papers SET authors='Other Author' WHERE id='authors'"),
+          database.prepare("UPDATE monitored_papers SET url='https://example.org/different' WHERE id='link'"),
+          database.prepare("INSERT INTO paper_publication_versions(paper_id,space_id,journal_doi) VALUES('journal','qa','10.1234/other')"),
+          database.prepare("INSERT INTO paper_publication_versions(paper_id,space_id,preprint_url) VALUES('draft','qa','https://arxiv.org/abs/2504.02020')"),
+          database.prepare("UPDATE paper_insights SET abstract_text=? WHERE paper_id='newer'").bind(stored),
+          database.prepare("UPDATE paper_insights SET ever_recommended=1 WHERE paper_id='approved'"),
+          database.prepare("UPDATE paper_insights SET verification_json=? WHERE paper_id='warning'").bind(JSON.stringify({publicationHold:{reason:'withdrawal'}})),
+          database.prepare("UPDATE paper_insights SET verification_json='{' WHERE paper_id='broken'"),
+        ]);
+        return new Map(items.map(p=>[p.canonicalId,late]));
+      },
+      recoverPaperAbstract:async()=>{throw Error('A superseded batch item must not start another lookup')},
+    });
+    const outcome=await simultaneous(database,'qa',items);
+    assert.equal(outcome.enriched,1);
+    assert.deepEqual(outcome.checks.filter(x=>x.ready).map(x=>x.id),['doi:10.1234/valid']);
+    assert.equal(outcome.checks.filter(x=>x.attempts.some(a=>a.outcome==='superseded')).length,10);
+    const changed=await database.prepare("SELECT paper_id,abstract_text FROM paper_insights WHERE paper_id!='qa'").all();
+    for(const row of changed.results)assert.equal(row.abstract_text,row.paper_id==='valid'?late:row.paper_id==='newer'?stored:'',row.paper_id);
   } finally { await mf.dispose(); }
 });
 
@@ -112,7 +147,7 @@ test('the new abstract may be shorter only when the original fragment is not rev
   const fragment='We evaluate a finite alphabet. '.repeat(30)+'For $n$ trials, the condition is $R';
   const fresh='We compare two bounds under the same conditions. '.repeat(11);
   const writes=[];
-  const db={prepare(sql){return {bind(...args){return {sql,args}}}},async batch(items){writes.push(...items)}};
+  const db={prepare(sql){return {bind(...args){return {sql,args}}}},async batch(items){writes.push(...items);return items.map(()=>({meta:{changes:1}}))}};
   const enrich=await loadFunction('enrichDeepReviewAbstracts',{
     fetchSemanticScholarAbstracts:async()=>new Map([['broken',fresh]]),
     fetchCrossrefAbstracts:async()=>new Map(),fetchOpenAlexAbstracts:async()=>new Map(),

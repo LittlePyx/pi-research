@@ -16,7 +16,7 @@ import { readingNoteHash } from "../../../lib/reading-note-consistency.mjs";
 import { currentReadingMemories } from "../../../lib/current-reading-memories";
 import { PROBLEM_QUERY_POLICY, parseProblemQueries, protectProblemQueries, problemSourceKey, type ProblemQueries } from "../../../lib/problem-query-plan";
 import { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, needsAbstractRecovery } from "../../../lib/abstract-integrity";
-import { abstractOutcome, failureOutcome, matchesScholarId, mergeAbstractChecks, parseAbstractChecks, reviewableAbstract,
+import { abstractOutcome, failureOutcome, matchesScholarId, mergeAbstractChecks, queuedAbstractGuard, parseAbstractChecks, reviewableAbstract,
   type AbstractCheck, type LookupReport } from "../../../lib/discovery/abstract-audit";
 import { parseScopeSources, scopeSourceUrl, type ScopePassage, type ScopeSource } from "../../../lib/discovery/scope-passages";
 import { prepareReviewSources, scopeLookupIds } from "../../../lib/monitor-scope-passages";
@@ -458,6 +458,7 @@ type PaperRow = {
   quality_stage: "queued" | "discovered" | "reviewed" | "reviewing" | "recommended";
 };
 type Candidate = {
+  storedPaperId?: string;
   version?: PublicationVersion;
   scopePassages?: ScopePassage[];
   archiveRetracted?: boolean;
@@ -4872,6 +4873,7 @@ async function pendingCandidateQueue(database: D1Database, spaceId: string, cano
     }
   }
   const candidates = rows.results.map<Candidate>((row) => ({
+    storedPaperId: row.paper_id,
     canonicalId: row.canonical_id,
     version: {preprintUrl:row.preprint_url,journalDoi:row.journal_doi},
     archiveRetracted: sources?.some(s=>s.status==="retracted" && s.canonicalId===row.canonical_id &&
@@ -5213,29 +5215,43 @@ async function enrichDeepReviewAbstracts(database: D1Database, spaceId: string, 
   if (byDoi.length) merge(await fetchOpenAlexAbstracts(database,byDoi,5_000,report));
   const remaining = unresolved().filter(item=>item.doi);
   if (remaining.length) merge(await fetchCrossrefAbstracts(database,remaining,report));
-  const statements = Array.from(abstracts, ([id,text]) => database.prepare(
-    `UPDATE paper_insights SET abstract_text = ?,
-     updated_at = CURRENT_TIMESTAMP WHERE space_id = ? AND paper_id = (
-       SELECT id FROM monitored_papers WHERE space_id = ? AND canonical_id = ? LIMIT 1
-     ) AND COALESCE(ever_recommended,0)=0 AND (length(abstract_text) < length(?) OR abstract_text=?)`,
-  ).bind(text,spaceId,spaceId,id,text, reviewableAbstract(initial.get(id) || "") ? "" : initial.get(id) || ""));
-  for (let start = 0; start < statements.length; start += 70) await database.batch(statements.slice(start, start + 70));
-  const improved = new Set(abstracts.keys());
+  // Record a completion only when this exact revision won the write.
+  // A late response for the same canonical ID may describe an old edition.
+  const improved = new Set<string>();
+  const superseded = new Set<string>();
+  const writes = missing.filter(c=>abstracts.has(c.canonicalId));
+  for (let start=0;start<writes.length;start+=70) {
+    const group=writes.slice(start,start+70);
+    const results=await database.batch(group.map(item=>{
+      const guard=queuedAbstractGuard(spaceId,item);
+      return database.prepare(`UPDATE paper_insights SET abstract_text=?, updated_at=CURRENT_TIMESTAMP
+        WHERE space_id=? AND paper_id=? AND ${guard.sql} AND abstract_text=?`)
+        .bind(abstracts.get(item.canonicalId)!,spaceId,item.storedPaperId??null,...guard.args,item.abstractText);
+    }));
+    group.forEach(({canonicalId:id},index)=>{
+      if (results[index].meta.changes===1) improved.add(id);
+      else {
+        superseded.add(id);
+        checks.get(id)!.ready=false;
+        report(id,"saved_abstract","superseded");
+      }
+    });
+  }
   // Give absent abstracts priority over making an already readable one longer.
   // Two workers share one deadline. A slow first request cannot starve the next paper.
-  const fallback = unresolved();
+  const fallback = unresolved().filter(item=>!superseded.has(item.canonicalId))
+    .map(item=>improved.has(item.canonicalId)?{...item,abstractText:abstracts.get(item.canonicalId)!}:item);
   const deadline = Date.now()+9_000;
   let position=0;
   async function worker() {
     while (position < Math.min(4,fallback.length) && Date.now() < deadline) {
       const candidate=fallback[position++], id=candidate.canonicalId;
-      const row = await database.prepare("SELECT id FROM monitored_papers WHERE space_id=? AND canonical_id=? LIMIT 1")
-        .bind(spaceId,id).first<{id:string}>();
-      if (!row || Date.now() >= deadline) continue;
+      if (!candidate.storedPaperId || Date.now() >= deadline) continue;
       const check=checks.get(id)!;
-      const recovered=await recoverPaperAbstract(database,spaceId,row.id,true,Math.max(1,Math.min(6500,deadline-Date.now())),check.attempts);
+      const recovered=await recoverPaperAbstract(database,spaceId,candidate.storedPaperId,true,Math.max(1,Math.min(6500,deadline-Date.now())),check.attempts,candidate);
       if (recovered?.attempted_json) check.attempts.push(...parseAbstractAttempts(recovered.attempted_json));
-      if (recovered?.status === "found") improved.add(id);
+      if (recovered?.applied) improved.add(id);
+      else if (recovered?.status === "superseded") report(id,"saved_abstract","superseded");
     }
   }
   const workers=await Promise.allSettled([worker(),worker()]);
@@ -8932,7 +8948,7 @@ export async function POST(request: Request) {
         const deepCandidates = work.deepIds.map(id => byId.get(id)).filter((candidate): candidate is Candidate => Boolean(candidate));
         const enrichment = await enrichDeepReviewAbstracts(database, space.id, deepCandidates);
         work.abstractChecks=mergeAbstractChecks(work.abstractChecks,enrichment.checks);
-        const refreshedCandidates = enrichment.enriched ? await pendingCandidateQueue(database, space.id, work.candidateIds) : candidates;
+        const refreshedCandidates = enrichment.requested ? await pendingCandidateQueue(database, space.id, work.candidateIds) : candidates;
         const refreshedById = new Map(refreshedCandidates.map((candidate) => [candidate.canonicalId, candidate]));
         work.guardedFallbackIds = work.guardedFallbackIds.filter((id) => {
           const candidate = refreshedById.get(id);

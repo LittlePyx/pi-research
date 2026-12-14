@@ -2,7 +2,7 @@ import { preprintOriginStatement } from "./abstract-origin";
 import { needsAbstractRecovery, isPossiblyTruncatedAbstract, isAbstractPlaceholder } from "./abstract-integrity";
 import { publisherAbstractUrl, parsePublisherAbstract } from "./publisher-abstract";
 import { bylineSignature } from "./discovery/work-byline";
-import { reviewableAbstract } from "./discovery/abstract-audit";
+import { reviewableAbstract, queuedAbstractGuard, type AbstractSnapshot } from "./discovery/abstract-audit";
 import { openAlexTokens } from "./discovery/source-abstract";
 import { compatibleManuscriptMetadata, registeredManuscripts, selectManuscript, type AbstractIdentity } from "./discovery/preprint-abstract";
 export { matchesAbstractIdentity, type AbstractIdentity } from "./discovery/preprint-abstract";
@@ -18,7 +18,7 @@ export type AbstractAttempt = { source: string; outcome: string; retryAt?: numbe
 export function parseAbstractAttempts(value: string): AbstractAttempt[] {
   try { const rows = JSON.parse(value); return Array.isArray(rows) ? rows.map(row => typeof row === "string" ? { source: row, outcome: "unknown" } : row).filter(row => row && typeof row.source === "string" && typeof row.outcome === "string") : []; } catch { return []; }
 }
-export type Recovery = { status: string; source_url: string; retry_at: number; attempted_json: string; result_json?: string; related?: RelatedAbstract | null };
+export type Recovery = { applied?: boolean; status: string; source_url: string; retry_at: number; attempted_json: string; result_json?: string; related?: RelatedAbstract | null };
 const clean = (text: string) => publicationText(text).slice(0, 12000);
 const doiKey = (value: string) => value.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "").trim().toLowerCase();
 
@@ -161,8 +161,14 @@ export async function readAbstractRecovery(db: D1Database, spaceId: string, pape
 }
 
 // A per-paper lease complements the existing shared provider cooldowns.
-export async function recoverPaperAbstract(db: D1Database, spaceId: string, paperId: string, preprintOnly = false, budgetMs = 24000, previousAttempts: AbstractAttempt[] = []) {
-  const paper = await db.prepare(`SELECT p.doi,p.title,p.authors,p.url,i.abstract_text FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id WHERE p.id=? AND p.space_id=?`).bind(paperId, spaceId).first<AbstractIdentity & { abstract_text: string }>();
+export async function recoverPaperAbstract(db: D1Database, spaceId: string, paperId: string, preprintOnly = false, budgetMs = 24000, previousAttempts: AbstractAttempt[] = [], expected?:AbstractSnapshot): Promise<Recovery|null> {
+  const guard=expected&&queuedAbstractGuard(spaceId,expected);
+  const paper = await db.prepare(`SELECT p.doi,p.title,p.authors,p.url,i.abstract_text
+    FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id
+    WHERE p.id=? AND p.space_id=?`+(guard?" AND "+guard.sql:""))
+    .bind(paperId, spaceId,...(guard?.args||[])).first<AbstractIdentity & { abstract_text: string }>();
+  if (expected && (!paper || expected.storedPaperId!==paperId || expected.abstractText!==paper.abstract_text))
+    return {status:"superseded",source_url:"",retry_at:0,attempted_json:"[]"};
   if (!paper || !needsAbstractRecovery(paper.abstract_text)) return readAbstractRecovery(db, spaceId, paperId);
   const existing = await readAbstractRecovery(db, spaceId, paperId);
   if (existing?.status === "found" && paper.abstract_text.trim().length >= 120 && !isPossiblyTruncatedAbstract(paper.abstract_text) && !isAbstractPlaceholder(paper.abstract_text)) return existing;
@@ -214,12 +220,12 @@ export async function recoverPaperAbstract(db: D1Database, spaceId: string, pape
     analysis_source=CASE WHEN analysis_source='deepseek_rejected' AND ever_recommended=0 AND instr(screening_reason, '${ABSTRACT_BLOCK_REASON}')>0 THEN CASE WHEN analysis_model='evidence-preflight' THEN 'metadata' ELSE 'deepseek_screened' END ELSE analysis_source END,
     screening_reason=CASE WHEN analysis_source='deepseek_rejected' AND ever_recommended=0 AND instr(screening_reason, '${ABSTRACT_BLOCK_REASON}')>0 THEN '' ELSE screening_reason END,
     updated_at=CURRENT_TIMESTAMP WHERE paper_id=? AND space_id=? AND abstract_text=?
-    AND EXISTS(SELECT 1 FROM paper_abstract_recovery WHERE paper_id=? AND space_id=? AND lock_token=?)` + identityGuard)
-    .bind(result.hit.abstractText, paperId, spaceId, paper.abstract_text, paperId, spaceId, token,...identityArgs));
+    AND EXISTS(SELECT 1 FROM paper_abstract_recovery WHERE paper_id=? AND space_id=? AND lock_token=?)` + identityGuard + (guard?" AND "+guard.sql:""))
+    .bind(result.hit.abstractText, paperId, spaceId, paper.abstract_text, paperId, spaceId, token,...identityArgs,...(guard?.args||[])));
   // Only bind a successful recovery's provenance to the exact text committed above.
-  const evidenceCurrent="EXISTS(SELECT 1 FROM paper_insights WHERE paper_id=? AND space_id=? AND abstract_text=?)"+identityGuard;
-  const provenanceCurrent=improved?evidenceCurrent:"1";
-  const currentArgs=improved?[paperId,spaceId,result.hit!.abstractText,...identityArgs]:[];
+  const savedGuard=expected&&queuedAbstractGuard(spaceId,expected,improved?result.hit?.preprintUrl:undefined);
+  const evidenceCurrent="EXISTS(SELECT 1 FROM paper_insights WHERE paper_id=? AND space_id=? AND abstract_text=?)"+identityGuard+(savedGuard?" AND "+savedGuard.sql:"");
+  const currentArgs=[paperId,spaceId,improved?result.hit!.abstractText:paper.abstract_text,...identityArgs,...(savedGuard?.args||[])];
   if (improved && result.hit?.preprintUrl) {
     statements.push(db.prepare("INSERT INTO paper_publication_versions (paper_id,space_id,preprint_url) " +
       "SELECT ?,?,? WHERE " + evidenceCurrent +
@@ -230,9 +236,20 @@ export async function recoverPaperAbstract(db: D1Database, spaceId: string, pape
     const origin=await preprintOriginStatement(db,spaceId,paperId,result.hit.abstractText,result.hit.preprintUrl,token);
     if(origin)statements.push(origin);
   }
-  statements.push(db.prepare(`UPDATE paper_abstract_recovery SET status=CASE WHEN ${provenanceCurrent} THEN ? ELSE 'superseded' END,
-    source_url=CASE WHEN ${provenanceCurrent} THEN ? ELSE '' END,retry_at=?,attempted_json=?,result_json=?,lock_token=NULL,lease_until=0,updated_at=CURRENT_TIMESTAMP WHERE paper_id=? AND space_id=? AND lock_token=?`)
-    .bind(...currentArgs,status,...currentArgs,improved?result.hit!.sourceUrl:"", retryAt, JSON.stringify([...previousAttempts,...result.diagnostics, ...(isPossiblyTruncatedAbstract(paper.abstract_text) ? [{source: "saved_abstract", outcome: "legacy_truncated"}] : [])]), result.related ? JSON.stringify(result.related) : "", paperId, spaceId, token));
-  await db.batch(statements);
-  return readAbstractRecovery(db, spaceId, paperId);
+  // Empty or failed lookups can also arrive after a correction. Never put
+  // the replacement record on cooldown because the previous search failed.
+  statements.push(db.prepare(`WITH revision AS (SELECT ${evidenceCurrent} AS valid)
+    UPDATE paper_abstract_recovery SET
+      status=CASE WHEN (SELECT valid FROM revision) THEN ? ELSE 'superseded' END,
+      source_url=CASE WHEN (SELECT valid FROM revision) THEN ? ELSE '' END,
+      retry_at=CASE WHEN (SELECT valid FROM revision) THEN ? ELSE 0 END,
+      attempted_json=CASE WHEN (SELECT valid FROM revision) THEN ? ELSE '[]' END,
+      result_json=CASE WHEN (SELECT valid FROM revision) THEN ? ELSE '' END,
+      lock_token=NULL,lease_until=0,updated_at=CURRENT_TIMESTAMP
+    WHERE paper_id=? AND space_id=? AND lock_token=?`)
+    .bind(...currentArgs,status,improved?result.hit!.sourceUrl:"", retryAt, JSON.stringify([...previousAttempts,...result.diagnostics, ...(isPossiblyTruncatedAbstract(paper.abstract_text) ? [{source: "saved_abstract", outcome: "legacy_truncated"}] : [])]), result.related ? JSON.stringify(result.related) : "", paperId, spaceId, token));
+  const writes=await db.batch(statements);
+  const saved=await readAbstractRecovery(db,spaceId,paperId);
+  if (!expected || !saved) return saved;
+  return {...saved,applied:Boolean(improved && writes[0].meta.changes===1 && saved.status==="found")};
 }
