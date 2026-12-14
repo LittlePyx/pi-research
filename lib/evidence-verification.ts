@@ -1,3 +1,4 @@
+import { observationConflict } from "./discovery/observation-source.ts";
 import { nullFindingGuard } from "./discovery/null-finding.ts";
 import {isAbstractPlaceholder, isPossiblyTruncatedAbstract} from "./abstract-integrity.ts";
 import {citedResult, supportedMeasurements, supportedBilingualMeasurements} from "./discovery/claim-measurements.ts";
@@ -166,7 +167,8 @@ export function sanitizeEvidenceVerificationDraft(
     const quoteVerified = (numberedEvidence
       ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
       : !evidenceId && normalizedQuote.length >= 8 && normalizedEvidenceTexts.some(text => text.includes(normalizedQuote)))
-      && supportedMeasurements(claimExcerpt,[passage]) && !contexts.some(text => reversesFinding(claimExcerpt,[text]));
+      && supportedMeasurements(claimExcerpt,[passage]) && !contexts.some(text => reversesFinding(claimExcerpt,[text]))
+      && !observationConflict(abstractText,claimExcerpt,contexts);
     if(quoteVerified && verdict!=="unsupported") {
       const passages=citedByField.get(field)||[];
       if(!passages.includes(passage))passages.push(passage);
@@ -204,7 +206,11 @@ export function sanitizeEvidenceVerificationDraft(
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
       reversesFinding(options.factDraft?.[`${field}${lang}`] || "", citedByField.get(field) || []))
   ) : [];
-  const allFieldsCovered = uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length;
+  const simulated = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      observationConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", citedByField.get(field) || []))
+  ) : [];
+  const allFieldsCovered = uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length;
   // One grounded item never cancels an unsupported or malformed sibling,
   // even if both checks concern the same field or the list was oversized.
   const invalidChecks = submitted.length !== claimChecks.length || claimChecks.some(item => !item.grounded);
@@ -220,6 +226,7 @@ export function sanitizeEvidenceVerificationDraft(
       ...(uncoveredFields.length ? ["missing grounded coverage: " + uncoveredFields.join(", ")] : []),
       ...(ungroundedNumbers.length ? ["unsupported or inconsistent measurements in: " + ungroundedNumbers.join(", ")] : []),
       ...(reversed.length ? ["non-detection stated as a positive result in: " + reversed.join(", ")] : []),
+      ...(simulated.length ? ["simulated evidence presented as observed data in: " + simulated.join(", ")] : []),
       ...(!groundedFields.size ? ["no grounded claim checks"] : []),
       ...(invalidChecks ? ["unsupported, unlinked or incomplete claim checks"] : []),
       ...(unsupportedFields.length ? ["unsupported fields: " + unsupportedFields.join(", ")] : []),

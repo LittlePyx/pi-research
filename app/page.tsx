@@ -40,7 +40,9 @@ const firstVisitScript = `(async () => {
     const active = () => {
       try { return location.pathname === '/' && unchanged() && localStorage.getItem(key) === id; } catch { return false; }
     };
-    // Long tail only. Use the existing response, never fetch a list or post
+    // Count the navigation and runtime download toward the delay. A slow
+    // first response should not start a second wait before typing is possible.
+    // Use the existing response, never fetch a list or post
     // a draft here. These exact two DOM nodes survive client hydration.
     let draft, expired = false;
     const valid = () => active() && !location.hash && !location.search;
@@ -56,7 +58,7 @@ const firstVisitScript = `(async () => {
         draft = document.getElementById('pi-first-draft');
         if (draft) draft.hidden = false;
       } catch { /* The regular access check and retry logic own all failures. */ }
-    }, 1250);
+    }, Math.max(0, 900 - performance.now()));
     const remove = () => {
       clearTimeout(reveal);
       clearTimeout(expiry);

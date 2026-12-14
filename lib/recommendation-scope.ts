@@ -1,3 +1,4 @@
+import { observationConflict } from "./discovery/observation-source.ts";
 import { nullFindingGuard } from "./discovery/null-finding.ts";
 import { supportsApproximation } from "./discovery/approximation-result.ts";
 import { citedBlockProof } from "./discovery/algorithm-proof.ts";
@@ -244,7 +245,11 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
   const reversesFinding = nullFindingGuard(abstract);
   for (const condition of accepted) {
     const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
-    if (reversesFinding(positiveResearchScope(clauses[condition.criterion-1]), excerpts))
+    const clause = clauses[condition.criterion-1];
+    const requested = positiveResearchScope(clause);
+    if (observationConflict(abstract, requested, excerpts, clause))
+      failures.push("Criterion "+condition.criterion+": simulated inputs do not establish the requested data source");
+    if (reversesFinding(requested, excerpts))
       failures.push("Criterion "+condition.criterion+": the reported non-detection does not establish the requested positive finding");
   }
   if (positive) failures.push(...evidenceGaps(positive,accepted,units,all));
