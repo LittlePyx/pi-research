@@ -48,9 +48,9 @@ const verdict = { verdict: 'verified', coverageScore: 95, supportedFields: ['sum
     evidenceId: 'abstract-1', verdict: 'supported', reason: 'Within supplied evidence.' })), reason: 'Grounded in the supplied abstract.' };
 const response = payload => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(payload) } }],
   usage: { prompt_tokens: 20, completion_tokens: 10 } }) });
-async function verify(records, correction = false, draftFields = {}) {
+async function verify(records, correction = false, draftFields = {}, evidenceText = sentence, researchScope = "") {
   const run = load('verifyRecommendationBatch', {
-    recommendationVerificationEvidence: async () => ({ source: 'abstract', units: [{ id: 'abstract-1', text: sentence }] }),
+    recommendationVerificationEvidence: async () => ({ source: 'abstract', units: [{ id: 'abstract-1', text: evidenceText }] }),
     fetch: async () => response(correction ? { corrections: records } : { verifications: records }),
   });
   const inputReview = { ...structuredClone(review), ...draftFields };
@@ -58,7 +58,7 @@ async function verify(records, correction = false, draftFields = {}) {
   const before = structuredClone(inputReview);
   try {
     return await run({ database: {}, spaceId: 'fixture', usageDate: '2026-09-10', workspaceScope: 'fixture',
-      spaceScope: 'fixture', apiKey: 'fixture-only', candidates: [{ canonicalId: id, title: 'QA bounded estimate' }], reviews: [inputReview] });
+      spaceScope: 'fixture', researchScope, apiKey: 'fixture-only', candidates: [{ canonicalId: id, title: 'QA bounded estimate' }], reviews: [inputReview] });
   } finally { assert.deepEqual(inputReview, before); }
 }
 
@@ -270,4 +270,29 @@ test('a verified correction cannot introduce an unsupported numerical claim',asy
     summaryEn:sentence+' We observed a gain of 98%.'},verification:verdict}],true);
   assert.equal(injected.recommended,false);
   assert.equal(injected.verificationStatus,'degraded');
+});
+
+test('a null finding stays out of positive recommendations even after a cosmetic revision', async () => {
+  const finding = 'No significant evidence for Alpine oscillations was found in the joint analysis.';
+  const source = sentence + ' ' + finding;
+  const inflated = {summaryZh:review.summaryZh+'本次联合分析检出了显著的 Alpine 振荡。', summaryEn:'The analysis detected significant Alpine oscillations.'};
+  const honest = {summaryZh:review.summaryZh+'本次联合分析没有发现 Alpine 振荡的显著证据。', summaryEn:finding};
+  const audit = {...verdict,claimChecks:verdict.claimChecks.map(c => c.field !== 'summary' ? c :
+    {...c,claimExcerpt:finding,evidenceQuote:'Alpine oscillations'})};
+  const [pending] = await verify([{canonicalId:id,...audit}],false,inflated,source);
+  assert.equal(load('isPublishedRecommendation',{})(pending),false);
+  assert.equal(pending.verificationReport.correctionRequested,true);
+  assert.equal(pending.verificationStatus,'pending');
+  const correction = corrected => [{canonicalId:id,corrected,verification:audit}];
+  const [cosmetic] = await verify(correction({methodZh:review.methodZh,methodEn:review.methodEn}),true,inflated,source);
+  assert.equal(cosmetic.recommended,false);
+  assert.equal(cosmetic.verificationStatus,'degraded');
+  const [accurate] = await verify(correction(honest),true,inflated,source);
+  assert.equal(accurate.recommended,true);
+  assert.equal(accurate.verificationStatus,'revised');
+  assert.equal(accurate.summaryEn,finding);
+  const scopeChecks = [{criterion:1,verdict:'supported',evidenceId:'abstract-1',quote:'Alpine oscillations'}];
+  const [outside] = await verify([{canonicalId:id,...audit,scopeChecks}],false,honest,source,
+    'Only include papers that detect Alpine oscillations.');
+  assert.equal(outside.recommended,false);
 });

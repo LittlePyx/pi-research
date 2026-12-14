@@ -1,3 +1,4 @@
+import { nullFindingGuard } from "./discovery/null-finding.ts";
 import {isAbstractPlaceholder, isPossiblyTruncatedAbstract} from "./abstract-integrity.ts";
 import {citedResult, supportedMeasurements, supportedBilingualMeasurements} from "./discovery/claim-measurements.ts";
 
@@ -134,6 +135,10 @@ export function sanitizeEvidenceVerificationDraft(
   const contradictionRisks = textList(draft.contradictionRisks, 12);
   const supportedEvidenceIds = allowedList(draft.supportedEvidenceIds, allowedEvidenceIds, 30);
   const normalizedEvidenceTexts = (options.evidenceTexts || []).map((item) => cleanText(item, 12_000).toLowerCase()).filter(Boolean);
+  // A recommendation's units belong to one paper and may be numbered by
+  // canonical ID. Never apply a different paper's negative result across a set.
+  const abstractText = options.factDraft ? (options.evidenceTexts || []).join(" ") : "";
+  const reversesFinding = nullFindingGuard(abstractText);
   const numberedEvidence = options.evidenceById !== undefined || options.allowedEvidenceIds !== undefined;
   const submitted = Array.isArray(draft.claimChecks) ? draft.claimChecks : [];
   const citedByField = new Map<string,string[]>();
@@ -153,10 +158,15 @@ export function sanitizeEvidenceVerificationDraft(
     // A bad/missing id must not silently borrow a matching quote from another
     // source. Keep quote-only matching for unnumbered historical inputs.
     const passage = citedResult(rawIdEvidence,evidenceQuote);
+    // A legacy quote can lack a unit ID. Check its containing sentence
+    // independently in each matching source, never as one combined text.
+    const contexts = !numberedEvidence && normalizedQuote
+      ? normalizedEvidenceTexts.filter(text => text.includes(normalizedQuote)).map(text => citedResult(text,evidenceQuote))
+      : [passage];
     const quoteVerified = (numberedEvidence
       ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
       : !evidenceId && normalizedQuote.length >= 8 && normalizedEvidenceTexts.some(text => text.includes(normalizedQuote)))
-      && supportedMeasurements(claimExcerpt,[passage]);
+      && supportedMeasurements(claimExcerpt,[passage]) && !contexts.some(text => reversesFinding(claimExcerpt,[text]));
     if(quoteVerified && verdict!=="unsupported") {
       const passages=citedByField.get(field)||[];
       if(!passages.includes(passage))passages.push(passage);
@@ -190,7 +200,11 @@ export function sanitizeEvidenceVerificationDraft(
     return !supportedBilingualMeasurements(options.factDraft?.[`${field}Zh`] || "",
       options.factDraft?.[`${field}En`] || "",citedByField.get(field) || []);
   }) : [];
-  const allFieldsCovered = uncoveredFields.length === 0 && ungroundedNumbers.length === 0;
+  const reversed = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      reversesFinding(options.factDraft?.[`${field}${lang}`] || "", citedByField.get(field) || []))
+  ) : [];
+  const allFieldsCovered = uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length;
   // One grounded item never cancels an unsupported or malformed sibling,
   // even if both checks concern the same field or the list was oversized.
   const invalidChecks = submitted.length !== claimChecks.length || claimChecks.some(item => !item.grounded);
@@ -205,6 +219,7 @@ export function sanitizeEvidenceVerificationDraft(
       ...(coverageScore < minimumCoverageScore ? [`coverage ${coverageScore} below ${minimumCoverageScore}`] : []),
       ...(uncoveredFields.length ? ["missing grounded coverage: " + uncoveredFields.join(", ")] : []),
       ...(ungroundedNumbers.length ? ["unsupported or inconsistent measurements in: " + ungroundedNumbers.join(", ")] : []),
+      ...(reversed.length ? ["non-detection stated as a positive result in: " + reversed.join(", ")] : []),
       ...(!groundedFields.size ? ["no grounded claim checks"] : []),
       ...(invalidChecks ? ["unsupported, unlinked or incomplete claim checks"] : []),
       ...(unsupportedFields.length ? ["unsupported fields: " + unsupportedFields.join(", ")] : []),
