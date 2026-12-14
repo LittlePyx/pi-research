@@ -36,6 +36,78 @@ test('random perturbation is not initialization and a prior or empirical bound i
   assert.equal(assess('math',first+' '+claim,[first,claim]).passed,false,claim);
  }
 });
+
+test('a delivery region or research goal alone cannot prove achievability',()=>{
+  const link='The server broadcasts one transmission over the shared link for users with cache memory.';
+  const definition='We call a memory-load pair achievable if decoding succeeds for every demand vector.';
+  const bound='We prove a new converse bound on the optimal transmission load.';
+  const examples=[
+    definition,
+    'A memory-load pair is achievable if every demand vector can be served.',
+    'An achievable worst-case rate is defined as the maximum over all user demands.',
+    'We define an achievable worst-case delivery rate over all possible demands.',
+    'We study achievable worst-case delivery rates.',
+    'Our work concerns worst-case delivery rate bounds.',
+    'An achievable worst-case delivery rate is a number satisfying all requests.',
+    'A memory-rate pair is termed achievable provided that all demands are served.',
+    'This section presents the definition of achievable rate for all user demands.',
+    'This paper reports prior bounds for worst-case delivery.',
+    'We give the definition of the optimal worst-case transmission load.',
+    '我们研究最坏传输负载的上界。',
+    'Definition 2. A rate is said to be achievable when every demand is served.',
+    'The worst-case delivery load is upper bounded by one in the definition of achievability.',
+    'Our objective is to minimize worst-case delivery load. We prove an achievable rate for one popular request.',
+    'The goal is to prove a worst-case transmission bound. We show achievability for a single demand.',
+    'We aim to bound the peak rate. A rate of one is achievable for only one demand vector.',
+    '若能服务所有请求，则称这一内存与最坏传输负载对为可达。',
+    '最坏传输负载的可达界定义为所有请求中的最大值。',
+  ];
+  for (const claim of examples) {
+    assert.equal(assess('info',link+' '+claim,[link,claim]).passed,false,claim);
+  }
+  for (const claim of [
+    'Our scheme achieves a peak transmission rate of one for any demand vector.',
+    'We show that the following memory-load points are achievable for all demands.',
+    'We prove a worst-case rate upper bound for any cache memory size.',
+    'We derive a tighter worst-case rate bound than the existing bounds on the transmission load.',
+    'We prove the worst-case delivery rate is achievable by our placement scheme.',
+    'Theorem 2. The optimal worst-case load under uncoded placement is at most two.',
+    '我们证明该方案的最坏传输负载上界为二。',
+  ]) assert.equal(assess('info',link+' '+claim,[link,claim]).passed,true,claim);
+  assert.equal(assess('info',[link,definition,bound].join(' '),[link,definition,bound]).passed,true);
+  assert.equal(assess('info',[link,definition,bound].join(' '),[link,definition]).passed,false);
+});
+
+test('a delivery formula must be quoted at its own outcome, not a hypothesis or a delimiter',()=>{
+  const title='Coded caching with an optimal load';
+  const passage=String.raw`Theorem 1 (Optimal load for the placement) For \(N\geq K\), the optimal load-memory tradeoff points are \((M,R)=\left(i,\frac{1}{i}\right)\) for each positive index.`;
+  const rows=[
+    {id:'m',text:'The server provides the requested files to users with cache memory over one shared link.'},
+    {id:'r',text:'We call a memory-load pair achievable if decoding succeeds for every demand vector.'},
+    {id:'t',text:passage,sourceUrl:'https://arxiv.org/html/2412.01123#thm1'},
+    {id:'other',text:passage.replace('Theorem 1','Theorem 2'),sourceUrl:'https://arxiv.org/html/2412.01123#thm2'},
+  ];
+  const cite=(quote,id='t')=>({quote,evidenceId:id});
+  const setting=rows.slice(0,2).map(r=>cite(r.text,r.id));
+  const check=(additional,expected)=>{
+    const refs=[...setting,...additional];
+    for(let seed=0;seed<refs.length;seed++){
+      const [main,...additionalEvidence]=[...refs.slice(seed),...refs.slice(0,seed)];
+      const checks=requiredScopeClauses(scope.info).map((_,i)=>({criterion:i+1,verdict:'supported',...main,additionalEvidence}));
+      const r=checkScopeEvidence(scope.info,checks,rows,title);
+      assert.equal(r.checks.length,checks.length,'quotes must exist at unique locations');
+      assert.equal(r.passed,expected,JSON.stringify(additional));
+    }
+  };
+  const end=passage.indexOf('points are')+'points are'.length;
+  const left=cite(passage.slice(0,end)),right=cite(passage.slice(passage.indexOf('load-memory')));
+  check([left,right],true);
+  check([right,left],true);
+  check([left],false);
+  check([left,cite(right.quote,'other')],false);
+  check([left,cite(passage.slice(passage.indexOf('=')+1))],false);
+  for(const q of [String.raw`\(N\geq K\)`,String.raw`\left(i,\frac`,'Optimal load','points are'])check([cite(q)],false);
+});
 test('climate reconstruction dates must apply to the requested result',()=>{
  const good='Our annual tree-ring width reconstruction of summer temperature covers 880–2019 CE.';
  assert.equal(assess('climate',good).passed,true);

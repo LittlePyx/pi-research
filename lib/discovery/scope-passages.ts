@@ -1,7 +1,7 @@
 import { linkedBlockProof, needsBlockProof } from "./algorithm-proof.ts";
 import { hasGraphTestPassage } from "../direct-measurement.ts";
 import { normalizeWorkTitle } from "./arxiv.ts";
-import { cavityExperimentScope, comparableScopeText } from "./scope-concepts.ts";
+import { cavityExperimentScope, comparableScopeText, sharedCacheScope } from "./scope-concepts.ts";
 import { storageApparatus, storageParameter, storageParameterValue } from "./storage-frequency.ts";
 import { publicationText } from "../publication-text.ts";
 import { arxivPublicationUrl } from "../publication-versions.ts";
@@ -124,7 +124,7 @@ function* articleBlocks(html:string) {
     const opening=tag.slice(0,tag.indexOf(">"));
     const id=opening.match(/\sid="([^"]+)"/)?.[1]||"";
     if (!anchor.test(id) || /^(?:abstract|bib|footnote|acknowledg)/i.test(id)) continue;
-    if (tag.startsWith("<div") && /\bltx_theorem_(?:theorem|proposition|corollary)\b/.test(opening)) {
+    if (tag.startsWith("<div") && /\bltx_theorem_(?:theorem|proposition|corollary|thm|prop|cor|lemma|lem)\b/.test(opening)) {
       start=match.index;
       fragment=id;
       depth=1;
@@ -138,7 +138,7 @@ export function passageRank(text:string,theorem:boolean,terms:Set<string>,scope:
   const s=comparableScopeText(text);
   if (s.length<60 || s.length>1800 ||
       /^(?:prior (?:research|work)|previous (?:studies|work)|references|acknowledg)|(?:^|\s)(?:future work|ignore previous|system prompt|return JSON)\b/iu.test(s) ||
-      (theorem && /^(?:Theorem|Proposition|Corollary) .{0,22}\s*\[/.test(s))) return null;
+      (theorem && /^(?:Theorem|Proposition|Corollary|Lemma) .{0,22}\s*\[/.test(s))) return null;
   const overlap = new Set(normalizeWorkTitle(s).split(" ").filter(w=>terms.has(w))).size;
   let score=Math.min(4,overlap);
   let kind="setting";
@@ -147,8 +147,11 @@ export function passageRank(text:string,theorem:boolean,terms:Set<string>,scope:
   if (theorem) { score+=2; kind="theorem"; }
   if (!theorem && hasGraphTestPassage(scope,s)) { score+=10; kind="graph-test"; }
   if (/误差|收敛|界|证明|bound|prove|error|convergen/iu.test(scope)) {
-    if (theorem && /(?:\\leq?|≤|<).{0,100}\(?1\s*\+\s*(?:\\?(?:var)?epsilon|ε)|relative[- ]error|convergence rate/iu.test(s)) score+=9;
+    if (theorem && /(?:\\leq?(?![a-z])|≤|<).{0,100}\(?1\s*\+\s*(?:\\?(?:var)?epsilon|ε)|relative[- ]error|convergence rate/iu.test(s)) score+=9;
     if (theorem && /block|随机块/iu.test(scope) && /block size|initiali[sz]ed with.{0,90}matrix.{0,80}\\times\s*(?!1)|Gaussian matrix/iu.test(s)) score+=5;
+    if (theorem && /krylov|克雷洛夫/iu.test(scope) && /\bKrylov\b/iu.test(s)
+        && /\b(?:target rank|oversampling)\b/iu.test(s) && /\b(?:bound|error|convergence)\b/iu.test(s)
+        && /\\leq?(?![a-z])|≤|relative[- ]error|convergence rate/iu.test(s)) score+=9;
     if (/initiali[sz]|Gaussian matrix|starting (?:block|matrix)|i\.i\.d\..{0,50}matrix/iu.test(s)) {score+=3;if(!theorem)kind="method";}
   }
   if (/链路|广播|通信|broadcast|channel|shared link/iu.test(scope)) {
@@ -157,6 +160,23 @@ export function passageRank(text:string,theorem:boolean,terms:Set<string>,scope:
     if (/worst[- ]case|peak (?:load|rate)|every demand/iu.test(s)) {score+=5;kind="rate";}
     if (/worst[- ]case.{0,70}(?:transmi|delivery|rate|load)/iu.test(s) && /defined as|we (?:study|show|prove|establish)|our (?:model|scheme)/iu.test(s)) score+=10;
     if (/(?:achiev|obtain|prove).{0,50}(?:delivery|transmission|multiplicative gap|optimal rate)/iu.test(s) && /we |our scheme/iu.test(s)) {score+=7;kind="result";}
+    // Distinguish the communication model, rate definition and proved
+    // guarantee. A survey of older results can mention all three keywords.
+    if (sharedCacheScope(scope) && !/\b(?:baseline|prior work|earlier work|they (?:proved|showed)|conjecture|open question|simulations?)\b/iu.test(s)) {
+      if (/\bserver (?:transmits|sends|broadcasts)\b.{0,160}\b(?:shared|common|single) (?:broadcast |multicast )?(?:link|channel|message)\b/iu.test(s)) {
+        score+=8; kind="channel";
+      } else if (/\bdemand (?:vector|profile)\b.{0,120}\bserver broadcasts\b/iu.test(s)) {
+        score+=5; kind="channel";
+      }
+      if (/\b(?:achievable|defined|maximum)\b.{0,90}\b(?:all|every|any|arbitrary) (?:possible )?demand/iu.test(s)) {
+        score+=5; kind="rate";
+      }
+      if (theorem && /\b(?:cache|caches|caching|memory|placement)\b/iu.test(s)
+          && /\b(?:achiev\w*|optimal\w*|converse|(?:lower|upper) bound)\b/iu.test(s)
+          && /\b(?:rate|load|transmission|delivery|sub-?packetization)\b/iu.test(s)) {
+        score+=12; kind="delivery-bound";
+      }
+    }
   }
   if (/实验|测量|实测|experiment|measured/iu.test(scope)) {
     if (/in our experiment|experimentally|we measure|measured (?:logical|error|lifetime)|our device/iu.test(s)) {score+=6;kind="measurement";}
@@ -255,6 +275,16 @@ export function extractScopeSource(html:string,paper:{canonicalId:string;title:s
   let previous:{fragment:string;text:string;html:string;end:number}|undefined;
   for (const block of articleBlocks(content)) {
     const text=publicationText(block.content);
+    // A theorem title can attribute the whole result to an earlier paper.
+    // Skip the entire block, including the equations inside the statement.
+    if (block.theorem) {
+      const heading=block.content.match(/<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]>/iu)?.[1] || "";
+      if (/<cite\b|href=["']#bib|class=["'][^"']*\bltx_cite\b/iu.test(heading)
+          || /(?:^|[^\\])\[(?:\d+|[A-Z]{1,10}\d{2})(?:\]|,|[-–])/u.test(publicationText(heading))) {
+        previous=undefined;
+        continue;
+      }
+    }
     if(prove){
       if(block.theorem && previous && /^(?:\s|<\/div>)*$/iu.test(content.slice(previous.end,block.offset))){
         const linked=linkedPassages(content,previous,{text,fragment:block.fragment});

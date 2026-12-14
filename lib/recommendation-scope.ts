@@ -57,16 +57,35 @@ function supportsCavityExperiment(scope:string,facts:string,abstract:string,stor
     /logical (?:qubit|state|error|lifetime)|encoded (?:qubit|state)|逻辑(?:量子)?(?:比特|态|错误|寿命)/iu.test(measured);
 }
 
+// Metric definitions can identify which load was measured. They cannot on
+// their own establish an achievable scheme or a converse.
+function reportsDeliveryResult(text:string) {
+  const definition = /\b(?:we (?:call|define|say that)|(?:is|are) (?:called|said to be|termed|defined (?:as|by))|(?:achievable|attainable) (?:if|when|whenever|provided|iff)|definition of)\b|定义为|称.{0,28}为可达/iu;
+  const restricted = /\b(?:only (?:for )?(?:a )?(?:single|particular|fixed|one)|(?:for|on) (?:only )?(?:one|a single|a particular|a fixed)(?: (?:very )?popular)?) (?:request|demand)\b|仅(?:限|针对|对).{0,10}(?:单个|一种|特定)(?:请求|需求)/iu;
+  const background = /\b(?:prior|previous|existing|earlier|known) (?:achievable |converse |worst-case |delivery |rate )*(?:bounds?|results?|guarantees?)\b|已有(?:结论|结果|上界|下界)/iu;
+  if (definition.test(text) || restricted.test(text) || background.test(text.split(/\b(?:than|compared (?:to|with))\b/iu)[0])) return false;
+  const asserted = /\b(?:prov(?:e[sd]?|ing)|deriv(?:e[sd]?|ing)|obtain(?:s|ed|ing)?|establish(?:es|ed|ing)?|demonstrate[sd]?|show(?:s|n)?|attain(?:s|ed)?|achiev(?:e[sd]?|ing)|matches?|we (?:present|give|provide|propose))\b|(?:证明|导出|给出|实现|达到了?|建立|得到)/iu;
+  const quantitative = /\b(?:at most|at least|within a (?:constant |multiplicative )?factor|(?:is|are) (?:upper |lower )?bounded|(?:rate|load|bound) (?:equals?|holds?|is \d)|must satisfy|(?:is|are) achievable (?:for|by|under)|(?:upper|lower) bound holds)\b|(?:至多|至少|不超过|不低于|界为)/iu;
+  // Theorem labels and assumptions such as N ≥ K do not state an outcome.
+  // Only a complete expression *after* the claimed quantity counts on its own.
+  const expression = /\b(?:load|rate|trade[- ]?off|bound)(?:[- ]memory)?(?: trade[- ]?off)?(?: points?)?\s+(?:is|are|equals?)\s+\\\(([\s\S]{1,450}?)\\\)/iu.exec(text)?.[1];
+  const equation = expression && /(?:[=≤≥]|\\(?:leq?|geq?)\b)\s*[^=\s]/u.test(expression);
+  return asserted.test(text) || quantitative.test(text) || Boolean(equation);
+}
+
+const deliveryGoal = /\b(?:(?:goal|aim|objective|purpose) (?:is|was) to|(?:aims?|seek|seeks|wish|want) to|we ask whether)\b|目标是|旨在|希望(?:证明|求得)/iu;
+
 function supportsSharedDelivery(facts:string,criterion?:string) {
   const current=sentences(facts).filter(usesMethod).join(". ");
   const linkStatements=current.split(/\b(?:instead of|rather than|without|not|no)\s+(?=(?:one |a |the )?(?:common|shared|single) (?:broadcast |multicast )?(?:link|channel))|(?:并非|而非|不含|没有)(?=一条|共享)/iu)[0];
   const link=/(?:common|shared|single|one|same) (?:noiseless |error-free |broadcast |multicast |shared ){0,3}(?:link|message|channel|broadcast)|(?:server|transmitter) (?:sends|broadcasts) (?:one|a single|a common)|(?:let .{1,44}denote the broadcast.{0,100}the server uses a delivery function)|共享(?:广播)?(?:链路|信道)|一条广播/iu.test(linkStatements);
-  const eligible=comparableScopeText(facts).split(/[;；。!?！？]|\.(?=\s|$)/u).map(currentClaim)
-    .filter(s=>established(s) && !/\b(?:average|empirical|simulation\w*|no bound|no guarantee|without (?:a |any )?(?:bound|proof|guarantee)|(?:was|is|has been) (?:shown|proved|established) in|known to|do(?:es)? not (?:provide|prove|establish|achieve)|left open)\b|\bexpected (?:delivery |transmission )?(?:load|rate)|平均|仿真|已有研究/iu.test(s));
-  const result=eligible.some(s=>!/\b(?:experiments?|simulations?|numerical (?:results|studies)|data) (?:suggest|indicate|support)|(?:数值结果|实验)表明/iu.test(s) &&
+  const eligible=comparableScopeText(facts).split(/[;；。!?！？]|\.(?=\s|$)/u).map(s=>currentClaim(s.trim()))
+    .filter(s=>established(s) && !deliveryGoal.test(s) && !/\b(?:average|empirical|simulation\w*|no bound|no guarantee|without (?:a |any )?(?:bound|proof|guarantee)|(?:was|is|has been) (?:shown|proved|established) in|known to|do(?:es)? not (?:provide|prove|establish|achieve)|left open)\b|\bexpected (?:delivery |transmission )?(?:load|rate)|平均|仿真|已有研究/iu.test(s));
+  const result=eligible.some(s=>reportsDeliveryResult(s) &&
+    !/\b(?:experiments?|simulations?|numerical (?:results|studies)|data) (?:suggest|indicate|support)|(?:数值结果|实验)表明/iu.test(s) &&
     /(?:achiev|bound|converse|order[- ]optimal|optimal (?:scheme|rate|load)|at most|at least|可达|上界|下界|逆界)/iu.test(s) &&
     /(?:\brate\b|load|delivery|trade[- ]?off|scheme|传输|负载|速率|方案)/iu.test(s) &&
-    !/cache (?:at most|at least) .{0,20}files|(?:goal|objective) is to|aims? (?:at|to)|remain(?:s)? (?:open|unknown)/iu.test(s));
+    !/cache (?:at most|at least) .{0,20}files|aims? at|remain(?:s)? (?:open|unknown)/iu.test(s));
   const bound=result && eligible.some(s=>worstCaseEvidence(s) && /rate|load|delivery|transmission|transmitted (?:files|packets|bits)|demand|负载|速率|传输/iu.test(s));
   if (criterion) return (!sharedLinkScope(criterion)||link) && (!worstCaseEvidence(criterion)||bound);
   return link && bound &&
@@ -91,12 +110,13 @@ function checkedCitation(value:unknown,units:EvidenceUnit[]):Citation|null {
 
 // Abstract units are transport chunks of up to 900 characters. A quote in the
 // first sentence cannot stand for a result several sentences further down.
+const formalStatement=/^(?:Theorem|Corollary|Proposition|Lemma)\s/iu;
 function citedSentence(citation:Citation,units:EvidenceUnit[]) {
   const unit=units.find(u=>u.id===citation.evidenceId)!;
   // Do not grant an entire theorem for a short quote. Restrict it to the
   // sentence it actually anchors and an immediately adjacent display.
-  if (unit.sourceUrl && /^(?:Theorem|Corollary|Proposition)\s/iu.test(unit.text)) {
-    if (!/\\leq?|\\(?:var)?epsilon|\\times|bound|guarantee|converg|initiali[sz]|with probability/iu.test(citation.quote))
+  if (unit.sourceUrl && formalStatement.test(unit.text)) {
+    if (!/\\(?:leq?|(?:var)?epsilon|times)(?![a-z])|bound|guarantee|converg|initiali[sz]|with probability/iu.test(citation.quote))
       return citation.quote;
     const offset=unit.text.indexOf(citation.quote);
     const before=unit.text.slice(0,offset).split(/(?<!\bi\.i\.d)\.(?=\s|$)/iu).at(-1) || "";
@@ -113,6 +133,38 @@ function citedSentence(citation:Citation,units:EvidenceUnit[]) {
   return left+ citation.quote +right;
 }
 
+// Never expand a parameter or a TeX token into a delivery theorem. Long
+// statements may need two quotes. Restore only covered, contiguous text
+// from the same formal unit, regardless of the order supplied by a reviewer.
+function deliveryExcerpts(citations:Citation[],units:EvidenceUnit[]) {
+  const statements:string[]=[];
+  const blocks=new Map<string,{start:number;end:number}[]>();
+  for (const c of citations) {
+    const unit=units.find(u=>u.id===c.evidenceId)!;
+    if (!unit.sourceUrl || !formalStatement.test(unit.text)) {
+      statements.push(citedSentence(c,units));
+      continue;
+    }
+    const start=unit.text.indexOf(c.quote);
+    const ranges=blocks.get(unit.id) || [];
+    ranges.push({start,end:start+c.quote.length});
+    blocks.set(unit.id,ranges);
+  }
+  for(const [id,ranges] of blocks) {
+    const text=units.find(u=>u.id===id)!.text;
+    let begin=0,end=0;
+    for(const r of ranges.sort((a,b)=>a.start-b.start)) {
+      if(r.start>end) {
+        if(end) statements.push(text.slice(begin,end));
+        begin=r.start;
+      }
+      end=Math.max(end,r.end);
+    }
+    statements.push(text.slice(begin,end));
+  }
+  return statements;
+}
+
 type CheckedCondition = Citation & {criterion:number;additionalEvidence?:Citation[]};
 
 // Apply the same tests to the whole request and to each numbered
@@ -121,7 +173,8 @@ function evidenceGaps(scope:string,checks:CheckedCondition[],units:EvidenceUnit[
   const failures:string[]=[];
   const positive=criterion || scope;
   const citations=checks.flatMap(c=>[c,...(c.additionalEvidence || [])]);
-  const facts=comparableScopeText([...new Set(citations.map(c=>citedSentence(c,units)))].join(". "));
+  const excerpts=sharedCacheScope(scope) ? deliveryExcerpts(citations,units) : citations.map(c=>citedSentence(c,units));
+  const facts=comparableScopeText([...new Set(excerpts)].join(". "));
   if (/krylov|克雷洛夫/iu.test(scope)) {
     const linked=citedBlockProof(scope,units,citations);
     if (linked?.invalid) failures.push("The cited algorithm and its bound do not establish this request");

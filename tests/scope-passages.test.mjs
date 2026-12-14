@@ -246,3 +246,45 @@ test('only a separate dedication with matching converter identity can be exclude
   assert.equal(attempted.units.length,0);
  }
 });
+
+test('preserves proof blocks from abbreviated LaTeXML environments and rejects attributed ones',()=>{
+  const question='Find a block Krylov low-rank method with a convergence bound.';
+  const paper={canonicalId:'arxiv:2412.01123',title};
+  for (const [kind,label] of [['thm','Theorem'],['prop','Proposition'],['lem','Lemma'],['lemma','Lemma'],['cor','Corollary']]) {
+    const article=(ref='')=>'<article class="ltx_document"><h1>'+title+'</h1>'+
+      '<div class="ltx_theorem ltx_theorem_'+kind+'" id="thm9">'+
+      '<h6>'+label+' 9. '+ref+'</h6><div id="thm9.p1"><p class="ltx_p" id="thm9.p1.1">Let the starting block for our block Krylov method be Gaussian with positive oversampling and target rank k.</p></div>'+
+      '<div id="thm9.p2"><p class="ltx_p" id="thm9.p2.1">With this rank and depth, the relative error is at most two.</p></div></div></article>';
+    const source=extractScopeSource(article(),paper,documentUrl,question);
+    assert.equal(source.units.length,1,kind);
+    assert.equal(source.units[0].sourceUrl,documentUrl+'#thm9');
+    assert.ok(source.units[0].text.startsWith(label+' 9.'));
+    assert.match(source.units[0].text,/oversampling.*relative error/);
+    assert.equal(extractScopeSource(article('[12, Theorem 4]'),paper,documentUrl,question).units.length,0);
+    for (const ref of [
+      '(Achievable transmission rates under the original system model [12])',
+      '(Improved estimates using a previously described construction <cite>[ABC19]</cite>)',
+      '(Bounds for the randomized iteration from <a href="#bib.assignment">earlier authors</a>)',
+    ]) assert.equal(extractScopeSource(article(ref),paper,documentUrl,question).units.length,0);
+    const tooLong=article().replace('positive oversampling','assumption '.repeat(250));
+    assert.equal(extractScopeSource(tooLong,paper,documentUrl,question).units.length,0);
+  }
+});
+
+test('explicit shared channel, rate and theorem outrank generic delivery discussion',()=>{
+  const scope='Find a coded caching scheme for users on a shared broadcast link with a proven worst-case load bound.';
+  const heading='Coded caching with shared memory and delivery constraints';
+  const blocks=[
+    'We study coded caching and show how delivery over a noiseless channel compares to previous broadcast systems.',
+    'In the introduction we establish context for coded caching memory and an achievable transmission load.',
+    'In the delivery phase the server broadcasts the message on a single shared link to users with cache memory.',
+    'A memory-load pair is achievable if each user decodes correctly for every demand vector. The worst-case load is defined as the maximum rate.',
+  ];
+  const doc='<article class="ltx_document"><h1>'+heading+'</h1>'+
+    blocks.map((text,i)=>'<p class="ltx_p" id="p'+i+'">'+text+'</p>').join('')+
+    '<div class="ltx_theorem ltx_theorem_thm" id="t1"><h6>Theorem 1.</h6>'+
+    '<p class="ltx_p" id="t1.a">For fixed placement the optimal worst-case load-memory tradeoff points are given by this formula.</p></div></article>';
+  const source=extractScopeSource(doc,{title:heading,canonicalId:'arxiv:2412.01123'},documentUrl,scope);
+  assert.deepEqual(source.units.map(u=>u.sourceUrl.split('#')[1]).sort(),['p2','p3','t1']);
+  assert.deepEqual(parseScopeSources([source])[0].units,source.units);
+});
