@@ -46,7 +46,7 @@ import { matchScreeningRecords } from "../../../lib/screening-identity.mjs";
 import { canonicalResponseId, uniqueCanonicalResponses } from "../../../lib/canonical-response.mjs";
 import { traceReviewQueue, traceReviewOutcome, traceReviewEvent, traceVerificationResponse, traceReviewPersistenceFailure } from "../../../lib/review-progress-trace.mjs";
 import { researchGapQuestion } from "../../../lib/research-gap-scope.mjs";
-import { createFirstArrivalQueue, firstArrivalPriority, shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence";
+import { createFirstArrivalQueue, firstArrivalPriority, orderReportedMeasurements, shortlistByQueryEvidence } from "../../../lib/discovery/query-evidence";
 import { compareBulletinReviews, recentInEdition } from "../../../lib/bulletin-freshness";
 import { arxivIdFromUrl, alternativeArxivQuery, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
@@ -4950,7 +4950,7 @@ function selectHorizonScreeningCandidates(candidates: Candidate[], limit: number
   // When the current window overflows, let direct findings compete with
   // longer abstracts and more cited papers. Balance directions afterwards.
   if (focus?.queries.length && candidates.length > limit) {
-    const fit = firstArrivalPriority(focus.scope, focus.queries);
+    const fit = firstArrivalPriority(focus.scope, focus.queries, "selection");
     const direct = ranked.filter(c => c.abstractText.trim().length >= 120)
       .map(c => ({c, match:fit(c)})).filter(row => row.match.direct)
       .sort((a,b) => b.match.score - a.match.score)
@@ -4967,7 +4967,8 @@ function selectHorizonScreeningCandidates(candidates: Candidate[], limit: number
   const seeded = [...primary, ...selectBalancedByGroup(evidenceGaps, candidateDirectionKey, evidenceGapLimit)];
   const seededIds = new Set(seeded.map((candidate) => candidate.canonicalId));
   const remaining = ranked.filter((candidate) => !seededIds.has(candidate.canonicalId));
-  return [...seeded, ...selectBalancedByGroup(remaining, candidateDirectionKey, Math.max(0, limit - seeded.length))];
+  const selected = [...seeded, ...selectBalancedByGroup(remaining, candidateDirectionKey, Math.max(0, limit - seeded.length))];
+  return focus?.queries.length ? orderReportedMeasurements(selected,focus.scope,focus.queries,candidateDirectionKey) : selected;
 }
 
 function researchLeadLane(candidate: Candidate) {
@@ -5008,7 +5009,7 @@ function selectFreshLaneScreeningCandidates(candidates: Candidate[], limit: numb
   const reservedIds = new Set(routeCandidates.map((candidate) => candidate.canonicalId));
   const ranked = candidates.filter(candidate => !reservedIds.has(candidate.canonicalId))
     .sort((left, right) => candidateScreeningPriority(right) - candidateScreeningPriority(left));
-  const fit = firstArrivalPriority(scope, queries);
+  const fit = firstArrivalPriority(scope, queries, "selection");
   const matches = shortlistByQueryEvidence(ranked, queries, ranked.length).map(candidate => ({candidate, fit:fit(candidate)}))
     .sort((a, b) => Number(b.fit.direct) - Number(a.fit.direct) || (a.fit.direct ? b.fit.score - a.fit.score : 0))
     .slice(0, Math.min(Math.ceil(limit / 2), limit - routeCandidates.length)).map(hit => hit.candidate);
@@ -5017,7 +5018,8 @@ function selectFreshLaneScreeningCandidates(candidates: Candidate[], limit: numb
     candidates.filter((candidate) => !reservedIds.has(candidate.canonicalId)),
     Math.max(0, limit - reservedIds.size),
   );
-  return [...routeCandidates, ...matches, ...fill].slice(0, limit);
+  const papers = orderReportedMeasurements([...matches,...fill],scope,queries,candidateDirectionKey);
+  return [...routeCandidates, ...papers].slice(0, limit);
 }
 
 function selectUnseenReviewBatch(candidates: Candidate[]) {

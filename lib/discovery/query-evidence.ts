@@ -1,3 +1,5 @@
+import { deniedRequestedFinding } from "./null-finding.ts";
+import { describesWorkOfOthers, measurementCapability, ownMeasurement, requestsMeasurement } from "./measurement-results.ts";
 import { isAbstractPlaceholder, isPossiblyTruncatedAbstract } from "../abstract-integrity.ts";
 import { reviewableAbstract } from "./abstract-audit.ts";
 import { positiveResearchScope } from "./scope-language.ts";
@@ -90,9 +92,16 @@ function scoreDefinedTerms(
   return support;
 }
 
+function unreportedMeasurement(scope:string) {
+  const denied = deniedRequestedFinding(scope);
+  return (sentence:string) => measurementCapability(sentence) || describesWorkOfOthers(sentence) || denied(sentence);
+}
+
 // Use the paper's own completed findings for priority. These scores schedule review only.
-export function firstArrivalPriority(scope: string, queries: string[]) {
+export function firstArrivalPriority(scope: string, queries: string[], purpose: "selection" | "review" = "review") {
   const positiveScope = positiveResearchScope(scope);
+  const observations = purpose === "review" && requestsMeasurement(positiveScope);
+  const unreported = observations ? unreportedMeasurement(positiveScope) : undefined;
   const coverage = queryEvidenceScorer(queries);
   const topics = queries.map(words).filter(group => group.length >= 3);
   const focusTerms = words(positiveScope);
@@ -109,6 +118,7 @@ export function firstArrivalPriority(scope: string, queries: string[]) {
     const usedAcronyms = new Set((article.match(/\b[A-Za-z][A-Za-z0-9]{1,7}\b/g) || []).map(term => term.toLowerCase()));
     const sections = candidate.abstractText.split(/(?<=[.!?。；;])\s+(?=[A-Z(])|[。；]/);
     const concrete = sections.filter(sentence =>
+      !unreported?.(sentence) &&
       !/\b(?:future|could|can be used|aim to|plan to|potential to|candidates? for|needed to|did not measure|did not use|did not observe|were not measured)\b/i.test(sentence) &&
       /\b(?:measur(?:e|ed)|quantif(?:y|ied)|estim(?:ate|ated)|determin(?:e|ed)|confirm(?:ed)?|prov(?:e|ed)|demonstrat(?:e|ed)|establish(?:ed)?|deriv(?:e|ed)|observ(?:e|ed)|obtain(?:ed)?|show(?:ed)?|found|find|yield(?:ed)?|achiev(?:e|ed)|reveal(?:ed)?|detect(?:ed)?|report(?:ed)?|reduc(?:e|ed)|increas(?:e|ed)|decreas(?:e|ed))\b|\d\s*(?:±|%|\^\s*[+-])|(?:测得|证实|证明|验证了|观察到|结果表明)/i.test(sentence)
     );
@@ -123,13 +133,54 @@ export function firstArrivalPriority(scope: string, queries: string[]) {
       .sort((a, b) => b.coverage - a.coverage)[0];
     const bestStatement = best?.coverage || 0;
     const specificity = focus(findings);
+    // A measurement of an unrelated quantity in the same abstract cannot
+    // justify moving a paper forward. Use literal terms from ONE query.
+    const reported = observations && concrete.some(sentence => {
+      if (!ownMeasurement(sentence)) return false;
+      const terms = new Set(words(sentence));
+      return topics.some(group => group.filter(term => terms.has(term)).length >= 2);
+    });
     return {
       direct: concrete.length > 0 && overall >= 0.5 && support >= 0.55 &&
         (!abbreviations.length || abbreviations.some(term => usedAcronyms.has(term.toLowerCase()))),
+      ...(observations ? {reported} : {}),
       score: 4 * support + 2 * bestStatement + specificity + overall,
       evidence: best?.sentence || "",
     };
   };
+}
+
+// Keep all selected papers and each direction's positions. Swap only a
+// misleading lead for a direct observation within that same direction.
+// Reserved routes, verification and abstract recovery keep their slots.
+export function orderReportedMeasurements<T extends {title:string; abstractText:string}>(
+  selected:T[], scope:string, queries:string[], direction:(paper:T)=>string,
+) {
+  if (selected.length < 2 || queries.length === 0) return selected;
+  const focus = positiveResearchScope(scope);
+  if (!requestsMeasurement(focus)) return selected;
+  const unreported = unreportedMeasurement(focus);
+  const assess = firstArrivalPriority(scope,queries);
+  const coverage = firstArrivalPriority(scope,queries,"selection");
+  const first = new Map<string,number>();
+  const ordered = selected.slice();
+  selected.forEach((paper,index) => {
+    if (!reviewableAbstract(paper.abstractText)) return;
+    const key = direction(paper);
+    const lead = first.get(key);
+    if (lead === undefined) {
+      const {evidence} = coverage(paper);
+      first.set(key, unreported(evidence) ? index : -1);
+    } else if (lead >= 0) {
+      const match = assess(paper);
+      if (match.direct && match.reported) {
+        ordered[lead] = paper;
+        ordered[index] = selected[lead];
+        first.set(key,-1);
+      }
+    }
+  });
+  return ordered;
 }
 
 export function createFirstArrivalQueue<T>(

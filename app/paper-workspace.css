@@ -293,6 +293,13 @@
 .pi-paper-abstract .pi-source-figures-link:hover { text-decoration:underline; }
 .pi-paper-abstract:has(.pi-source-figures-link) > h2 + * { clear:both; }
 #pi-import-figures { scroll-margin-top:80px; }
+/* If the link was pressed before the gallery arrived, the browser may
+   otherwise run out of scroll range at the small lookup message. Reserve
+   space now instead of scrolling again after the reader has moved on. */
+#pi-import-figures[data-jumped]:is(:empty,:has(> .pi-deferred-surface, [data-status="loading"], .pi-poster-figure > button[aria-busy=true]:not([inert] *))) {
+  min-block-size:min(100svh - 84px, clamp(155px,38vw,390px) + 300px);
+  align-content:start;
+}
 #pi-import-figures:focus-visible { outline:2px solid #23609c; outline-offset:3px; }
 /* Do not move the target out from underneath a press as the text loads.
    Users can still jump directly to the pictures via the focused region. */

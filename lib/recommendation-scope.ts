@@ -248,7 +248,7 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
     const clause = clauses[condition.criterion-1];
     const requested = positiveResearchScope(clause);
     if (observationConflict(abstract, requested, excerpts, clause))
-      failures.push("Criterion "+condition.criterion+": simulated inputs do not establish the requested data source");
+      failures.push("Criterion "+condition.criterion+": simulated data or a possible measurement cannot establish the requested observation");
     if (reversesFinding(requested, excerpts))
       failures.push("Criterion "+condition.criterion+": the reported non-detection does not establish the requested positive finding");
   }

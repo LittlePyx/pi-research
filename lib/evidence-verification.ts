@@ -135,7 +135,7 @@ export function sanitizeEvidenceVerificationDraft(
   const overstatements = textList(draft.overstatements, 12);
   const contradictionRisks = textList(draft.contradictionRisks, 12);
   const supportedEvidenceIds = allowedList(draft.supportedEvidenceIds, allowedEvidenceIds, 30);
-  const normalizedEvidenceTexts = (options.evidenceTexts || []).map((item) => cleanText(item, 12_000).toLowerCase()).filter(Boolean);
+  const evidenceTexts = (options.evidenceTexts || []).map(item => cleanText(item, 12_000)).filter(Boolean);
   // A recommendation's units belong to one paper and may be numbered by
   // canonical ID. Never apply a different paper's negative result across a set.
   const abstractText = options.factDraft ? (options.evidenceTexts || []).join(" ") : "";
@@ -162,11 +162,11 @@ export function sanitizeEvidenceVerificationDraft(
     // A legacy quote can lack a unit ID. Check its containing sentence
     // independently in each matching source, never as one combined text.
     const contexts = !numberedEvidence && normalizedQuote
-      ? normalizedEvidenceTexts.filter(text => text.includes(normalizedQuote)).map(text => citedResult(text,evidenceQuote))
+      ? evidenceTexts.filter(text => text.toLowerCase().includes(normalizedQuote)).map(text => citedResult(text,evidenceQuote))
       : [passage];
     const quoteVerified = (numberedEvidence
       ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
-      : !evidenceId && normalizedQuote.length >= 8 && normalizedEvidenceTexts.some(text => text.includes(normalizedQuote)))
+      : !evidenceId && normalizedQuote.length >= 8 && contexts.length > 0)
       && supportedMeasurements(claimExcerpt,[passage]) && !contexts.some(text => reversesFinding(claimExcerpt,[text]))
       && !observationConflict(abstractText,claimExcerpt,contexts);
     if(quoteVerified && verdict!=="unsupported") {
@@ -226,7 +226,7 @@ export function sanitizeEvidenceVerificationDraft(
       ...(uncoveredFields.length ? ["missing grounded coverage: " + uncoveredFields.join(", ")] : []),
       ...(ungroundedNumbers.length ? ["unsupported or inconsistent measurements in: " + ungroundedNumbers.join(", ")] : []),
       ...(reversed.length ? ["non-detection stated as a positive result in: " + reversed.join(", ")] : []),
-      ...(simulated.length ? ["simulated evidence presented as observed data in: " + simulated.join(", ")] : []),
+      ...(simulated.length ? ["simulated evidence or measurement capability presented as observed data in: " + simulated.join(", ")] : []),
       ...(!groundedFields.size ? ["no grounded claim checks"] : []),
       ...(invalidChecks ? ["unsupported, unlinked or incomplete claim checks"] : []),
       ...(unsupportedFields.length ? ["unsupported fields: " + unsupportedFields.join(", ")] : []),

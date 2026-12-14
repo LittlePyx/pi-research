@@ -1,3 +1,4 @@
+import { measurementCapability, requestsMeasurement } from "./measurement-results.ts";
 import { citedResult } from "./claim-measurements.ts";
 
 // A measurement can be quite precise and still be measured on a mock.
@@ -60,7 +61,14 @@ export function observationConflict(document:string, claim:string, citations:str
   // A standalone exclusion is removed from positiveResearchScope. It still
   // has to cite material other than an explicitly simulated measurement.
   const disallow = /^(?:排除|不接受|不要|剔除)(?:仅使用|仅有|纯)?(?:仿真|模拟|合成数据)|^(?:exclude|avoid|do not include|no) (?:purely |only )?(?:simulations?\b|(?:simulated|synthetic|mock) (?:data(?:sets?)?|studies|measurements?|observations?)\b)/iu;
-  if (!citations.length || !(claim && assertsObservation(claim) || !claim && disallow.test(exclusion))) return false;
+  if (!citations.length) return false;
+  const observedClaim = !!claim && assertsObservation(claim);
+  // A capability or prerequisite alone cannot establish a completed result.
+  // Keep requests for a design, a forecast or feasibility independent.
+  if ((observedClaim || requestsMeasurement(claim)) && !measurementCapability(claim) &&
+      !/\b(?:would|will|hypothetical|proposed|plans? to|forecasts?|not yet|not (?:observed|measured|detected)|how to|could|whether)\b|计划|拟测|能否|如何|有待|预计|尚未|未曾|是否/iu.test(claim) &&
+      citations.every(c=>c.trim() && measurementCapability(citedResult(document,c.trim())))) return true;
+  if (!observedClaim && (claim || !disallow.test(exclusion))) return false;
   return citations.some(c => {
     // A faithful quote describing both steps does not transfer the outcome
     // of one step to the other. A shortened claim still requires checking.

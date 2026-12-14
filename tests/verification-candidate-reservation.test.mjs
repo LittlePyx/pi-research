@@ -5,7 +5,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { selectBalancedByGroup, selectAgedProvenanceFairCandidates } from '../lib/discovery/candidate-selection.mjs';
 import { isMonitorRouteProvenance, monitorRouteOriginKind } from '../lib/monitor-route-planning.ts';
-import { firstArrivalPriority } from '../lib/discovery/query-evidence.ts';
+import { firstArrivalPriority, orderReportedMeasurements } from '../lib/discovery/query-evidence.ts';
 
 const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
@@ -15,7 +15,7 @@ const constants = ['GENERIC_TERMS', 'HORIZON_REVIEW_LIMITS', 'VERIFICATION_BATCH
 const declarations = [...functions.map(name => ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === name)),
   ...constants.map(name => ast.statements.find(n => ts.isVariableStatement(n) && n.declarationList.declarations.some(d => d.name.getText(ast) === name)))];
 assert.ok(declarations.every(Boolean));
-const deps = { publicationText, selectBalancedByGroup, selectAgedProvenanceFairCandidates, isMonitorRouteProvenance, monitorRouteOriginKind, firstArrivalPriority };
+const deps = { publicationText, selectBalancedByGroup, selectAgedProvenanceFairCandidates, isMonitorRouteProvenance, monitorRouteOriginKind, firstArrivalPriority, orderReportedMeasurements };
 const compiled = ts.transpileModule(declarations.map(n => n.getText(ast)).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const select = new Function(...Object.keys(deps), compiled + '; return selectCurrentAndBacklogReviewBatch;')(...Object.values(deps));
 function candidate(id, horizon, pending = false, route = false) {

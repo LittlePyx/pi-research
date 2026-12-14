@@ -204,6 +204,64 @@ for(const slow of ['figures','source'])test('an imported paper leads with its ab
  }finally{release()}
 });
 
+
+test('jumping before the gallery arrives keeps loading, retry and the original image in view',async({page,isMobile},testInfo)=>{
+ if(isMobile)await page.setViewportSize({width:320,height:720});
+ const gallery=Promise.withResolvers(),image=Promise.withResolvers();
+ const figure=label=>({label,caption:'Measured levels across the catchment.',
+   url:'https://figures.example.test/'+label+'.svg',sourceUrl:'https://doi.org/10.5555/manual.001#figure-'+label});
+ const source='The experiment reduces estimation error for all three cases. '.repeat(22);
+ let requests=0;
+ await page.route(url=>url.pathname==='/api/paper-reading',r=>r.fulfill({json:{paper:{abstractText:source,analysisSource:'library'},recovery:null}}));
+ await page.route(url=>url.pathname==='/api/paper-figure',async route=>{
+   await gallery.promise;
+   await route.fulfill({json:{status:'available',figure:figure('1'),moreFigures:[figure('2'),figure('3')]}});
+ });
+ await page.route(url=>url.hostname==='figures.example.test',async route=>{
+   requests++;
+   if(!new URL(route.request().url()).searchParams.has('pi-figure-retry'))await image.promise;
+   await route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rect width="480" height="240" fill="teal"/></svg>'}).catch(()=>{});
+ });
+ try{
+   await page.goto('/__acceptance/empty-library');
+   await button(page,'添加论文').click();
+   const add=panel(page), field=add.getByRole('textbox');
+   await field.fill('10.5555/manual.001');
+   await field.press('Enter');
+   await button(add,'保存并阅读').click();
+   const body=page.locator('.pi-paper-abstract'),target=page.locator('#pi-import-figures');
+   await expect(body).toContainText('estimation error');
+   await button(body,'图表').click();
+   await expect(target).toBeFocused();
+   gallery.resolve();
+   const current=target.locator('.pi-figure-slide').first();
+   const retry=button(current,'重新加载未完成的图片');
+   const state=current.getByText(/正在载入原图/);
+   const bounds=loc=>loc.evaluate(el=>{
+     const r=el.getBoundingClientRect();
+     return {top:Math.round(r.top),bottom:Math.round(r.bottom),height:innerHeight};
+   });
+   await expect(state).toBeVisible();
+   const wait=await bounds(state);
+   await expect(retry).toBeVisible();
+   const slow=await bounds(retry);
+   console.log('figure position',JSON.stringify({wait,slow}));
+   await page.screenshot({path:testInfo.outputPath('incomplete.png')});
+   expect(requests).toBe(1);
+   await expect(target).toBeFocused();
+   expect(wait.bottom).toBeLessThanOrEqual(wait.height);
+   expect(slow.bottom).toBeLessThanOrEqual(slow.height);
+   expect(slow.top).toBeGreaterThanOrEqual(60);
+   await retry.click();
+   await expect(current.getByText(/点击放大/)).toBeVisible();
+   await expect(current.locator('img')).toBeInViewport({ratio:0.95});
+   await expect(current.getByRole('link',{name:'查看原文图注'})).toHaveAttribute('href',figure('1').sourceUrl);
+   expect(requests).toBe(2);
+   expect(await overflow(page)).toBe(false);
+   await page.screenshot({path:testInfo.outputPath('completed.png')});
+ }finally{gallery.resolve();image.resolve()}
+});
+
 test('opening a saved paper retries only a transient read, and shows the saved abstract while reader code loads',async({page,isMobile})=>{
  if(isMobile)await page.setViewportSize({width:320,height:720});
  let focusReads=0, saves=0, reading=0, chunk=0;
