@@ -24,10 +24,10 @@ test('a numeric TechRxiv DOI identifies a preprint even without provider edition
     for(const rec of [p,{...p,...v},{...p,journalDoi:doi,journalPublishedAt:p.publishedAt}]){
       const bib=exportCitation(rec,'bibtex'),ris=exportCitation(rec,'ris');
       assert.match(bib,/^@unpublished/);
-      assert.match(ris,/^TY  - MANSCPT/);
+      assert.match(ris,/^TY {2}- MANSCPT/);
       for(const s of [bib,ris]){
         assert.match(s,/Preprint/i);
-        assert.doesNotMatch(s,/Related publication DOI| journal = |^JO  - /m);
+        assert.doesNotMatch(s,/Related publication DOI| journal = |^JO {2}- /m);
         assert.ok(s.toLowerCase().includes(doi.toLowerCase()));
       }
     }

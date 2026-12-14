@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {libraryQualityStageSql} from "../lib/library-search.mjs";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
@@ -52,8 +53,9 @@ test("quick-screened and retryable degraded candidates remain queued instead of 
     note: "This paper is in the shared quality queue, but deep quality review is not complete. It is currently only a candidate lead and is neither route evidence nor a formal recommendation.",
   });
   assert.equal(routeDiscoveryPresentation("queued", "zh").label, "候选线索");
-  assert.match(monitor, /WHEN i\.analysis_source = 'deepseek_screened'[\s\S]*THEN 'queued'/);
-  assert.ok(monitor.indexOf("THEN 'queued'") < monitor.indexOf("WHEN i.analysis_source LIKE 'deepseek%'"));
+  assert.ok(monitor.includes("${libraryQualityStageSql}"));
+  assert.match(libraryQualityStageSql, /WHEN i\.analysis_source = 'deepseek_screened'[\s\S]*THEN 'queued'/);
+  assert.ok(libraryQualityStageSql.indexOf("THEN 'queued'") < libraryQualityStageSql.indexOf("WHEN i.analysis_source LIKE 'deepseek%'"));
 });
 
 test("library tabs use durable archive counts without a duplicate overview", () => {

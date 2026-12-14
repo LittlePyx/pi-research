@@ -100,13 +100,31 @@ test('full-library search and exports find oldest notes beyond display limits an
   await sql([{sql:"UPDATE paper_insights SET verification_status='verified' WHERE paper_id='p0001'"}]);
   assert.deepEqual((await search('stage=evaluated')).papers.map(p=>p.id),['p0001','p0003']);
   assert.equal((await search('q=Sequence&filter=inbox')).total,2);
+  const priorReview={summary_zh:'旧结论测试词',summary_en:'former review keyword',why_read_zh:'旧理由测试词',why_read_en:'former rationale keyword'};
+  const hidden=Object.values(priorReview);
+  const byKeyword=q=>search('q='+encodeURIComponent(q));
+  await sql([{sql:"UPDATE paper_insights SET summary_zh=?,summary_en=?,why_read_zh=?,why_read_en=?,abstract_text='Original paper abstract',llm_relevance_score=99 WHERE paper_id='p0001'",values:hidden},
+    {sql:"UPDATE paper_insights SET quality_score=80,llm_relevance_score=60 WHERE paper_id='p0003'"}]);
+  for(const term of hidden)assert.equal((await byKeyword(term)).total,1);
+  assert.equal((await search('sort=quality')).papers[0].id,'p0001');
   await sql([{sql:"UPDATE paper_insights SET verification_json=? WHERE paper_id='p0001'",values:[JSON.stringify({publicationHold:{reason:'withdrawal'}})]}]);
   const held=await search('q=Sequence&filter=inbox');
   assert.equal(held.total,1);
   assert.equal(held.counts.inbox,1);
   assert.equal((await (await call('/api/monitor?spaceId=s')).json()).monitor.historyCounts.inbox,held.counts.inbox);
   assert.equal((await search('stage=evaluated')).papers.find(p=>p.id==='p0001')?.publicationStatus,'withdrawal');
+  const preserved=(await byKeyword('Original paper abstract')).papers[0];
+  assert.equal(preserved.id,'p0001');
+  assert.equal(preserved.publicationStatus,'withdrawal');
+  assert.equal(preserved.summaryZh,'');
+  const keywordHits=[];
+  for(const term of hidden)keywordHits.push((await byKeyword(term)).total);
+  const top=(await search('sort=quality')).papers[0].id;
+  assert.deepEqual({keywordHits,top,quality:preserved.qualityScore,relevance:preserved.relevanceScore},
+    {keywordHits:[0,0,0,0],top:'p0003',quality:0,relevance:0},'held reviews cannot be found or promoted by suppressed assessments');
   await sql([{sql:"UPDATE paper_insights SET verification_json='{}' WHERE paper_id='p0001'"}]);
+  for(const term of hidden)assert.equal((await byKeyword(term)).total,1);
+  assert.equal((await search('sort=quality')).papers[0].id,'p0001');
   assert.equal((await search('q=Sequence&filter=inbox')).total,2);
   assert.equal((await search('filter=accepted')).total,1);
   const updated=(await (await call('/api/monitor?spaceId=s')).json()).monitor;

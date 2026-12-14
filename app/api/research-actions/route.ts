@@ -330,8 +330,8 @@ async function actionEvidence(database: D1Database, action: ActionContextRow) {
     sourceClaims(database, action.space_id, action.track_id),
   ]);
   const current = await currentSynthesisEvidence(database, action.space_id, action.track_id, saved, available);
-  const usablePapers = papers.results.filter(p => !publicationBlocked(p.title, p.abstract_text, p.verification_json))
-    .map(({ abstract_text, verification_json, ...paper }) => paper);
+  const usablePapers = papers.results.flatMap(({ abstract_text, verification_json, ...paper }) =>
+    publicationBlocked(paper.title, abstract_text, verification_json) ? [] : [paper]);
   const paperIds = new Set(usablePapers.map(p => p.id));
   const claims = available.filter(c => paperIds.has(c.paper_id));
   const synthesis = saved && current && current.findings.every(item => item.sourcePaperIds.every(id => paperIds.has(id)))

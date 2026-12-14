@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {libraryQualityStageSql} from "../lib/library-search.mjs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
@@ -52,7 +53,8 @@ test("route candidates cannot starve and Today exposes explicit route provenance
   assert.match(monitor, /datetime\(quality_queue_first_seen_at\) <= datetime\('now', '-30 minutes'\)/);
   assert.match(monitor, /selectAgedProvenanceFairCandidates/);
   assert.match(monitor, /qualityQueueFirstSeenAt: candidate\.qualityQueueFirstSeenAt \|\| null/);
-  assert.match(monitor, /i\.llm_recommended = 1 AND i\.analysis_source = 'deepseek'/);
+  assert.ok(monitor.includes("${libraryQualityStageSql}"));
+  assert.match(libraryQualityStageSql, /i\.llm_recommended = 1 AND i\.analysis_source = 'deepseek'/);
   assert.match(monitor, /discoveryOrigin/);
   assert.match(monitor, /discovery_route_impact_zh/);
   assert.match(monitor, /proposal\.rationale_zh/);
@@ -61,8 +63,8 @@ test("route candidates cannot starve and Today exposes explicit route provenance
   assert.match(monitor, /qualityStage: paper\.quality_stage/);
   assert.match(monitor, /impactZh: paper\.discovery_route_impact_zh/);
   assert.match(monitor, /thinking: \{ type: "disabled" \}[\s\S]*reasoning_effort: "low"[\s\S]*AbortSignal\.timeout\(25_000\)/);
-  assert.match(monitor, /WHEN i\.llm_recommended = 1 AND i\.analysis_source = 'deepseek' THEN 'recommended'/);
-  assert.match(monitor, /THEN 'reviewing'[\s\S]*THEN 'reviewed'[\s\S]*ELSE 'discovered'/);
+  assert.match(libraryQualityStageSql, /WHEN i\.llm_recommended = 1 AND i\.analysis_source = 'deepseek' THEN 'recommended'/);
+  assert.match(libraryQualityStageSql, /THEN 'reviewing'[\s\S]*THEN 'reviewed'[\s\S]*ELSE 'discovered'/);
   assert.match(monitor, /routeId: entry\.routeId \|\| null/);
   assert.match(monitor, /originKind: monitorRouteOriginKind/);
   assert.match(planning, /FROM recommendation_audit_events ae/);

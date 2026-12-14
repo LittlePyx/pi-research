@@ -2022,8 +2022,8 @@ async function routeEvolutionBasis(database: D1Database, spaceId: string, track:
        WHERE space_id = ? AND track_id = ? AND status IN ('ready', 'partial') LIMIT 1`,
     ).bind(spaceId, track.id).first<RouteEvolutionSynthesisRow>(),
   ]);
-  const evidence = evidenceResult.results.filter(row => !publicationBlocked(row.title, row.abstract_text, row.verification_json))
-    .map(({ abstract_text, verification_json, ...row }) => row);
+  const evidence = evidenceResult.results.flatMap(({ abstract_text, verification_json, ...row }) =>
+    publicationBlocked(row.title, abstract_text, verification_json) ? [] : [row]);
   const allowedPaperIds = new Set(evidence.map(row => row.paper_id));
   const current = await currentSynthesisEvidence(database, spaceId, track.id, saved);
   const synthesis = saved && current && current.findings.every(item => item.sourcePaperIds.every(id => allowedPaperIds.has(id)))

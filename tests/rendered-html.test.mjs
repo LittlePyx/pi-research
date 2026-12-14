@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {libraryQualityStageSql} from "../lib/library-search.mjs";
 import { glob, readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -149,7 +150,8 @@ test("continuously explores new discovery branches and grows a connected researc
   assert.match(monitor, /pendingCandidateQueue/);
   assert.match(monitor, /loadCachedQuickScreens/);
   assert.match(monitor, /chooseBudgetedDeepCandidateIds/);
-  assert.match(monitor, /i\.analysis_source = 'deepseek_screened'/);
+  assert.ok(monitor.includes("${libraryQualityStageSql}"));
+  assert.match(libraryQualityStageSql, /i\.analysis_source = 'deepseek_screened'/);
   assert.match(monitor, /selectUnseenReviewBatch/);
   assert.match(monitor, /positiveExamples/);
   assert.match(monitor, /negativeExamples/);

@@ -10,7 +10,7 @@ import { applyInitialSearchPauses, AUTOMATIC_CLAIM_GUARD, RESUME_VERIFIED_SEARCH
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import {comparisonEligibility} from '../../../lib/comparison-eligibility';
 import {prepareLegacyEditionPreservation,prepareTaskBriefCapture,withheldBriefText} from '../../../lib/task-brief';
-import {librarySearchWhere,librarySearchOrder,libraryUserStateSql} from '../../../lib/library-search.mjs';
+import {libraryPaperSourceSql,libraryQualityStageSql,librarySearchWhere,librarySearchOrder,libraryUserStateSql} from '../../../lib/library-search.mjs';
 import {paperUserStateView} from '../../../lib/paper-user-state.mjs';
 import { readingNoteHash } from "../../../lib/reading-note-consistency.mjs";
 import { currentReadingMemories } from "../../../lib/current-reading-memories";
@@ -5343,7 +5343,7 @@ function currentPaperReview<T extends PaperRow>(paper:T):T {
   return {
     ...paper, publicationStatus:status, publicationWarning,
     quality_stage:"reviewed", verification_status:"degraded", verification_coverage_score:0,
-    verification_json:"", screening_reason:"", llm_recommended:0, llm_relevance_score:0,
+    verification_json:"", screening_reason:"", llm_recommended:0, llm_relevance_score:0, quality_score:0,
     summary_zh:"", summary_en:"", why_read_zh:"", why_read_en:"",
     contribution_zh:"", contribution_en:"", limitations_zh:"", limitations_en:"",
     reading_focus_zh:"", reading_focus_en:"", research_questions_zh:"[]", research_questions_en:"[]",
@@ -5480,13 +5480,13 @@ const libraryPaperSelect = (checkRestrictions=false) => `SELECT v.journal_doi, v
         WHERE cs.space_id=p.space_id AND cs.paper_id=p.id AND cs.channel='citation'
         ORDER BY coverage.last_scanned_at DESC LIMIT 1),'') AS citation_origin,
        p.citation_count, p.relevance_score, p.discovered_at, i.last_recommended_at, COALESCE(i.abstract_text, '') AS abstract_text,
-       COALESCE(i.summary_zh, '') AS summary_zh, COALESCE(i.summary_en, '') AS summary_en,
-       COALESCE(i.why_read_zh, '') AS why_read_zh, COALESCE(i.why_read_en, '') AS why_read_en,
-       COALESCE(i.quality_score, 0) AS quality_score, COALESCE(i.priority_venue, 0) AS priority_venue,
+       CASE WHEN p.review_restricted THEN '' ELSE COALESCE(i.summary_zh, '') END AS summary_zh, CASE WHEN p.review_restricted THEN '' ELSE COALESCE(i.summary_en, '') END AS summary_en,
+       CASE WHEN p.review_restricted THEN '' ELSE COALESCE(i.why_read_zh, '') END AS why_read_zh, CASE WHEN p.review_restricted THEN '' ELSE COALESCE(i.why_read_en, '') END AS why_read_en,
+       CASE WHEN p.review_restricted THEN 0 ELSE COALESCE(i.quality_score, 0) END AS quality_score, COALESCE(i.priority_venue, 0) AS priority_venue,
        COALESCE(i.analysis_source, 'metadata') AS analysis_source, COALESCE(i.analysis_model, '') AS analysis_model,
-       COALESCE(i.screening_reason, '') AS screening_reason,
+       CASE WHEN p.review_restricted THEN '' ELSE COALESCE(i.screening_reason, '') END AS screening_reason,
        COALESCE(i.llm_recommended, 0) AS llm_recommended, COALESCE(i.ever_recommended, 0) AS ever_recommended,
-       MAX(COALESCE(i.llm_relevance_score, 0), COALESCE((
+       CASE WHEN p.review_restricted THEN 0 ELSE MAX(COALESCE(i.llm_relevance_score, 0), COALESCE((
          SELECT MAX(history.relevance_score) FROM recommendation_audit_events history
          WHERE history.space_id = p.space_id AND history.paper_id = p.id
           AND (history.recommended = 1 OR history.decision = 'verification_pending'
@@ -5496,7 +5496,7 @@ const libraryPaperSelect = (checkRestrictions=false) => `SELECT v.journal_doi, v
              OR lower(history.screening_reason) LIKE '%no populated substantive fields%'
              OR lower(history.screening_reason) LIKE '%draft incomplete%'
            )))
-       ), 0)) AS llm_relevance_score,
+       ), 0)) END AS llm_relevance_score,
        COALESCE(i.proposed_recommendation_tier, i.recommendation_tier, 'browse') AS proposed_recommendation_tier,
        COALESCE(i.proposed_recommendation_tier, i.recommendation_tier, 'browse') AS recommendation_tier, COALESCE(i.read_minutes, 12) AS read_minutes,
        COALESCE(i.read_depth, 'focused') AS read_depth, COALESCE(i.problem_zh, '') AS problem_zh,
@@ -5564,41 +5564,11 @@ const libraryPaperSelect = (checkRestrictions=false) => `SELECT v.journal_doi, v
           AND route_paper.curation_status = 'active'
           AND route_paper.track_id = COALESCE(audit_route_origin.route_id, fallback_route_origin.route_id)
          ORDER BY route_paper.position LIMIT 1), '') AS discovery_route_impact_en,
-       CASE
-        ${checkRestrictions ? "WHEN p.id IN (SELECT value FROM json_each(?)) THEN 'reviewed'" : ""}
-        WHEN i.llm_recommended = 1 AND i.analysis_source = 'deepseek' THEN 'recommended'
-        WHEN i.ever_recommended = 1 AND i.analysis_source = 'manual_editorial' AND i.verification_status = 'verified' THEN 'recommended'
-        WHEN EXISTS (
-          SELECT 1 FROM recommendation_audit_events history
-          WHERE history.space_id = p.space_id AND history.paper_id = p.id
-           AND history.id = (SELECT latest.id FROM recommendation_audit_events latest
-             WHERE latest.space_id = p.space_id AND latest.paper_id = p.id
-             ORDER BY datetime(latest.reviewed_at) DESC, latest.rowid DESC LIMIT 1)
-           AND history.relevance_score >= 72 AND history.quality_score >= 70
-           AND (history.decision = 'verification_pending'
-            OR (history.verification_status = 'degraded' AND (
-              lower(history.screening_reason) LIKE '%timeout%' OR lower(history.screening_reason) LIKE '%aborted%'
-              OR lower(history.screening_reason) LIKE '%draft is empty%' OR lower(history.screening_reason) LIKE '%empty draft%'
-              OR lower(history.screening_reason) LIKE '%no populated substantive fields%'
-              OR lower(history.screening_reason) LIKE '%draft incomplete%'
-            )))
-        ) THEN 'reviewing'
-        WHEN i.analysis_source = 'deepseek_verification_pending' THEN 'reviewing'
-        WHEN i.analysis_source = 'deepseek_screened'
-          OR (i.analysis_source = 'deepseek_rejected' AND i.verification_status = 'degraded' AND (
-            lower(i.screening_reason) LIKE '%timeout%' OR lower(i.screening_reason) LIKE '%aborted%'
-            OR lower(i.screening_reason) LIKE '%temporarily unavailable%'
-          )) THEN 'queued'
-        WHEN i.analysis_source LIKE 'deepseek%' OR EXISTS (
-          SELECT 1 FROM recommendation_audit_events review
-          WHERE review.space_id = p.space_id AND review.paper_id = p.id AND review.is_paper = 1
-        ) THEN 'reviewed'
-        ELSE 'discovered'
-       END AS quality_stage,
+       ${libraryQualityStageSql},
        COALESCE(d.show_count, 0) AS show_count, d.first_shown_at, d.last_shown_at, d.opened_at, d.snoozed_until,
        COALESCE(f.saved, 0) AS saved, f.feedback, f.reason_code AS feedback_reason_code, COALESCE(f.note,'') AS feedback_note, r.started_at AS reading_started_at,r.completed_at AS reading_completed_at,r.updated_at AS reading_updated_at, COALESCE(r.status, 'unread') AS reading_status,
        COALESCE(r.note, '') AS reading_note
-       FROM monitored_papers p
+       FROM ${libraryPaperSourceSql(checkRestrictions)} p
        LEFT JOIN paper_publication_versions v ON v.paper_id=p.id AND v.space_id=p.space_id
        LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id=p.space_id
        LEFT JOIN paper_delivery_state d ON d.paper_id = p.id AND d.space_id = p.space_id
