@@ -1,3 +1,4 @@
+import {preferenceSupport, comparedLabel, comparisonParts} from "./discovery/statistical-preference.ts";
 import {asksForHeldOutGraphs,supportsEvaluationSplit} from "./discovery/evaluation-split.ts";
 import {absentResult,currentClaim,externalResult} from "./discovery/statement-context.ts";
 
@@ -346,8 +347,22 @@ export function supportsSignalClaims(claim:string,evidence:string[]) {
  if(!/(?:σ|sigma)/iu.test(claim))return true;
  const cited=evidence.flatMap(sentences).map(reportedSignal)
     .filter(s=>!absentResult(s)&&!externalResult(s));
+ const comparisons=cited.flatMap(comparisonParts);
  for(const row of sentences(claim).map(reportedSignal)){
    if(!/\d\s*[- ]?(?:sigma\b|σ)/iu.test(row) || uncertain.test(row) || notObservation.test(row) || indirect.test(row))continue;
+   let preference;
+   for(const part of comparisonParts(row)){
+     const level=measuredSignal(part);
+     if(!level)continue;
+     const peers=comparisons.filter(text=>{
+       if(uncertain.test(text)||notObservation.test(text)||indirect.test(text))return false;
+       const signal=measuredSignal(text);
+       return signal && signal.value===level.value && signal.other===level.other;
+     });
+     const found=preferenceSupport(part,peers);
+     if(found===false)return false;
+     if(part===row)preference=found;
+   }
    const names=mentionedTargets(row).filter(group=>!group.negative).flatMap(group=>group.targets);
    // Short element symbols can also be ordinary words. Require the
    // explicit detection verb here instead of treating all of them as
@@ -357,6 +372,9 @@ export function supportsSignalClaims(claim:string,evidence:string[]) {
    }
    for(const m of row.matchAll(anyFormula)){
      if(!isFormula(m[0]))continue;
+     // An explicitly compared model is not a molecular detection.
+     // Keep the separate checks for every actual detection claim.
+     if(comparedLabel(row,m.index,m[0],preference))continue;
      const after=row.slice(m.index+m[0].length);
      // "CH4 5σ", "CH4 at 5σ" and "CH4 的显著性为 5σ" are claims
      // even without a detection verb. Avoid mistaking a catalog number
