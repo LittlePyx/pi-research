@@ -29,11 +29,27 @@ export function hasMissingFormula(value: string) {
   return value.includes(missingFormula);
 }
 
+// Index feeds sometimes include only a prose preview. A long preview can
+// otherwise pass every length check even when the omitted text qualifies
+// the result. Look only at the end, never at an ellipsis inside the paper.
+function endsInOmission(text: string) {
+  const tail = text.slice(-200).trimEnd();
+  if (/[[(（【]\s*(?:partial abstract|(?:abstract\s+)?truncated(?:\s+at\s+[\d,]+\s+(?:words?|characters?))?|摘要(?:已|被)?截断)\s*[)\]）】][.。]?$/iu.test(tail)) return true;
+  if (/(?:^|[.!?]\s+)abstract truncated at [\d,]+ (?:words?|characters?)\.?$/i.test(tail)) return true;
+
+  const ending = /(?:\.{3,}|…+|&(?:hellip|#8230|#x2026);)\s*(?:[\])）】]\s*)?(?:(?:read|show|view)\s+more|查看更多|展开(?:全文)?)?$/iu.exec(tail);
+  if (!ending) return false;
+  if (!/^(?:\.{3,}|…+|&(?:hellip|#8230|#x2026);)$/i.test(ending[0])) return true;
+  // An open-ended mathematical list, e.g. n = 1, 2, ..., is not a
+  // clipped paragraph. Preserve ordinary decimal points and TeX as well.
+  return !/\b(?:\d+|[a-z](?:_\d+)?)\s*,\s*(?:\d+|[a-z](?:_\d+)?)\s*,\s*$/iu.test(tail.slice(0,ending.index));
+}
+
 // Legacy discovery stored a 2,200-character prefix. Detect that boundary,
 // rather than treating every abstract without a full stop as incomplete.
 export function isPossiblyTruncatedAbstract(value: string) {
   const text = value.trim();
-  return hasMissingFormula(text) || value.length === 2200 || text.length === 2200 || value.length === 12000 || text.length === 12000 || endsInOpenFormula(text);
+  return hasMissingFormula(text) || value.length === 2200 || text.length === 2200 || value.length === 12000 || text.length === 12000 || endsInOpenFormula(text) || endsInOmission(text);
 }
 
 export function needsAbstractRecovery(value: string) {

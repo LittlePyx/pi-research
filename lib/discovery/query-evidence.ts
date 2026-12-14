@@ -29,10 +29,72 @@ export function shortlistByQueryEvidence<T extends { title: string; abstractText
     .slice(0, limit).map(hit => hit.candidate);
 }
 
+// Interpret a paper's own initialisms for scheduling only. Keep source text
+// (including the returned finding) untouched. A conflicting definition or
+// an unrecognised spelling never earns extra overlap.
+function resultDefinitions(abstract: string) {
+  const definitions = new Map<string, {phrase: string; after: number; terms: Set<string>} | null>();
+  for (const match of abstract.matchAll(/\(([A-Z]{3,8})\)/g)) {
+    const key = match[1];
+    const before = abstract.slice(Math.max(0, match.index - 192), match.index).trimEnd();
+    const tokens = (before.match(/[A-Za-z\s‐‑–-]+$/)?.[0] || "").split(/[\s‐‑–-]+/).filter(Boolean).slice(-key.length);
+    const phrase = tokens.join(" ").toLowerCase();
+    const initials = tokens.map(token => token[0]).join("").toUpperCase();
+    if (initials !== key || (definitions.has(key) && definitions.get(key)?.phrase !== phrase)) {
+      definitions.set(key, null);
+    } else if (!definitions.has(key)) {
+      definitions.set(key, {phrase, after: match.index + match[0].length, terms: new Set(words(phrase))});
+    }
+  }
+  return (sentence: string) => {
+    const hits = new Set<Set<string>>();
+    if (!/\b(?:we|our|here|this (?:work|study|paper))\b/i.test(sentence) ||
+        /\b(?:not|never|no|prior|previous(?:ly)?|earlier|other studies|literature|et al|compared? (?:to|with)|unlike|instead of|without|fail(?:ed)? to|neither|in contrast|forecasts?|would|might|baseline|contrast to|rather than)\b/i.test(sentence)) return hits;
+    // LSI-constant-free, for example, is not a finding about LSI itself.
+    if (!/[A-Z]{3}/.test(sentence) || /…|\.{3}/.test(sentence)) return hits;
+    const start = abstract.indexOf(sentence);
+    for (const hit of sentence.matchAll(/(?<![\p{L}\p{N}_/+^‐‑–—−-])[A-Z]{3,8}(?![\p{L}\p{N}_/+^‐‑–—−-])/gu)) {
+      const def = definitions.get(hit[0]);
+      if (def && start >= def.after) hits.add(def.terms);
+    }
+    return hits;
+  };
+}
+
+// Require the entire query in the unexpanded article. Only a separate,
+// literal condition in the same finding can connect a defined term to it.
+function scoreDefinedTerms(
+  topics: string[][], article: string, abstract: string, concrete: string[],
+  support: number, scores: number[],
+) {
+  const articleTerms = new Set(words(article));
+  const complete = topics.filter(group => group.every(term => articleTerms.has(term)));
+  if (!complete.length) return support;
+  const definitions = resultDefinitions(abstract);
+  const findings = new Set(words(concrete.join(" ")));
+  const statements = concrete.map(sentence => ({terms: new Set(words(sentence)), defs: definitions(sentence)}));
+  for (const group of complete) {
+    // Start from the literal findings each time. Never combine partial
+    // matches across search queries.
+    const all = new Set(findings);
+    const overlap = (terms: Set<string>) => group.filter(term => terms.has(term)).length / group.length;
+    statements.forEach(({terms, defs}, i) => {
+      for (const def of defs) {
+        if (group.filter(t => def.has(t)).length < 2 || !group.some(t => !def.has(t) && terms.has(t))) continue;
+        scores[i] = Math.max(scores[i], overlap(new Set([...terms, ...def])));
+        for (const term of def) all.add(term);
+      }
+    });
+    support = Math.max(support, overlap(all));
+  }
+  return support;
+}
+
 // Use the paper's own completed findings for priority. These scores schedule review only.
 export function firstArrivalPriority(scope: string, queries: string[]) {
   const positiveScope = positiveResearchScope(scope);
   const coverage = queryEvidenceScorer(queries);
+  const topics = queries.map(words).filter(group => group.length >= 3);
   const focusTerms = words(positiveScope);
   const abbreviations = [...new Set(positiveScope.match(/\b[A-Z][A-Z0-9]{1,7}\b/g) || [])];
   const anchors = [...new Set([...focusTerms, ...abbreviations.map(term => term.toLowerCase())])];
@@ -51,9 +113,13 @@ export function firstArrivalPriority(scope: string, queries: string[]) {
       /\b(?:measur(?:e|ed)|quantif(?:y|ied)|estim(?:ate|ated)|determin(?:e|ed)|confirm(?:ed)?|prov(?:e|ed)|demonstrat(?:e|ed)|establish(?:ed)?|deriv(?:e|ed)|observ(?:e|ed)|obtain(?:ed)?|show(?:ed)?|found|find|yield(?:ed)?|achiev(?:e|ed)|reveal(?:ed)?|detect(?:ed)?|report(?:ed)?|reduc(?:e|ed)|increas(?:e|ed)|decreas(?:e|ed))\b|\d\s*(?:±|%|\^\s*[+-])|(?:测得|证实|证明|验证了|观察到|结果表明)/i.test(sentence)
     );
     const findings = concrete.join(" ");
-    const support = coverage(findings);
     const overall = coverage(article);
-    const best = concrete.map(sentence => ({sentence, coverage:coverage(sentence)}))
+    let support = coverage(findings);
+    const scores = concrete.map(coverage);
+    if (overall === 1 && topics.length && concrete.length && /\([A-Z]{3,8}\)/.test(candidate.abstractText)) {
+      support = scoreDefinedTerms(topics, article, candidate.abstractText, concrete, support, scores);
+    }
+    const best = concrete.map((sentence, i) => ({sentence, coverage:scores[i]}))
       .sort((a, b) => b.coverage - a.coverage)[0];
     const bestStatement = best?.coverage || 0;
     const specificity = focus(findings);

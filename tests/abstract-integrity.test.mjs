@@ -39,6 +39,59 @@ test('complete audit spans include a tail after many short sentences and a long 
   }
 });
 
+test('explicit truncation labels and ellipses cannot create reviewable evidence or replace a full abstract',async()=>{
+  const {reviewableAbstract,abstractOutcome}=await loadModule('lib/discovery/abstract-audit.ts');
+  const {completeSourceAbstract}=await loadModule('lib/discovery/source-abstract.ts');
+  const {crossrefRecord}=await loadModule('lib/library-record.ts');
+  const {coalesceDiscoveredPublications}=await loadModule('lib/monitor-candidate-queue.ts');
+  const {firstArrivalPriority,shortlistByQueryEvidence}=await loadModule('lib/discovery/query-evidence.ts');
+  const query='constrained feedback capacity';
+  const paper={doi:'10.9999/partial',title:'Constrained feedback capacity',authors:'Ada Example',provenance:[]};
+  const intact='We prove a constrained feedback capacity bound. '.repeat(4)+'The bound applies only to independent sources.';
+  const fragment='We prove a constrained feedback capacity bound. '.repeat(15)+'The conclusion does not extend to';
+  for(const marker of [
+    ' (ABSTRACT TRUNCATED AT 250 WORDS)', ' [Abstract truncated].',' [truncated]',
+    '…','...', ' […]','... Read more', '… Show more','&hellip;','&#8230;','&#x2026;',
+    '…… 查看更多','（摘要已截断）','。摘要片段……展开全文','。 [Abstract truncated at 1,200 characters]',
+  ]){
+    const abstractText=fragment+marker;
+    assert.equal(abstractOutcome(abstractText),'truncated',marker);
+    assert.equal(completeSourceAbstract(abstractText),'',marker);
+    assert.equal(integrity.needsAbstractRecovery(abstractText),true);
+    assert.equal(reviewableAbstract(abstractText),false);
+    assert.deepEqual(abstractEvidenceUnits(abstractText,{complete:true}),[]);
+    assert.deepEqual(abstractEvidenceUnits(abstractText),[]);
+    const partial={...paper,abstractText},good={...paper,abstractText:intact};
+    assert.deepEqual(firstArrivalPriority(query,[query])(partial),{direct:false,score:0,evidence:''});
+    assert.deepEqual(shortlistByQueryEvidence([partial,good],[query],1),[good]);
+    const record=crossrefRecord({kind:'doi',id:paper.doi,url:'https://doi.org/'+paper.doi},{
+      message:{DOI:paper.doi,type:'journal-article',title:[paper.title],abstract:abstractText,author:[{name:paper.authors}],
+        'container-title':['Fixture Journal'],published:{'date-parts':[[2024,5]]}},
+    });
+    assert.equal(record.abstractText,'');
+    assert.equal(record.incompleteAbstract,true);
+    for(const pair of [[partial,good],[good,partial],[partial]]) {
+      const [candidate]=await coalesceDiscoveredPublications(pair);
+      assert.equal(candidate.abstractText,pair.length===1?'':intact);
+    }
+  }
+});
+
+test('quoted punctuation, mathematical sequences and discussion of truncated text remain usable',()=>{
+  for(const text of [
+    'We study a truncated normal distribution.',
+    'Readers preferred the title “What happens next…”',
+    'Increasing n = 1, 2, ...',
+    'The sequence is a, b, …',
+    'We prove the relation for vectors $x_1, x_2, \\ldots$',
+    'The words “abstract truncated at 250 words” occur in the training set.',
+    'An omitted term […] in a quotation is discussed here. No result was omitted.',
+    'An incomplete model can still explain the observation',
+    'The decimal is 3.14159',
+  ])assert.equal(integrity.isPossiblyTruncatedAbstract(text),false,text);
+  assert.equal(integrity.isPossiblyTruncatedAbstract('The sequence is a, b, … Show more'),true);
+});
+
 test('a registry cut in an inline inequality cannot supply evidence or outrank an intact duplicate',async()=>{
   const {reviewableAbstract,abstractOutcome}=await loadModule('lib/discovery/abstract-audit.ts');
   const {coalesceDiscoveredPublications}=await loadModule('lib/monitor-candidate-queue.ts');
@@ -147,6 +200,19 @@ test('a shorter verified abstract replaces a legacy placeholder, preserves notes
   assert.equal((await recover(db,'s','p')).status,'found');
   let row=await db.prepare('SELECT * FROM paper_insights').first();assert.equal(row.abstract_text,short);assert.equal(row.notes,'Keep this note');assert.equal(row.analysis_model,'saved-model');assert.equal(row.analysis_source,'deepseek');
   await recover(db,'s','p');assert.equal(calls,1,'a complete short abstract with source provenance is not repeatedly retrieved');
+  // A successful past lookup must not make a later clipped copy look complete.
+  const clipped='An index preview of this article. '.repeat(26)+'[Abstract truncated]';
+  await db.prepare('UPDATE paper_insights SET abstract_text=?').bind(clipped).run();
+  await db.prepare('UPDATE paper_abstract_recovery SET retry_at=0').run();
+  assert.equal(abstractEvidenceUnits(clipped,{complete:true}).length,0);
+  assert.equal((await recover(db,'s','p')).status,'found');
+  assert.equal(calls,2);
+  row=await db.prepare('SELECT * FROM paper_insights').first();
+  assert.equal(row.abstract_text,short);
+  assert.ok(abstractEvidenceUnits(row.abstract_text,{complete:true}).length);
+  assert.equal(row.notes,'Keep this note');
+  assert.equal(row.screening_reason,'saved review');
+  await recover(db,'s','p');assert.equal(calls,2);
   const correction='Concurrent verified correction. '.repeat(24);
   await db.prepare('UPDATE paper_insights SET abstract_text=?').bind(old).run();await db.prepare('UPDATE paper_abstract_recovery SET retry_at=0').run();
   beforeReply=()=>db.prepare('UPDATE paper_insights SET abstract_text=?').bind(correction).run();
