@@ -55,6 +55,24 @@ function newVisit() {
   } catch { return false; }
 }
 
+// The regular form can appear before the list arrives even when the
+// server-rendered draft was never shown. Bind the fields before typing,
+// including browsers where normal startup created the visitor ID itself.
+function guestDraftOwner(active?: () => boolean) {
+  if (active) return () => active() && !location.hash && !location.search;
+  try {
+    const id = localStorage.getItem("pi-anonymous-workspace");
+    if (!id) return;
+    return () => {
+      try {
+        return location.pathname === "/" && !location.hash && !location.search &&
+          localStorage.getItem("pi-anonymous-workspace") === id &&
+          !/(?:^|;\s*)pi_workspace_(?:view|signed_out)=/.test(document.cookie);
+      } catch { return false; }
+    };
+  } catch { return; }
+}
+
 export function WorkspaceEntry() {
   useEffect(watchChunkPreloads, []);
   const [start, setStart] = useState<WorkspaceStartup>();
@@ -73,12 +91,12 @@ export function WorkspaceEntry() {
   const [locale, setLocale] = useState<Language>("zh");
   useEffect(() => {
     const abort = new AbortController();
+    const sameVisit = window.__piFirstVisit?.active;
     const firstDraft = document.getElementById("pi-first-draft");
     if (!draftOwner.current && firstDraft && !firstDraft.hidden) {
       // Hold only a check, never the text. A different browser identity must
       // mount a different set of fields, even if its own space list is empty.
-      const sameVisit = window.__piFirstVisit?.active;
-      draftOwner.current = () => !!sameVisit?.() && !location.hash && !location.search;
+      draftOwner.current = sameVisit ? guestDraftOwner(sameVisit) : () => false;
     }
     if (!checkOwner()) return;
     const fresh = newVisit() || !!draftOwner.current;
@@ -87,7 +105,10 @@ export function WorkspaceEntry() {
     // The welcome form and account recovery do not depend on that download.
     void readWorkspaceStartup(false, abort.signal, warmWorkspace, session => {
       emptyGuest = true;
-      if (fresh && !abort.signal.aborted && checkOwner() && !window.location.hash && !window.location.search) setDraft(session);
+      if (fresh && !abort.signal.aborted && !window.location.hash && !window.location.search) {
+        draftOwner.current ??= guestDraftOwner(sameVisit);
+        if (checkOwner()) setDraft(session);
+      }
     }).then(snapshot => {
       if (abort.signal.aborted || !checkOwner()) return;
       if (snapshot.session?.signedOut) { window.location.replace("/signed-out"); return; }
@@ -106,7 +127,8 @@ export function WorkspaceEntry() {
   useEffect(() => { document.documentElement.lang = locale === "zh" ? "zh-CN" : "en"; }, [locale]);
 
   useEffect(() => {
-    if (hasSpaces || !draftOwner.current) return;
+    // A guest check can be installed asynchronously by the session callback.
+    if (hasSpaces) return;
     window.addEventListener("storage", checkOwner);
     window.addEventListener("focus", checkOwner);
     window.addEventListener("hashchange", checkOwner);
@@ -119,7 +141,7 @@ export function WorkspaceEntry() {
     };
   }, [hasSpaces, checkOwner]);
 
-  if (ownerLost) return <WorkspaceLoading locale={locale} failed/>;
+  if (ownerLost) return <WorkspaceLoading locale={locale} failed="changed"/>;
   if (start?.data.spaces.length && !draft) {
     return <WorkspacePanelBoundary locale={locale} initial>
       <Suspense fallback={<WorkspaceLoading locale={locale} opening/>}>
@@ -131,7 +153,7 @@ export function WorkspaceEntry() {
   const target = waiting ? undefined : readWorkspaceLocation(window.location.hash);
   const returnHash = target?.view === "today" && target.space ? workspaceHash(target) : "";
   const enter = (space: WorkspaceSpace, invite: boolean) => {
-    if (!start || draft) return;
+    if (!start || draft || !checkOwner()) return;
     draftOwner.current = undefined;
     try { localStorage.setItem("pi-active-space", space.id); } catch { /* The link still identifies the selected space. */ }
     window.history.replaceState(window.history.state, "", workspaceHash({view: "today", space: space.id}));

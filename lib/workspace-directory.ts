@@ -24,6 +24,28 @@ export async function workspaceDirectory(db:D1Database,initialize:(db:D1Database
   return {accounts:Boolean(row.accounts),deletions:Boolean(row.deletions)};
 }
 
+// A current guest needs only a binding check and, if unbound, the number of
+// spaces. Keep them in one SQL snapshot. Do not count a bound guest's spaces,
+// reuse another request's result or infer a new identity after a failed read.
+export async function guestDirectory(db:D1Database,id:string) {
+  const owner = "anonymous:" + id;
+  let row;
+  try {
+    row = await db.prepare(
+      "SELECT locked, CASE WHEN locked=0 THEN (SELECT COUNT(*) FROM research_spaces WHERE owner_user_id=?) ELSE 0 END AS n "+
+      "FROM (SELECT EXISTS(SELECT 1 FROM workspace_accounts WHERE owner_user_id=?) AS locked)"
+    ).bind(owner,owner).first<{locked:number;n:number}>();
+  } catch (error) {
+    // A first boot or an installation from before account linking must still
+    // go through workspaceDirectory, including its explicit schema check.
+    if (error instanceof Error && /\bno such table: (?:main\.)?(?:workspace_accounts|research_spaces)\b/i.test(error.message)) return;
+    throw error;
+  }
+  if (!row || (row.locked !== 0 && row.locked !== 1) || !Number.isSafeInteger(row.n) || row.n < 0 ||
+      (row.locked && row.n !== 0)) throw Error("Guest directory unavailable");
+  return {locked:row.locked===1,spaceCount:row.n};
+}
+
 // Only fixed categories reach logs. Database errors and submitted values can
 // contain private identifiers and must never be copied into responses.
 export function workspaceUnavailable(operation:"initialize"|"session"|"account"|"spaces",error:unknown) {

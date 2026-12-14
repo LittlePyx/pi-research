@@ -3,7 +3,7 @@ import {anonymousWorkspaceId, accountCookie, platformUser, workspaceCookies, wor
 import type {WorkspaceSession} from '../../../lib/workspace-identity';
 
 import {workspaceLocked} from '../../../lib/workspace-binding';
-import {workspaceDirectory,workspaceUnavailable} from '../../../lib/workspace-directory';
+import {guestDirectory,workspaceDirectory,workspaceUnavailable} from '../../../lib/workspace-directory';
 
 import {clearModelKeyCookie} from '../../../lib/model-credentials';
 
@@ -105,8 +105,22 @@ export async function POST(request: Request) {
   if (!body || !['initialize','connect','restore','browser'].includes(body.action || '')) return Response.json({error:'Unknown action'},{status:400,headers:privateHeaders});
   try {
     if(workspaceSignedOut(request))return Response.json(signedOutState,{status:body.action==='initialize'?200:401,headers:privateHeaders});
-    const ctx = await context(request), current = anonymousWorkspaceId(request);
+    const current = anonymousWorkspaceId(request);
     const legacy = typeof body.legacyWorkspaceId === 'string' && /^[a-zA-Z0-9-]{20,64}$/.test(body.legacyWorkspaceId) ? body.legacyWorkspaceId : null;
+    // Only guests without an account or account cookie qualify. Active
+    // accounts and browsers with an account hint still need full recovery.
+    if (body.action==='initialize' && !accountCookie(request) && !platformUser(request)) {
+      const id=current || legacy || crypto.randomUUID();
+      const guest=await guestDirectory(getDatabase(),id);
+      if (guest) {
+        const next:WorkspaceSession = {
+          mode:guest.locked?'locked':'browser',spaceCount:guest.spaceCount,accountAvailable:true,
+          signedIn:false,accountLabel:null,linked:false,differentWorkspace:false,
+        };
+        return Response.json(next,{headers:guest.locked?privateHeaders:workspaceCookies(request,id)});
+      }
+    }
+    const ctx = await context(request);
     if (body.action === 'initialize') {
       if (accountCookie(request) && accountCookie(request) !== ctx.account?.id) return Response.json(await browserAccess(ctx,legacy,current||'',await state(request,ctx,current)),{headers:privateHeaders});
       let id = current || legacy || crypto.randomUUID();

@@ -160,3 +160,59 @@ test('Enter submits the current fields exactly once only after the space list is
   await expect(name(page)).toHaveCount(0);
   expect(submitted).toHaveLength(1);
 });
+
+// An access response can arrive just after hydration. The normal form must
+// keep the same ownership check as the fields already visible before it.
+for (const stage of ['pending','ready','submit']) test('a hydrated first draft stays with its browser during '+stage,async({page,context})=>{
+  const access=Promise.withResolvers(),list=Promise.withResolvers();
+  let writes=0;
+  await page.route('**/api/workspace-session',async r=>{
+    await access.promise;
+    await r.fulfill({json:guest});
+  });
+  await page.route('**/api/spaces',async r=>{
+    if(r.request().method()!=='GET'){writes++;return r.fulfill({status:403,json:{}})}
+    await list.promise;
+    await r.fulfill({json:{spaces:[]}});
+  });
+  try{
+    await page.goto('/',{waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>document.getElementById('pi-bootstrap-retry')?.dataset.ready==='true'&&!window.__piFirstVisit);
+    access.resolve();
+    await name(page).fill('仅当前访客');
+    await topic(page).fill('不跨工作区');
+    if(stage!=='pending'){
+      list.resolve();
+      await expect(page.getByRole('button',{name:'创建并进入空间'})).toBeEnabled();
+    }
+    if(stage==='submit'){
+      await page.evaluate(()=>{
+        localStorage.setItem('pi-anonymous-workspace','different-local-identity');
+        document.querySelector('#pi-create-space').requestSubmit();
+      });
+    }else{
+      const partner=await context.newPage();
+      try{
+        await partner.goto('/privacy',{waitUntil:'domcontentloaded'});
+        await partner.evaluate(()=>localStorage.setItem('pi-anonymous-workspace','another-local-identity'));
+      }finally{await partner.close()}
+    }
+  }finally{list.resolve();access.resolve()}
+  await expect(page.getByRole('alert')).toContainText('工作区已变化');
+  await expect(page.locator('form,input,textarea')).toHaveCount(0);
+  expect(writes).toBe(0);
+});
+
+test('changing language during the list check keeps the current guest draft',async({page})=>{
+  const list=Promise.withResolvers();
+  await page.route('**/api/spaces',async r=>{await list.promise;await r.fulfill({json:{spaces:[]}})});
+  try{
+    await page.goto('/');
+    await name(page).fill('同一位访客');
+    await topic(page).fill('研究方向不变');
+    await page.evaluate(()=>localStorage.setItem('pi-locale','en'));
+  }finally{list.resolve()}
+  await expect(page.getByRole('textbox',{name:'Space name'})).toHaveValue('同一位访客');
+  await expect(page.getByRole('textbox',{name:/Research direction/})).toHaveValue('研究方向不变');
+  await expect(page.getByRole('button',{name:'Create & enter space'})).toBeEnabled();
+});

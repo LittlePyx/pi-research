@@ -30,17 +30,28 @@ function toSpace(row: SpaceRow) {
   };
 }
 
+async function readSpaces(db:D1Database,owner:string) {
+  const list = (deletions:boolean) => db.prepare(deletions
+    ? "SELECT s.id,s.name,s.member_name,s.description,s.accent,s.preferred_locale,s.created_at,d.deleted_at "+
+      "FROM research_spaces s LEFT JOIN research_space_deletions d ON d.space_id=s.id WHERE s.owner_user_id=? ORDER BY s.created_at ASC"
+    : "SELECT id,name,member_name,description,accent,preferred_locale,created_at FROM research_spaces WHERE owner_user_id=? ORDER BY created_at ASC"
+  ).bind(owner).all<SpaceRow>();
+  try {
+    return {result:await list(true), deletionAvailable:true};
+  } catch (error) {
+    if (!(error instanceof Error && /\bno such table: (?:main\.)?(?:research_space_deletions|research_spaces)\b/i.test(error.message))) throw error;
+    // Never treat a failed lookup as proof that deletion tracking is absent.
+    const {deletions}=await workspaceDirectory(db,ensureSchema);
+    return {result:await list(deletions),deletionAvailable:deletions};
+  }
+}
+
 export async function GET(request: Request) {
   const user = getApiUser(request);
   if (!user) return Response.json({ error: "Anonymous workspace is not initialized" }, { status: 401 });
 
   try {
-    const database = getDatabase();
-    const {deletions:deletionAvailable}=await workspaceDirectory(database,ensureSchema);
-    const result = await database
-      .prepare(deletionAvailable?"SELECT s.id,s.name,s.member_name,s.description,s.accent,s.preferred_locale,s.created_at,d.deleted_at FROM research_spaces s LEFT JOIN research_space_deletions d ON d.space_id=s.id WHERE s.owner_user_id=? ORDER BY s.created_at ASC":"SELECT id, name, member_name, description, accent, preferred_locale, created_at FROM research_spaces WHERE owner_user_id = ? ORDER BY created_at ASC")
-      .bind(user.userId)
-      .all<SpaceRow>();
+    const {result,deletionAvailable}=await readSpaces(getDatabase(),user.userId);
 
     const credential = resolveDeepSeekCredential(request);
     const modelConfigured = Boolean(credential.apiKey);

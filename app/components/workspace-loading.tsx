@@ -2,7 +2,7 @@ import {workspaceBootstrap} from "../../lib/workspace-bootstrap";
 
 type LoadingProps = {
   locale: "zh" | "en";
-  failed?: boolean;
+  failed?: boolean | "changed";
   opening?: boolean;
 };
 
@@ -17,10 +17,11 @@ export function WorkspaceLoading(props: LoadingProps) {
 
 export function WorkspaceLoadingHeading({locale, failed: workspaceLoadFailed = false, opening = false}: LoadingProps) {
   const zh=locale==="zh";
+  const changed=workspaceLoadFailed==="changed";
   return <div className="pi-welcome-heading">
     <div role={workspaceLoadFailed?"alert":"status"}>
-      <h1>{workspaceLoadFailed?(zh?"研究空间暂时未能载入":"Workspace could not be loaded"):opening?(zh?"正在打开研究空间":"Opening your research space"):(zh?"正在读取你的工作区":"Loading your workspace")}</h1>
-      <p>{workspaceLoadFailed?(zh?"请检查网络连接后重试。当前链接会保留。":"Check your connection and try again. You’ll keep your current link."):opening?(zh?"空间已确认，正在载入阅读和研究工具。":"Workspace confirmed. Loading reading and research tools."):(zh?"先核对访问身份与已有空间。":"Checking workspace access and saved spaces.")}</p>
+      <h1>{changed?(zh?"浏览器中的工作区已变化":"Your browser workspace changed"):workspaceLoadFailed?(zh?"研究空间暂时未能载入":"Workspace could not be loaded"):opening?(zh?"正在打开研究空间":"Opening your research space"):(zh?"正在读取你的工作区":"Loading your workspace")}</h1>
+      <p>{changed?(zh?"已关闭原来的表单。请重新载入，核对当前工作区。":"The previous form is closed. Reload to check your current workspace."):workspaceLoadFailed?(zh?"请检查网络连接后重试。当前链接会保留。":"Check your connection and try again. You’ll keep your current link."):opening?(zh?"空间已确认，正在载入阅读和研究工具。":"Workspace confirmed. Loading reading and research tools."):(zh?"先核对访问身份与已有空间。":"Checking workspace access and saved spaces.")}</p>
     </div>
     {workspaceLoadFailed
       ?<button type="button" className="pi-workspace-reload" onClick={()=>window.location.reload()}>{zh?"重新载入":"Retry loading"}</button>
