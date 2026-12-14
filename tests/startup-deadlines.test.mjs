@@ -125,3 +125,78 @@ test('access denied, server backoff and user cancellation still govern startup',
   await h.tick(30000);
   assert.equal(h.pending.length,4);
 });
+
+function firstVisit(t,h,spent,adopt=true) {
+  const side=Promise.withResolvers();
+  const original=Object.getOwnPropertyDescriptor(globalThis,"window");
+  const visit={startedAt:100,take(id,signal){
+    assert.equal(id,'same-visitor');
+    side.signal=signal;
+    return adopt?side.promise:undefined;
+  }};
+  h.performance.now=()=>100+spent;
+  Object.defineProperty(globalThis,"window",{configurable:true,value:{__piFirstVisit:visit}});
+  t.after(()=>{if(original)Object.defineProperty(globalThis,"window",original);else delete globalThis.window});
+  return side;
+}
+
+test('hydration counts time spent waiting for the very same first response only once',async t=>{
+  const h=fixture(t),initial=firstVisit(t,h,4800),result=h.init();
+  assert.equal(h.pending.length,0);
+  await h.tick(3199);
+  assert.equal(initial.signal.aborted,false);
+  await h.tick(1);
+  assert.equal(initial.signal.aborted,true);
+  await h.tick(499);
+  assert.equal(h.pending.length,0);
+  await h.tick(1);
+  assert.equal(h.pending.length,1);
+  initial.resolve(ok('unusable'));
+  h.pending[0].resolve(ok('current'));
+  assert.equal(await result,'current');
+  assert.deepEqual(h.decoded,['current']);
+});
+
+test('a rejected early identity has no effect on the new access check deadline',async t=>{
+  const h=fixture(t);
+  firstVisit(t,h,12100,false);
+  const result=h.init();
+  await h.tick(7999);
+  assert.equal(h.pending.length,1);
+  assert.equal(h.pending[0].init.signal.aborted,false);
+  h.pending[0].resolve(ok('different browser'));
+  assert.equal(await result,'different browser');
+});
+
+test('response headers received before late hydration take precedence even if the body is pending',async t=>{
+  const h=fixture(t),initial=firstVisit(t,h,13100);
+  const body=Promise.withResolvers();
+  initial.resolve({ok:true,json:()=>body.promise});
+  const result=h.init();
+  await settle();
+  await h.tick(9000);
+  assert.equal(initial.signal.aborted,false);
+  assert.equal(h.pending.length,0);
+  body.resolve('early');
+  assert.equal(await result,'early');
+});
+
+test('a late hydration on a metered connection never shortens a pending request',async t=>{
+  const h=fixture(t),initial=firstVisit(t,h,11000);
+  h.navigator.connection.saveData=true;
+  const result=h.init();
+  await h.tick(11000);
+  assert.equal(initial.signal.aborted,false);
+  initial.resolve(ok('slow'));
+  assert.equal(await result,'slow');
+  assert.equal(h.pending.length,0);
+});
+
+test('a late application respects an early refusal without a retry',async t=>{
+  const h=fixture(t),initial=firstVisit(t,h,13600);
+  initial.resolve({ok:false,status:403});
+  await assert.rejects(h.init(),{kind:'access'});
+  await h.tick(12000);
+  assert.equal(initial.signal.aborted,false);
+  assert.equal(h.pending.length,0);
+});

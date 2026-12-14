@@ -76,6 +76,86 @@ test('a missing startup chunk preserves multiline text only in a newly verified 
   expect(state().writes).toBe(0);
 });
 
+for (const action of ['resume','retry','blocked']) test('an entry script with no response protects a live draft on '+action,async({page,context,hasTouch})=>{
+  const gate=Promise.withResolvers();
+  const errors=[],calls=[],navigation=[];
+  let delayed=false;
+  await page.setViewportSize({width:320,height:720});
+  context.on('request',r=>{
+    if(r.isNavigationRequest())navigation.push(new URL(r.url()).pathname);
+  });
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',msg=>{
+    if(msg.type()==='error'&&/hydration|Minified React|hydrated/.test(msg.text()))errors.push(msg.text());
+  });
+  await context.route('**/api/**',async r=>{
+    const req=r.request(),path=new URL(req.url()).pathname;
+    calls.push([req.method(),path]);
+    if(path==='/api/workspace-session'&&req.method()==='POST'&&req.postDataJSON().action==='initialize')return r.fulfill({json:guest});
+    if(path==='/api/spaces'&&req.method()==='GET')return r.fulfill({json:empty});
+    return r.abort();
+  });
+  await page.route(/\/index-[\w-]+\.js(?:\?.*)?$/,async r=>{
+    if(!delayed){delayed=true;await gate.promise}
+    await r.continue().catch(()=>{});
+  });
+  try{
+    await page.goto('/',{waitUntil:'commit'});
+    await first(page).fill(name);
+    await second(page).fill(topic);
+    const field=await second(page).elementHandle();
+    const before=await field.evaluate(e=>{e.focus();e.setSelectionRange(2,5);return e.getBoundingClientRect().y});
+    expect(delayed).toBe(true);
+    // An unfinished WebKit module can pause IntersectionObserver. Check
+    // the complete hit target and exercise it with a native pointer.
+    const point=await page.waitForFunction(()=>{
+      const button=document.querySelector('#pi-first-draft button');
+      if(!button||button.hidden||button.disabled||button.innerText!=='带上文字重试')return null;
+      const r=button.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+      return r.width>=44&&r.height>=44&&r.top>=0&&r.left>=0&&r.bottom<=innerHeight&&
+        r.right<=innerWidth&&document.elementFromPoint(x,y)===button?{x,y}:null;
+    },null,{polling:100,timeout:12500});
+    const {x,y}=await point.jsonValue();
+    const activate=()=>hasTouch?page.touchscreen.tap(x,y):page.mouse.click(x,y);
+    expect(await field.evaluate(e=>e.getBoundingClientRect().y)).toBeCloseTo(before,0);
+    expect(await field.evaluate(e=>[e===document.activeElement,e.selectionStart,e.selectionEnd])).toEqual([true,2,5]);
+    expect(calls).toEqual([['POST','/api/workspace-session']]);
+    expect(navigation).toEqual(['/']);
+    await expect(page.locator('form')).toHaveCount(0);
+    if(action==='retry'){
+      const next=context.waitForEvent('page');
+      await activate();
+      const target=await next;
+      await expect(first(target)).toHaveValue(name);
+      await expect(second(target)).toHaveValue(topic);
+      await expect(target.locator('#pi-create-space button[type=submit]')).toBeEnabled();
+      expect(calls).toEqual([['POST','/api/workspace-session'],['POST','/api/workspace-session'],['GET','/api/spaces']]);
+      expect(navigation).toEqual(['/','/']);
+      expect(await target.evaluate(()=>opener===null)).toBe(true);
+      await expect(first(page)).toHaveValue(name);
+      await expect(second(page)).toHaveValue(topic);
+      await expect(page.getByText(/文字已带入新页/)).toBeVisible();
+      await expect(page.locator('form')).toHaveCount(0);
+      expect(errors).toEqual([]);
+      return;
+    }else if(action==='blocked'){
+      await page.evaluate(()=>{window.open=()=>null});
+      await activate();
+      await expect(page.getByText(/未带入文字/)).toBeVisible();
+    }
+    gate.resolve();
+    await expect(page.locator('#pi-create-space button[type=submit]')).toBeEnabled();
+    expect(await field.evaluate(e=>e.isConnected&&e===document.querySelector('textarea[form=pi-create-space]'))).toBe(true);
+    if(action==='resume')expect(await field.evaluate(e=>[e===document.activeElement,e.selectionStart,e.selectionEnd])).toEqual([true,2,5]);
+    await expect(again(page)).toHaveCount(0);
+    await expect(first(page)).toHaveValue(name);
+    await expect(second(page)).toHaveValue(topic);
+    expect(errors).toEqual([]);
+    expect(calls.filter(([m,p])=>m==='POST'&&p!=='/api/workspace-session')).toEqual([]);
+    expect(calls.filter(([,p])=>p==='/api/spaces')).toHaveLength(1);
+  }finally{gate.resolve()}
+});
+
 for (const [reason,changes] of Object.entries({
   account:{user:{mode:'account',signedIn:true}},
   model:{data:{modelConfigured:true}},

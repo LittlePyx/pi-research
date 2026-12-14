@@ -64,7 +64,10 @@ export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,acc
    <div className="pi-welcome-card" id={waiting?'pi-first-draft':undefined} hidden={!!waiting} suppressHydrationWarning>
     {!waiting&&!locked&&<nav className="pi-welcome-intent" aria-label={zh?'开始方式':'Get started'}>{!demo&&<><button type="button" aria-pressed={intent==='create'} disabled={busy} onClick={()=>setIntent('create')}>{zh?'创建研究空间':'Create a space'}</button><button type="button" aria-pressed={intent==='recover'} disabled={busy||!!accessCheck} onClick={()=>setIntent('recover')}>{zh?'恢复工作区':'Recover workspace'}</button></>}{deletedSpaces.length>0&&<button type="button" aria-pressed={intent==='deleted'} disabled={busy} onClick={()=>setIntent('deleted')}>{zh?'已删除':'Deleted'} ({deletedSpaces.length})</button>}</nav>}
     {!locked&&!demo&&<div className="pi-create-fields" hidden={intent!=='create'}>
-     {waiting&&<p className="pi-welcome-form-note" role="status">可以先填写。内容只保留在本页。</p>}
+     {waiting&&<p className="pi-welcome-form-note pi-list-delayed">
+       <span role="status" suppressHydrationWarning>可以先填写。内容只保留在本页。</span>
+       <button type="button" hidden suppressHydrationWarning>带上文字重试</button>
+     </p>}
      <label>{zh?'空间名称':'Space name'}<input ref={nameField} form={waiting?undefined:"pi-create-space"} required readOnly={busy} maxLength={80} autoComplete="off" onInput={e=>setHasName(!!e.currentTarget.value.trim())} placeholder={zh?'例如：信息论':'e.g. Information theory'}/></label>
      <label>{zh?'研究方向（选填）':'Research direction (optional)'}<textarea ref={descriptionField} form={waiting?undefined:"pi-create-space"} autoComplete="off" readOnly={busy} maxLength={300} placeholder={zh?'你关注什么领域，或想解决什么问题？':'What field or question are you exploring?'}/></label>
      {!waiting&&<form id="pi-create-space" data-empty-guest={emptyGuest && !accessCheck && !busy ? "true" : undefined} onSubmit={e=>void create(e)}>

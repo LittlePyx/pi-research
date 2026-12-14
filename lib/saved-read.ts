@@ -13,7 +13,7 @@ function retryDelay(response:Response) {
 }
 
 export type SlowWorkspaceList = (retry?: () => void) => void;
-type StartupRead = { slowList?: SlowWorkspaceList };
+type StartupRead = { slowList?: SlowWorkspaceList; startedAt?: number };
 
 // A stalled first access check may use its existing retry sooner. Keep
 // the full allowance for a slow connection, a backgrounded page or a
@@ -33,6 +33,7 @@ declare global {
   interface Window {
     __piFirstVisit?: {
       active(): boolean;
+      startedAt?: number;
       take(id: string | undefined, signal: AbortSignal): Promise<Response> | undefined;
     };
   }
@@ -41,7 +42,7 @@ declare global {
 async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortSignal,init:RequestInit,decodeGone?:(value:unknown)=>T,first?:FirstAttempt,startup?:StartupRead):Promise<T>{
   if(signal.aborted)throw new SavedReadError('cancelled');
   const controller=new AbortController();let timer:ReturnType<typeof setTimeout> | undefined;
-  let cancel=()=>{};
+  let cancel=()=>{}, expire=()=>{};
   let soft:ReturnType<typeof setTimeout> | undefined;
   let hint:ReturnType<typeof setTimeout> | undefined;
   let waiting=true, shown=false;
@@ -53,14 +54,13 @@ async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortS
   const stopped=new Promise<never>((_,reject)=>{
     cancel=()=>{controller.abort();reject(new SavedReadError('cancelled'))};
     signal.addEventListener('abort',cancel,{once:true});
-    const expire=()=>{
+    expire=()=>{
       if (controller.signal.aborted) return;
       reject(new SavedReadError('timeout'));
       controller.abort();
     };
     timer=setTimeout(expire,20000);
     if (startup) {
-      soft=setTimeout(()=>{if(waiting && canRetryAccessSooner())expire()},8000);
       if(startup.slowList)hint=setTimeout(()=>{
         if(!waiting || controller.signal.aborted)return;
         shown=true;
@@ -71,7 +71,19 @@ async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortS
   try{
     const work=(async()=>{
       let response:Response;
-      try{response=await (first?.(controller.signal) ?? workspaceFetch(url,{...init,cache:'no-store',signal:controller.signal}))}
+      try{
+        const early = first?.(controller.signal);
+        if (startup) {
+          // A pending request may have been waiting since before hydration.
+          // Charge that time only when we adopt this exact request. If the
+          // headers are already here, the promise settles before the timer.
+          const start = early && startup.startedAt;
+          const spent = typeof start === "number" && Number.isFinite(start) && start >= 0
+            ? Math.max(0,performance.now()-start) : 0;
+          soft=setTimeout(()=>{if(waiting && canRetryAccessSooner())expire()},Math.max(0,8000-spent));
+        }
+        response=await (early ?? workspaceFetch(url,{...init,cache:'no-store',signal:controller.signal}));
+      }
       catch{throw new SavedReadError('unavailable')}
       if (controller.signal.aborted) throw new SavedReadError('cancelled');
       received();
@@ -129,7 +141,7 @@ export function readWorkspaceInitialization<T>(legacyWorkspaceId:string|undefine
   const pending = typeof window === "undefined" ? undefined : window.__piFirstVisit;
   return readWithRetry('/api/workspace-session',decode,signal,true,{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'initialize',legacyWorkspaceId}),
-  },undefined,pending ? stop => pending.take(legacyWorkspaceId,stop) : undefined,{});
+  },undefined,pending ? stop => pending.take(legacyWorkspaceId,stop) : undefined,{startedAt:pending?.startedAt});
 }
 // A manual list retry consumes the same retry slot. It never repeats the
 // session request or an action such as creating or restoring a space.

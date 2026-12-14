@@ -35,6 +35,7 @@ const firstVisitScript = `(async () => {
     localStorage.setItem(key, id);
     if (localStorage.getItem(key) !== id) return;
     const abort = new AbortController();
+    const startedAt = performance.now();
     const response = fetch('/api/workspace-session', {
       mode: 'same-origin',
       method: 'POST', headers: {'Content-Type':'application/json'}, cache: 'no-store', redirect: 'error',
@@ -49,7 +50,7 @@ const firstVisitScript = `(async () => {
     // first response should not start a second wait before typing is possible.
     // Use the existing response, never fetch a list or post
     // a draft here. These exact two DOM nodes survive client hydration.
-    let draft, expired = false;
+    let draft, slow, expired = false;
     const valid = () => active() && !location.hash && !location.search;
     const reveal = setTimeout(async () => {
       const pending = () => window.__piFirstVisit === visit && valid() && !document.hidden &&
@@ -61,24 +62,37 @@ const firstVisitScript = `(async () => {
         if (!pending() || !s || s.mode !== 'browser' || s.signedOut || s.signedIn !== false ||
             s.linked !== false || s.differentWorkspace !== false || s.canReturnToBrowser || s.spaceCount !== 0) return;
         draft = document.getElementById('pi-first-draft');
-        if (draft) draft.hidden = false;
+        if (draft) {
+          draft.hidden = false;
+          // A pending module may never fire load or error. Offer the
+          // existing, user-initiated handoff without interrupting typing.
+          slow = setTimeout(() => {
+            draft.addEventListener('input', checkDelay);
+            checkDelay();
+          }, Math.max(2000, 8000 - performance.now()));
+        }
       } catch { /* The regular access check and retry logic own all failures. */ }
     }, Math.max(0, 900 - performance.now()));
     // Only an explicit click can open a replacement. Nothing is written
     // to storage, the URL, the clipboard or an API. The old page retains
     // its fields even if the new page cannot finish its own access checks.
+    const checkDelay = () => {
+      if (window.__piFirstVisit !== visit || document.hidden || document.prerendering ||
+          document.getElementById('pi-bootstrap-retry')?.dataset.ready ||
+          ![...draft.querySelectorAll('input,textarea')].some(field => field.value)) return;
+      offerRetry();
+    };
     const offerRetry = () => {
       if (!draft || draft.hidden || !valid()) return;
       const note = draft.querySelector('.pi-welcome-form-note');
       const [name, topic] = draft.querySelectorAll('input,textarea');
-      if (!note || !name || !topic || note.querySelector('button')) return;
-      const status = document.createElement('span');
-      const again = document.createElement('button');
-      status.textContent = '在新页核对后继续填写。';
-      again.type = 'button';
-      again.textContent = '带上文字重试';
-      note.classList.add('pi-list-delayed');
-      note.replaceChildren(status, again);
+      // Keep the server-rendered structure intact. Hydration may resume
+      // at any time and must reuse the exact same fields and selection.
+      const status = note?.querySelector('span');
+      const again = note?.querySelector('button');
+      if (!status || !again || !name || !topic || again.onclick) return;
+      status.textContent = '保留本页文字，改在新页加载。';
+      again.hidden = false;
       again.onclick = () => {
         if (!valid() || draft.hidden || !draft.isConnected || again.disabled) return;
         const stop = () => {
@@ -93,6 +107,14 @@ const firstVisitScript = `(async () => {
           tab = window.open('about:blank', '_blank');
           if (!tab) return stop();
           tab.opener = null;
+          // WebKit can otherwise wait on the very same stalled module in
+          // both tabs. Only release an unfinished boot after explicit retry
+          // and a successful open. A blocked popup must not stop this page.
+          if (window.__piFirstVisit === visit && !window.__piBootFailed &&
+              document.readyState === 'interactive' && draft.id === 'pi-first-draft' &&
+              !document.getElementById('pi-bootstrap-retry')?.dataset.ready) {
+            try { window.stop(); } catch { /* Keep the original fields. */ }
+          }
           tab.location.replace('/');
         } catch { return stop(); }
         status.textContent = '正在新页核对空白工作区…';
@@ -121,6 +143,8 @@ const firstVisitScript = `(async () => {
       };
     };
     const remove = () => {
+      clearTimeout(slow);
+      draft?.removeEventListener('input', checkDelay);
       clearTimeout(reveal);
       clearTimeout(expiry);
       removeEventListener('focus', recheck);
@@ -154,7 +178,7 @@ const firstVisitScript = `(async () => {
     addEventListener('pagehide', cancel);
     addEventListener('storage', changed);
     const visit = window.__piFirstVisit = {
-      active, offerRetry,
+      active, offerRetry, startedAt,
       take(candidate, signal) {
         remove();
         if (expired || candidate !== id || !active() || signal.aborted) { abort.abort(); return; }
