@@ -1,3 +1,4 @@
+import {primaryTechRxivDoi} from "./registry-doi.ts";
 import { shanghaiDateKey } from "./monitor-automation.mjs";
 
 // D1 CURRENT_TIMESTAMP is UTC without an offset. Browser-local parsing of
@@ -46,9 +47,11 @@ export function publicationDateLabel(value:string | null,locale:"zh"|"en") {
 export function dateDescribesPreprint(paper?:{
   publishedAt?:string|null; journalPublishedAt?:string|null; journalPublishedOnline?:string|null;
   preprintPublishedAt?:string|null; preprintUrl?:string|null;
-  venue?:string|null; url?:string|null; doi?:string|null;
+  venue?:string|null; url?:string|null; doi?:string|null; journalDoi?:string|null;
 } | null) {
-  if (!paper?.publishedAt || paper.journalPublishedOnline || paper.journalPublishedAt) return false;
+  if (!paper?.publishedAt) return false;
+  if (primaryTechRxivDoi(paper)) return true;
+  if (paper.journalPublishedOnline || paper.journalPublishedAt) return false;
   if (paper.preprintPublishedAt) return paper.preprintPublishedAt===paper.publishedAt;
   return /^(?:arXiv|bioRxiv|medRxiv|SSRN|Research Square)\b/iu.test(paper.venue||"") ||
     /^https?:\/\/(?:www\.|export\.)?arxiv\.org\/(?:abs|html|pdf)\//iu.test(paper.url||"") ||

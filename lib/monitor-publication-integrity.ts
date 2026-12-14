@@ -4,7 +4,7 @@ import {publicationAlerts,publicationNotice,type PublicationHold} from "./discov
 import {journalSourceDoi} from "./discovery/scope-passages";
 import {repositoryDoi} from "./discovery/preprint-integrity";
 import {parseDataCiteArxivRecords} from "./discovery/datacite";
-import {preprintDoi} from "./publication-versions";
+import {preprintDoi,techRxivDoi} from "./registry-doi";
 
 type Work={url?:string;preprintNotice?:PublicationHold["reason"];canonicalId:string;title:string;doi?:string|null;version?:{journalDoi?:string|null};abstractText?:string;archiveRetracted?:boolean};
 
@@ -25,7 +25,8 @@ export async function publicationHolds(database:D1Database,papers:Work[],request
     if (p.archiveRetracted)holds.set(p.canonicalId,{source:"pmc",reason:"retraction",doi});
     else if (reason)holds.set(p.canonicalId,{source:"record",reason,...(doi?{doi}:{})});
     else {
-      if (doi && !preprintDoi(doi))byDoi.set(doi,[...(byDoi.get(doi)||[]),p.canonicalId]);
+      // TechRxiv deposits still need their Crossref and OpenAlex status checks.
+      if (doi && (!preprintDoi(doi) || techRxivDoi(doi)))byDoi.set(doi,[...(byDoi.get(doi)||[]),p.canonicalId]);
       const repository=repositoryDoi(p);
       if(repository)byPreprint.set(repository,[...(byPreprint.get(repository)||[]),p.canonicalId]);
     }

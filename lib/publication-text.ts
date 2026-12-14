@@ -98,6 +98,16 @@ function inlineScripts(input: string) {
     });
 }
 
+// A few deposits wrap an entire escaped paragraph inside a JATS paragraph.
+// Strip only this envelope and balanced, attribute-free spans. Keep literal
+// examples, unknown elements and math intact; never parse decoded HTML.
+function depositedParagraph(text:string) {
+  const match=/^<(div|p)>([\s\S]*)<\/\1>$/iu.exec(text);
+  if (!match) return text;
+  const inside=match[2].replace(/<span>([^<>]*)<\/span>/giu,"$1");
+  return /<\/?[a-z][^<>]*>/iu.test(inside) ? text : inside.trim();
+}
+
 /** Read the source representation of each formula once, before flattening publisher markup. */
 export function publicationText(value: string) {
   if (!/[<&\0]/.test(value)) return value.replace(/\s+/g, " ").trim();
@@ -126,12 +136,16 @@ export function publicationText(value: string) {
       (_all, _quote, mode: string, tex: string) => hold(sourceFormula(tex, /mode\s*=\s*display/i.test(mode))))
     .replace(/\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\$[^\r\n$]+\$/g,
       formula => /<\/?[a-z][\w:-]*(?=\s|>)/i.test(formula) && flattenTags(formula) !== formula ? formula : hold(decodePublicationEntities(formula)));
-  return decodePublicationEntities(flattenTags(inlineScripts(withMath)))
+  const plain=decodePublicationEntities(flattenTags(inlineScripts(withMath)))
+    .replace(/&nbsp;/gi," ")
     // Some JATS values have a second escape layer. Resolve only a
     // numeric relation, after markup handling. Never expand nested tags.
     .replace(/([\p{L}\p{N})])(\s*)&(gt|lt);(?=\s*[-+−]?\d)/gu,
       (_all,term,space,relation)=>term+space+(relation==="gt"?">":"<"))
-    .replace(/\s+/g, " ").trim().split(delimiter)
+    .replace(/\s+/g, " ").trim();
+  const clean=/^\s*<jats:p>\s*&lt;(div|p)&gt;[\s\S]*&lt;\/\1&gt;\s*<\/jats:p>\s*$/iu.test(value)
+    ? depositedParagraph(plain) : plain;
+  return clean.split(delimiter)
     .map((part, position) => position % 2 ? formulas[Number(part)] ?? "" : part).join("");
 }
 

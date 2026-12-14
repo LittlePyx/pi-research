@@ -53,3 +53,22 @@ test('the check sends only public DOIs with a shared timeout and does not treat 
  const result=emptyReviewSummary({verificationFailed:1,publicationHeld:1},'zh');
  assert.match(result.detail,/撤稿/);
 });
+
+test('TechRxiv deposits keep their exact DOI in both publication status lookups',async()=>{
+ const id='10.36227/techrxiv.21090100.v1',other='10.36227/techrxiv.21090100';
+ for(const flagged of ['crossref','openalex']){
+  const providers=[];
+  const mock=async(_db,url,provider)=>{
+   const filter=new URL(url).searchParams.get('filter');
+   providers.push(provider);
+   assert.ok(filter.includes(id));
+   return Response.json(provider==='openalex'
+     ? {results:flagged===provider?[{doi:'https://doi.org/'+id,is_retracted:true}]:[]}
+     : {message:{items:flagged===provider?[{DOI:id,title:['RETRACTED ARTICLE: Example test entry']}]:[]}});
+  };
+  const held=await publicationHolds({},[entry(id),entry(other)],mock);
+  assert.deepEqual(providers.sort(),['crossref','openalex']);
+  assert.equal(held.get('record-'+id)?.source,flagged);
+  assert.equal(held.has('record-'+other),false);
+ }
+});

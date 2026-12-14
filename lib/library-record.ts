@@ -1,3 +1,4 @@
+import {techRxivDoi} from "./registry-doi.ts";
 import {crossrefEditionPeer} from "./discovery/registered-editions.ts";
 import {isAbstractPlaceholder, isPossiblyTruncatedAbstract} from "./abstract-integrity.ts";
 import {parseArxivAtom} from "./discovery/arxiv.ts";
@@ -56,7 +57,11 @@ export function crossrefRecord(ref:LibraryReference,payload:unknown) {
   const doi=normalizePublicationDoi(message.DOI);
   if(!doi || ref.kind!=="doi" || doi!==ref.id)throw new LibraryLookupError("mismatch");
   if(publicationAlerts([message],[doi],"crossref").size)throw new LibraryLookupError("notice");
-  const repository=preprintDoi(doi) || (message.type==="posted-content" && message.subtype==="preprint");
+  const declaredPreprint=message.type==="posted-content" && message.subtype==="preprint";
+  // The identifier can rule out a journal, but does not establish the type
+  // of a posted item. Require the registry's explicit preprint subtype.
+  if(techRxivDoi(doi) && !declaredPreprint)throw new LibraryLookupError("unsupported");
+  const repository=preprintDoi(doi) || declaredPreprint;
   if(!["journal-article","proceedings-article"].includes(message.type||"") &&
     !isConferenceChapter(message) && !(message.type==="posted-content"&&repository))
     throw new LibraryLookupError("unsupported");

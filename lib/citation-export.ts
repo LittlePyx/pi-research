@@ -54,7 +54,8 @@ function citation(p: Paper) {
   // Crossref also registers preprints under journal publishers' own prefixes.
   const repositoryDoi = preprintDoi(source) || (!!source && !p.journalDoi &&
     normalizePublicationDoi(p.preprintUrl) === source);
-  const formal = normalizePublicationDoi(p.journalDoi) || (!repositoryDoi ? source : null);
+  const journal = normalizePublicationDoi(p.journalDoi);
+  const formal = journal && !preprintDoi(journal) ? journal : !repositoryDoi ? source : null;
   const entry = formal && exampleCitations[formal];
   const example = entry && entry.title === title && entry.displayAuthors === display ? entry : undefined;
   const venue = line(example?.venue || p.venue);
