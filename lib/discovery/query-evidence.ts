@@ -242,7 +242,7 @@ function quantifiedMeasurement(query:string, focus:string, unreported:(s:string)
 
 // Strong screens can disagree only because of catalogue signals such as the
 // length of an abstract. A finding here determines review order, never a verdict.
-export function requestedReviewFinding(
+function matchingFinding(
   scope: string, queries: string[], topics?: {subject:string[]; focus:string[]}[],
 ) {
   if (queries.length !== 1) return;
@@ -272,7 +272,13 @@ export function requestedReviewFinding(
     };
   }
   if (!kind || guarantee.test(focus) && sufficient.test(focus)) return;
-  const demands = scope.split(/[。；;!！?？\n]|\.\s+/u).map(positiveResearchScope).filter(s => kind.test(s));
+  // The lexical query omits numbers and very short identifiers. In that
+  // case (or a second condition) do not guess which restriction matters.
+  const clauses = scope.split(/[。；;!！?？\n]|\.\s+/u).map(s => s.trim()).filter(Boolean);
+  if (/\d|\b[A-Z]{1,2}\b/u.test(query) ||
+      /\d|\b[A-Z]{2}\b/u.test(scope) ||
+      clauses.some(s => !kind.test(s) && !/\b(?:is|are) adjacent\.?$/iu.test(s))) return;
+  const demands = clauses.map(positiveResearchScope).filter(s => kind.test(s));
   if (demands.length !== 1 || /[?？]|\b(?:both|also (?:need|require)|must also)\b|还要|同时满足/iu.test(scope)) return;
   const demand = demands[0];
   if (/\b(?:or|not|no|without|optional|except|exclude|unnecessary)\b|或|不需要|不要求|不必|无需|不要|可选/iu.test(demand)) return;
@@ -283,6 +289,8 @@ export function requestedReviewFinding(
 
   // Accept a direct author claim or an explicitly numbered result in the
   // paper's own series. A proof verb elsewhere in the abstract is insufficient.
+  const fit = group.length >= 7 && !aligned && kind === guarantee
+    ? firstArrivalPriority(demand, queries) : undefined;
   const author = /^(?:(?:first|second|third|finally),\s+)?we (?:also |further |formally |then )?(?:establish|derive|prove|obtain) (?:an? |the )?(?:[a-z-]+ ){0,4}(?:guarantees?|sufficient conditions?) (?:for|on|under|of)\b/iu;
   const indirect = /\b(?:previous\w*|prior|references?|existing|cited|according|literature|classical|known|others?|et al|reviews?|claims?|reported|revisit\w*|recall\w*|summari[sz]\w*|conjectur\w*|propos\w*|future|may|might|would|could|can|should|will|hypothe\w*|empirical\w*|numerical\w*|training|experiment\w*|simulat\w*|only|fail\w*|lack\w*|unable|never|without|no|not|cannot|neither|except|instead|unlike|but|however)\b|\[\d|[?;:]/iu;
   const contradicted = /\b(?:impossib\w*|counterexamples?|invalid\w*|refut\w*|withdrawn|retracted|false|disprov\w*|incorrect|contradict\w*)\b/iu;
@@ -291,6 +299,14 @@ export function requestedReviewFinding(
     const text = paper.title + " " + paper.abstractText;
     const article = new Set(words(text));
     if (!group.every(term => article.has(term))) {
+      // A general result can mention guarantees and still omit the core problem.
+      // Preserve matching results, named theorems and proofs.
+      if (fit) {
+        if (fit(paper).direct || /\b(?:we (?:also )?(?:prove|derive|establish)|theorem|proposition|proof)\b/iu.test(text)) return;
+        // Acronyms may expand to the missing terms. Keep the original rule
+        // for empirical work, but do not infer a topic gap in a guarantee.
+        if (!/\b[A-Z]{2,8}\b/u.test(text) && group.filter(term => !article.has(term)).length >= 2) return "indirect";
+      }
       if (!kind.test(text) && !/\b(?:guaranteed|theorem|bounds?|proof|sufficient)\b/iu.test(text)) return "indirect";
       return;
     }
@@ -397,4 +413,93 @@ export function createFirstArrivalQueue<T>(
     get accepting() { return !stopped && selected.size < limit; },
     selected,
   };
+}
+// Resolve only the named observation, never "a correlation" by itself.
+// A pulsar-timing array can be described by the timed pulsars and their
+// cross-correlations. Hellings–Downs is the angular dependence (arXiv:2306.16213, Fig. 1).
+function observedTerms(text: string) {
+  const terms = new Set(words(text));
+  if (/\bpulsar[- ]timing data\b/iu.test(text) && /\bamong (?:[2-9]|\d{2,}) pulsars\b/iu.test(text) &&
+      /\bcorrelated\b/iu.test(text)) terms.add("array");
+  if (terms.has("correlation") && /\bHellings[-–— ]Downs (?:pattern|curve|correlations?)\b/iu.test(text)) terms.add("angular");
+  return terms;
+}
+
+// Only rank clear positive observations ahead of an explicitly inadequate
+// instrument or a limit the question excludes. Ambiguous results keep their slot.
+function observationForReview(scope: string, queries: string[]) {
+  if (queries.length !== 1 || /\b[A-Z]{2}\b/u.test(scope) || /[^a-z\s.,'’–—-]/iu.test(scope + queries[0]) ||
+      /\b(?:both|whether|guarantees?|theorem|must|also require|counterexamples?)\b/iu.test(scope) ||
+      /\b(?:or|not|without)\b/iu.test(queries[0])) return;
+  const [goal, ...rest] = scope.trim().split(/\.\s+|\n/u).map(s => s.trim()).filter(Boolean);
+  if (!goal || rest.some(s => !/\b(?:is|are) adjacent\.?$/iu.test(s) || /\b(?:not|except)\b/iu.test(s)) ||
+      !/\b(?:observational|observed|empirical|observations?|survey)\b/iu.test(goal) ||
+      !/\bevidence (?:for|of)\b/iu.test(goal) ||
+      /\b(?:or|and|not|no|absence|without|optional|except|limits?|exclude|lack|against|negative|upper|forecast|simulated|indirect|between)\b/iu.test(goal)) return;
+
+  const general = new Set("find show report survey observed observation observational empirical evidence data result detection search".split(" "));
+  const group = words(queries[0]).filter(t => !general.has(t) && t !== "measurement");
+  const requested = new Set(words(goal));
+  const finding = words(goal.split(/\bevidence (?:for|of)\b/iu)[1]);
+  if (group.length < 5 || group.some(t => !requested.has(t)) ||
+      finding.filter(t => group.includes(t)).length < 2) return;
+  const terms = [...requested].filter(t => !general.has(t));
+  const excludesLimits = rest.some(s => /^(?:(?:upper )?limits?(?: without (?:[a-z-]+ )?evidence)?|non[- ]?detections?)(?:,| (?:is|are) adjacent)/iu.test(s));
+  const coverage = firstArrivalPriority(goal, queries);
+  const hits = (s: string) => {
+    const present = new Set(words(s));
+    return group.filter(t => present.has(t)).length;
+  };
+  const insufficient = /\b(?:(?:do|does|did) not (?:yet )?reach the sensitivity (?:needed |required )?to detect|insufficient sensitivity to detect)\b/iu;
+  const denied = /\b(?:no (?:statistically )?(?:significant |clear |convincing )?evidence (?:for|of)|(?:do|does|did) not (?:detect|observe|find evidence))\b/iu;
+  const report = /^we (?:(?:also|further|now) )?(?:report|find|detect|present|obtain|provide) (?:(?:multiple|several|independent) lines of |(?:strong|direct|clear|statistically significant|observational|empirical) )?evidence (?:for|of)\b/iu;
+  const uncertain = /\b(?:previous\w*|prior|literature|reported|according|hypothe\w*|could|would|may|might|propos\w*|possib\w*|can|aim|lack\w*|no|not|without|fail\w*|future|unclear|questionable|unrelated|claim\w*|review\w*|against|however|instead|only|but|plan|expected to|predicted|training|virtual|idealized|poorly)\b|\[\d|[?;:]/iu;
+  const simulation = /\b(?:simulat\w*|synthetic|mocks?|artificial|forecasts?)\b/iu;
+  const conflict = /\b(?:retract\w*|withdraw\w*|contradict\w*|spurious|unsupported|unverified|inconclusive|tentative|preliminary|invalid\w*|reversed|vanish\w*|disappear\w*|art[ie]facts?|malfunction|(?:not|never) (?:robust|(?:be )?replicated|(?:statistically )?significant)|fail\w* to replicate|consistent with noise|(?:weak|uncertain) evidence|evidence (?:is|remains) weak)\b/iu;
+
+  return (paper: {title: string; abstractText: string}) => {
+    const {title, abstractText} = paper;
+    const text = title + " " + abstractText;
+    if (!reviewableAbstract(abstractText) || hits(title) < 3 || simulation.test(text) || conflict.test(text)) return;
+    const lines = abstractText.trim().split(/(?<=[.?!;])\s+(?=[A-Z])/u);
+    const missing = lines.some(s => {
+      const clause = insufficient.exec(s) || (excludesLimits && denied.exec(s));
+      return clause && hits(s) >= 3 && hits(s.slice(clause.index + clause[0].length)) >= 2 &&
+        !describesWorkOfOthers(s) && !/\b(?:previous\w*|prior|earlier|former|competing|literature|other studies|et al|they|reported|according|however|but|yet we)\b/iu.test(s);
+    });
+    const direct = coverage(paper).direct;
+    if (missing) {
+      if (!direct && !/\b(?:we (?:also )?(?:detect|observe|measure|find evidence)|first detection|is detected|confirms?)\b/iu.test(abstractText) &&
+          !lines.some(s => report.test(s) || (/\b(?:strong|direct|clear) evidence for\b/iu.test(s) && hits(s) >= 2))) return "indirect";
+      return;
+    }
+    if (!direct || /[?]|\b(?:no|without|against|absence)\b/iu.test(title) || denied.test(abstractText) || insufficient.test(abstractText)) return;
+    const complete = (text: string) => {
+      const present = observedTerms(text);
+      return terms.every(t => present.has(t));
+    };
+    for (const [i, line] of lines.entries()) {
+      if (!report.test(line) || uncertain.test(line) || hits(line) < 3 ||
+          !/\b(?:data(?:set)?s?|survey|observations?|measured|observed)\b/iu.test(line)) continue;
+      const head = words(line.replace(report, ""))[0];
+      if (!head || !finding.includes(head)) continue;
+      if (complete(line)) return "requested";
+      // Only the immediately following statement about the same observable
+      // can supply missing terms. Context in the title or introduction cannot.
+      const next = lines[i + 1] || "";
+      const same = /^(?:the|these) ([a-z]{4,})\b/iu.exec(next);
+      if (!same || uncertain.test(next)) continue;
+      const observable = words(same[1])[0];
+      if (!observable || !requested.has(observable)) continue;
+      if (!words(line).includes(observable) &&
+          !(observable === "correlation" && /\bcorrelated\b/iu.test(line))) continue;
+      if (/\b(?:follows?|shows?|matches?|reveals?|agrees?)\b/iu.test(next) && complete(line + " " + next)) return "requested";
+    }
+  };
+}
+
+export function requestedReviewFinding(
+  scope: string, queries: string[], topics?: {subject:string[]; focus:string[]}[],
+) {
+  return matchingFinding(scope, queries, topics) || observationForReview(scope, queries);
 }

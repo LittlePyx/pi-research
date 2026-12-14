@@ -14,6 +14,33 @@ async function stall(page, fail = false) {
   return hold.resolve;
 }
 
+test('empty guest can start a draft after one short pause, before a late entry loads',async({page})=>{
+  const release=await stall(page);
+  const start=new Date('2026-02-12T12:00:00.000Z');
+  await page.clock.install({time:start});
+  await page.clock.pauseAt(new Date(start.getTime()+1000));
+  const seen=[];
+  page.on('request',r=>{
+    const path=new URL(r.url()).pathname;
+    if(path.startsWith('/api/')) seen.push(r.method()+' '+path);
+  });
+  try{
+    const ready=page.waitForResponse(r=>r.url().endsWith('/api/workspace-session'));
+    await page.goto('/',{waitUntil:'commit'});
+    expect((await ready).ok()).toBe(true);
+    await page.clock.runFor(400);
+    await expect(name(page)).toBeVisible({timeout:2000});
+    await expect(page.locator('form')).toHaveCount(0);
+    expect(seen).toEqual(['POST /api/workspace-session']);
+  }finally{
+    release();
+    await page.clock.resume();
+  }
+  await expect(name(page)).toBeVisible();
+  await expect.poll(()=>seen.length).toBe(2);
+  expect(seen).toEqual(['POST /api/workspace-session','GET /api/spaces']);
+});
+
 test('a confirmed new guest can type locally before the entry module and retain selection through hydration',async({page})=>{
   const release=await stall(page);
   const requests=[],errors=[];

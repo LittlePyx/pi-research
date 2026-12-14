@@ -146,3 +146,68 @@ test("a quantified observation can take the place of simulations but not other o
   const partial = {...repeated,candidate:{...repeated.candidate,abstractText:context+"We use simulations."}};
   assert.deepEqual(choose([partial,{...partial,canonicalId:"other"}]),["method","other"]);
 });
+
+test("an explicit observational result can replace a sensitivity shortfall, not a second measurement",()=>{
+  const q="river gauge seasonal water oscillations";
+  const goal="Find observational evidence for seasonal water oscillations in river gauge data.";
+  const title="Seasonal water oscillations in river gauge data";
+  const background=" We evaluate several sites in this region and account for variation between instruments.";
+  const item=(id,text,extra={})=>make(id,{title,abstractText:text+background},extra);
+  const finding="We report evidence for seasonal water oscillations in river gauge data.";
+  const data=item("observed",finding);
+  const limited=item("limited","This river gauge analysis does not reach the sensitivity needed to detect seasonal water oscillations.");
+  const nullResult=item("limit","We found no significant evidence for seasonal water oscillations in river gauge data.");
+  const choose=(first,second,scope=goal)=>preferRequestedFinding([first],[first,second],new Set(),scope,
+    {queries:{days:[q]}})[0].canonicalId;
+  assert.equal(choose(limited,data),"observed");
+  const linked="We report evidence for oscillations in the river gauge observations. These oscillations follow the seasonal water distribution.";
+  assert.equal(choose(limited,item("linked",linked)),"linked");
+  assert.equal(choose(limited,item("weak",finding,{primary:{qualityScore:75,relevanceScore:95}})),"limited");
+  assert.equal(choose(limited,item("other",finding,{directionKey:"other"})),"limited");
+  assert.equal(choose(limited,item("queued",finding,{qualityQueueLane:"verification"})),"limited");
+  assert.equal(choose(nullResult,data),"limit");
+  assert.equal(choose(nullResult,data,goal+" Limits without evidence are adjacent."),"observed");
+  assert.equal(choose(nullResult,data,goal+" Limits are not adjacent."),"limit");
+  assert.equal(choose(nullResult,data,goal+" Models beyond temperature limits are adjacent."),"limit");
+  assert.equal(choose(item("other","We measure water oscillations with several river gauge networks."),data),"other");
+  for (const text of [
+    finding.replace("evidence","weak evidence"),finding.replace("river","simulated river"),
+    finding+" These findings could not be replicated.",finding+" This was a sampling artifact.",
+    linked.replace("follow","fail to follow"),linked.replace("These oscillations","These estimates"),
+    "Earlier studies report evidence for seasonal water oscillations in river gauge data.",
+  ]) assert.equal(choose(limited,item("invalid",text)),"limited",text);
+  for (const scope of [
+    goal.replace("in river","in southern river"),goal.replace("in river","in 2025 river"),
+    goal.replace("in river","in UK river"),goal+" Survey coverage is also required.",
+    goal.replace("evidence","evidence for the absence of an anomaly or evidence"),
+  ]) assert.equal(choose(limited,data,scope),"limited",scope);
+});
+
+test("a general guarantee cannot outrank the specified one solely on catalogue features",()=>{
+  const q="distributed consensus convergence delayed switching directed networks";
+  const goal="Find a convergence guarantee for distributed consensus on delayed switching directed networks.";
+  const assess=requestedReviewFinding(goal,[q]);
+  const paper=extra=>({title:"Consensus in fixed networks",abstractText:intro+" A stability guarantee is discussed for small delays. "+extra});
+  assert.equal(assess(paper("")),"indirect");
+  for (const extra of ["We prove bounds on the error.","This is Theorem 4.","A proof is included.","The MFG method is applied."])
+    assert.equal(assess(paper(extra)),undefined,extra);
+  const article={title:"Distributed consensus in delayed switching directed networks",
+    abstractText:intro+" We establish a convergence guarantee for distributed consensus on delayed switching directed networks."};
+  assert.equal(assess(article),"requested");
+  for (const extra of [" The delay must exceed 12 steps."," Require a rate bound."," The case with losses is also required."])
+    assert.notEqual(requestedReviewFinding(goal+extra,[q])?.(article),"requested");
+});
+
+test("a shorthand in an empirical result is not itself a guarantee",()=>{
+  const q="distributed consensus convergence delayed switching directed networks";
+  const goal="Find a convergence guarantee for distributed consensus on delayed switching directed networks.";
+  const search={queries:{days:[q]}};
+  const study=make("study",{title:"Consensus in fixed networks",
+    abstractText:intro+" Our DI statistic performed well in simulations across several control experiments."});
+  const proof=make("proof",{title:"Distributed consensus in delayed switching directed networks",
+    abstractText:intro+" We establish a convergence guarantee for distributed consensus on delayed switching directed networks."});
+  const choose=a=>preferRequestedFinding([a],[a,proof],new Set(),goal,search)[0].canonicalId;
+  assert.equal(choose(study),"proof");
+  const ambiguous=make("ambiguous",{...study.candidate,abstractText:intro+" The MFG method has a stability guarantee under these assumptions."});
+  assert.equal(choose(ambiguous),"ambiguous");
+});

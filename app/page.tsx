@@ -107,7 +107,7 @@ const firstVisitScript = `(async () => {
           }, Math.max(2000, 8000 - performance.now()));
         }
       } catch { /* The regular access check and retry logic own all failures. */ }
-    }, Math.max(0, 900 - performance.now()));
+    }, Math.max(0, 300 - performance.now()));
     // Only an explicit click can open a replacement. Nothing is written
     // to storage, the URL, the clipboard or an API. The old page retains
     // its fields even if the new page cannot finish its own access checks.
