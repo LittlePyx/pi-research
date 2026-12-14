@@ -35,23 +35,17 @@ export const workspaceBootstrap = `(() => {
     const url = new URL(value, location.href);
     return url.origin === location.origin && url.pathname.startsWith('/_next/static/chunks/') && url.pathname.endsWith('.js');
   };
-  let failed = false;
-  const onError = event => {
-    const el = event.target;
-    if ((el instanceof HTMLScriptElement && localScript(el.src)) ||
-        (el instanceof HTMLLinkElement && el.rel === 'modulepreload' && localScript(el.href))) {
-      failed = true;
-      window.__piBootFailed = true;
-    }
-  };
-  addEventListener('error', onError, true);
-  addEventListener('load', () => {
-    removeEventListener('error', onError, true);
-    if (!button.isConnected || button.dataset.ready) return;
+  let failed = false, scheduled = false;
+  // The parser has to finish first so a typed draft can be detected.
+  // A missing entry must not wait for unrelated scripts or images to
+  // finish. Never infer failure just because a download is slow.
+  const handleFailure = () => {
+    if (scheduled || document.readyState === 'loading' || !button.isConnected || button.dataset.ready) return;
     // Module preloads can fail before this part of the document arrives.
     if (!failed && !performance.getEntriesByType('resource').some(resource =>
       localScript(resource.name) && (resource.responseStatus >= 400 ||
-      (resource.responseStatus === 0 && resource.transferSize === 0 && resource.decodedBodySize === 0)))) return;
+      (document.readyState === 'complete' && resource.responseStatus === 0 && resource.transferSize === 0 && resource.decodedBodySize === 0)))) return;
+    scheduled = true;
     window.__piBootFailed = true;
     setTimeout(() => {
       if (!button.isConnected || button.dataset.ready) return;
@@ -80,5 +74,22 @@ export const workspaceBootstrap = `(() => {
       } catch { return manual(); }
       window.location.reload();
     }, 650);
+  };
+  const onError = event => {
+    const el = event.target;
+    if ((el instanceof HTMLScriptElement && localScript(el.src)) ||
+        (el instanceof HTMLLinkElement && el.rel === 'modulepreload' && localScript(el.href))) {
+      failed = true;
+      window.__piBootFailed = true;
+      handleFailure();
+    }
+  };
+  addEventListener('error', onError, true);
+  if (document.readyState === 'loading')
+    document.addEventListener('readystatechange', handleFailure, {once:true});
+  else handleFailure();
+  addEventListener('load', () => {
+    removeEventListener('error', onError, true);
+    handleFailure();
   }, {once: true});
 })();`;

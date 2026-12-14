@@ -40,6 +40,60 @@ async function prepare(context,page,changes={}) {
   return ()=>({checks,lists,writes,navigations});
 }
 
+// Keep the second module blocked until the whole scenario has finished.
+// Waiting for window.load would leave both flows here indefinitely.
+test('a missing entry can retry once while a second module is still stalled',async({page})=>{
+  const gate=Promise.withResolvers();
+  let hits=0,files=0,visits=0,lists=0;
+  page.on('request',req=>{
+    if(req.isNavigationRequest())visits++;
+    if(new URL(req.url()).pathname==='/api/spaces')lists++;
+  });
+  await page.route(/\/index-[\w-]+\.js(?:\?.*)?$/,async r=>{
+    if(++files===1)await gate.promise;
+    await r.continue().catch(()=>{});
+  });
+  await page.route(bundle,r=>++hits===1?missing(r):r.continue());
+  try{
+    await page.goto('/',{waitUntil:'commit'});
+    await expect(page.locator('#pi-create-space')).toBeVisible({timeout:11000});
+    await first(page).fill(name);
+    await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeEnabled();
+    expect({visits,files,hits,lists}).toEqual({visits:2,files:2,hits:2,lists:1});
+  }finally{gate.resolve()}
+});
+
+test('an explicit failure and a pending dependency preserve both fields on a manual retry',async({page,context,hasTouch})=>{
+  const gate=Promise.withResolvers();
+  let held=false;
+  await page.setViewportSize({width:320,height:720});
+  await page.route(/\/index-[\w-]+\.js(?:\?.*)?$/,async r=>{
+    held=true;
+    await gate.promise;
+    await r.continue().catch(()=>{});
+  });
+  try{
+    const state=await prepare(context,page);
+    expect(held).toBe(true);
+    await expect(page.getByRole('heading',{name:'工作区未能载入'})).toBeVisible({timeout:4800});
+    const {x,y}=await again(page).evaluate(el=>{
+      const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+      if(r.top<0||r.bottom>innerHeight||document.elementFromPoint(x,y)!==el)throw Error('button covered');
+      return {x,y};
+    });
+    const next=context.waitForEvent('page');
+    if(hasTouch)await page.touchscreen.tap(x,y);else await page.mouse.click(x,y);
+    const target=await next;
+    await expect(first(target)).toHaveValue(name,{timeout:10500});
+    await expect(second(target)).toHaveValue(topic);
+    await expect(target.locator('#pi-create-space button[type=submit]')).toBeEnabled();
+    await expect(first(page)).toHaveValue(name);
+    await expect(second(page)).toHaveValue(topic);
+    await expect(page.locator('form')).toHaveCount(0);
+    expect(state()).toEqual({checks:2,lists:1,writes:0,navigations:['/','/']});
+  }finally{gate.resolve()}
+});
+
 test('a missing startup chunk before typing gets a single automatic retry',async({page})=>{
   let hits=0,loads=0,lists=0;
   page.on('request',r=>{

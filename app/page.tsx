@@ -110,7 +110,8 @@ const firstVisitScript = `(async () => {
           // WebKit can otherwise wait on the very same stalled module in
           // both tabs. Only release an unfinished boot after explicit retry
           // and a successful open. A blocked popup must not stop this page.
-          if (window.__piFirstVisit === visit && !window.__piBootFailed &&
+          // A separate 404 does not imply the stalled module finished.
+          if (window.__piFirstVisit === visit &&
               document.readyState === 'interactive' && draft.id === 'pi-first-draft' &&
               !document.getElementById('pi-bootstrap-retry')?.dataset.ready) {
             try { window.stop(); } catch { /* Keep the original fields. */ }
