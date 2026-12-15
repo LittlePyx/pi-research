@@ -1,6 +1,8 @@
 import { sites } from "@openai/sites-vite-plugin";
 import vinext from "vinext";
-import { defineConfig } from "vite";
+import { defineConfig, minify } from "vite";
+import { firstVisitScript } from "./lib/first-visit-script";
+import { workspaceBootstrap } from "./lib/workspace-bootstrap";
 import hostingConfig from "./.openai/hosting.json";
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
@@ -35,6 +37,16 @@ const localBindingConfig = {
     : [],
 };
 
+// Both scripts must run without hydration. Their source stays readable in
+// lib/, but the browser also receives the HTML through the RSC stream.
+// Do not optimize control flow or property names on the recovery path.
+async function inlineStartup(name:string, source:string) {
+  const {code, errors}=await minify(name,source,{module:false, compress:false, mangle:true});
+  if (errors.length || !code || /<\/script|<!--/i.test(code))
+    throw new Error("Unsafe or invalid inline script in " + name);
+  return JSON.stringify(code);
+}
+
 export default defineConfig(async () => {
   // Keep Wrangler and Miniflare state project-local. These are non-secret tool
   // settings; application environment belongs in ignored `.env*` files.
@@ -46,6 +58,10 @@ export default defineConfig(async () => {
   const { cloudflare } = await import("@cloudflare/vite-plugin");
 
   return {
+    define: {
+      __PI_FIRST_VISIT_SCRIPT__: await inlineStartup("first-visit.js",firstVisitScript),
+      __PI_WORKSPACE_BOOTSTRAP__: await inlineStartup("workspace-bootstrap.js",workspaceBootstrap),
+    },
     build: {
       rolldownOptions: {
         output: {
@@ -81,14 +97,16 @@ export default defineConfig(async () => {
                     test: /[\\/](?:app[\\/](?:error|components[\\/]workspace-exit-boundary)\.tsx|lib[\\/](?:client-chunk-recovery|private-figure-store)\.ts|vinext[\\/]dist[\\/](?:utils[\\/]deployment-id|server[\\/]app-rsc-cache-busting|shims[\\/]layout-segment-context)\.js)$/,
                   },
                   {
+                    // Assign the shared loading and failure UI to the shell
+                    // before the on-demand panels that also use them.
+                    name: "workspace-shell",
+                    test: /[\\/](?:app[\\/]components[\\/](?:workspace-entry|workspace-welcome|workspace-access|space-management-list)\.tsx|app[\\/]components[\\/](?:use-paper-artwork|load-research-entry)\.ts|lib[\\/](?:workspace-request|workspace-lookup)\.ts)$/,
+                  },
+                  {
                     // These small helpers are needed together when opening a space.
                     // Leave the actual math engine and research UI on demand.
                     name: "workspace-text",
-                    test: /[\\/](?:app[\\/]components[\\/](?:math-text|interface-icon|draft-recovery)\.tsx|lib[\\/](?:publication-text|registry-doi|session-draft|comparison-input|verified-overview|paper-source-identity)\.ts)$/,
-                  },
-                  {
-                    name: "workspace-shell",
-                    test: /[\\/](?:app[\\/]components[\\/](?:workspace-entry|workspace-welcome|workspace-access|space-management-list)\.tsx|app[\\/]components[\\/]use-paper-artwork\.ts|lib[\\/](?:workspace-request|workspace-lookup)\.ts)$/,
+                    test: /[\\/](?:app[\\/]components[\\/](?:math-text|interface-icon|draft-recovery|brief-evidence-panel|bulletin-reading-tools)\.tsx|lib[\\/](?:publication-text|registry-doi|session-draft|comparison-input|verified-overview|paper-source-identity)\.ts|lib[\\/]task-brief-presentation\.mjs)$/,
                   },
                 ],
               },

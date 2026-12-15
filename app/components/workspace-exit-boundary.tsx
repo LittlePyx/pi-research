@@ -8,12 +8,27 @@ function removePrivateItems(storage:Storage) {
     if(/^pi[-:]/.test(key) && key!==signalKey && key!=="pi-locale")storage.removeItem(key);
   }
 }
-function exited() {
-  return document.cookie.split(";").some(c=>c.trim()==="pi_workspace_signed_out=1");
+function leaveFor(url:"/"|"/signed-out") {
+  try{removePrivateItems(sessionStorage)}catch{/* Protect the view even if storage is disabled. */}
+  document.documentElement.style.visibility="hidden";
+  location.replace(url);
+}
+
+// The layout can already be leaving as the workspace mounts. Do not
+// initialize a visitor or issue two redirects for the same sign-out.
+export function leaveIfSignedOut() {
+  try{
+    if(!document.cookie.split(";").some(c=>c.trim()==="pi_workspace_signed_out=1"))return false;
+  }catch{return false} // Leave the access decision to normal server verification.
+  if(document.documentElement.style.visibility!=="hidden")leaveFor("/signed-out");
+  return true;
 }
 export function WorkspaceExitBoundary() {
   useEffect(()=>{
-    const view=()=>document.cookie.split(";").map(c=>c.trim()).find(c=>c.startsWith("pi_workspace_view=")) || "";
+    const view=()=>{
+      try{return document.cookie.split(";").map(c=>c.trim()).find(c=>c.startsWith("pi_workspace_view=")) || ""}
+      catch{return ""}
+    };
     const initial=view();
     let channel:BroadcastChannel|undefined;
     try{channel=new BroadcastChannel("pi-workspace-view")}catch{/* Focus, storage and visibility checks remain active. */}
@@ -22,11 +37,7 @@ export function WorkspaceExitBoundary() {
       // the rendered page on each event because the layout can outlive it.
       if(/^\/signed-out\/?$/.test(location.pathname) && document.querySelector(".pi-exit-card"))return;
       if(/^\/privacy\/?$/.test(location.pathname) && document.querySelector("main.pi-privacy"))return;
-      const signedOut=exited();
-      if(!signedOut && initial===view())return;
-      try{removePrivateItems(sessionStorage)}catch{/* Protect the view even if storage is disabled. */}
-      document.documentElement.style.visibility="hidden";
-      location.replace(signedOut?"/signed-out":"/");
+      if(!leaveIfSignedOut() && initial!==view())leaveFor("/");
     };
     if(initial){
       let clearImages=false;

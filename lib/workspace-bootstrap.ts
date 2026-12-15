@@ -34,6 +34,59 @@ export const workspaceBootstrap = `(() => {
     addEventListener('pagehide', mark);
     addEventListener('pageshow', event => { if (event.persisted) leaving = undefined; });
   }
+  // Mobile browsers synthesize a click under the finger on release, even
+  // if the original retry button has been unmounted during startup. The
+  // touch still ends on its original node, possibly outside the document.
+  addEventListener('touchstart', start => {
+    const node = start.target;
+    const retry = node?.closest?.('#pi-bootstrap-retry, .pi-welcome-card .pi-list-delayed button');
+    if (!retry || start.touches.length !== 1) return;
+    const cleanup = new AbortController();
+    const options = {once:true, signal:cleanup.signal};
+    node.addEventListener('touchcancel', () => cleanup.abort(), options);
+    node.addEventListener('touchend', end => {
+      cleanup.abort();
+      const point = end.changedTouches[0];
+      if (end.cancelable && point && !end.touches.length &&
+          (!retry.isConnected || !retry.contains(document.elementFromPoint(point.clientX,point.clientY)))) end.preventDefault();
+    }, {...options, passive:false});
+  }, {capture:true, passive:true});
+  // A touch that starts on the preview can end after the workspace
+  // arrives. Keep the link under the finger through the native click.
+  // No synthetic clicks, URL rewriting or change to access checks.
+  let releasePreview;
+  addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    releasePreview?.();
+    const link = event.target?.closest?.('.pi-wait-sample a.pi-welcome-demo');
+    if (!link || !link.closest('.pi-welcome-heading')?.querySelector('.pi-workspace-slow')) return;
+    const listeners = new AbortController();
+    const options = {capture:true, signal:listeners.signal};
+    let timer;
+    const finish = () => {
+      clearTimeout(timer);
+      listeners.abort();
+      releasePreview = undefined;
+      delete window.__piPreviewPress;
+      dispatchEvent(new Event('pi:preview-press'));
+    };
+    const settle = delay => { clearTimeout(timer); timer = setTimeout(finish, delay); };
+    // Never leave the screen waiting for a suppressed click, a drag,
+    // a context menu or the pointer being released outside the page.
+    addEventListener('pointerup', e => { if (e.pointerId === event.pointerId) settle(450); }, options);
+    addEventListener('pointermove', e => {
+      if (e.pointerId === event.pointerId && e.pointerType === 'mouse' && !e.buttons && !timer) finish();
+    }, options);
+    // WebKit can complete a link drag without pointerup or pointercancel.
+    addEventListener('dragend', finish, options);
+    addEventListener('pointercancel', finish, options);
+    releasePreview = finish;
+    addEventListener('click', () => settle(0), options);
+    addEventListener('blur', finish, {signal:listeners.signal});
+    addEventListener('pagehide', finish, options);
+    window.__piPreviewPress = link.closest('.pi-welcome-links') ? 'welcome' : 'opening';
+    dispatchEvent(new Event('pi:preview-press'));
+  }, true);
   // Some browsers keep CSS animation clocks paused while a module is
   // outstanding. Finish just the two visibility timers without changing
   // server-rendered markup before hydration.
@@ -46,7 +99,19 @@ export const workspaceBootstrap = `(() => {
       }
     }, delay);
   };
-  reveal(document.querySelector('.pi-wait-sample'), 2500);
+  const sample = document.querySelector('.pi-wait-sample');
+  // A fresh plain home already contains two public links. They need
+  // neither a running entry script nor an identity to open in a new tab.
+  // Keep the normal short delay on returns and deep links.
+  let quick = false;
+  try {
+    quick = sample?.classList.contains('pi-welcome-links') &&
+      window === window.top && location.pathname === '/' && !location.hash && !location.search &&
+      !localStorage.getItem('pi-active-space') && !localStorage.getItem('pi-workspace-exit') &&
+      !/(?:^|;\\s*)pi_workspace_(?:view|signed_out)=/.test(document.cookie) &&
+      (!localStorage.getItem('pi-anonymous-workspace') || window.__piFirstVisit?.active());
+  } catch { /* A storage restriction only disables the preview shortcut. */ }
+  reveal(sample, quick ? 0 : 2500);
   reveal(button.closest('.pi-workspace-slow'), 8000);
   const editing = () => {
     const draft = document.getElementById('pi-first-draft');

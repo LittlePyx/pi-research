@@ -13,7 +13,7 @@ function retryDelay(response:Response) {
 }
 
 export type SlowWorkspaceList = (retry?: () => void) => void;
-type StartupRead = { slowList?: SlowWorkspaceList; startedAt?: number };
+type StartupRead = { slowList?: SlowWorkspaceList; startedAt?: number; listGraceMs?: number };
 
 // A stalled first access check may use its existing retry sooner. Keep
 // the full allowance for a slow connection, a backgrounded page or a
@@ -31,10 +31,12 @@ function canRetryAccessSooner() {
 type FirstAttempt = (signal: AbortSignal) => Promise<Response> | undefined;
 declare global {
   interface Window {
+    __piStartupClaimed?: boolean;
     __piFirstVisit?: {
       active(): boolean;
       retainDraft?(target: HTMLElement, lost: () => void): boolean;
       startedAt?: number;
+      listGraceMs?: number;
       take(id: string | undefined, signal: AbortSignal): Promise<Response> | undefined;
     };
   }
@@ -81,7 +83,11 @@ async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortS
           const start = early && startup.startedAt;
           const spent = typeof start === "number" && Number.isFinite(start) && start >= 0
             ? Math.max(0,performance.now()-start) : 0;
-          soft=setTimeout(()=>{if(waiting && canRetryAccessSooner())expire()},Math.max(0,8000-spent));
+          // A returning browser can now send the list before the old start
+          // time. Keep at most one backoff interval of that head start to
+          // accept a late header. Body stalls and hard limits are unchanged.
+          const grace = Math.min(500,Math.max(0,startup.listGraceMs || 0));
+          soft=setTimeout(()=>{if(waiting && canRetryAccessSooner())expire()},Math.max(0,8000-spent+grace));
         }
         response=await (early ?? workspaceFetch(url,{...init,cache:'no-store',signal:controller.signal}));
       }
@@ -180,6 +186,9 @@ export function readComparisonStatus<T>(
 export function readWorkspaceInitialization<T>(legacyWorkspaceId:string|undefined,decode:(value:unknown)=>T,signal:AbortSignal){
   // Only attempt zero may adopt the same navigation's pending response.
   // HTTP errors, parsing, cancellation, access checks and retries stay unchanged.
+  // A late module can finish its readiness check after this very call.
+  // Don't let it start a second initialization, including on a revisit.
+  if (typeof window !== "undefined") window.__piStartupClaimed=true;
   const pending = typeof window === "undefined" ? undefined : window.__piFirstVisit;
   return readWithRetry('/api/workspace-session',decode,signal,true,{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'initialize',legacyWorkspaceId}),
@@ -187,8 +196,8 @@ export function readWorkspaceInitialization<T>(legacyWorkspaceId:string|undefine
 }
 // A manual list retry consumes the same retry slot. It never repeats the
 // session request or an action such as creating or restoring a space.
-export function readWorkspaceList<T>(decode:(value:unknown)=>T,signal:AbortSignal,slowList?:SlowWorkspaceList){
-  return readWithRetry('/api/spaces',decode,signal,true,{method:'GET'},undefined,undefined,{slowList});
+export function readWorkspaceList<T>(decode:(value:unknown)=>T,signal:AbortSignal,slowList?:SlowWorkspaceList,listGraceMs=0){
+  return readWithRetry('/api/spaces',decode,signal,true,{method:'GET'},undefined,undefined,{slowList,listGraceMs});
 }
 export function savedReadFailure(error:unknown):SavedReadFailure{return error instanceof SavedReadError?error.kind:'unavailable'}
 

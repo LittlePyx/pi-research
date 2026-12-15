@@ -243,3 +243,42 @@ test('changing language during the list check keeps the current guest draft',asy
   await expect(page.getByRole('textbox',{name:/Research direction/})).toHaveValue('研究方向不变');
   await expect(page.getByRole('button',{name:'Create & enter space'})).toBeEnabled();
 });
+
+for (const input of ["pointer","keyboard"]) {
+  test("sample briefing keeps its target through hydration for "+input,async({page,context,isMobile})=>{
+    if (isMobile) await page.setViewportSize({width:320,height:780});
+    const release=await stall(page);
+    const sample=page.locator('a[href="/demo/brief"]');
+    try {
+      await page.goto('/',{waitUntil:'commit'});
+      await expect(name(page)).toBeVisible();
+      await expect(page.locator("form")).toHaveCount(0);
+      await expect(sample).toBeVisible();
+      const initial=await sample.elementHandle();
+      const box=await initial.boundingBox();
+      const center={x:box.x+box.width/2,y:box.y+box.height/2};
+      if (input==="pointer") {
+        await page.mouse.move(center.x,center.y);
+        await page.mouse.down();
+      } else {
+        await sample.focus();
+        await expect(sample).toBeFocused();
+      }
+      release();
+      await expect(page.getByRole("button",{name:"恢复工作区"})).toBeEnabled();
+      expect(await initial.evaluate((link,{x,y})=>link.isConnected&&link.contains(document.elementFromPoint(x,y)),center)).toBe(true);
+      if (input==="keyboard") await expect(sample).toBeFocused();
+      const [briefing]=await Promise.all([context.waitForEvent("page"),
+        input==="pointer"?page.mouse.up():page.keyboard.press("Enter")]);
+      try {
+        await expect(briefing).toHaveURL(/\/demo\/brief$/);
+        await expect(briefing.getByRole('heading',{name:/固态电池里的锂枝晶/})).toBeVisible();
+        expect(await briefing.evaluate(()=>window.opener===null)).toBe(true);
+      } finally {
+        await briefing.close();
+      }
+    } finally {
+      release();
+    }
+  });
+}

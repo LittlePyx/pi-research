@@ -33,6 +33,8 @@ export async function readWorkspaceStartup(
   onEmptyGuest?: (session: WorkspaceSession) => void,
   slowList?: SlowWorkspaceList,
 ): Promise<WorkspaceStartup> {
+  // take() detaches the visit and records any overlap only on a match.
+  const visit = typeof window === "undefined" ? undefined : window.__piFirstVisit;
   const session = await initializeWorkspaceSession(demo, signal);
   signal.throwIfAborted();
   if (session?.signedOut || session?.mode === "locked") return {session, data: {spaces: []}};
@@ -45,6 +47,6 @@ export async function readWorkspaceStartup(
     const list = value as WorkspaceStartup["data"] | null;
     if (!list || !Array.isArray(list.spaces)) throw new SavedReadError("invalid");
     return list;
-  }, signal, slowList);
+  }, signal, slowList, !demo && session?.mode === "browser" && session.spaceCount ? visit?.listGraceMs : 0);
   return {session, data};
 }

@@ -156,29 +156,61 @@ test('a transient early initialization follows the normal retry and a denial is 
   expect(ids).toHaveLength(3);expect(reads).toBe(1);
 });
 
-test('hiding the tab after initialization reuses the access result and waits for the full list',async({page})=>{
-  const entry=Promise.withResolvers(),list=Promise.withResolvers();
-  let checks=0,reads=0;
-  await page.route(/\/index-[^/]+\.js$/,async r=>{await entry.promise;await r.continue()});
-  await page.route('**/api/spaces',async r=>{
-    reads++;await list.promise;await r.fulfill({json:{spaces:[]}});
+for (const started of [false,true]) {
+  test(`hiding the tab ${started ? 'after typing preserves the draft' : 'during initialization waits for the full list'} and reuses the access result`,async({page})=>{
+    const entry=Promise.withResolvers(),session=Promise.withResolvers(),list=Promise.withResolvers();
+    let checks=0,reads=0;
+    const name=page.getByRole('textbox',{name:'空间名称',exact:true});
+    const submit=page.locator('#pi-create-space button[type=submit]');
+    await page.route(/\/index-[^/]+\.js$/,async r=>{await entry.promise;await r.continue()});
+    await page.route('**/api/spaces',async r=>{
+      expect(r.request().method()).toBe('GET');
+      reads++;await list.promise;await r.fulfill({json:{spaces:[]}});
+    });
+    await page.route('**/api/workspace-session',async r=>{
+      checks++;await session.promise;
+      await r.fulfill({json:{mode:'browser',signedIn:false,spaceCount:0,linked:false,differentWorkspace:false}});
+    });
+    try{
+      const access=page.waitForResponse('**/api/workspace-session',{timeout:12000});
+      await page.goto('/',{waitUntil:'commit'});
+      await expect.poll(()=>checks).toBe(1);
+      // A slow document can show a draft as soon as the response arrives.
+      // Control which side of that transition the user leaves the tab on.
+      if(started){
+        session.resolve();
+        await name.fill('红外观测');
+        await expect(page.locator('.pi-welcome-card form')).toHaveCount(0);
+      }
+      await page.evaluate(()=>{
+        Object.defineProperty(document,'hidden',{value:true,configurable:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      session.resolve();
+      await access;
+      entry.resolve();
+      await expect.poll(()=>reads).toBe(1);
+      await page.waitForLoadState('load');
+      if(started){
+        await expect(submit).toBeDisabled();
+        await expect(name).toHaveValue('红外观测');
+      }else{
+        await expect(page.locator('.pi-welcome-card form')).toHaveCount(0);
+        await expect(name).toBeHidden();
+      }
+      await page.evaluate(()=>{
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    }finally{session.resolve();entry.resolve();list.resolve()}
+    await expect(name).toBeVisible();
+    if(started){
+      await expect(submit).toBeEnabled();
+      await expect(name).toHaveValue('红外观测');
+    }else await expect(name).toHaveValue('');
+    expect(checks).toBe(1);expect(reads).toBe(1);
   });
-  await page.route('**/api/workspace-session',r=>{
-    checks++;return r.fulfill({json:{mode:'browser',signedIn:false,spaceCount:0,linked:false,differentWorkspace:false}});
-  });
-  try{
-    const access=page.waitForResponse('**/api/workspace-session',{timeout:12000});
-    await page.goto('/',{waitUntil:'commit'});
-    await access;
-    await page.evaluate(()=>Object.defineProperty(document,'hidden',{value:true,configurable:true}));
-    entry.resolve();
-    await expect.poll(()=>reads).toBe(1);
-    await expect(page.locator('.pi-welcome-card form')).toHaveCount(0);
-    await page.evaluate(()=>{delete document.hidden});
-  }finally{entry.resolve();list.resolve()}
-  await expect(page.getByRole('textbox',{name:'空间名称'})).toBeVisible();
-  expect(checks).toBe(1);expect(reads).toBe(1);
-});
+}
 
 test('shared links, recovery, exit, blocked storage and remembered visits skip pre-initialization',async({page,context,baseURL})=>{
   const calls=[];

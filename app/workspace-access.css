@@ -20,6 +20,11 @@
 .pi-welcome-heading .pi-welcome-demo:focus-visible{outline:2px solid #235387;outline-offset:3px;border-radius:4px}
 .pi-wait-sample{margin:20px auto 0;padding-top:8px;max-width:400px;border-top:1px solid #dbe3ee;animation:pi-show-retry 2.5s step-end backwards}
 .pi-welcome-heading .pi-wait-sample p{font-size:13px;line-height:1.6;margin:0;color:#536079}
+.pi-wait-sample.pi-welcome-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(292px,100%);margin:0 auto;padding:0;border:none}
+.pi-welcome-links .pi-welcome-demo{margin-inline:0;width:100%}
+.pi-welcome-links p{grid-column:1/-1}
+.pi-welcome-layout:has(.pi-welcome-card:not(#pi-first-draft)) .pi-welcome-links{animation:none}
+@media(max-width:375px){.pi-welcome-links .pi-welcome-demo{gap:4px;font-size:13px}}
 .pi-workspace-slow{margin-top:1.25rem;animation:pi-show-retry 8s step-end backwards}
 @keyframes pi-show-retry{from{visibility:hidden}to{visibility:visible}}
 @media (scripting:none){.pi-workspace-slow{display:none}}
@@ -30,17 +35,18 @@
 .pi-welcome-layout>p a{display:inline-block;padding-block:4px}
 /* Keep both fields at the same coordinates when the form becomes active.
    The note occupies the tabs' space. Slow-load controls follow the draft. */
-.pi-workspace-welcome:has(#pi-first-draft:not([hidden]))>header{min-height:44px}
+.pi-workspace-welcome:has(#pi-first-draft)>header{min-height:44px}
 .pi-welcome-layout:has(#pi-first-draft:not([hidden])){display:flex;flex-direction:column}
 .pi-welcome-layout:has(#pi-first-draft:not([hidden])) .pi-welcome-heading{display:contents}
 .pi-welcome-layout:has(#pi-first-draft:not([hidden])) .pi-wait-sample{margin:0 auto 18px;padding:0;border:none;animation:none}
 .pi-welcome-layout:has(#pi-first-draft:not([hidden])) .pi-wait-sample p{display:none}
 .pi-welcome-layout:has(#pi-first-draft:not([hidden])) .pi-workspace-slow{order:1}
-#pi-first-draft .pi-welcome-form-note{margin:0;display:flex;align-items:center;min-height:44px;border-bottom:1px solid #e5e9ef}
-@media(min-width:621px){#pi-first-draft .pi-welcome-form-note{margin-bottom:6px}}
-@media(max-width:800px){.pi-workspace-welcome:has(#pi-first-draft:not([hidden]))>header{grid-template-rows:44px 45px}}
+/* The delayed retry button needs all 44px, including the separator. */
+#pi-first-draft .pi-welcome-form-note{margin:0 0 18px;display:flex;align-items:center;min-height:44px;box-shadow:inset 0 -1px #e5e9ef}
+@media(min-width:621px){#pi-first-draft .pi-welcome-form-note{margin-bottom:28px}}
+@media(max-width:800px){.pi-workspace-welcome:has(#pi-first-draft)>header{grid-template-rows:44px 45px}}
 @media(max-width:620px){.pi-welcome-layout:has(#pi-first-draft:not([hidden])) .pi-wait-sample{margin-bottom:12px}}
-@media(max-width:324px){.pi-welcome-layout:has(#pi-first-draft:not([hidden])) [role=status] p{min-height:3.5em}}
+@media(max-width:324px){.pi-welcome-heading:has(.pi-welcome-links) h1+p{min-height:3.5em}}
 .pi-welcome-card{background:#fff;border:1px solid #e2e6ec;border-radius:12px;padding:30px 34px;box-shadow:0 8px 32px #263c5a05}
 .pi-welcome-intent{display:flex;gap:16px;border-bottom:1px solid #e5e9ef;margin-bottom:28px}
 .pi-welcome-intent button{flex:1;min-width:0;min-height:44px;padding:0 0 14px;margin-bottom:-1px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:#57677c;font-size:15px;line-height:1.5;cursor:pointer}
@@ -112,7 +118,7 @@
  .v2-app.pi-workspace .v2-space-modal>.pi-workspace-access{margin:0 18px 22px;padding:0}
 }
 @media(prefers-reduced-motion:reduce){.pi-workspace-welcome :is(input,textarea,button),.pi-workspace-access :is(a,button){transition:none}}
-#pi-first-draft .pi-list-delayed{line-height:1.5;min-height:45px}
+#pi-first-draft .pi-list-delayed{line-height:1.5;min-height:44px}
 .pi-workspace-welcome .pi-list-delayed{display:flex;align-items:center;gap:10px;justify-content:space-between}
 .pi-workspace-welcome .pi-list-delayed button{flex:none;min-width:76px;min-height:44px;padding:6px 9px;background:#f5f8fc;border:1px solid #cbd7e4;border-radius:8px;color:#234b76;font:inherit;font-weight:600;cursor:pointer}
 .pi-workspace-welcome .pi-list-delayed button:hover{background:#eaf1f8}

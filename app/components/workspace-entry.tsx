@@ -1,12 +1,14 @@
 "use client";
 
-import {Suspense, useCallback, useEffect, useRef, useState} from "react";
+import {Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore} from "react";
 import {watchWorkspaceReads} from "../../lib/workspace-request";
 import {loadEntryChunk, watchChunkPreloads} from "../../lib/client-chunk-recovery";
 import {readWorkspaceStartup, type WorkspaceSpace, type WorkspaceStartup} from "../../lib/workspace-startup";
 import {readWorkspaceLocation, workspaceHash} from "../../lib/workspace-navigation";
+import {loadResearchEntry} from "./load-research-entry";
 import {loadPaperArtwork} from "./use-paper-artwork";
 import {rememberFailedOpening, recoveredInvitation} from "../../lib/first-space-recovery";
+import {leaveIfSignedOut} from "./workspace-exit-boundary";
 import {WorkspaceLoading} from "./workspace-loading";
 import {WorkspacePanelBoundary} from "./workspace-panel-boundary";
 import {WorkspaceWelcome} from "./workspace-welcome";
@@ -33,6 +35,20 @@ function warmDuringCreation() {
 const user = {userId: "anonymous-browser", displayName: "Researcher", email: "", fullName: null};
 type Language = "zh" | "en";
 
+// The page can receive pointerdown before React has loaded. Keep just
+// the screen holding the native link until release, not any network work.
+type PreviewPress = "welcome" | "opening";
+declare global {
+  interface Window { __piPreviewPress?: PreviewPress }
+}
+function onPreviewPress(notify: () => void) {
+  window.addEventListener("pi:preview-press", notify);
+  return () => window.removeEventListener("pi:preview-press", notify);
+}
+const previewPress = () => window.__piPreviewPress;
+const noPress = () => undefined;
+const usePreviewPress = () => useSyncExternalStore(onPreviewPress, previewPress, noPress);
+
 // An already warmed module can still suspend on the first call to React.lazy.
 // Subscribe once, only after access is confirmed. The same promise also covers
 // the stylesheet, and failures still go through the initial panel boundary.
@@ -46,7 +62,8 @@ function OpenWorkspace({startup, locale}: {startup: WorkspaceStartup; locale: La
     );
     return () => { current = false; };
   }, []);
-  if (!entry) return <WorkspaceLoading locale={locale} opening/>;
+  const pressed = usePreviewPress();
+  if (!entry || pressed === "opening") return <WorkspaceLoading locale={locale} opening/>;
   if ("error" in entry) throw entry.error;
   return <entry.App user={user} startup={startup} initialLocale={locale}/>;
 }
@@ -64,6 +81,24 @@ function returningBrowser() {
     if (view && localStorage.getItem("pi-workspace-exit") !== view) return false;
     return /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(localStorage.getItem("pi-active-space") || "") &&
       /^[a-zA-Z0-9-]{20,64}$/.test(localStorage.getItem("pi-anonymous-workspace") || "");
+  } catch { return false; }
+}
+
+// Today's public files normally wait for the workspace. Overlap this
+// second trip only on a slow plain return with spare transfer capacity.
+// Cached or tiny responses can't tell us how fast a download would be.
+function shouldWarmToday() {
+  try {
+    const network = (navigator as Navigator & {connection?: {effectiveType?: string}}).connection;
+    if (window !== window.top || location.pathname !== "/" || location.hash || !navigator.onLine ||
+        (document as Document & {prerendering?: boolean}).prerendering || performance.now() < 800 ||
+        /^(?:slow-)?[23]g$/.test(network?.effectiveType || "") || localStorage.getItem("pi-workspace-exit") ||
+        /(?:^|;\s*)pi_workspace_(?:view|signed_out)=/.test(document.cookie)) return false;
+    const prefix = location.origin + "/_next/static/chunks/";
+    return (performance.getEntriesByType("resource") as PerformanceResourceTiming[]).some(file =>
+      file.name.startsWith(prefix) && file.name.endsWith(".js") && file.transferSize >= 8192 &&
+      file.encodedBodySize >= 8192 && file.responseStart > 0 && file.responseEnd > file.responseStart &&
+      file.encodedBodySize * 1000 >= (file.responseEnd - file.responseStart) * 420 * 1024);
   } catch { return false; }
 }
 
@@ -115,6 +150,7 @@ export function WorkspaceEntry() {
   const [failed, setFailed] = useState(false);
   const [locale, setLocale] = useState<Language>("zh");
   useEffect(() => {
+    if (leaveIfSignedOut()) return;
     const abort = new AbortController();
     const sameVisit = window.__piFirstVisit?.active;
     const firstDraft = document.getElementById("pi-first-draft");
@@ -164,7 +200,10 @@ export function WorkspaceEntry() {
       setStart(invitation ? {...snapshot, invitation} : snapshot);
     }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
     // Start the access check first so it never waits for a script slot.
-    if (returningBrowser()) warmWorkspace();
+    if (returningBrowser()) {
+      warmWorkspace();
+      if (shouldWarmToday()) void loadResearchEntry().catch(() => { /* The panel can report failure when mounted. */ });
+    }
     return () => abort.abort();
   }, [attempt, checkOwner]);
   useEffect(() => { document.documentElement.lang = locale === "zh" ? "zh-CN" : "en"; }, [locale]);
@@ -184,15 +223,17 @@ export function WorkspaceEntry() {
     };
   }, [hasSpaces, checkOwner]);
 
+  const pressed = usePreviewPress();
+  const hold = pressed === "welcome" && !draft && (hasSpaces || failed || start?.session?.mode === "locked" || Boolean(start && window.location.hash));
   if (ownerLost) return <WorkspaceLoading locale={locale} failed="changed"/>;
-  if (start?.data.spaces.length && !draft) {
+  if (!hold && start?.data.spaces.length && !draft) {
     return <WorkspacePanelBoundary locale={locale} initial>
       <Suspense fallback={<WorkspaceLoading locale={locale} opening/>}>
         <OpenWorkspace startup={start} locale={locale}/>
       </Suspense>
     </WorkspacePanelBoundary>;
   }
-  const waiting = !start && !draft;
+  const waiting = hold || (!start && !draft);
   const target = waiting ? undefined : readWorkspaceLocation(window.location.hash);
   const returnHash = target?.view === "today" && target.space ? workspaceHash(target) : "";
   const enter = (space: WorkspaceSpace, invite: boolean) => {
@@ -209,8 +250,8 @@ export function WorkspaceEntry() {
       invitation: invite ? space.id : undefined,
     });
   };
-  return <WorkspaceWelcome locale={locale} session={draft ?? start?.session ?? null} returnHash={returnHash}
-    waiting={waiting ? failed ? "failed" : "loading" : undefined} checkOwner={checkOwner}
+  return <WorkspaceWelcome locale={hold ? "zh" : locale} session={hold ? null : draft ?? start?.session ?? null} returnHash={returnHash}
+    waiting={waiting ? failed && !hold ? "failed" : "loading" : undefined} checkOwner={checkOwner}
     accessCheck={draft ? start ? "changed" : failed ? "failed" : "pending" : undefined}
     emptyGuest={!!start && !!draftOwner.current && !draft && start.data.modelConfigured === false &&
       start.data.deletedSpaces?.length === 0 && start.data.deletionAvailable === true}

@@ -2,6 +2,7 @@
 import "./workspace-theme.css";
 import { routeScopeRevisionPrefix } from "../lib/research-route-evolution";
 import './workspace-access.css';
+import {loadResearchEntry} from "./components/load-research-entry";
 import {WorkspaceWelcome} from './components/workspace-welcome';
 import {WorkspaceLoading} from './components/workspace-loading';
 import {WorkspacePanelBoundary} from "./components/workspace-panel-boundary";
@@ -148,7 +149,7 @@ const LibraryExplorer = lazy(() => import("./components/library-explorer").then(
 const SynthesisReading = lazy(() => import("./components/synthesis-reading").then(module => ({ default: module.SynthesisReading })));
 const PaperReadingPanel = lazy(() => import("./components/paper-reading-content"));
 const ReadingCalendar = lazy(() => import("./components/reading-calendar").then(module => ({ default: module.ReadingCalendar })));
-const ResearchEntry = lazy(() => import("./components/research-entry").then(module => ({ default: module.ResearchEntry })));
+const ResearchEntry = lazy(() => loadResearchEntry().then(module => ({ default: module.ResearchEntry })));
 const ResearchLeads = lazy(() => import("./components/research-leads").then(module => ({ default: module.ResearchLeads })));
 const ResearchMemoryNotebook = lazy(() => import("./components/research-memory-notebook").then(module => ({ default: module.ResearchMemoryNotebook })));
 const ResearchStart = lazy(() => import("./components/research-start").then(module => ({ default: module.ResearchStart })));

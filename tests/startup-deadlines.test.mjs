@@ -20,7 +20,7 @@ function fixture(t) {
     return response.promise;
   });
   const decode=value=>{decoded.push(value);return value};
-  const list=()=>read.readWorkspaceList(decode,controller.signal,fn=>shown.push(fn));
+  const list=grace=>read.readWorkspaceList(decode,controller.signal,fn=>shown.push(fn),grace);
   const init=()=>read.readWorkspaceInitialization('same-visitor',decode,controller.signal);
   const other=()=>read.readSavedJson('/api/monitor',decode,controller.signal,true);
   const tick=async ms=>{t.mock.timers.tick(ms);await settle()};
@@ -319,4 +319,50 @@ test('a late application respects an early refusal without a retry',async t=>{
   await h.tick(12000);
   assert.equal(initial.signal.aborted,false);
   assert.equal(h.pending.length,0);
+});
+
+test('an earlier return list accepts near-deadline headers only within its capped head start',async t=>{
+  const h=fixture(t);
+  for(const [saved,grace] of [[-120,0],[0,0],[120,120],[500,500],[6200,500]]){
+    const result=h.list(saved),request=h.pending.at(-1),count=h.pending.length;
+    await h.tick(7999+grace);
+    assert.equal(request.init.signal.aborted,false);
+    request.resolve(ok('once'));
+    assert.equal(await result,'once');
+    await h.tick(1500);
+    assert.equal(h.pending.length,count);
+    const missing=h.list(saved),drop=h.pending.at(-1);
+    await h.tick(8000+grace);
+    assert.equal(drop.init.signal.aborted,true);
+    await h.tick(500);
+    assert.equal(h.pending.length,count+2);
+    h.pending.at(-1).resolve(ok('retry'));
+    assert.equal(await missing,'retry');
+  }
+});
+
+test('return list grace never delays a manual retry, body timeout or cancellation',async t=>{
+  const h=fixture(t);
+  const manual=h.list(450);
+  await h.tick(4000);
+  h.shown[0]();
+  await settle();
+  assert.equal(h.pending[0].init.signal.aborted,true);
+  await h.tick(500);
+  h.pending[1].resolve(ok(true));
+  assert.equal(await manual,true);
+  const late=h.list(490),body=bodyInFlight();
+  h.pending[2].resolve(body.response);
+  await settle();
+  await h.tick(8000);
+  assert.equal(h.pending[2].init.signal.aborted,true);
+  await h.tick(500);
+  h.pending[3].resolve(ok('second'));
+  assert.equal(await late,'second');
+  const cancelled=h.list(500);
+  await h.tick(8100);
+  h.controller.abort();
+  await assert.rejects(cancelled,{kind:'cancelled'});
+  await h.tick(25000);
+  assert.equal(h.pending.length,5);
 });

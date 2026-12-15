@@ -5,9 +5,13 @@ const emptyGuest={mode:"browser",signedIn:false,linked:false,differentWorkspace:
 
 // Stop the actual HTML stream twice. The access response can arrive before
 // either field, and the RSC payload can arrive much later than both fields.
-for(const scenario of ["empty","changed","locked","slow framework"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
+for(const scenario of ["empty","changed","locked","slow framework","pending"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
   const html=await (await page.request.get("/")).text();
-  const first=html.indexOf('<main class="pi-workspace-welcome"');
+  // Pause after the preview script but before the draft. An incomplete
+  // welcome must not be mistaken for the fully interactive welcome.
+  const pending=scenario==="pending";
+  const first=pending ? html.indexOf('</script>',html.indexOf('id="pi-bootstrap-retry"'))+9
+    : html.indexOf('<main class="pi-workspace-welcome"');
   const end=html.indexOf("</main>",first)+7;
   expect(first).toBeGreaterThan(html.indexOf("pi-anonymous-workspace"));
   expect(end).toBeGreaterThan(first);
@@ -32,6 +36,7 @@ for(const scenario of ["empty","changed","locked","slow framework"]) test("strea
         const payload=JSON.parse(Buffer.concat(body).toString());
         expect(payload.action).toBe("initialize");
         checks++;
+        if(pending)await tail.promise;
         res.writeHead(200,{"Content-Type":"application/json"});
         res.end(JSON.stringify(scenario==="locked"?{...emptyGuest,mode:"locked"}:emptyGuest));
         return;
@@ -66,6 +71,24 @@ for(const scenario of ["empty","changed","locked","slow framework"]) test("strea
   const origin="http://127.0.0.1:"+server.address().port;
   try {
     await page.goto(origin,{waitUntil:"commit"});
+    if(pending){
+      await expect(page.locator(".pi-welcome-heading h1")).toBeVisible();
+      const link=page.locator('.pi-welcome-links a[href="/demo/brief"]');
+      await expect(link).toBeVisible({timeout:1200});
+      await expect(page.locator("#pi-first-draft")).toHaveCount(0);
+      const start=await link.elementHandle();
+      fields.resolve();
+      await page.locator("#pi-first-draft textarea").waitFor({state:"attached"});
+      await expect(link).toBeVisible({timeout:1200});
+      expect(await start.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return el.isConnected && el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+      })).toBe(true);
+      expect(await page.evaluate(()=>document.readyState)).toBe("loading");
+      await expect(page.getByRole("textbox")).toHaveCount(0);
+      expect({visits,lists,faults}).toEqual({visits:1,lists:0,faults:[]});
+      return;
+    }
     await expect.poll(()=>checks,{timeout:5200}).toBe(1);
     await expect.poll(()=>page.evaluate(()=>performance.getEntriesByName(location.origin+"/api/workspace-session").some(r=>r.responseEnd>0))).toBe(true);
     await page.evaluate(()=>new Promise(r=>setTimeout(r,360)));

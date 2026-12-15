@@ -235,7 +235,7 @@ test('a missing startup chunk preserves multiline text only in a newly verified 
   expect(state().writes).toBe(0);
 });
 
-for (const action of ['resume','retry','blocked']) test('an entry script with no response protects a live draft on '+action,async({page,context,hasTouch})=>{
+for (const action of ['resume','retry','blocked']) test('an entry script with no response protects a live draft on '+action,async({page,context,hasTouch,browserName})=>{
   const gate=Promise.withResolvers();
   const errors=[],calls=[],navigation=[];
   let delayed=false;
@@ -302,8 +302,19 @@ for (const action of ['resume','retry','blocked']) test('an entry script with no
       await activate();
       await expect(page.getByText(/未带入文字/)).toBeVisible();
     }
+    // A real mobile tap can start on "retry with draft" and end over
+    // "recover workspace" if the stalled module arrives in between.
+    const touch=action==='resume'&&hasTouch&&browserName==='chromium'
+      ? await context.newCDPSession(page) : null;
+    if(touch)await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
     gate.resolve();
     await expect(page.locator('#pi-create-space button[type=submit]')).toBeEnabled();
+    if(touch){
+      await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await expect(page.getByRole('button',{name:'创建研究空间',exact:true})).toHaveAttribute('aria-pressed','true');
+      await expect(second(page)).toBeFocused();
+      expect(navigation).toEqual(['/']);
+    }
     expect(await field.evaluate(e=>e.isConnected&&e===document.querySelector('textarea[form=pi-create-space]'))).toBe(true);
     if(action==='resume')expect(await field.evaluate(e=>[e===document.activeElement,e.selectionStart,e.selectionEnd])).toEqual([true,2,5]);
     await expect(again(page)).toHaveCount(0);
