@@ -642,9 +642,18 @@ test('a failed summary shows the reason beside retry and keeps it after reopenin
   await expect(evidence.getByText('草稿第 2 条 · 引文报告探测速率，无法推出密钥生成速率。',{exact:true})).toBeVisible();
 });
 
-test('scope review puts the decision ahead of expandable evidence and searches',async({page},info)=>{
+for (const disconnect of [false,true]) test('scope review puts the decision ahead of expandable evidence and searches'+(disconnect?' after a lost map read':''),async({page},info)=>{
+  let reads=0;
   await page.route(url=>url.pathname==='/api/research-map',async route=>{
-    const response=await route.fetch(), data=await response.json();
+    const request=route.request();
+    if (request.method()!=='POST' || request.postDataJSON()?.action!=='read') return route.continue();
+    reads++;
+    // A browser-visible reset must recover in the app. Only the test
+    // proxy's own transport may repeat a read to obtain the fixture.
+    if (disconnect && reads===1) return route.abort('connectionreset');
+    const response=await route.fetch({maxRetries:1});
+    expect(response.ok()).toBe(true);
+    const data=await response.json();
     const track=data.tracks?.find(item=>item.id==='acceptance-quantum');
     if(track) track.routeRevisions=[{
       id:'scope-preview',status:'proposed',version:2,inputRevision:'route-evolution-v3:test',confidence:1,
@@ -661,6 +670,7 @@ test('scope review puts the decision ahead of expandable evidence and searches',
   const review=page.locator('.pi-scope-review');
   await expect(review.getByRole('heading',{name:'光纤链路上的纠缠分发'})).toBeVisible();
   await expect(review.getByRole('button',{name:'采用这项调整'})).toBeVisible();
+  expect(reads).toBe(disconnect?2:1);
   const paper=review.getByRole('button',{name:'Fiber entanglement experiment'});
   await expect(paper).toBeHidden();
   await review.locator('summary').filter({hasText:'已确认论文证据'}).click();

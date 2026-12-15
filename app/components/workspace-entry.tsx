@@ -1,6 +1,6 @@
 "use client";
 
-import {lazy, Suspense, useCallback, useEffect, useRef, useState} from "react";
+import {Suspense, useCallback, useEffect, useRef, useState} from "react";
 import {watchWorkspaceReads} from "../../lib/workspace-request";
 import {loadEntryChunk, watchChunkPreloads} from "../../lib/client-chunk-recovery";
 import {readWorkspaceStartup, type WorkspaceSpace, type WorkspaceStartup} from "../../lib/workspace-startup";
@@ -30,9 +30,26 @@ function warmDuringCreation() {
   } catch { /* The confirmed workspace can still load normally. */ }
 }
 
-const ResearchApp = lazy(() => loadEntryChunk(loadWorkspace));
 const user = {userId: "anonymous-browser", displayName: "Researcher", email: "", fullName: null};
 type Language = "zh" | "en";
+
+// An already warmed module can still suspend on the first call to React.lazy.
+// Subscribe once, only after access is confirmed. The same promise also covers
+// the stylesheet, and failures still go through the initial panel boundary.
+function OpenWorkspace({startup, locale}: {startup: WorkspaceStartup; locale: Language}) {
+  const [entry, setEntry] = useState<{App: typeof import("../research-app").default} | {error: unknown}>();
+  useEffect(() => {
+    let current = true;
+    void loadEntryChunk(loadWorkspace).then(
+      module => { if (current) setEntry({App: module.default}); },
+      error => { if (current) setEntry({error}); },
+    );
+    return () => { current = false; };
+  }, []);
+  if (!entry) return <WorkspaceLoading locale={locale} opening/>;
+  if ("error" in entry) throw entry.error;
+  return <entry.App user={user} startup={startup} initialLocale={locale}/>;
+}
 
 // This hint can only fetch public code. Never use it to pick a workspace,
 // authorize a read or decide which UI to mount. Avoid speculative transfers on
@@ -171,7 +188,7 @@ export function WorkspaceEntry() {
   if (start?.data.spaces.length && !draft) {
     return <WorkspacePanelBoundary locale={locale} initial>
       <Suspense fallback={<WorkspaceLoading locale={locale} opening/>}>
-        <ResearchApp user={user} startup={start} initialLocale={locale}/>
+        <OpenWorkspace startup={start} locale={locale}/>
       </Suspense>
     </WorkspacePanelBoundary>;
   }
