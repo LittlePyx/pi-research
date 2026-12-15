@@ -1,3 +1,5 @@
+import { missingLifetimeResult } from "./discovery/lifetime-result.ts";
+import { missingMatrixGuarantee, missingDeliveryBound } from "./discovery/result-requirements.ts";
 import { methodConflict } from "./discovery/method-attribution.ts";
 import { referenceOnly } from "./discovery/evidence-locator.ts";
 import { measurementConflict } from "./discovery/measurement-attribution.ts";
@@ -13,18 +15,19 @@ import { storageApparatus, storageParameterValue } from "./discovery/storage-fre
 import { cavityExperimentScope, comparableScopeText, comparesQubit, hasDifferentEncoding, principalScopeMatch, sharedCacheScope, sharedLinkScope, worstCaseEvidence } from "./discovery/scope-concepts.ts";
 import { summerReconstruction, requestedSummer, seasonalText } from "./discovery/reconstruction-target.ts";
 import { positiveResearchScope, requiredScopeClauses } from "./discovery/scope-language.ts";
-import { coversRequestedDates, reconstructionSpan, withoutCalendarYears } from "./discovery/reconstruction-values.ts";
+import { coversRequestedDates, durationText, reconstructionSpan, withoutCalendarYears } from "./discovery/reconstruction-values.ts";
 export { requiredScopeClauses, reconstructionSpan };
 
 type EvidenceUnit = {id:string; text:string;sourceUrl?:string; sourceDoi?:string;tableRow?:true};
 
 export function requiredReconstructionYears(scope:string) {
-  const target=withoutCalendarYears(seasonalText(comparableScopeText(positiveResearchScope(scope))));
+  const target=durationText(withoutCalendarYears(seasonalText(comparableScopeText(positiveResearchScope(scope)))));
   if (!/重建|reconstruct/iu.test(target) || /千年(?:内|间|中)发生|events? (?:in|during|within)/iu.test(target)) return 0;
   const longer=target.match(/(?:超过|多于|长于|more than|longer than|(?<![=])>(?!=))\s*(\d[\d,]*)\s*[- ]?(?:年|years?)/iu);
   if(longer && !/(?:不|未)$|(?:no|not)\s*$/iu.test(target.slice(0,longer.index)))return Number(longer[1].replaceAll(",",""))+1;
   const explicit=target.match(/(?:至少|不低于|不少于|覆盖|跨越|过去|最近|over the (?:past|last)|spanning|at least|covering|minimum of|no (?:fewer|less) than|>=|≥)\s*(\d[\d,]*)\s*[- ]?(?:年|years?)/iu)
-    || target.match(/(?:^|\s)(\d[\d,]{2,})[- ](?:year|yr)[- ](?:(?:long|summer|M?JJ(?:AS?)?|JAS?|temperature|mean|air) ){0,5}reconstruction\b/iu)
+    || target.match(/(?:^|\s)(\d[\d,]{2,})[- ](?:years?|yrs?)[- ](?:(?:long|summer|M?JJ(?:AS?)?|JAS?|temperature|mean|air) ){0,5}reconstruction\b/iu)
+    || target.match(/(\d[\d,]{2,})\s*年以上/iu)
     || target.match(/(\d[\d,]{2,})\s*年的?\s*(?:夏季|M?JJ(?:AS?)?|JAS?)?\s*(?:平均)?(?:气温|温度)重建/iu);
   if (explicit) return Number(explicit[1].replaceAll(",",""));
   return /(?:过去|近|覆盖|跨越|至少)(?:一|1)?千年|千年\s*(?:夏季|M?JJ(?:AS?)?|JAS?)?\s*(?:平均)?(?:气温|温度)重建|(?:last|past|entire|full|at least a)\s+millennium|millenni(?:um|al)[- ](?:length|long)/iu.test(target)?1000:0;
@@ -80,12 +83,16 @@ function reportsDeliveryResult(text:string) {
 
 const deliveryGoal = /\b(?:(?:goal|aim|objective|purpose) (?:is|was) to|(?:aims?|seek|seeks|wish|want) to|we ask whether)\b|目标是|旨在|希望(?:证明|求得)/iu;
 
+function deliveryClaims(facts:string) {
+  return comparableScopeText(facts).split(/[;；。!?！？]|\.(?=\s|$)/u).map(s=>currentClaim(s.trim()))
+    .filter(s=>established(s) && !deliveryGoal.test(s) && !/\b(?:average|empirical|simulation\w*|no bound|no guarantee|without (?:a |any )?(?:bound|proof|guarantee)|(?:was|is|has been) (?:shown|proved|established) in|known to|do(?:es)? not (?:provide|prove|establish|achieve)|left open)\b|\bexpected (?:delivery |transmission )?(?:load|rate)|平均|仿真|已有研究/iu.test(s));
+}
+
 function supportsSharedDelivery(facts:string,criterion?:string) {
   const current=sentences(facts).filter(usesMethod).join(". ");
   const linkStatements=current.split(/\b(?:instead of|rather than|without|not|no)\s+(?=(?:one |a |the )?(?:common|shared|single) (?:broadcast |multicast )?(?:link|channel))|(?:并非|而非|不含|没有)(?=一条|共享)/iu)[0];
   const link=/(?:common|shared|single|one|same) (?:noiseless |error-free |broadcast |multicast |shared ){0,3}(?:link|message|channel|broadcast)|(?:server|transmitter) (?:sends|broadcasts) (?:one|a single|a common)|(?:let .{1,44}denote the broadcast.{0,100}the server uses a delivery function)|共享(?:广播)?(?:链路|信道)|一条广播/iu.test(linkStatements);
-  const eligible=comparableScopeText(facts).split(/[;；。!?！？]|\.(?=\s|$)/u).map(s=>currentClaim(s.trim()))
-    .filter(s=>established(s) && !deliveryGoal.test(s) && !/\b(?:average|empirical|simulation\w*|no bound|no guarantee|without (?:a |any )?(?:bound|proof|guarantee)|(?:was|is|has been) (?:shown|proved|established) in|known to|do(?:es)? not (?:provide|prove|establish|achieve)|left open)\b|\bexpected (?:delivery |transmission )?(?:load|rate)|平均|仿真|已有研究/iu.test(s));
+  const eligible=deliveryClaims(facts);
   const result=eligible.some(s=>reportsDeliveryResult(s) &&
     !/\b(?:experiments?|simulations?|numerical (?:results|studies)|data) (?:suggest|indicate|support)|(?:数值结果|实验)表明/iu.test(s) &&
     /(?:achiev|bound|converse|order[- ]optimal|optimal (?:scheme|rate|load)|at most|at least|可达|上界|下界|逆界)/iu.test(s) &&
@@ -180,6 +187,8 @@ function evidenceGaps(scope:string,checks:CheckedCondition[],units:EvidenceUnit[
   const citations=checks.flatMap(c=>[c,...(c.additionalEvidence || [])]);
   const excerpts=sharedCacheScope(scope) ? deliveryExcerpts(citations,units) : citations.map(c=>citedSentence(c,units));
   const facts=comparableScopeText([...new Set(excerpts)].join(". "));
+  if (missingMatrixGuarantee(positive,facts)) failures.push("Missing evidence for the requested matrix factorization or deterministic algorithm");
+  if (missingDeliveryBound(positive,()=>deliveryClaims(facts).filter(reportsDeliveryResult))) failures.push("Missing a bound on the requested side of the delivery problem");
   if (/krylov|克雷洛夫/iu.test(scope)) {
     const linked=citedBlockProof(scope,units,citations);
     if (linked?.invalid) failures.push("The cited algorithm and its bound do not establish this request");
@@ -226,8 +235,17 @@ function evidenceGaps(scope:string,checks:CheckedCondition[],units:EvidenceUnit[
   return failures;
 }
 
-export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[], title="") {
-  const clauses=requiredScopeClauses(scope);
+// A standalone topic need not add a mandatory space condition. Assigning a
+// specific question always requires a located citation, even for a short topic.
+export function evidenceCriteria(scope:string,question=false) {
+  const required=requiredScopeClauses(scope);
+  if (required.length || !question) return required;
+  const topic=positiveResearchScope(scope).trim();
+  return topic ? [topic] : [];
+}
+
+export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[], title="", question=false) {
+  const clauses=evidenceCriteria(scope,question);
   const checks=Array.isArray(data)?data:[];
   const failures:string[]=[];
   const accepted:CheckedCondition[]=[];
@@ -251,6 +269,8 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
     const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
     const clause = clauses[condition.criterion-1];
     const requested = positiveResearchScope(clause);
+    if (missingLifetimeResult(requested,excerpts))
+      failures.push("Criterion "+condition.criterion+": The stated logical lifetime or relative improvement is not supported");
     if (methodConflict(abstract, requested, excerpts))
       failures.push("Criterion "+condition.criterion+": the evidence conflicts with the requested method or convergence result");
     if (boundConflict(abstract, requested, excerpts))

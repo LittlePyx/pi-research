@@ -9,8 +9,8 @@ import {WorkspaceAccess} from './components/workspace-access';
 import {SpaceManagementList,type ManagedSpace} from './components/space-management-list';
 import './space-management.css';
 import {PaperPanelNavigation} from './components/paper-panel-navigation';
-import {paperOverview} from '../lib/paper-overview';
-import {editorialPaperFigure,isMetropolitanFibrePaper} from '../lib/editorial-paper-figure';
+import {verifiedOverview} from '../lib/verified-overview';
+import {editorialFullText, isMetropolitanFibrePaper} from '../lib/paper-source-identity';
 import type {PaperPanel} from '../lib/workspace-navigation';
 import {readWorkspaceStartup, type WorkspaceSpace as Space, type WorkspaceStartup} from '../lib/workspace-startup';
 import type {WorkspaceSession} from '../lib/workspace-identity';
@@ -69,8 +69,8 @@ import "./learning-workspace.css";
 import "./paper-workspace.css";
 import "./comparison-workspace.css";
 import "./memory-workspace.css";
-import { SynthesisReading } from "./components/synthesis-reading";
-import { PaperFigure } from "./components/paper-figure";
+import { usePaperArtwork } from "./components/use-paper-artwork";
+
 import { RouteSavedJudgment, RouteSecondaryLinks, RouteSecondaryPage } from "./components/route-secondary-pages";
 import "./components/problem-reading.css";
 import "./components/learning-planning.css";
@@ -145,6 +145,7 @@ const CitationFlowWorkbench = deferredPanel(async () => ({ default: (await impor
 const AnswerMarkdown = lazy(() => import("./components/answer-markdown").then(module => ({ default: module.AnswerMarkdown })));
 const GraphResearchDesk = lazy(() => import("./components/graph-research-desk").then(module => ({ default: module.GraphResearchDesk })));
 const LibraryExplorer = lazy(() => import("./components/library-explorer").then(module => ({ default: module.LibraryExplorer })));
+const SynthesisReading = lazy(() => import("./components/synthesis-reading").then(module => ({ default: module.SynthesisReading })));
 const PaperReadingContent = lazy(() => import("./components/paper-reading-content").then(module => ({ default: module.PaperReadingContent })));
 const PaperEvidenceCitation = lazy(() => import("./components/paper-reading-content").then(module => ({ default: module.PaperEvidenceCitation })));
 const ReadingCalendar = lazy(() => import("./components/reading-calendar").then(module => ({ default: module.ReadingCalendar })));
@@ -2035,7 +2036,7 @@ function ResearchSynthesisWorkbench({
         : auditIncomplete ? (zh ? "重试后仍未得到覆盖所有条目的核验结果。" : "The retry still did not return a complete review.")
         : failure}</p>{reason && unsupportedFields?.includes(reason[1]) && <p>{reviewLabel(reason[1])} · {reason[2]}</p>}</details>
     </div>}
-    {ready ? <SynthesisReading synthesis={synthesis} locale={locale} figureSpaceId={figureSpaceId} onScanGap={onScanGap} /> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
+    {ready ? <DeferredWorkspacePanel locale={locale}><SynthesisReading synthesis={synthesis} locale={locale} figureSpaceId={figureSpaceId} onScanGap={onScanGap} /></DeferredWorkspacePanel> : !stage && !awaitingSummary && synthesis && (synthesis.availablePaperCount < 2 ?
       <SynthesisPreparation reviewStages={reviewStages} papers={synthesis.preparation || []} available={synthesis.availablePaperCount}
         locale={locale} onPaper={onPaper} onMaterials={onMaterials} /> :
       !failure && !synthesis.stale && <p className="pi-route-inline-status">{zh ? "尚未生成小结。" : "No summary has been generated yet."}</p>)}
@@ -3283,6 +3284,11 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
           try{savedSpace=window.localStorage.getItem(demo ? "pi-demo-active-space" : "pi-active-space")}catch{/* Keep owned server spaces accessible. */}
           const initialLocation=readWorkspaceLocation(window.location.hash);
           const requestedSpace=initialLocation.space;
+          // A confirmed paper link can show the reader's own loading state
+          // immediately. Do not open Today or start its requests in between.
+          if(initialLocation.view === "paper-detail" && data.spaces.some(space=>space.id===requestedSpace)){
+            setView("paper-detail");
+          }
           if(requestedSpace&&!data.spaces.some(space=>space.id===requestedSpace)){
             setRequestedLocation(initialLocation);
             setNavigationIssue("space");
@@ -5617,14 +5623,21 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
 
   const paperReadingFocus = locale === "zh" ? selectedMonitorPaper?.readingFocusZh : selectedMonitorPaper?.readingFocusEn;
   const paperLimits = locale === "zh" ? selectedMonitorPaper?.limitationsZh : selectedMonitorPaper?.limitationsEn;
-  const overviewParagraph=paperOverview(selectedMonitorPaper,locale);
-  const paperFigureSource = editorialPaperFigure(selectedMonitorPaper?.doi, selectedMonitorPaper?.url);
+
+  const artwork = usePaperArtwork(view === "paper-detail" ||
+    (view === "today" && todaySurface === "home" && additionalTodayPapers.length > 0));
+  const PaperFigure = artwork?.PaperFigure;
+  const overviewParagraph = selectedMonitorPaper && (artwork
+    ? artwork.paperOverview(selectedMonitorPaper,locale)
+    : verifiedOverview(selectedMonitorPaper,locale));
+  const paperFigureSource = view === "paper-detail" ? artwork?.editorialPaperFigure(selectedMonitorPaper?.doi, selectedMonitorPaper?.url) : null;
+  const originalFullText = editorialFullText(selectedMonitorPaper?.doi, selectedMonitorPaper?.url);
   const showTodayCovers = view==="today" && todaySurface==="home" && !demo;
   const todayCovers = useTodayCovers(activeSpace.id, showTodayCovers ? editionPaperIds[0] : undefined,
     showTodayCovers ? [...editionPaperIds, ...(todayEdition?[]:additionalTodayPapers.map(paper=>paper.id))] : []);
   const todayPaperFigure = (paper:MonitorPaper) =>
-    <Suspense fallback={null}><PaperFigure key={activeSpace.id+":"+paper.id} spaceId={activeSpace.id} paperId={paper.id} demo={demo} locale={locale} defer thumbnail today
-      coversReady={todayCovers.readyFor(paper.id)} savedCover={todayCovers.covers?.[paper.id]||monitor?.todayCovers?.[paper.id]} initial={editorialPaperFigure(paper.doi,paper.url)} originalUrl={/^https?:\/\//i.test(paper.url)?paper.url:undefined}/></Suspense>;
+    PaperFigure && <Suspense fallback={null}><PaperFigure key={activeSpace.id+":"+paper.id} spaceId={activeSpace.id} paperId={paper.id} demo={demo} locale={locale} defer thumbnail today
+      coversReady={todayCovers.readyFor(paper.id)} savedCover={todayCovers.covers?.[paper.id]||monitor?.todayCovers?.[paper.id]} initial={artwork?.editorialPaperFigure(paper.doi,paper.url)} originalUrl={/^https?:\/\//i.test(paper.url)?paper.url:undefined}/></Suspense>;
   const curatedReading = additionalTodayPapers.every(paper => paper.analysisSource === "manual_editorial");
   const unreadRecommendations = todaySurface==="home"&&!todayEdition&&additionalTodayPapers.length>0 ? <section id="today-unread-reading" className="v2-today-more pi-unread-recommendations" aria-labelledby="today-unread-reading-title">
     <header className="pi-unread-heading"><h2 id="today-unread-reading-title">{curatedReading
@@ -5656,7 +5669,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const repositoryDoi = primaryTechRxivDoi(selectedMonitorPaper);
   const paperSourceUrl = repositoryDoi ? "https://doi.org/" + repositoryDoi
     : selectedMonitorPaper?.journalDoi ? "https://doi.org/" + selectedMonitorPaper.journalDoi
-    : paperFigureSource?.sourceNote === "public_pdf" ? paperFigureSource.sourceUrl
+    : originalFullText ? originalFullText
     : /^https?:\/\//i.test(selectedMonitorPaper?.url || "") ? selectedMonitorPaper?.url
     : selectedMonitorPaper?.doi ? "https://doi.org/" + selectedMonitorPaper.doi : undefined;
   const preprintLabel = /^https?:\/\/(?:www\.|export\.)?arxiv\.org\//i.test(selectedMonitorPaper?.preprintUrl || "")
@@ -5667,7 +5680,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const showFigureFirst = demo ? Boolean(paperFigureSource?.figure) : !importedPaper && paperFigureSource?.status !== "no_figure";
   const readerFigure = view === "paper-detail" && selectedMonitorPaper && (
     <div className="pi-paper-lead" key={`figures:${activeSpace.id}:${selectedMonitorPaper.id}`} {...(importedPaper?{id:"pi-import-figures",tabIndex:-1,role:"region","aria-label":locale==="zh"?"论文图表与来源":"Figures and sources"}:{})}>
-      <DeferredWorkspacePanel locale={locale}><PaperFigure key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} demo={demo} detail paperTitle={selectedMonitorPaper.title} originalUrl={paperSourceUrl} initial={paperFigureSource}/></DeferredWorkspacePanel>
+      {PaperFigure ? <DeferredWorkspacePanel locale={locale}><PaperFigure key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} demo={demo} detail paperTitle={selectedMonitorPaper.title} originalUrl={paperSourceUrl} initial={paperFigureSource}/></DeferredWorkspacePanel>
+        : artwork === null ? <p role="status">{locale === "zh" ? "图表暂未载入，可以继续阅读正文或查看原文。" : "Figures could not load. You can still read the text or open the original."}</p> : null}
     </div>
   );
   const paperWhyRead = (locale === "zh" ? selectedMonitorPaper?.whyReadZh : selectedMonitorPaper?.whyReadEn)?.trim();

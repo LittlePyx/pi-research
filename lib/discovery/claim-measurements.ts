@@ -9,6 +9,8 @@ const units:Record<string,[string,number]> = {
   Hz:["Hz",0], kHz:["Hz",3], MHz:["Hz",6], GHz:["Hz",9], THz:["Hz",12], mHz:["Hz",-3],
 };
 
+export {normalize as normalizeMeasurementText,canonical as canonicalMeasurement};
+
 function normalize(text:string) {
   return text.normalize("NFKC").replace(/[−–—]/gu,"-")
     .replace(/\\(?:mathrm|text|operatorname)\s*\{([^{}]+)\}/gu,"$1")

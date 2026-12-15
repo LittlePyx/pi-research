@@ -7,7 +7,11 @@ import React from 'react';
 import ts from 'typescript';
 
 const load=createRequire(import.meta.url);
-const require=name=>load(name==='../../lib/discovery/review-summary'?'../lib/discovery/review-summary.ts':name);
+const require=name=>name==='../../lib/paper-source-identity'?load('../lib/paper-source-identity.ts')
+ :name==='./use-paper-artwork'?{usePaperArtwork:enabled=>enabled?{
+   ...load('../lib/editorial-paper-figure.ts'),...load('../lib/quantum-experiment-preview.mjs'),PaperFigure:()=>null,
+ }:null}
+ :load(name==='../../lib/discovery/review-summary'?'../lib/discovery/review-summary.ts':name);
 const compile=name=>ts.transpileModule(readFileSync(new URL('../app/components/'+name+'.tsx',import.meta.url),'utf8'),{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
 }).outputText;
@@ -20,7 +24,7 @@ function render(result,resume,excludedReadingIds=[],demo=true,mode="reading",fal
  let stateIndex=0;
  const mod={exports:{}};
  const hookReact={...React,useState:initial=>[stateIndex++===0?result:initial,()=>{}],useEffect:()=>{},useRef:value=>({current:value})};
- new Function('require','exports',code)(name=>name==='../../lib/saved-read'?{}:name==='next/image'?{default:()=>null}:name==='../../lib/bulletin-freshness'?require('../lib/bulletin-freshness.ts'):name==='../../lib/editorial-paper-figure'?require('../lib/editorial-paper-figure.ts'):name==='../../lib/quantum-experiment-preview.mjs'?require('../lib/quantum-experiment-preview.mjs'):name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./digest-overview'?{DigestOverview:()=>null}:name==='./task-brief-evidence'?{TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hookReact:name==='./paper-figure'?{PaperFigure:()=>null}:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?mathText:name==='./research-bulletin'?bulletin:name.endsWith('.css')?{}:name.includes('workspace-request')?{workspaceFetch:()=>{throw Error('Rendering must not fetch')}}:require(name),mod.exports);
+ new Function('require','exports',code)(name=>name==='../../lib/saved-read'?{}:name==='next/image'?{default:()=>null}:name==='../../lib/bulletin-freshness'?require('../lib/bulletin-freshness.ts'):name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./digest-overview'?{DigestOverview:()=>null}:name==='./task-brief-evidence'?{TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hookReact:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?mathText:name==='./research-bulletin'?bulletin:name.endsWith('.css')?{}:name.includes('workspace-request')?{workspaceFetch:()=>{throw Error('Rendering must not fetch')}}:require(name),mod.exports);
  return renderToStaticMarkup(React.createElement(mod.exports.ResearchEntry,{mode,fallbackPapers,spaceId:'test',locale:'en',demo,refreshKey:'',scanStatus:'',blocked:'',resume,excludedReadingIds,onRead:()=>{},onDiscover:()=>{},onRoute:()=>{},onSaved:()=>{},onReadingList:()=>{},onProgress:()=>{},...extra}));
 }
 const paper=id=>({id,title:id,whyEn:'Saved reason',focusEn:'Saved focus',checkEn:'Saved check'});
@@ -84,9 +88,11 @@ test('digest includes publication metadata and retains a useful empty edition',(
 });
 
 test('home papers show saved relevance, reading guidance and task-bound evidence when available',()=>{
- const records=[{paperId:'A',selected:true,title:'A',review:{whyReadEn:'Relevant to the actual question',readingFocusEn:'Check the channel assumptions',contributionEn:'A saved result',limitationsEn:'Abstract does not establish a common scale'}}];
+ const records=[{paperId:'A',selected:true,title:'A',review:{researchProblemId:'g',whyReadEn:'Relevant to the actual question',readingFocusEn:'Check the channel assumptions',contributionEn:'A saved result',limitationsEn:'Abstract does not establish a common scale'}}];
  const taskBrief={snapshotId:'frozen',summary:{briefDate:'2026-10-16'},records,scope:{problemId:'g'},currentStates:[{paperId:'A',recommended:true,readingStatus:'unread',feedback:null}]};
- const html=render({goal,papers:[]},null,[],false,'home',[],{taskBrief});
+ const html=render({goal,papers:[paper('A')]},null,[],false,'home',[],{taskBrief});
+ const stale=render({goal,papers:[]},null,[],false,'home',[],{taskBrief});
+ assert.doesNotMatch(stale,/Relevant to the actual question/);
  assert.match(html,/Why read/);assert.match(html,/Relevant to the actual question/);assert.match(html,/Start with/);assert.match(html,/Check the channel assumptions/);assert.match(html,/A saved result/);assert.match(html,/Abstract does not establish a common scale/);
  assert.match(html,/<button class="pi-bulletin-evidence"[^>]+aria-expanded="false">Abstract evidence<\/button>/);
  assert.doesNotMatch(html,/View abstract evidence|pi-bulletin-actions/);

@@ -125,3 +125,20 @@ test("publication, sampling and calibration ranges do not determine the requeste
   assert.equal(review(scope,text).passed,false);
   assert.ok(review(scope,"We reconstructed JJA temperatures over AD 850–1900.").passed);
 });
+
+test("duration with a written multiplier stays distinct from ages of individual events",()=>{
+  for (const [n,k] of [["一万",10000],["1 万",10000],["一万两千",12000],["1.2万",12000],["2千",2000],["十万",100000],["一万二千三百四十五",12345]]) {
+    assert.equal(requiredReconstructionYears("要求逐年重建至少 "+n+" 年的夏季气温。"),k,n);
+    assert.equal(requiredReconstructionYears("重建超过 "+n+" 年的气温"),k+1,n);
+  }
+  for (const [n,k] of [["10 kyr",10000],["ten thousand years",10000],["10,000 years",10000],["2.5 kyr",2500],["12.3 kyr",12300],
+    ["10 kyr BP",0],["ten thousand years ago",0],["10,000 years ago",0]]) {
+    const result="a summer temperature reconstruction spanning "+n;
+    assert.equal(requiredReconstructionYears(result),k,n);
+    assert.equal(reconstructionSpan("We produced "+result+".",true),k,n);
+  }
+  for(const n of ["一万年前","一万年以前","10000 年前","一万年内发生的","千年间发生的"])
+    assert.equal(requiredReconstructionYears("重建过去"+n+"极端事件"),0,n);
+  assert.equal(reconstructionSpan("We use chronologies spanning ten thousand years to reconstruct summer temperature.",true),0);
+  assert.equal(reconstructionSpan("We produced a winter temperature reconstruction spanning ten thousand years.",true),0);
+});

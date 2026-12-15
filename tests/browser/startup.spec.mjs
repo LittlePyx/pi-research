@@ -503,9 +503,9 @@ test('an entry failure and a workspace failure share one automatic reload',async
 test('a temporary missing dependency recovers automatically without starting new work',async({page})=>{
   let creates=0,checks=0,downloads=0;
   const navigations=[],assets=[];
-  // The formula renderer no longer blocks this entry. Exercise a
+  // Figures and the formula renderer no longer block this entry. Exercise a
   // dependency the confirmed workspace still needs on every visit.
-  const dependency=/\/paper-thumbnail-[\w-]+\.js$/;
+  const dependency=/\/workspace-text-[\w-]+\.js$/;
   page.on('request',r=>{
     const path=new URL(r.url()).pathname;
     if(path==='/api/spaces'&&r.method()==='POST')creates++;

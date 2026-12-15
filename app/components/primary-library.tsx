@@ -9,7 +9,8 @@ import { MathText } from "./math-text";
 import { publicationDateLabel } from "../../lib/workspace-time";
 import type {RouteSelection} from './use-route-selection';
 import {comparisonEligibilityText,type ComparisonEligibility} from '../../lib/comparison-eligibility';
-import {curatedPaperThumbnail,type PaperThumbnail} from "../../lib/paper-thumbnail";
+import {usePaperArtwork} from "./use-paper-artwork";
+import type {PaperThumbnail} from "../../lib/paper-thumbnail";
 import {useLibraryReturn} from './use-library-return';
 import {useLibraryThumbnails} from './use-library-thumbnails';
 
@@ -170,6 +171,9 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
   const comparisonPanelId=useId();
   const comparisonOpen=comparisonPanel?.spaceId===props.spaceId?comparisonPanel.open:comparing;
   const [openManagement, setOpenManagement] = useState('');
+  // The library endpoint resolves editorial covers for saved papers.
+  // Only the demo builds its page entirely from local records.
+  const artwork=usePaperArtwork(props.demo && props.visible);
   const figureRows=JSON.stringify(props.papers.map(paper=>[paper.id,Boolean(paper.thumbnail)]));
   const {list,thumbnails,recover}=useLibraryThumbnails(props.spaceId,props.visible&&!props.demo,figureRows);
   const rememberReading=useLibraryReturn(props.userId,props.spaceId,props.visible,!page.busy&&!page.error&&Boolean(page.data&&page.data.offset===page.offset),JSON.stringify([props.search,props.filter,props.sort,props.tag,page.offset,props.papers.map(p=>p.id)]));
@@ -225,7 +229,7 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
       {props.papers.map((paper) => {
         const managementId = `library-management-${props.spaceId}-${paper.id}`;
         const managing = openManagement === managementId;
-        const savedThumbnail = paper.thumbnail || curatedPaperThumbnail(paper);
+        const savedThumbnail = paper.thumbnail || (props.demo ? artwork?.curatedPaperThumbnail(paper) : undefined);
         const foundThumbnail = thumbnails?.get(paper.id);
         const thumbnail = !savedThumbnail || foundThumbnail?.replaces === savedThumbnail.url
           ? foundThumbnail?.thumbnail || savedThumbnail : savedThumbnail;

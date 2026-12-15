@@ -1,3 +1,4 @@
+import { quantityValue } from "./quantity-value.ts";
 import { comparableScopeText } from "./scope-concepts.ts";
 import { established, reconstructionOutcome, sentences } from "./statement-context.ts";
 import { reconstructionDates, requestedSummer, seasonalText, summerReconstruction } from "./reconstruction-target.ts";
@@ -16,6 +17,20 @@ function calendarIntervals(text:string) {
 
 export function withoutCalendarYears(scope:string) {
   return scope.replace(calendar," ");
+}
+
+// Normalize lengths only when a year unit follows. Leave dates, sample
+// counts and ages of individual events alone.
+export function normalizedYearLengths(text:string) {
+  return text
+    .replace(/(?<![\d.])(\d+(?:\.\d+)?)\s*(?:kyrs?|thousand[- ]years?)\b(?!\s*(?:ago|BP)\b)/giu,
+      (_part,n)=>Number(n)*1000+" years")
+    .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten)[- ]thousand[- ]years?\b(?!\s*(?:ago|BP)\b)/giu,
+      (_part,n)=>["","one","two","three","four","five","six","seven","eight","nine","ten"].indexOf(n.toLowerCase())*1000+" years")
+    .replace(/(?<![\d.])(\d+(?:\.\d+)?\s*[千萬万]|[零〇一二三四五六七八九十百千萬万两兩]+)\s*年(?!以?前|代|级|紀|纪|(?:内|间|中)发生)/gu,(all,n)=>{
+      const length=quantityValue(n.replace(/\s/gu,""));
+      return Number.isSafeInteger(length)&&length>=100 ? length+"年":all;
+    });
 }
 
 function otherPeriod(before:string,after:string) {
@@ -39,7 +54,16 @@ export function coversRequestedDates(scope:string,facts:string,season:string) {
 
 // These are calendar intervals, inclusive of both endpoints. Dates of
 // instruments and input series have already been removed from the result.
+// An age (e.g. 10,000 years ago) is a point in time, even when
+// the author reconstructs temperature at that particular date.
+export function durationText(text:string) {
+  return normalizedYearLengths(text)
+    .replace(/\d[\d,.]*[- ](?:years?|yrs?)\s*(?:ago|BP|before present)\b/giu," ")
+    .replace(/\d[\d,.]*\s*年\s*(?:以?前|代)/gu," ");
+}
+
 function periods(text:string) {
+  text=durationText(text);
   const ranges:{start:number;end:number}[]=[], lengths:number[]=[];
   for (const m of calendarIntervals(text)) {
     ranges.push({start:Number(m[1]),end:Number(m[2])});

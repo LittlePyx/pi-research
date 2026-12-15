@@ -1,3 +1,4 @@
+import {checkScopeEvidence} from "../lib/recommendation-scope.ts";
 import assert from 'node:assert/strict';
 import {glob} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
@@ -32,9 +33,19 @@ test('Question entry persists an owned idempotent problem and exposes only verif
   const rows=await sql([{sql:'SELECT status,question,scope,model FROM research_problems'},{sql:'SELECT COUNT(*) n FROM research_tracks'},{sql:'SELECT COUNT(*) n FROM research_track_papers'},{sql:'SELECT COUNT(*) n FROM paper_reading_progress'}]);
   assert.equal(rows[0].results[0].status,'active');assert.equal(rows[0].results[0].question,body.question);assert.match(rows[0].results[0].scope,/unverified.*Unverified starting title/);assert.equal(rows[0].results[0].model,'user-entry-v1');
   assert.deepEqual(rows.slice(1).map(r=>r.results[0].n),[1,0,0]);
-  for(const [id,problem,verified] of [['related',first.goal.id,'verified'],['unrelated','other-question','verified'],['unverified',first.goal.id,'pending'],['read',first.goal.id,'verified'],['ignored',first.goal.id,'verified']])await sql([
+  const quote='We use stochastic localization to derive a lower bound on the spectral gap.';
+  const abstract=quote+' A synthetic fixture for testing the entry API, without any claim about a real publication.';
+  const scopeEvidence=checkScopeEvidence(first.goal.question,[{criterion:1,verdict:'supported',quote,evidenceId:'abstract-1'}],[{id:'abstract-1',text:abstract}]);
+  assert.equal(scopeEvidence.passed,true);
+  const reports={
+    'no-proof':'{}','malformed':'{','not-the-question':JSON.stringify({scopeEvidence:{...scopeEvidence,criteria:['A different question.']}}),
+    'no-quote':JSON.stringify({scopeEvidence:{...scopeEvidence,checks:[{}]}}),
+    'rejected-question':JSON.stringify({scopeEvidence,problemScopeEvidence:{passed:false}}),
+    'stale-question':JSON.stringify({scopeEvidence,problemScopeEvidence:{passed:true,signature:'old',required:1,checks:scopeEvidence.checks}}),
+  };
+  for(const [id,problem,verified] of [...Object.keys(reports).map(key=>[key,first.goal.id,'verified']),['related',first.goal.id,'verified'],['unrelated','other-question','verified'],['unverified',first.goal.id,'pending'],['read',first.goal.id,'verified'],['ignored',first.goal.id,'verified']])await sql([
    insert('monitored_papers',{id,space_id:'entry',canonical_id:'doi:10.9999/'+id,title:id,authors:'Fixture',venue:'Fixture',url:'https://example.org/'+id,horizon:'years',discovered_at:'2026-09-22T00:00:00Z'}),
-   insert('paper_insights',{paper_id:id,space_id:'entry',abstract_text:'A source abstract containing enough verifiable context for this isolated test. This fixture does not represent a real paper or a real quality evaluation.',llm_recommended:1,analysis_source:'deepseek',verification_status:verified,research_problem_id:problem,why_read_en:'Linked to the confirmed question',quality_score:90}),
+   insert('paper_insights',{paper_id:id,space_id:'entry',abstract_text:abstract,verification_json:reports[id]??JSON.stringify({scopeEvidence}),llm_recommended:1,analysis_source:'deepseek',verification_status:verified,research_problem_id:problem,why_read_en:'Linked to the confirmed question',quality_score:reports[id]?99:90}),
   ]);
   await sql([insert('paper_reading_progress',{id:'read-progress',space_id:'entry',paper_id:'read',status:'read'}),insert('paper_feedback',{id:'ignore',space_id:'entry',paper_id:'ignored',feedback:'not_relevant'})]);
   assert.deepEqual((await request('/api/research-entry?spaceId=entry')).papers.map(p=>p.id),['related']);

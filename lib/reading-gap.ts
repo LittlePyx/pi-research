@@ -15,8 +15,14 @@ const missing = new Map<string,ReadingGap>([
     zh:"请核对重建结果覆盖的月份，区分重建目标和校准所用的月份。",en:"Check the months covered by the reconstructed temperatures separately from those used for calibration."}],
   ["The reconstruction covers a different hemisphere",{
     zh:"请核对重建区域是否属于所需的半球。",en:"Check whether the reconstruction covers the requested hemisphere."}],
+  ["The stated logical lifetime or relative improvement is not supported",{
+    zh:"请区分逻辑寿命、物理比特寿命和相对提升，核对实测数值及单位。",en:"Check the measured units and values for logical lifetime, physical lifetime and relative improvement separately."}],
   ["Missing a measured comparison after physical error correction",{
     zh:"请核对存储装置、纠错方式和逻辑寿命或错误率的实测对照。",en:"Check the storage device, correction procedure and measured comparison of logical lifetime or error rate."}],
+  ["Missing evidence for the requested matrix factorization or deterministic algorithm",{
+    zh:"请核对算法是否使用随机步骤，以及定理给出的是精确分解还是近似保证。",en:"Check for random steps and whether the theorem guarantees exact factorization or an approximation."}],
+  ["Missing a bound on the requested side of the delivery problem",{
+    zh:"请核对传输负载的证明方向，区分可达界和逆界。",en:"Check which delivery bound the authors prove, achievability or a converse."}],
   ["Missing a shared-link worst-case delivery guarantee",{
     zh:"请核对共享链路假设，以及最坏情况传输负载的证明。",en:"Check the shared-link assumptions and the proof of the worst-case delivery bound."}],
   ["Cited results do not establish the requested detection or its significance",{

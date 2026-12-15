@@ -2,6 +2,7 @@ import { publicationText } from "../../../lib/publication-text";
 import { openAlexTokens } from "../../../lib/discovery/source-abstract";
 import { screeningAbstracts } from "../../../lib/discovery/screening-abstracts";
 import { checkScopeEvidence, requiredScopeClauses } from "../../../lib/recommendation-scope";
+import { pendingProblemReference, problemEvidenceTargets, problemRequirements, problemEvidenceDecision, PROBLEM_EVIDENCE_RULE } from "../../../lib/problem-evidence";
 import { discoveryAdmission, promisingTitle, parseTopicRules, positiveResearchScope, type TopicRule } from "../../../lib/discovery/admission";
 import { crossrefJournalIdentity } from "../../../lib/registry-identities";
 import { repairVerifiedPublicationLinks } from "../../../lib/publication-version-repair";
@@ -2994,7 +2995,7 @@ function pendingRecommendationReview(review: PaperReview, reason = "Waiting for 
     ...review,
     verificationStatus: "pending",
     verificationCoverageScore: 0,
-    verificationReport: { status: "pending", reason: cleanText(reason).slice(0, 500) },
+    verificationReport: { status: "pending", reason: cleanText(reason).slice(0, 500), ...pendingProblemReference(review) },
     verificationRetryable: true,
   };
 }
@@ -3136,6 +3137,8 @@ async function verifyRecommendationBatch(input: {
   if (!auditable.length) {
     return input.reviews.map((review) => preflightFailures.get(review.canonicalId) || review);
   }
+  const targets=await problemEvidenceTargets(input.database,input.spaceId,input.researchScope,auditable);
+  const separateProblemChecks=[...targets.values()].some(target=>!target.shared);
   const correctionMode = auditable.every((review) => review.verificationReport?.correctionRequested === true);
   if (auditable.some((review) => (review.verificationReport?.correctionRequested === true) !== correctionMode)) {
     throw new Error("Recommendation verification batch mixed audit and correction phases");
@@ -3178,6 +3181,7 @@ async function verifyRecommendationBatch(input: {
             ?["For a parameter row cite the exact value and unit. Use the named component only. A measured frequency cannot establish the material, protocol, or outcome. Cite those independently."]:[]),
           "Check every mandatory part, preserve OR alternatives, and use this paper's own result to evaluate exclusions. Distinguish the actual measured outcome from a simulation, a postselected subset or a proposed experiment. Separate reconstruction duration from calibration and chronology dates. A bound must apply to the specified method, system and quantity, not a related method, average instead of peak, or prior work. If any required part is not demonstrated, use unknown or contradicted. Criteria: " + JSON.stringify(requiredScopeClauses(input.researchScope).map((criterion,i)=>({criterion:i+1,text:criterion}))),
           "Return verdict insufficient if the evidence does not establish an explicitly required inclusion criterion. Wording changes cannot repair a missing measurement or population.",
+          ...(separateProblemChecks?[PROBLEM_EVIDENCE_RULE]:[]),
           "Drafts and evidence: " + JSON.stringify(auditable.map((review) => {
             const candidate = candidateById.get(review.canonicalId);
             const evidence = evidenceByReview.get(review.canonicalId);
@@ -3187,6 +3191,7 @@ async function verifyRecommendationBatch(input: {
                 title: candidate.title, authors: candidate.authors, venue: candidate.venue,
                 publishedAt: candidate.publishedAt, citations: candidate.citationCount,
               } : null,
+              ...problemRequirements(targets.get(review.canonicalId)),
               evidenceSource: evidence?.source || "abstract",
               evidenceUnits: evidence?.units || [],
               scopePassages: candidate?.scopePassages?.map(({id,text,tableRow})=>({id,text,tableRow})),
@@ -3275,11 +3280,13 @@ async function verifyRecommendationBatch(input: {
           reason: cleanText(`Evidence-grounded correction did not pass the final deterministic gate. ${revised.gateFailures.join("; ")}. ${revised.reason}`).slice(0, 900),
         }), ...usage };
       }
+      const problem=problemEvidenceDecision(correctedReview,targets.get(review.canonicalId),rawCorrectionVerification,
+        [...(evidence?.units || []),...(candidate?.scopePassages || [])],candidate?.title);
       return {
-        ...correctedReview,
+        ...correctedReview, ...problem.fields,
         verificationStatus: "revised" as const,
         verificationCoverageScore: revised.coverageScore,
-        verificationReport: { ...report, scopeEvidence, evidenceSource: evidence?.source || "abstract", correctionCompleted: true },
+        verificationReport: { ...report, scopeEvidence, ...problem.report, evidenceSource: evidence?.source || "abstract", correctionCompleted: true },
         verificationRetryable: false,
         ...usage,
       };
@@ -3323,11 +3330,13 @@ async function verifyRecommendationBatch(input: {
       [...(evidenceByReview.get(review.canonicalId)?.units || []),...(candidate?.scopePassages || [])],candidate?.title);
     if (!scopeEvidence.passed) return {...degradedRecommendationReview(review,{...report,status:"degraded",scopeEvidence,reason:"Required scope conditions lack evidence: "+scopeEvidence.failures.join("; ")}),...usage};
     if (initial.clean) {
+      const problem=problemEvidenceDecision(review,targets.get(review.canonicalId),initialById.get(review.canonicalId),
+        [...(evidenceByReview.get(review.canonicalId)?.units || []),...(candidate?.scopePassages || [])],candidate?.title);
       return {
-        ...review,
+        ...review, ...problem.fields,
         verificationStatus: "verified" as const,
         verificationCoverageScore: report.coverageScore,
-        verificationReport: {...report, scopeEvidence},
+        verificationReport: {...report, scopeEvidence, ...problem.report},
         verificationRetryable: false,
         ...usage,
       };
@@ -3343,6 +3352,7 @@ async function verifyRecommendationBatch(input: {
           evidenceSource: evidence?.source || "abstract",
           correctionQueued: false,
           correctionRequested: true,
+          ...pendingProblemReference(review),
           audit: initial,
         },
         ...usage,

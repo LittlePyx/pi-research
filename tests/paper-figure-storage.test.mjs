@@ -42,3 +42,15 @@ test('legacy workspace upgrades its existing thumbnail and reads the full image 
  assert.equal(downloads,1);
  sqlite.close();
 });
+test('a temporary store failure retains a linked public cover without adding an unrelated one',async()=>{
+ const {outputFiles}=await build({entryPoints:['lib/paper-thumbnail.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
+ const context={module:{exports:{}},exports:{},URL,URLSearchParams,TextDecoder};
+ vm.runInNewContext(outputFiles[0].text,context);
+ const {attachPaperThumbnails}=context.module.exports;
+ const unavailable={prepare(){throw Error('Temporary read failure')}};
+ const articles=[{id:'a',doi:'10.1364/optica.439827'},{id:'b',doi:'10.1234/not-curated'}];
+ const [publicPaper,other]=await attachPaperThumbnails(unavailable,'s',articles);
+ assert.equal(publicPaper.thumbnail.url,'/brief-demo/thumbs/joshi-time-lens-figure-1.webp');
+ assert.equal(other.thumbnail,undefined);
+ assert.equal(articles[0].thumbnail,undefined);
+});

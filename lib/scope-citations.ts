@@ -1,7 +1,9 @@
+import { problemSignature } from "./problem-evidence.ts";
+import { evidenceCriteria } from "./recommendation-scope.ts";
 import { arxivPublicationUrl } from "./publication-versions.ts";
 import { journalSection, scopeSourceUrl } from "./discovery/scope-passages.ts";
 
-export type ReadingCriterion = { label:string; citations:{quote:string;context?:string;sourceUrl?:string}[] };
+export type ReadingCriterion = { label:string; forQuestion?:true; citations:{quote:string;context?:string;sourceUrl?:string}[] };
 
 // Project only verified excerpts for the current paper. Never return model
 // reports, internal instructions, third-party links or claims as quotations.
@@ -40,4 +42,30 @@ export function readingCriteria(paper:{
     }
     return results;
   } catch { return []; }
+}
+type OwnedPaper=Parameters<typeof readingCriteria>[0]&{
+  problemId?:string|null;problemTrackId?:string|null;problemQuestion?:string|null;
+};
+
+// Reconstruct labels from the current confirmed question, never from generated
+// review text. Don't expose a partial set as support for a complete question.
+export async function readingSelectionCriteria(paper:OwnedPaper,abstractPreprintUrl?:string) {
+  const space=readingCriteria(paper,abstractPreprintUrl);
+  const {problemId:id,problemTrackId:trackId,problemQuestion:question}=paper;
+  if (!id || !trackId || !question?.trim() || !["verified","revised"].includes(paper.verificationStatus))return space;
+  try {
+    const report=JSON.parse(paper.verificationJson);
+    const proof=report?.problemScopeEvidence;
+    if (report?.scopeEvidence?.passed!==true || proof?.passed!==true || !Array.isArray(proof.checks) ||
+        proof.signature!==await problemSignature({id,trackId,question})) return space;
+    const criteria=evidenceCriteria(question.trim(),true);
+    if (!criteria.length || criteria.length!==proof.required || criteria.length!==proof.checks.length) return space;
+    // Reuse the same quote, DOI, manuscript version and source-link checks.
+    const checked=readingCriteria({...paper,verificationJson:JSON.stringify({
+      scopeEvidence:{passed:proof.passed,criteria,checks:proof.checks}
+    })},abstractPreprintUrl);
+    if (checked.length!==criteria.length) return space;
+    const questionEvidence=checked.map(c=>({...c,forQuestion:true as const}));
+    return proof.shared===true ? questionEvidence : [...questionEvidence,...space];
+  } catch { return space; }
 }

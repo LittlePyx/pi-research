@@ -21,6 +21,33 @@ function SelectionGap({gap,locale}:{gap?:ReadingGap;locale:"zh"|"en"}) {
 }
 const showsStoredAbstract = (summary?: ReadingSummary | null) => !summary || (summary.kind === "source-excerpt" && summary.expandAbstract === true);
 
+// Keep each criterion and source separate. When two phrases point into the
+// same sentence, show it once with both locations. Never split math markup.
+function citationPassages(citations:ReadingCriterion["citations"]) {
+  const rows:{sourceUrl?:string;text:string;quotes:string[]}[]=[];
+  for (const {quote,context,sourceUrl} of citations) {
+    const text=context||quote;
+    let row=rows.find(r=>r.sourceUrl===sourceUrl&&r.text===text);
+    if (!row) rows.push(row={sourceUrl,text,quotes:[]});
+    if (context && context.includes(quote)) row.quotes.push(quote);
+  }
+  return rows;
+}
+
+function highlightedPassage(text:string,quotes:string[]) {
+  if (!quotes.length || /[\\$]/u.test(text)) return <MathText inline>{text}</MathText>;
+  const ranges:{start:number;end:number}[]=[];
+  for (const quote of [...quotes].sort((a,b)=>text.indexOf(a)-text.indexOf(b))) {
+    const start=text.indexOf(quote),end=start+quote.length;
+    const last=ranges.at(-1);
+    if (last&&start<last.end) last.end=Math.max(last.end,end);
+    else ranges.push({start,end});
+  }
+  return <>{ranges.flatMap(({start,end},i)=>[
+    text.slice(ranges[i-1]?.end||0,start),<mark key={start}>{text.slice(start,end)}</mark>
+  ])}{text.slice(ranges.at(-1)?.end)}</>;
+}
+
 export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figureLink}:{
   spaceId:string; paperId:string; locale:"zh"|"en"; originalUrl?:string; figureLink?:{sourceUrl:string;label?:string};
 }) {
@@ -56,15 +83,13 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
     {failed&&<button type="button" onClick={()=>{setFailed(false);setSummary(undefined);setAttempt(n=>n+1)}}>{zh?"重新读取出处":"Retry loading evidence"}</button>}
     {criteria.length>0&&<details className="pi-scope-citations">
       <summary>{zh?"核对推荐条件":"Check selection criteria"}</summary>
-      <dl>{criteria.map(({label,citations},i)=><div key={i}>
-        <dt><MathText inline>{label}</MathText></dt>
-        {citations.map(({quote,sourceUrl,context},j)=><dd key={j}>
+      <dl>{criteria.map(({label,citations,forQuestion},i)=><div key={i} data-question-evidence={forQuestion||undefined}>
+        <dt>{forQuestion&&(zh?"研究问题 · ":"Research question · ")}<MathText inline>{label}</MathText></dt>
+        {citationPassages(citations).map(({quotes,sourceUrl,text},j)=><dd key={j}>
           {sourceUrl?<a href={sourceUrl} target="_blank" rel="noreferrer">{journal(sourceUrl)?
             (zh?"期刊正文 · PMC":"Journal · PMC"):sourceUrl.startsWith("https://arxiv.org/abs/")?
               (zh?"预印本摘要":"Preprint abstract"):(zh?"预印本正文":"Preprint")} ↗</a>:<span>{zh?"摘要":"Abstract"}</span>}
-          <q className={/^\\\[[\s\S]+\\\]$/u.test(context||quote)?"pi-cited-equation":undefined}>{context && !/[\\$]/.test(context) && context.includes(quote) ?
-            <>{context.slice(0,context.indexOf(quote))}<mark>{quote}</mark>{context.slice(context.indexOf(quote)+quote.length)}</>:
-            <MathText inline>{context||quote}</MathText>}</q>
+          <q className={/^\\\[[\s\S]+\\\]$/u.test(text)?"pi-cited-equation":undefined}>{highlightedPassage(text,quotes)}</q>
         </dd>)}
       </div>)}</dl>
       {hasJournal&&<p>{zh?"本文作者的期刊正文节选，取自 PMC 存档第 1 版，已去除排版和引文编号。":

@@ -40,6 +40,37 @@ async function hold(page, {failure=false, session=fresh, second=false, target="/
   return {state,events,release:()=>entry.resolve(),other:()=>companion.resolve()};
 }
 
+test("an isolated runtime delay counts time already spent opening the page",async({page})=>{
+  const start=new Date("2026-02-12T12:00:00.000Z");
+  await page.clock.install({time:start});
+  await page.clock.pauseAt(new Date(start.getTime()+1000));
+  // Playwright's clock returns empty timing lists. Replay only the native
+  // resource entries observed on this navigation, without inventing hits.
+  await page.addInitScript(()=>{
+    const resources=[];
+    new PerformanceObserver(list=>resources.push(...list.getEntries())).observe({type:"resource",buffered:true});
+    performance.getEntriesByName=(name,type)=>resources.filter(r=>r.name===name&&(!type||type===r.entryType));
+    performance.getEntriesByType=type=>resources.filter(r=>type===r.entryType);
+  });
+  const {state,release}=await hold(page);
+  try {
+    await page.locator("#pi-first-draft").waitFor({state:"attached"});
+    await expect.poll(()=>page.evaluate(()=>{
+      const urls=new Set(Array.from(document.querySelectorAll('script[type="module"][src],link[rel="modulepreload"]'),
+        n=>n.src||n.href).filter(url=>url.includes("/_next/static/chunks/")&&!url.includes("rolldown-runtime-")));
+      return urls.size>=2&&Array.from(urls).every(url=>performance.getEntriesByName(url,"resource").at(-1)?.decodedBodySize>0);
+    })).toBe(true);
+    await page.clock.runFor(400);
+    await expect.poll(()=>state.checks,{timeout:2200}).toBe(1);
+    await page.clock.runFor(320);
+    await expect(input(page)).toBeVisible({timeout:2200});
+    expect(state).toEqual({visits:1,held:1,checks:1,lists:0,writes:0});
+  } finally {release();await page.clock.resume();}
+  await expect(page.locator("#pi-create-space")).toBeVisible();
+  expect(state.checks).toBe(1);
+  expect(state.lists).toBe(1);
+});
+
 test("a lone delayed runtime lets a verified new guest type before loading the list",async({page})=>{
   const {state,events,release}=await hold(page);
   try {

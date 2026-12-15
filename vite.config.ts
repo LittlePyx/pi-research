@@ -84,11 +84,11 @@ export default defineConfig(async () => {
                     // These small helpers are needed together when opening a space.
                     // Leave the actual math engine and research UI on demand.
                     name: "workspace-text",
-                    test: /[\\/](?:app[\\/]components[\\/](?:math-text|interface-icon|draft-recovery)\.tsx|lib[\\/](?:publication-text|registry-doi|session-draft)\.ts)$/,
+                    test: /[\\/](?:app[\\/]components[\\/](?:math-text|interface-icon|draft-recovery)\.tsx|lib[\\/](?:publication-text|registry-doi|session-draft|verified-overview|paper-source-identity)\.ts)$/,
                   },
                   {
                     name: "workspace-shell",
-                    test: /[\\/](?:app[\\/]components[\\/](?:workspace-entry|workspace-welcome|workspace-access|space-management-list)\.tsx|lib[\\/](?:workspace-request|workspace-lookup)\.ts)$/,
+                    test: /[\\/](?:app[\\/]components[\\/](?:workspace-entry|workspace-welcome|workspace-access|space-management-list)\.tsx|app[\\/]components[\\/]use-paper-artwork\.ts|lib[\\/](?:workspace-request|workspace-lookup)\.ts)$/,
                   },
                 ],
               },

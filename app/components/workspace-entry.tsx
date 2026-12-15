@@ -5,6 +5,7 @@ import {watchWorkspaceReads} from "../../lib/workspace-request";
 import {loadEntryChunk, watchChunkPreloads} from "../../lib/client-chunk-recovery";
 import {readWorkspaceStartup, type WorkspaceSpace, type WorkspaceStartup} from "../../lib/workspace-startup";
 import {readWorkspaceLocation, workspaceHash} from "../../lib/workspace-navigation";
+import {loadPaperArtwork} from "./use-paper-artwork";
 import {WorkspaceLoading} from "./workspace-loading";
 import {WorkspacePanelBoundary} from "./workspace-panel-boundary";
 import {WorkspaceWelcome} from "./workspace-welcome";
@@ -134,6 +135,12 @@ export function WorkspaceEntry() {
           draftOwner.current = original;
         }
         setDraft(undefined);
+      }
+      // The directory request must go first on congested connections. Only
+      // warm public figures for a paper link into a confirmed workspace.
+      const target = readWorkspaceLocation(window.location.hash);
+      if (!document.hidden && target.view === "paper-detail" && snapshot.data.spaces.some(space => space.id === target.space)) {
+        void loadPaperArtwork();
       }
       setStart(snapshot);
     }).catch(() => { if (!abort.signal.aborted) setFailed(true); });

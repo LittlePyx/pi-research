@@ -1,6 +1,5 @@
-import { figureDoi } from "./editorial-paper-figure.ts";
-import { natureArticleUrl } from "./nature-paper-figure.ts";
-import { figureArxivId, type PaperFigureLink, type PaperFigureResult } from "./paper-figure.ts";
+import { figureDoi, figureArxivId, natureArticleUrl } from "./paper-source-identity.ts";
+import type { PaperFigureLink, PaperFigureResult } from "./paper-figure.ts";
 
 const number = "(?:ED|S)?[1-9]\\d{0,2}[a-z]?";
 const separator = "(?:[,，、–—−-]|\\band\\b|\\bto\\b|和|与|及|至|到)";

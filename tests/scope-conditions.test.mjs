@@ -8,10 +8,11 @@ const scope={
  math:'Use randomized block Krylov for low-rank approximation and prove a relative error bound or convergence guarantee.',
  climate:'找用树轮宽度或木材密度重建过去千年夏季气温的论文；排除模拟。',
  quantum:'要求超导微波腔中玻色码的实际纠错实验，并比较逻辑比特的寿命或错误率。',
+ infoAny:'要求多个用户通过共享广播链路访问文件，证明缓存容量与最坏情况传输负载的界。',
  info:'要求多个用户通过共享广播链路访问文件，证明缓存容量与最坏情况传输负载的可达界。'
 };
 function assess(topic,text,phrases=[text.slice(0,24)],override=checks=>checks) {
- const title={math:'Randomized block Krylov methods for low-rank approximation',climate:'Tree-ring reconstruction of summer temperatures',info:'Coded caching',quantum:'Quantum error correction'}[topic];
+ const title={math:'Randomized block Krylov methods for low-rank approximation',climate:'Tree-ring reconstruction of summer temperatures',info:'Coded caching',infoAny:'Coded caching',quantum:'Quantum error correction'}[topic];
  const units=abstractEvidenceUnits(text,{complete:true});
  const [primary,...additionalEvidence]=phrases.map(quote=>({quote,evidenceId:units.find(u=>u.text.includes(quote))?.id}));
  const checks=requiredScopeClauses(scope[topic]).map((_,i)=>({criterion:i+1,verdict:'supported',...primary,additionalEvidence}));
@@ -69,12 +70,18 @@ test('a delivery region or research goal alone cannot prove achievability',()=>{
     'Our scheme achieves a peak transmission rate of one for any demand vector.',
     'We show that the following memory-load points are achievable for all demands.',
     'We prove a worst-case rate upper bound for any cache memory size.',
-    'We derive a tighter worst-case rate bound than the existing bounds on the transmission load.',
+    'We derive a tighter worst-case rate upper bound than the existing bounds on the transmission load.',
     'We prove the worst-case delivery rate is achievable by our placement scheme.',
     'Theorem 2. The optimal worst-case load under uncoded placement is at most two.',
     '我们证明该方案的最坏传输负载上界为二。',
   ]) assert.equal(assess('info',link+' '+claim,[link,claim]).passed,true,claim);
-  assert.equal(assess('info',[link,definition,bound].join(' '),[link,definition,bound]).passed,true);
+  // Preserve the positive cases for an unspecified bound. Neither a
+  // converse plus a definition nor an unnamed direction proves achievability.
+  const tighter='We derive a tighter worst-case rate bound than the existing bounds on the transmission load.';
+  for(const phrases of [[link,definition,bound],[link,tighter]]){
+    assert.equal(assess('infoAny',phrases.join(' '),phrases).passed,true);
+    assert.equal(assess('info',phrases.join(' '),phrases).passed,false);
+  }
   assert.equal(assess('info',[link,definition,bound].join(' '),[link,definition]).passed,false);
 });
 

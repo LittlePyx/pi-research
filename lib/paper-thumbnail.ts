@@ -1,5 +1,6 @@
 import { editorialPaperFigure, figureDoi } from "./editorial-paper-figure";
-import { figureArxivId, localFigureThumbnailUrl, type PaperFigure } from "./paper-figure";
+import { figureArxivId, localFigureThumbnailUrl } from "./paper-source-identity";
+import type { PaperFigure } from "./paper-figure";
 
 type PaperIdentity = { id: string; canonicalId?: string; doi?: string | null; url?: string };
 export type PaperThumbnail = Pick<PaperFigure, "label" | "sourceUrl" | "credit" | "creditUrl" | "version" | "license" | "method"> & { url: string };
@@ -107,7 +108,8 @@ export async function readSavedPaperCovers(db: D1Database, spaceId: string, pape
 }
 
 export async function attachPaperThumbnails<T extends PaperIdentity>(db: D1Database, spaceId: string, papers: T[]) {
-  const stored = await readPaperThumbnailMetadata(db, spaceId, papers);
+  // A temporary miss in storage must not hide a public editorial cover.
+  const stored = await readPaperThumbnailMetadata(db, spaceId, papers).catch(() => new Map<string, StoredThumbnailMetadata>());
   return papers.map(paper => {
     const thumbnail = curatedPaperThumbnail(paper) || savedPaperCover(stored, spaceId, paper);
     return thumbnail ? { ...paper, thumbnail } : paper;

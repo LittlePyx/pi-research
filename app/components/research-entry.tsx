@@ -1,13 +1,13 @@
 'use client';
 import {readSavedJson,SavedReadError} from '../../lib/saved-read';
-import {lazy,Suspense,useEffect,useRef,useState,type ReactNode} from 'react';
+import {Suspense,useEffect,useRef,useState,type ReactNode} from 'react';
 import { workspaceFetch as fetch } from '../../lib/workspace-request';
 import {recentInEdition} from '../../lib/bulletin-freshness';
 import {DigestOverview,type DigestOverviewData} from './digest-overview';
 import {MathText} from './math-text';
 import './research-entry.css';
 import type {PaperFigure as SavedCover} from '../../lib/paper-figure';
-import {editorialPaperFigure} from '../../lib/editorial-paper-figure';
+import {editorialFullText} from '../../lib/paper-source-identity';
 import type {LivePaper} from '../../lib/live-recommendations';
 import type {TaskBriefView} from '../../lib/task-brief';
 import {emptyReviewSummary} from '../../lib/discovery/review-summary';
@@ -15,9 +15,8 @@ import {TaskBriefEvidence} from './task-brief-evidence';
 import {publishedBriefReading,taskBriefReading} from '../../lib/task-brief-presentation.mjs';
 import {ProblemDiscovery} from './problem-discovery';
 import {ResearchBulletin} from './research-bulletin';
-import {quantumEditorial} from '../../lib/quantum-experiment-preview.mjs';
+import {usePaperArtwork} from './use-paper-artwork';
 
-const PaperFigure=lazy(()=>import('./paper-figure').then(module=>({default:module.PaperFigure})));
 
 type Goal = {id:string;trackId:string;question:string;status:string;monitoringStatus:string};
 type Reading = {id:string;title:string;whyZh:string;whyEn:string;focusZh:string;focusEn:string;checkZh:string;checkEn:string;contributionZh?:string;contributionEn?:string};
@@ -145,12 +144,14 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  };
  const currentOverview=overview?.boundToTask&&!currentBrief?null:overview;
  const readPaper=(id:string)=>{
-  const linked=goal&&(result?.papers.some(p=>p.id===id)||currentBrief?.records.some(p=>p.paperId===id)||searchPapers?.some(p=>p.id===id&&p.researchProblemId===goal.id));
+  const linked=goal&&!inactive&&result?.papers.some(p=>p.id===id);
   onRead(id,linked&&goal.trackId?{trackId:goal.trackId,question:goal.question}:undefined);
  };
  const visiblePapers=result?.papers.filter(p=>!excludedReadingIds.includes(p.id))||[];
  const queued=visiblePapers.filter(p=>p.id!==resume?.id);
- const taskReadings=taskBriefReading(currentBrief,goal?.id,excludedReadingIds);
+ // Saved issues can contain older associations or other space recommendations.
+ const taskReadings=taskBriefReading(currentBrief,goal?.id,excludedReadingIds)
+  ?.filter(p=>!goal||visiblePapers.some(verified=>verified.id===p.id));
  const usingTaskReadings=published?Boolean(currentBrief&&currentBrief.job.trigger!=='legacy'):Boolean(taskReadings?.some(p=>p.id!==resume?.id));
  const liveIssue=published&&!archived&&livePapers.length>0;
  const digestElement = useRef<HTMLElement>(null);
@@ -195,7 +196,10 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
   const paper=(liveIssue?livePapers.find(p=>p.id===id):undefined)||bibliography.find(p=>p.id===id);
   return record?{...paper,...record,url:record.url||paper?.url,doi:record.doi||paper?.doi}:paper;
  };
+ const artwork=usePaperArtwork(Boolean(homeReadings.length || mode==='home'&&resume));
  const readingFigure=(id:string,defer=false,thumbnail=false)=>{
+  if(!artwork)return null;
+  const {PaperFigure,editorialPaperFigure}=artwork;
   const meta=metadataFor(id);
   return <Suspense fallback={null}><PaperFigure key={spaceId+":"+id} spaceId={spaceId} paperId={id} demo={demo} locale={locale}
    defer={defer} thumbnail={thumbnail} today={mode==='home'} coversReady={todayCovers?.readyFor(id)}
@@ -279,7 +283,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       </button>}:undefined}
       papers={!published&&(readError||!result)?[]:digestPapers.map((p,index)=>{
         const meta=metadataFor(p.id), sample=demo?sampleHeadlines[p.id]:undefined;
-        const editorial=quantumEditorial(meta?.doi), sourceFigure=editorialPaperFigure(meta?.doi,meta?.url);
+        const editorial=artwork?.quantumEditorial(meta?.doi), sourceFigure=artwork?.editorialPaperFigure(meta?.doi,meta?.url);
         const evidence=editorial&&'evidence' in editorial&&typeof editorial.evidence==='string'?editorial.evidence:undefined;
         const figure=readingFigure(p.id,index>0);
         const editionDay=currentBrief?.summary.briefDate;
@@ -288,7 +292,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
           ? recentInEdition(date,editionDay)?(zh?'近两周新作':'Past two weeks'):(zh?'往期相关研究':'Earlier research') : undefined;
         return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:liveIssue?(zh?'本轮已核验':'Verified this scan'):sample?.[zh?2:3]||(zh?editorial?.role:undefined)||ageLabel||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
           authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:date||editorial?.date,
-          source:meta?.doi && meta.url === 'https://doi.org/'+meta.doi ? meta.url : sourceFigure?.sourceNote==='public_pdf'?sourceFigure.sourceUrl:meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined,
+          source:meta?.doi && meta.url === 'https://doi.org/'+meta.doi ? meta.url : editorialFullText(meta?.doi,meta?.url) || (meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined),
           finding:zh?p.contributionZh:p.contributionEn,reason:zh?p.whyZh:p.whyEn,focus:zh?p.focusZh:p.focusEn,limit:zh?p.checkZh:p.checkEn,
           figure,evidenceUrl:sourceFigure?.figure?.sourceUrl||evidence,abstractEvidence:evidencePaperId===p.id?evidenceFor(p.id):undefined};
       })}

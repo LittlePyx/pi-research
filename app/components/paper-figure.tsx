@@ -6,7 +6,8 @@ import {currentFigureView,readPrivateCrop,removePrivateCrop,savePrivateCrop,type
 import {enqueueTodayFigure} from './today-figures';
 import {editorialPaperFigure,figureDoi} from '../../lib/editorial-paper-figure';
 import {guideFigureSource,guideOriginals} from '../../lib/route-guide-figures';
-import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,figureArxivId,localFigureThumbnailUrl,type PaperFigure as Figure,type PaperFigureLink,type PaperFigureResult,type PaperFigurePdf} from '../../lib/paper-figure';
+import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,figureArxivId,localFigureThumbnailUrl} from '../../lib/paper-source-identity';
+import type {PaperFigure as Figure,PaperFigureLink,PaperFigureResult,PaperFigurePdf} from '../../lib/paper-figure';
 
 const https=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\//i.test(value);
 const inlineFigure=(url:string)=>url.startsWith(INLINE_FIGURE_PREFIX)&&url.length<=MAX_INLINE_FIGURE_URL;

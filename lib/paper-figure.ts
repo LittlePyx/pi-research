@@ -1,6 +1,8 @@
 import {normalizeWorkTitle} from './discovery/arxiv.ts';
 import {parseDataCiteArxivRecords} from './discovery/datacite.ts';
 import {publicationText} from './publication-text.ts';
+import { figureArxivId, INLINE_FIGURE_PREFIX, MAX_INLINE_FIGURE_URL } from './paper-source-identity.ts';
+export { figureArxivId, INLINE_FIGURE_PREFIX, MAX_INLINE_FIGURE_URL, localFigureThumbnailUrl } from './paper-source-identity.ts';
 export type PaperFigure={url:string;originalUrl?:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;creditUrl?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'cc0/1.0'|'by-nc-nd/4.0'|'optica-vor-oa';method?:'pdf_crop'};
 export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
 export type PaperFigurePdf={license?:'by/4.0'|'optica-vor-oa';url:string;sourceUrl?:string;version:'published'|'preprint'|'accepted';credit:string;figures:{label:string;caption:string}[]};
@@ -19,14 +21,6 @@ export type PaperFigureResult={
 export const MAX_PAPER_FIGURES=12;
 export const MAX_FIGURE_PDF_PAGES=48;
 export const pdfFigureLabel=/^(?:ED|[A-Z])?[1-9]\d{0,2}(?:\.[1-9]\d?)?$/;
-export const MAX_INLINE_FIGURE_URL=260_000;
-export const INLINE_FIGURE_PREFIX='data:image/svg+xml,';
-
-export function localFigureThumbnailUrl(url:string) {
- return /^\/brief-demo\/[\w.-]+\.(?:png|jpe?g|webp)$/i.test(url)
-  ?url.replace('/brief-demo/','/brief-demo/thumbs/').replace(/\.[^.]+$/,'.webp'):undefined;
-}
-
 const numberedFigure=/^(?:(Supplementary|Extended Data)\s+)?Fig(?:ure)?\.?\s*((?:ED|[A-Z])?[1-9]\d{0,2}(?:\.[1-9]\d?)?)\b/i;
 export function paperFigureLabel(text:string) {
  const match=text.match(numberedFigure);
@@ -59,12 +53,6 @@ export function selectPaperFigures(figures:PaperFigure[],preserveLead=false):Pap
  const chosen=new Set(priority.filter(item=>item.figure!==figure).slice(0,MAX_PAPER_FIGURES-1).map(item=>item.figure));
  const moreFigures=unique.filter(item=>chosen.has(item));
  return {status:'available',figure,moreFigures};
-}
-export function figureArxivId(url:string,doi:string|null) {
- let path='';
- try {const u=new URL(url);if(u.protocol==='https:'&&u.hostname==='arxiv.org')path=u.pathname.replace(/^\/(?:abs|pdf|html)\//,'').replace(/\.pdf$/,'')}catch{ /* A DOI can still identify an arXiv paper when its URL is absent or invalid. */ }
- if(!path&&doi?.toLowerCase().startsWith('10.48550/arxiv.'))path=doi.slice(15);
- return /^(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7})(?:v\d+)?$/.test(path)?path:'';
 }
 function plain(value:string) {
  return value.replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&nbsp;/g,' ').replace(/&#(\d+);/g,(_,n)=>Number(n)<=0x10ffff?String.fromCodePoint(Number(n)):'').replace(/\s+/g,' ').trim();

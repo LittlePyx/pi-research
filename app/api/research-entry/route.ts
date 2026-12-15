@@ -1,6 +1,7 @@
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import { readRouteChoice } from "../../../lib/route-design";
 import { ensureSchema, getApiUser, getDatabase } from '../../../db/repository';
+import { problemBinding, VERIFIED_PROBLEM_SQL } from '../../../lib/problem-evidence';
 import { researchStartDigest, START_ELIGIBLE } from '../../../lib/research-start';
 
 async function owned(request: Request, spaceId: string) {
@@ -21,14 +22,16 @@ async function read(db: D1Database, spaceId: string, goalId = '') {
     .bind(spaceId,goalId,goalId).first<{ id: string; trackId: string; question: string; scope: string; status: string; monitoringStatus: string }>();
   // Keep the latest removed entry as a tombstone: never resurrect an older question.
   if (goal && await db.prepare('SELECT 1 FROM research_entry_removals WHERE space_id=? AND problem_id=?').bind(spaceId,goal.id).first()) return {goal:null,papers:[]};
-  const papers = goal ? (await db.prepare(`SELECT p.id,p.title,i.why_read_zh AS whyZh,i.why_read_en AS whyEn,
+  if (!goal || goal.status!=='active' || goal.monitoringStatus!=='active') return {goal,papers:[]};
+  const papers = (await db.prepare(`SELECT p.id,p.title,i.why_read_zh AS whyZh,i.why_read_en AS whyEn,
     i.reading_focus_zh AS focusZh,i.reading_focus_en AS focusEn,
     i.limitations_zh AS checkZh,i.limitations_en AS checkEn,
     i.contribution_zh AS contributionZh,i.contribution_en AS contributionEn
     FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id
     WHERE p.space_id=? AND i.research_problem_id=? AND ${START_ELIGIBLE}
+    AND ${VERIFIED_PROBLEM_SQL}
     AND NOT EXISTS(SELECT 1 FROM paper_reading_progress r WHERE r.paper_id=p.id AND r.space_id=p.space_id AND r.status IN ('read','mastered','cited'))
-    ORDER BY i.quality_score DESC,p.id LIMIT 5`).bind(spaceId, goal.id).all()).results : [];
+    ORDER BY i.quality_score DESC,p.id LIMIT 5`).bind(spaceId,goal.id,...await problemBinding(goal)).all()).results;
   return { goal, papers };
 }
 

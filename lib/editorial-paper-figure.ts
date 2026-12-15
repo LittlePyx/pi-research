@@ -2,11 +2,11 @@ import {archivedPdfFigures} from './archived-pdf-figures.ts';
 import { verifiedInstitutionalFigures } from "./verified-institutional-figures.ts";
 import { verifiedPublisherFigureSets } from "./verified-publisher-figures.ts";
 import { quantumEditorial } from "./quantum-experiment-preview.mjs";
-import { figureArxivId, type PaperFigure, type PaperFigureResult } from "./paper-figure.ts";
+import type { PaperFigure, PaperFigureResult } from "./paper-figure.ts";
 
-const chipHomFullText = "https://www.researching.cn/ArticlePdf/m00072/2026/14/12/5262.pdf";
+import { editorialFullText, figureArxivId, figureDoi, metropolitanFibreId, preprintIdentity } from "./paper-source-identity.ts";
+export { figureDoi, isMetropolitanFibrePaper } from "./paper-source-identity.ts";
 const metropolitanFibrePreprint = "https://arxiv.org/html/2611.24411v1";
-const metropolitanFibreId = "2611.24411";
 const hierarchicalMemoryDoi = "10.22331/q-2025-05-05-1728";
 const hierarchicalMemoryPdf = "https://preskill.caltech.edu/pubs/preskill-2025-hierarchical.pdf";
 const timeLensPdf = "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=932718";
@@ -31,33 +31,6 @@ const surfaceCodePreprintSources = [
     ["Sx3.F4","误差信号分析","Analysis of error syndromes"],
   ] },
 ];
-
-export function figureDoi(doi?:string|null,sourceUrl?:string){
-  const quantumArticle=sourceUrl?.match(/^https:\/\/quantum-journal\.org\/papers\/(q-\d{4}-\d{2}-\d{2}-\d+)(?:[/?#]|$)/i)?.[1];
-  const apsArticle=sourceUrl?.match(/^https:\/\/journals\.aps\.org\/[a-z][a-z0-9]+\/(?:abstract|article|pdf)\/(10\.1103\/[a-z0-9.-]+)(?:\/?(?:[?#]|$))/i)?.[1];
-  const natureArticle=sourceUrl?.match(/^https:\/\/(?:www\.)?nature\.com\/articles\/(s\d{5}-\d{2,4}-\d{4,6}-[\da-z])(?:[/?#]|$)/i)?.[1];
-  let embedded:string|undefined;
-  if(sourceUrl&&URL.canParse(sourceUrl)){
-    const url=new URL(sourceUrl);
-    if(url.protocol==='https:'||url.protocol==='http:'){
-      try{
-        const path=decodeURIComponent(url.pathname).replace(/\/(?:pdf|full|abstract)\/?$/i,'');
-        const value=path.match(/(?:^|\/)(10\.\d{4,9}\/.+)$/i)?.[1]||url.searchParams.get('doi')||url.searchParams.get('id');
-        if(value&&/^10\.\d{4,9}\/[a-z0-9][a-z0-9._;():/+-]{0,180}$/i.test(value))embedded=value;
-      }catch{ /* A malformed publisher URL can still carry an explicit DOI field. */ }
-    }
-  }
-  return (doi?.trim()||sourceUrl?.match(/^https:\/\/doi\.org\/(10\.\d+\/[^?#]+)/i)?.[1]||
-    apsArticle||embedded||(natureArticle?'10.1038/'+natureArticle:null)||(quantumArticle?'10.22331/'+quantumArticle:null))?.toLowerCase()||null;
-}
-
-function preprintIdentity(doi:string|null,sourceUrl?:string){
-  return !doi||doi.startsWith("10.48550/arxiv.") ? figureArxivId(doi?"":sourceUrl||"",doi).replace(/v\d+$/,""):"";
-}
-
-export function isMetropolitanFibrePaper(doi?:string|null,sourceUrl?:string){
-  return preprintIdentity(figureDoi(doi,sourceUrl),sourceUrl)===metropolitanFibreId;
-}
 
 export function verifiedPreprintFigures(doi:string|null):PaperFigureResult|null {
   if(doi==="10.1364/opticaq.592786"){
@@ -321,7 +294,8 @@ export function editorialPaperFigure(doi?: string | null, sourceUrl?:string): Pa
     });
     return {status:"available",figure,moreFigures};
   }
-  if (normalizedDoi==="10.1364/prj.601824") return {
+  const chipHomFullText = editorialFullText(normalizedDoi);
+  if (chipHomFullText) return {
     status:"available",sourceNote:"public_pdf",sourceUrl:chipHomFullText,
     figure:{
       url:"/brief-demo/prj-601824-figure-1.png",label:"1",sourceUrl:chipHomFullText+"#page=2",

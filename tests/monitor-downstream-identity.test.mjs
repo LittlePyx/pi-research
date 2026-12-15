@@ -1,3 +1,4 @@
+import * as problemChecks from '../lib/problem-evidence.ts';
 import {publicationText} from '../lib/publication-text.ts';
 import {modelFailureCode} from '../lib/monitor-fault-policy.mjs';
 import {checkScopeEvidence,requiredScopeClauses} from "../lib/recommendation-scope.ts";
@@ -25,7 +26,7 @@ function load(name, dependencies) {
     assert.ok(node, key);
     return node.getText(ast);
   });
-  const deps = { publicationText, modelFailureCode, ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
+  const deps = { ...problemChecks, publicationText, modelFailureCode, ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
     publicationHolds:async()=>new Map(),
     MONITOR_MODEL: 'fixture', VERIFICATION_TIMEOUT_MS: 1000, VERIFICATION_CORRECTION_TIMEOUT_MS: 1000,
     recordUsage: async () => {}, traceVerificationResponse: () => {}, ...dependencies };

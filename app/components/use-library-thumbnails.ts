@@ -1,5 +1,6 @@
-import {useEffect,useRef,useState} from 'react';
-import {INLINE_FIGURE_PREFIX,localFigureThumbnailUrl,MAX_INLINE_FIGURE_URL,type PaperFigureResult} from '../../lib/paper-figure';
+import {useLayoutEffect,useRef,useState} from 'react';
+import {INLINE_FIGURE_PREFIX,localFigureThumbnailUrl,MAX_INLINE_FIGURE_URL} from '../../lib/paper-source-identity';
+import type {PaperFigureResult} from '../../lib/paper-figure';
 import type {PaperThumbnail} from '../../lib/paper-thumbnail';
 import {workspaceFetch} from '../../lib/workspace-request';
 
@@ -23,7 +24,8 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
  const [loaded,setLoaded]=useState<{spaceId:string;thumbnails:Map<string,LoadedThumbnail>}>(
   ()=>({spaceId,thumbnails:new Map()}),
  );
- useEffect(()=>{
+ // A cached image can fail as soon as the row is painted.
+ useLayoutEffect(()=>{
   if(!enabled||!list.current||typeof IntersectionObserver==='undefined')return;
   const abort=new AbortController();
   const nearby=new Set<string>();

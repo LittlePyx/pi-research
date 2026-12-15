@@ -120,3 +120,27 @@ test('a damaged legacy abstract can be retried without mislabeling its source',a
  expect(await formula.evaluate(el=>el.getClientRects().length)).toBe(1);
  expect(attempts).toBe(2);
 });
+test("a question shows one copy of a sentence with all its verified phrases and a separate source for each paper version",async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:780});
+ const paper=sample.sources[0];
+ const context="The first measurement was recorded before an independent second measurement.";
+ const sourceUrl="https://arxiv.org/html/2404.12345#S1";
+ const criteria=[{label:"两次独立测量",forQuestion:true,citations:[
+   {quote:"second measurement",context,sourceUrl},
+   {quote:"first measurement",context,sourceUrl},
+   {quote:"first measurement",context},
+ ]}];
+ await page.route(url=>url.pathname==="/api/paper-reading",route=>route.fulfill({json:{paper:{abstractText:context,criteria}}}));
+ await page.request.get("/__acceptance/start",{maxRedirects:0});
+ await page.goto("/#paper/"+paper.id+"?space=acceptance-library&from=library");
+ await page.locator("nav.pi-paper-panel-navigation").getByRole("button",{name:"依据",exact:true}).click();
+ const proof=page.locator(".pi-scope-citations");
+ await proof.getByText("核对推荐条件",{exact:true}).click();
+ const question=proof.locator('[data-question-evidence="true"]');
+ await expect(question.locator("dt")).toContainText("研究问题 · 两次独立测量");
+ await expect(question.locator("q")).toHaveText([context,context]);
+ await expect(question.locator("dd a")).toHaveAttribute("href",sourceUrl);
+ await expect(question.locator("q").first().locator("mark")).toHaveText(["first measurement","second measurement"]);
+ await expect(question.locator("q").last().locator("mark")).toHaveText("first measurement");
+ expect(await proof.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+});

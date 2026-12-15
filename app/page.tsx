@@ -49,7 +49,7 @@ const firstVisitScript = `(async () => {
           } catch { /* Inspect once when resource observation is unavailable. */ }
           document.addEventListener('readystatechange', inspect);
           inspect();
-        }, 800);
+        }, Math.max(0, 300 - performance.now()));
         boot.addEventListener('load', loaded);
         boot.addEventListener('error', failed);
         addEventListener('pagehide', failed);
