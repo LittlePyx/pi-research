@@ -1,3 +1,4 @@
+import {withEntryTime} from "../../../lib/entry-timing";
 import {ensureSchema, getDatabase, getApiUser} from '../../../db/repository';
 import {anonymousWorkspaceId, accountCookie, platformUser, workspaceCookies, workspaceSignedOut} from '../../../lib/workspace-identity';
 import type {WorkspaceSession} from '../../../lib/workspace-identity';
@@ -92,6 +93,7 @@ async function browserAccess(ctx:Awaited<ReturnType<typeof context>>,legacy:stri
   return {...next,canReturnToBrowser:Boolean(exists&&(!row||row.account_id===ctx.account?.id))};
 }
 export async function POST(request: Request) {
+  const started = performance.now();
   const navigation=new URL(request.url).searchParams.get('action');
   if (navigation==='switch-account') {
     try { return await switchLockedAccount(request); }
@@ -117,7 +119,8 @@ export async function POST(request: Request) {
           mode:guest.locked?'locked':'browser',spaceCount:guest.spaceCount,accountAvailable:true,
           signedIn:false,accountLabel:null,linked:false,differentWorkspace:false,
         };
-        return Response.json(next,{headers:guest.locked?privateHeaders:workspaceCookies(request,id)});
+        const response=Response.json(next,{headers:guest.locked?privateHeaders:workspaceCookies(request,id)});
+        return guest.locked || new URL(request.url).search ? response : withEntryTime(response,started);
       }
     }
     const ctx = await context(request);
@@ -132,7 +135,12 @@ export async function POST(request: Request) {
         next = {...await state(request,ctx,id),mode:'account'};
         return Response.json(await browserAccess(ctx,legacy,id,next),{headers:workspaceCookies(request,id,ctx.account!.id)});
       }
-      return Response.json(next,{headers:workspaceCookies(request,id)});
+      const response=Response.json(next,{headers:workspaceCookies(request,id)});
+      // A fresh database or a deployment without linking tables can use
+      // the full directory path even for an empty guest.
+      const guest=next.mode==='browser' && !ctx.account && !ctx.linked &&
+        !accountCookie(request) && !platformUser(request) && !new URL(request.url).search;
+      return guest ? withEntryTime(response,started) : response;
     }
     if(body.action==='browser'){
       if(!legacy)return Response.json({error:'Original browser identity unavailable'},{status:404,headers:privateHeaders});

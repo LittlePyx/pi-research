@@ -1,3 +1,4 @@
+import {startEntryRead, withEntryTime} from "../lib/entry-timing";
 import { retryMissingEntry } from "../lib/missing-entry";
 import { runInWorkerScope } from "../lib/worker-scope";
 import { holdSavedBalanceFailures } from "../lib/monitor-balance-hold.mjs";
@@ -994,6 +995,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    const entryStart = startEntryRead(request,url);
 
     if (url.pathname === "/api/internal/scheduler" && request.method === "POST") {
       if (!env.MONITOR_SCHEDULER_SECRET && !env.MONITOR_INDEPENDENT_SCHEDULER_SECRET) return Response.json({ error: "scheduler_not_configured" }, { status: 503 });
@@ -1089,7 +1091,7 @@ const worker = {
       return response;
     }
     const response=await handler.fetch(request, env, ctx);
-    return retryMissingEntry(request,response);
+    return withEntryTime(retryMissingEntry(request,response),entryStart);
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runScheduledMonitorSweep(env, ctx, "cloudflare_cron"));

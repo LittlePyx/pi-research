@@ -15,7 +15,7 @@ import {libraryPaperSourceSql,libraryQualityStageSql,librarySearchWhere,libraryS
 import {paperUserStateView} from '../../../lib/paper-user-state.mjs';
 import { readingNoteHash } from "../../../lib/reading-note-consistency.mjs";
 import { currentReadingMemories } from "../../../lib/current-reading-memories";
-import { PROBLEM_QUERY_POLICY, parseProblemQueries, protectProblemQueries, problemSourceKey, type ProblemQueries } from "../../../lib/problem-query-plan";
+import { PROBLEM_QUERY_POLICY, parseProblemQueries, protectProblemQueries, problemSourceKey, supplementTopics, type ProblemQueries } from "../../../lib/problem-query-plan";
 import { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, needsAbstractRecovery } from "../../../lib/abstract-integrity";
 import { abstractOutcome, failureOutcome, matchesScholarId, mergeAbstractChecks, queuedAbstractGuard, parseAbstractChecks, reviewableAbstract,
   unavailableAbstractRevision, checkedAbstractExclusions, type AbstractCheck, type LookupReport } from "../../../lib/discovery/abstract-audit";
@@ -1990,8 +1990,8 @@ async function fetchHorizon(
     }
     timing.admissionAbstractsRecovered=admissionLookups.filter(c=>c.ready).length;
   }
-  if (queryPlan?.topicRules?.length && !queryPlan.problemQueries && !merged.some(admitted)) {
-    const topics = queryPlan.topicRules;
+  const topics = supplementTopics(queryPlan?.topicRules||[],queryPlan?.problemQueries,horizon.key);
+  if (topics.length && !merged.some(admitted)) {
     const extra = await timed("openJournalMs", () => fetchOpenJournalWindow(database,space.id,horizon,now,topics,round,admitted, queryOutcomes));
     if (extra.length) {
       normalized.push(...extra);
@@ -2204,8 +2204,9 @@ async function fetchArxivHorizon(database: D1Database, space: SpaceRow, horizon:
     }
   }
   const primary=await search(plan,buildArxivSearchQuery(profileQuery,from,until));
-  if(horizon.key!=="years"||primary.length<limit||queryPlan?.problemQueries)return primary;
-  const alternate=alternativeArxivQuery(profileQuery,from,until,queryPlan?.topicRules||[]);
+  if(horizon.key!=="years"||primary.length<limit)return primary;
+  const topics=supplementTopics(queryPlan?.topicRules||[],queryPlan?.problemQueries,horizon.key);
+  const alternate=alternativeArxivQuery(profileQuery,from,until,topics);
   if(!alternate)return primary;
   const branch:DiscoveryQuery={...plan,key:"arxiv-alternatives",sourceKey:"arxiv:alternatives",
     query:alternate.split(" AND submittedDate:")[0]};
@@ -2800,13 +2801,14 @@ async function ensureDailyQueryPlan(
       ]);
       const parsed = parseJsonObject(data.choices?.[0]?.message?.content || "");
       topicRules = parseTopicRules(parsed.topicRules);
-      problemQueries = planningProblems.length ? parseProblemQueries(parsed.problemQueries, planningProblems[0]) : undefined;
-      if (planningProblems.length && !problemQueries) throw new Error("Active problem queries are missing or invalid");
-      queries = {
+      const originalQueries = {
         days: normalizePlannedQueries(parsed.days, queryLimit),
         months: normalizePlannedQueries(parsed.months, queryLimit),
         years: normalizePlannedQueries(parsed.years, queryLimit),
       };
+      problemQueries = planningProblems.length ? parseProblemQueries(parsed.problemQueries, planningProblems[0], originalQueries) : undefined;
+      if (planningProblems.length && !problemQueries) throw new Error("Active problem queries are missing or invalid");
+      queries = originalQueries;
       if (Object.values(queries).some((items) => !items.length)) throw new Error("DeepSeek query plan was incomplete");
       rationaleZh = cleanText(String(parsed.rationaleZh || "")).slice(0, 700);
       rationaleEn = cleanText(String(parsed.rationaleEn || "")).slice(0, 900);

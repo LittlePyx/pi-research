@@ -21,21 +21,32 @@ test('a fresh visit reaches an editable welcome form in a small script budget', 
 });
 
 test('a fresh home starts one access check while the entry script loads, never the space list',async({page})=>{
-  let release;
-  const wait=new Promise(resolve=>{release=resolve});
+  // Hold the server response independently of the entry script. The old
+  // assertion raced a legitimate draft when the test runner took >300ms.
+  const access=Promise.withResolvers(),authorize=Promise.withResolvers(),shell=Promise.withResolvers();
   const calls=[];
-  await page.route(/\/index-[^/]+\.js$/,async r=>{await wait;await r.continue()});
+  await page.route(/\/index-[^/]+\.js$/,async r=>{await shell.promise;await r.continue()});
+  await page.route('**/api/workspace-session',async r=>{
+    const response=await r.fetch();
+    access.resolve(response.status());
+    await authorize.promise;
+    await r.fulfill({response});
+  });
   page.on('request',r=>{
     const path=new URL(r.url()).pathname;
     if(path.startsWith('/api/'))calls.push([r.method(),path]);
   });
   try{
-    const access=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/workspace-session',{timeout:12000});
     await page.goto('/',{waitUntil:'commit'});
-    expect((await access).status()).toBe(200);
-    expect(calls).toEqual([['POST','/api/workspace-session']]);
+    expect(await access.promise).toBe(200);
+    await expect(page.locator('#pi-first-draft')).toBeAttached();
     await expect(page.getByRole('textbox',{name:'空间名称'})).toHaveCount(0);
-  }finally{release()}
+    expect(calls).toEqual([['POST','/api/workspace-session']]);
+    authorize.resolve();
+    await expect(page.locator('#pi-first-draft')).toBeVisible();
+    await expect(page.locator('form')).toHaveCount(0);
+    expect(calls).toEqual([['POST','/api/workspace-session']]);
+  }finally{authorize.resolve();shell.resolve()}
   await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeDisabled();
   await page.getByRole('textbox',{name:'空间名称'}).fill('首次研究');
   await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeEnabled();
@@ -43,13 +54,21 @@ test('a fresh home starts one access check while the entry script loads, never t
   expect(await page.evaluate(()=>Boolean(window.__piFirstVisit))).toBe(false);
 });
 
-test('a delayed runtime failure leaves identity untouched until the single successful reload',async({page})=>{
+test('a runtime failure before startup is ready leaves identity untouched until the single successful reload',async({page})=>{
   let loads=0,checks=0,reads=0;
-  const runtime=Promise.withResolvers();
+  // If every other script has arrived, delayed runtime recovery is allowed
+  // to initialize. Exercise the earlier failure explicitly, independent of
+  // wall clock and resource order. late-runtime.spec covers the later path.
+  const runtime=Promise.withResolvers(),framework=Promise.withResolvers();
+  const failed=page.waitForEvent('requestfailed',r=>r.url().includes('/rolldown-runtime-'));
   page.on('request',r=>{
     const path=new URL(r.url()).pathname;
     if(path==='/api/workspace-session')checks++;
     if(path==='/api/spaces')reads++;
+  });
+  await page.route(/\/framework-[^/]+\.js$/,async r=>{
+    await framework.promise;
+    await r.continue().catch(()=>{});
   });
   await page.route(/\/rolldown-runtime-[^/]+\.js(?:\?.*)?$/,async r=>{
     if(++loads>1)return r.continue();
@@ -62,34 +81,57 @@ test('a delayed runtime failure leaves identity untouched until the single succe
     await expect.poll(()=>loads).toBe(1);
     expect(await page.evaluate(()=>localStorage.getItem('pi-anonymous-workspace'))).toBeNull();
     expect([checks,reads]).toEqual([0,0]);
-  }finally{runtime.resolve()}
+    runtime.resolve();
+    await failed;
+  }finally{runtime.resolve();framework.resolve()}
   await expect(page.getByRole('textbox',{name:'空间名称'})).toBeVisible({timeout:20000});
   await expect.poll(()=>reads).toBe(1);
   expect([loads,checks]).toEqual([2,1]);
 });
 
-test('changed browser identity discards an early response before the shell reads anything',async({page})=>{
-  let release;
-  const wait=new Promise(resolve=>{release=resolve});
-  const calls=[];let lists=0;
-  await page.route(/\/index-[^/]+\.js$/,async r=>{await wait;await r.continue()});
-  await page.route('**/api/spaces',async r=>{lists++;await r.fulfill({json:{spaces:[]}})});
+for(const shown of [false,true])test('changed browser identity discards an early response '+(shown?'after editing':'before the draft appears'),async({page})=>{
+  const shell=Promise.withResolvers(),access=Promise.withResolvers(),reply=Promise.withResolvers();
+  const calls=[];let lists=0,writes=0;
+  await page.route(/\/index-[^/]+\.js$/,async r=>{await shell.promise;await r.continue()});
+  await page.route('**/api/spaces',async r=>{
+    if(r.request().method()!=='GET')writes++;
+    lists++;
+    await r.fulfill({json:{spaces:[]}});
+  });
   await page.route('**/api/workspace-session',async r=>{
     calls.push(r.request().postDataJSON().legacyWorkspaceId);
+    access.resolve();
+    await reply.promise;
     await r.fulfill({json:{mode:calls.length===1?'browser':'locked',signedIn:false,spaceCount:0,linked:false,differentWorkspace:false}});
   });
-  try{
-    const access=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/workspace-session',{timeout:12000});
+  try {
+    const first=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/workspace-session',{timeout:12000});
     await page.goto('/',{waitUntil:'commit'});
-    await access;
+    await access.promise;
+    if(shown){
+      reply.resolve();
+      await page.getByRole('textbox',{name:'空间名称'}).fill('不要带到新空间');
+      await page.getByRole('textbox',{name:/研究方向/}).fill('只属于前一个表单的研究文字');
+    } else await expect(page.locator('#pi-first-draft')).toBeHidden();
     await page.evaluate(()=>localStorage.setItem('pi-anonymous-workspace','changed-identity-fixture-0001'));
-  }finally{release()}
+    reply.resolve();
+    await first;
+  }finally{reply.resolve();shell.resolve()}
   await page.waitForLoadState('load');
+  if(shown){
+    // A visible draft belongs to the old identity. Close it and require
+    // an explicit restart instead of transferring its fields.
+    await expect(page.getByRole('alert')).toContainText('浏览器中的工作区已变化');
+    await expect(page.locator('input,textarea')).toHaveCount(0);
+    expect(calls).toHaveLength(1);
+    await page.getByRole('button',{name:'重新载入',exact:true}).click();
+  }
   await expect.poll(()=>calls.length).toBe(2);
   await expect(page.locator('.pi-workspace-welcome')).toBeVisible();
   await expect(page.getByRole('textbox',{name:'空间名称'})).toHaveCount(0);
   expect(calls[1]).toBe('changed-identity-fixture-0001');
-  expect(calls[0]).not.toBe(calls[1]);expect(lists).toBe(0);
+  expect(calls[0]).not.toBe(calls[1]);
+  expect([lists,writes]).toEqual([0,0]);
 });
 
 test('a transient early initialization follows the normal retry and a denial is final',async({page})=>{
@@ -401,7 +443,7 @@ for(const limited of [false,true])test(`a failed creation preserves editable inp
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
 });
 
-test('first use can create exactly once before the research tools load and restore after a missing chunk',async({page})=>{
+for(const fault of ['abort','502'])test('first use can create exactly once and restore its choices after a missing chunk '+fault,async({page})=>{
   const scripts=[], heads=[], initializations=[], changes=[], monitor=[];
   let unavailable=true;
   await page.route(url=>/\/research-app-[^/]+\.js$/.test(url.pathname),async route=>{
@@ -412,6 +454,7 @@ test('first use can create exactly once before the research tools load and resto
     scripts.push(unavailable);
     if(!unavailable)return route.continue();
     unavailable=false;
+    if(fault==='502')return route.fulfill({status:502,contentType:'text/plain',body:'Temporary outage'});
     await route.abort('failed');
   });
   page.on('request',r=>{
@@ -434,6 +477,16 @@ test('first use can create exactly once before the research tools load and resto
   expect(monitor).toEqual([]);
   expect(heads.length).toBeLessThanOrEqual(1);
   expect(initializations).toHaveLength(2);
+  const card=page.locator('.pi-first-scan');
+  await expect(card.getByRole('button',{name:'设计第一条研究路线',exact:true})).toBeVisible({timeout:6000});
+  await expect(card.getByRole('button',{name:'添加已有论文',exact:true})).toBeVisible();
+  await card.getByRole('button',{name:'先逛逛',exact:true}).click();
+  await expect(page.locator('.pi-first-return')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.pi-first-return')).toBeVisible();
+  await expect(card).toHaveCount(0);
+  expect(changes).toEqual(['断线恢复验证']);
+  expect(monitor).toEqual([]);
 });
 
 test('a plain empty workspace does not wait on a separate logo or formula helper',async({page})=>{

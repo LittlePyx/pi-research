@@ -6,6 +6,7 @@ import {loadEntryChunk, watchChunkPreloads} from "../../lib/client-chunk-recover
 import {readWorkspaceStartup, type WorkspaceSpace, type WorkspaceStartup} from "../../lib/workspace-startup";
 import {readWorkspaceLocation, workspaceHash} from "../../lib/workspace-navigation";
 import {loadPaperArtwork} from "./use-paper-artwork";
+import {rememberFailedOpening, recoveredInvitation} from "../../lib/first-space-recovery";
 import {WorkspaceLoading} from "./workspace-loading";
 import {WorkspacePanelBoundary} from "./workspace-panel-boundary";
 import {WorkspaceWelcome} from "./workspace-welcome";
@@ -142,7 +143,8 @@ export function WorkspaceEntry() {
       if (!document.hidden && target.view === "paper-detail" && snapshot.data.spaces.some(space => space.id === target.space)) {
         void loadPaperArtwork();
       }
-      setStart(snapshot);
+      const invitation = recoveredInvitation(snapshot.data.spaces);
+      setStart(invitation ? {...snapshot, invitation} : snapshot);
     }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
     // Start the access check first so it never waits for a script slot.
     if (returningBrowser()) warmWorkspace();
@@ -181,6 +183,9 @@ export function WorkspaceEntry() {
     draftOwner.current = undefined;
     try { localStorage.setItem("pi-active-space", space.id); } catch { /* The link still identifies the selected space. */ }
     window.history.replaceState(window.history.state, "", workspaceHash({view: "today", space: space.id}));
+    // Observe the same import as the lazy component, even when a download
+    // started during creation and has already failed. The server write is done.
+    if (invite) void loadWorkspace().catch(() => rememberFailedOpening(space.id));
     setStart({
       ...start,
       data: {...start.data, spaces: [space], deletedSpaces: start.data.deletedSpaces?.filter(old => old.id !== space.id)},

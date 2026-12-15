@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {build,transform} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';
 import vm from 'node:vm';
-import {parseProblemQueries,protectProblemQueries,problemSourceKey} from '../lib/problem-query-plan.ts';
+import {supplementTopics,parseProblemQueries,protectProblemQueries,problemSourceKey} from '../lib/problem-query-plan.ts';
 const query={problemId:'q',trackId:'t',days:'finite blocklength lossy compression',months:'excess distortion second order source assumptions',years:'rate distortion dispersion memoryless sources theorem'};
 test('problem slots survive a full broad plan in every horizon without growing the budget',()=>{
  for(const limit of [2,3,4]){
@@ -50,4 +50,43 @@ test('live trace isolates owner, problem and review job; unreviewed matches rema
  sqlite.exec("INSERT INTO recommendation_audit_events VALUES('s','p','job','rejected','No direct evidence','not_required',0)");
  result=await (await GET(request('owner'))).json();assert.equal(result.papers[0].reason,'No direct evidence');assert.equal(result.papers[0].recommended,0);
  sqlite.close();
+});
+
+test("an identical protected query may reuse only a matching topic in that original window",()=>{
+  const rule={subject:["oscillator","cavity"],focus:["phase transition","noise"],context:["narrow line"]};
+  const exact="oscillator phase transition narrow line";
+  const original={years:["  Oscillator   phase transition narrow line  "],months:["broader words"],days:["other topics"]};
+  const owner={id:"q",track_id:"t"};
+  const target={problemId:"q",trackId:"t",days:exact,months:exact,years:exact,sharedWindows:["months","days"]};
+  const parse=(item=target,plan=original)=>parseProblemQueries(item,owner,plan);
+  const matched=parse();
+  assert.deepEqual(matched.sharedWindows,["years"]);
+  assert.deepEqual(parseProblemQueries(JSON.parse(JSON.stringify(matched))),matched);
+  const check=(problem,rules=[rule],h="years")=>supplementTopics(rules,problem,h);
+  for(const h of ["months","days"])assert.deepEqual(check(matched,[rule],h),[]);
+  assert.deepEqual(check(matched),[rule]);
+  assert.deepEqual(check(undefined),[rule]);
+  assert.deepEqual(check({...matched,problemId:""}),[]);
+  assert.deepEqual(check({...matched,trackId:""}),[]);
+  assert.deepEqual(check({}),[]);
+  assert.deepEqual(check(parseProblemQueries(target,owner)),[]);
+  const protectedPlan=protectProblemQueries(original,matched,2);
+  assert.equal(protectedPlan.months[0],exact);
+  assert.deepEqual(check(matched,[rule],"months"),[]);
+  assert.deepEqual(check(matched,[{...rule,focus:["noise"]},{...rule,subject:["atom"]}]),[]);
+  assert.deepEqual(check(matched,[{...rule,focus:["oscillator"]}]),[]);
+  assert.deepEqual(check(matched,[{...rule,subject:["oscillator phase"]}]),[]);
+  assert.deepEqual(check(matched,[{...rule,context:["different"]}]),[]);
+  assert.deepEqual(check(matched,[{...rule,focus:[]},{...rule,focus:["phase transitions"]}]),[]);
+  assert.deepEqual(check(matched,[{...rule,subject:["oscill"]}]),[]);
+  for (const suffix of [" below 15 ms"," no signal"," only"," except experiments"," outside"," without delay"," secret"," x@y.io"," OR all:other"," 2015"]) {
+    const extended=exact+suffix;
+    assert.deepEqual(check(parse({...target,years:extended},{...original,years:[extended]})),[],suffix);
+  }
+  // Distinct requests never borrow topics, even when every group occurs.
+  assert.deepEqual(check(parse({...target,years:exact+" precession"})),[]);
+  const ruleA={subject:["tree ring","wood density"],focus:["summer temperature","warm season temperature"],context:[]};
+  const climate="tree ring summer temperature reconstruction last millennium";
+  const active=parse({...target,years:climate},{...original,years:[climate]});
+  assert.deepEqual(check(active,[rule,ruleA]),[ruleA]);
 });

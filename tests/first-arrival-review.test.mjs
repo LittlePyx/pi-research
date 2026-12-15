@@ -1,3 +1,4 @@
+import {supplementTopics} from "../lib/problem-query-plan.ts";
 import {crossrefEditionPeer} from "../lib/discovery/registered-editions.ts";
 import {partitionPreprintNotices} from '../lib/discovery/preprint-integrity.ts';
 import {discoveryAdmission,promisingTitle} from "../lib/discovery/admission.ts";
@@ -32,7 +33,7 @@ test("an eligible first arrival starts while the directory is still pending and 
   const ineligible = {...candidate("no abstract"), abstractText: ""};
   const deps = {
     coalesceDiscoveredPublications: async items => [...new Map(items.map(item=>[item.canonicalId,item])).values()],
-    partitionPreprintNotices, discoveryAdmission, promisingTitle, discoveryReceipts, createFirstArrivalQueue, firstArrivalPriority, createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
+    supplementTopics, partitionPreprintNotices, discoveryAdmission, promisingTitle, discoveryReceipts, createFirstArrivalQueue, firstArrivalPriority, createCrossrefReader: () => ({metrics: {}, trace: {}}), publicVenueHeads: () => () => {},
     setScanSource: async () => {}, routeDiscoveryQueries: async () => [], discoveryQueries: () => [],
     prioritizeDiscoveryPlans: async () => [], fetchOnlineJournalCandidates: () => directory.promise,
     fetchSemanticScholarHorizon: async () => [ineligible], fetchOpenAlexHorizon: () => openAlex.promise,
