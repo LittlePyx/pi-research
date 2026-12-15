@@ -239,14 +239,12 @@ type MonitorPaper = {
   readingFocusEn: string;
   researchQuestionsZh: string[];
   researchQuestionsEn: string[];
-  researchProblemId: string;
-  problemFitScore: number;
-  uncertaintyReductionScore: number;
-  actionabilityScore: number;
-  researchProblemImpactZh: string;
-  researchProblemImpactEn: string;
-  researchDecisionZh: string;
-  researchDecisionEn: string;
+  // Demo fixtures have no server-side question reader.
+  researchProblemId?: string;
+  researchProblemImpactZh?: string;
+  researchProblemImpactEn?: string;
+  researchDecisionZh?: string;
+  researchDecisionEn?: string;
   publicationWarning?: {zh:string; en:string};
   verificationStatus: "not_required" | "pending" | "verified" | "revised" | "degraded";
   verificationCoverageScore: number;
@@ -490,6 +488,7 @@ type ResearchNotification = {
   bodyZh: string;
   bodyEn: string;
   actionView: string;
+  paperIds?: string[];
   entityId: string | null;
   readAt: string | null;
   createdAt: string;
@@ -2577,6 +2576,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const learningPaperRequestRef = useRef(0);
   const [openingLearningResourceId, setOpeningLearningResourceId] = useState<string | null>(null);
   const [notificationsExpanded, setNotificationsExpanded] = useState(false);
+  const [markingAlerts, setMarkingAlerts] = useState("");
   const [snapshotDraft, setSnapshotDraft] = useState<SnapshotDraft | null>(null);
   if (snapshotDraft && snapshotDraft.spaceId !== activeSpaceId) setSnapshotDraft(null);
   const [researchImports, setResearchImports] = useState<ResearchImportRecord[]>([]);
@@ -4427,29 +4427,55 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   };
 
   const markNotificationsRead = async (notification?: ResearchNotification) => {
-    if (!monitor || activeSpace.id.startsWith("space-") || activeSpace.id.startsWith("local-")) return;
-    const readAt = new Date().toISOString();
-    setMonitor((current) => current ? {
-      ...current,
-      notifications: (current.notifications || []).map((item) => !notification || item.id === notification.id ? { ...item, readAt: item.readAt || readAt } : item),
-      unreadNotificationCount: notification ? Math.max(0, (current.unreadNotificationCount || 0) - (notification.readAt ? 0 : 1)) : 0,
-    } : current);
+    const spaceId=activeSpace.id;
+    const active=()=>monitorSpaceRef.current===spaceId && paperNetworkSpaceRef.current===spaceId;
+    if (!monitor || !active() || spaceId.startsWith("space-") || spaceId.startsWith("local-")) return;
+    const notificationIds=notification ? undefined : pendingActionNotifications.map(n=>n.id);
+    if (notificationIds && !notificationIds.length) return;
+    const explicit=!notification || (notification.paperIds?.length||0)>1;
+    if (explicit) setMarkingAlerts(spaceId);
     try {
       const response = await fetch("/api/notifications", {
-        method: "PATCH",
+        method: "PATCH", signal: AbortSignal.timeout(15000),
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spaceId: activeSpace.id, notificationId: notification?.id, readAll: !notification }),
+        body: JSON.stringify({ spaceId, notificationId: notification?.id, notificationIds, readAll: !notification }),
       });
-      const data = await response.json() as { notifications?: ResearchNotification[]; unreadCount?: number };
-      if (response.ok && data.notifications) setMonitor((current) => current ? {
-        ...current, notifications: data.notifications, unreadNotificationCount: data.unreadCount || 0,
-      } : current);
+      if (!response.ok) throw new Error("Notification receipt failed");
+      const data = await response.json() as {notifications?:ResearchNotification[]};
+      if (!Array.isArray(data.notifications)) throw new Error("Missing notification receipt");
+      // Open the paper immediately. Dismiss the alert only after acknowledgement
+      // and never replace the current list with another visit's old suggestions.
+      const seen = new Map(data.notifications.filter(n=>n.readAt).map(n=>[n.id,n.readAt]));
+      setMonitor(current=>{
+        if (!current || !active()) return current;
+        const notifications=(current.notifications||[]).map(n=>n.readAt || !seen.has(n.id) ? n : {...n,readAt:seen.get(n.id) || n.readAt});
+        return {...current,notifications,unreadNotificationCount:notifications.filter(n=>!n.readAt).length};
+      });
     } catch {
-      // The next monitor refresh restores the authoritative notification state.
+      if(active()) setToast({tone:"error",message:locale==="zh"
+        ?"未能确认提醒已读，请稍后重试。":"Could not confirm the read receipt. Please try again."});
+    } finally {
+      if(explicit)setMarkingAlerts(current=>current===spaceId ? "" : current);
     }
   };
 
-  const openResearchNotification = (notification: ResearchNotification) => {
+  const priorityPaper=(id:string)=>{
+    const paper=(monitor?.historyPapers||monitor?.papers||[]).find(p=>p.id===id);
+    if (paper?.qualityStage==="recommended" && paper.recommendationTier==="must_read" && !paper.publicationWarning) return paper;
+  };
+  const openResearchNotification = (notification: ResearchNotification,paperId?:string) => {
+    if (monitorSpaceRef.current!==activeSpace.id || paperNetworkSpaceRef.current!==activeSpace.id) return;
+    if (notification.kind==="must_read") {
+      const paper=priorityPaper(paperId||notification.entityId||"");
+      if (!paper) {
+        setToast({tone:"error",message:locale==="zh"?"论文列表已变化，请刷新提醒。":"The paper list changed. Refresh the alerts."});
+        return;
+      }
+      // Opening any one title must not dismiss the rest of its edition.
+      if (!paperId) void markNotificationsRead(notification);
+      openMonitorPaper(paper,"today");
+      return;
+    }
     void markNotificationsRead(notification);
     const target = (["today", "threads", "library", "memory"] as View[]).includes(notification.actionView as View)
       ? notification.actionView as View : "today";
@@ -5685,9 +5711,9 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     </div>
   );
   const paperWhyRead = (locale === "zh" ? selectedMonitorPaper?.whyReadZh : selectedMonitorPaper?.whyReadEn)?.trim();
-  const paperProblemImpact = selectedMonitorPaper?.researchProblemId
+  const paperProblemImpact = demo && selectedMonitorPaper?.researchProblemId
     ? (locale === "zh" ? selectedMonitorPaper.researchProblemImpactZh : selectedMonitorPaper.researchProblemImpactEn)?.trim() : "";
-  const paperDecision = selectedMonitorPaper?.researchProblemId
+  const paperDecision = demo && selectedMonitorPaper?.researchProblemId
     ? (locale === "zh" ? selectedMonitorPaper.researchDecisionZh : selectedMonitorPaper.researchDecisionEn)?.trim() : "";
   const paperQuestions = (locale === "zh" ? selectedMonitorPaper?.researchQuestionsZh : selectedMonitorPaper?.researchQuestionsEn) || [];
   const paperRouteImpact = selectedMonitorPaper && monitorPaperRouteDiscovery(selectedMonitorPaper, locale);
@@ -6352,15 +6378,29 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
             {todaySurface==="records"&&<section id="today-reminders" className="pi-today-alerts" aria-label={locale==="zh"?"待处理提醒":"Pending alerts"}>
               {pendingActionNotifications.length>0?<><header>
                 <h2>{locale==="zh"?`${pendingActionNotifications.length} 条未读`:`${pendingActionNotifications.length} unread`}</h2>
-                <button type="button" onClick={()=>void markNotificationsRead()}>{locale==="zh"?"全部标为已读":"Mark all as read"}</button>
+                <button type="button" disabled={markingAlerts===activeSpace.id} onClick={()=>void markNotificationsRead()}>
+                  {markingAlerts===activeSpace.id ? (locale==="zh"?"正在保存…":"Saving…") : (locale==="zh"?"全部标为已读":"Mark all as read")}
+                </button>
               </header>
-              <ul>{pendingActionNotifications.map(notification=><li key={notification.id}>
+              <ul>{pendingActionNotifications.map(notification=>{
+                const group=notification.kind==="must_read" && (notification.paperIds?.length||0)>1;
+                return <li key={notification.id}>
                 <div><small>{formatNotificationTime(notification.createdAt,locale)}</small>
                   <h3><MathText inline>{locale==="zh"?notification.titleZh:notification.titleEn}</MathText></h3>
-                  <p><MathText>{locale==="zh"?notification.bodyZh:notification.bodyEn}</MathText></p>
+                  {group ? <div className="pi-alert-papers">
+                    {notification.paperIds?.map(id=>{
+                      const paper=priorityPaper(id);
+                      return paper ? <button type="button" key={id} aria-label={paper.title}
+                        onClick={()=>openResearchNotification(notification,id)}>
+                        <MathText inline>{paper.title}</MathText><span aria-hidden="true">→</span>
+                      </button> : null;
+                    })}
+                  </div> : <p><MathText>{locale==="zh"?notification.bodyZh:notification.bodyEn}</MathText></p>}
                 </div>
-                <button type="button" onClick={()=>openResearchNotification(notification)}>{notificationActionLabel(notification.kind,locale)} →</button>
-              </li>)}</ul></>:<p role="status">{locale==="zh"?"暂无未读提醒":"No unread alerts"}</p>}
+                {group ? <button type="button" disabled={markingAlerts===activeSpace.id} onClick={()=>void markNotificationsRead(notification)}>
+                  {locale==="zh"?"标为已读":"Mark as read"}
+                </button> : <button type="button" onClick={()=>openResearchNotification(notification)}>{notificationActionLabel(notification.kind,locale)} →</button>}
+              </li>})}</ul></>:<p role="status">{locale==="zh"?"暂无未读提醒":"No unread alerts"}</p>}
             </section>}
               {todaySurface==="discovery" && <> {Boolean(activityGroups.length) && <details className="v2-activity-log" open={notificationsExpanded} onToggle={(event) => setNotificationsExpanded(event.currentTarget.open)}><summary><span><strong>{locale === "zh" ? "Pi 运行记录" : "Pi activity"}</strong><small>{locale === "zh" ? "扫描和恢复信息，不计入待处理" : "Scan activity, not an action item"}</small></span><b>{notificationsExpanded ? (locale === "zh" ? "收起" : "Close") : (locale === "zh" ? "查看" : "View")} ＋</b></summary><div>{activityGroups.slice(0, 7).map((activity) => <article key={activity.key}><span>✓</span><div><strong>{locale === "zh" ? "扫描完成" : "Scan complete"}{activity.recovered ? (locale === "zh" ? " · 已从断点续跑" : " · resumed from checkpoint") : ""}</strong><p><MathText>{locale === "zh" ? activity.primary.bodyZh : activity.primary.bodyEn}</MathText></p><small>{formatNotificationTime(activity.primary.createdAt, locale)}</small></div><button type="button" onClick={() => openTodaySurface("discovery")}>{locale === "zh" ? "扫描详情" : "Scan details"} →</button></article>)}</div></details>} </>}
             </div>

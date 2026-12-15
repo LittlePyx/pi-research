@@ -14,7 +14,8 @@ type ReadingSummary = { zh: string; en: string; sourceUrl: string } & (
   { kind: "source-excerpt"; locatorZh: string; locatorEn: string; contextZh: string; contextEn: string;
     quoteLanguage?: "zh"; contextKind?: "interpretation" | "reading-note"; expandAbstract?: true }
 );
-type ReadingResponse = { review?: ReviewRefreshStatus; paper?: { publicationRestricted?: boolean; abstractText?: string; abstractPreprintUrl?: string; analysisSource?: string; readingSummary?: ReadingSummary; criteria?:ReadingCriterion[]; gap?:ReadingGap }; recovery?: { status: string; attempted_json?: string; source_url: string; retry_at: number; related?: { abstractText: string; sourceUrl: string; doi: string } | null } | null };
+type ProblemGuidance={impactZh?:string|null;impactEn?:string|null;decisionZh?:string|null;decisionEn?:string|null};
+type ReadingResponse = { review?: ReviewRefreshStatus; paper?: { publicationRestricted?: boolean; abstractText?: string; abstractPreprintUrl?: string; analysisSource?: string; readingSummary?: ReadingSummary; criteria?:ReadingCriterion[]; guidance?:ProblemGuidance; gap?:ReadingGap }; recovery?: { status: string; attempted_json?: string; source_url: string; retry_at: number; related?: { abstractText: string; sourceUrl: string; doi: string } | null } | null };
 function SelectionGap({gap,locale}:{gap?:ReadingGap;locale:"zh"|"en"}) {
   if(!gap?.[locale]) return null;
   return <p className="pi-reading-gap"><strong>{locale==="zh"?"暂未推荐":"Not selected"}</strong> {gap[locale]}</p>;
@@ -53,6 +54,7 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
 }) {
   const [summary,setSummary]=useState<ReadingSummary|null|undefined>(undefined);
   const [criteria,setCriteria]=useState<ReadingCriterion[]>([]);
+  const [guidance,setGuidance]=useState<ProblemGuidance>();
   const [gap,setGap]=useState<ReadingGap>();
   const [attempt,setAttempt]=useState(0);
   const [failed,setFailed]=useState(false);
@@ -63,7 +65,12 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
       .then(async response=>{
         if(!response.ok)throw new Error("read_failed");
         const data=await response.json() as ReadingResponse;
-        if(!controller.signal.aborted){setSummary(data.paper?.readingSummary||null);setCriteria(data.paper?.criteria||[]);setGap(data.paper?.gap)}
+        if(!controller.signal.aborted){
+          setSummary(data.paper?.readingSummary||null);
+          setCriteria(data.paper?.criteria||[]);
+          setGuidance(data.paper?.guidance);
+          setGap(data.paper?.gap);
+        }
       })
       .catch(()=>{if(!controller.signal.aborted){setFailed(true);setSummary(null)}});
     return ()=>controller.abort();
@@ -72,6 +79,8 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
   const excerpt=summary?.kind==="source-excerpt"?summary:null;
   const guide=summary && !excerpt ? summary : null;
   const journal=(url?:string)=>url?.startsWith("https://pmc.ncbi.nlm.nih.gov/articles/");
+  const impact=(zh?guidance?.impactZh:guidance?.impactEn)?.trim();
+  const decision=(zh?guidance?.decisionZh:guidance?.decisionEn)?.trim();
   const hasJournal=criteria.some(c=>c.citations.some(ref=>journal(ref.sourceUrl)));
   return <section className="pi-paper-evidence-section" aria-labelledby="pi-paper-citation-title">
     <h2 id="pi-paper-citation-title">{zh?"原文依据":"Source evidence"}</h2>
@@ -81,6 +90,10 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
       <p role={summary===undefined?"status":undefined}>{summary===undefined?(zh?"正在读取已保存的出处…":"Loading saved evidence…"):
         failed?(zh?"暂时无法读取已保存的出处。":"Saved evidence is temporarily unavailable."):(zh?"当前记录暂无可定位的原文节选。":"No located source excerpt is saved for this paper.")}</p>}
     {failed&&<button type="button" onClick={()=>{setFailed(false);setSummary(undefined);setAttempt(n=>n+1)}}>{zh?"重新读取出处":"Retry loading evidence"}</button>}
+    {criteria.some(c=>c.forQuestion)&&(impact||decision)&&<dl>
+      {impact&&<div><dt>{zh?"与研究问题的关系":"Research question"}</dt><dd><MathText inline>{impact}</MathText></dd></div>}
+      {decision&&<div><dt>{zh?"读后核对":"Check after reading"}</dt><dd><MathText inline>{decision}</MathText></dd></div>}
+    </dl>}
     {criteria.length>0&&<details className="pi-scope-citations">
       <summary>{zh?"核对推荐条件":"Check selection criteria"}</summary>
       <dl>{criteria.map(({label,citations,forQuestion},i)=><div key={i} data-question-evidence={forQuestion||undefined}>

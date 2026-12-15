@@ -1,18 +1,5 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
-
-type NotificationRow = {
-  id: string;
-  kind: string;
-  priority: string;
-  title_zh: string;
-  title_en: string;
-  body_zh: string;
-  body_en: string;
-  action_view: string;
-  entity_id: string | null;
-  read_at: string | null;
-  created_at: string;
-};
+import { readNotifications } from "../monitor/route";
 
 async function ownedDatabase(request: Request, spaceId: string) {
   const user = getApiUser(request);
@@ -25,27 +12,6 @@ async function ownedDatabase(request: Request, spaceId: string) {
   return { database };
 }
 
-async function readNotifications(database: D1Database, spaceId: string) {
-  const result = await database.prepare(
-    `SELECT id, kind, priority, title_zh, title_en, body_zh, body_en, action_view, entity_id, read_at, created_at
-     FROM research_notifications WHERE space_id = ? AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
-     ORDER BY CASE WHEN read_at IS NULL THEN 0 ELSE 1 END, created_at DESC LIMIT 40`,
-  ).bind(spaceId).all<NotificationRow>();
-  return result.results.map((row) => ({
-    id: row.id,
-    kind: row.kind,
-    priority: row.priority,
-    titleZh: row.title_zh,
-    titleEn: row.title_en,
-    bodyZh: row.body_zh,
-    bodyEn: row.body_en,
-    actionView: row.action_view,
-    entityId: row.entity_id,
-    readAt: row.read_at,
-    createdAt: row.created_at,
-  }));
-}
-
 export async function GET(request: Request) {
   const spaceId = new URL(request.url).searchParams.get("spaceId")?.trim() || "";
   if (!spaceId) return Response.json({ error: "spaceId is required" }, { status: 400 });
@@ -56,21 +22,32 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const input = await request.json().catch(() => null) as { spaceId?: string; notificationId?: string; readAll?: boolean } | null;
-  const spaceId = input?.spaceId?.trim() || "";
-  if (!spaceId || (!input?.readAll && !input?.notificationId?.trim())) {
+  const input = await request.json().catch(() => null) as { spaceId?: string; notificationId?: string; notificationIds?: string[]; readAll?: boolean } | null;
+  const spaceId = typeof input?.spaceId==="string" ? input.spaceId.trim() : "";
+  const id = typeof input?.notificationId==="string" ? input.notificationId.trim() : "";
+  const ids=input?.notificationIds;
+  if (!input || !spaceId || (ids!==undefined && (!input.readAll || !Array.isArray(ids) ||
+      !ids.length || !ids.every(item=>typeof item==="string" && !!item.trim()))) || (input.readAll!==undefined && typeof input.readAll!=="boolean") ||
+      (input.readAll ? input.notificationId!=null : !id)) {
     return Response.json({ error: "spaceId and a notification action are required" }, { status: 400 });
   }
   const context = await ownedDatabase(request, spaceId);
   if ("error" in context) return context.error;
-  if (input.readAll) {
+  if (ids) {
+    // Only acknowledge the cards visible when the user tapped "Mark all".
+    // Another scan may have delivered a new paper while this request waited.
+    await context.database.prepare(
+      "UPDATE research_notifications SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE space_id = ? AND id IN (SELECT value FROM json_each(?))",
+    ).bind(spaceId,JSON.stringify(ids)).run();
+  } else if (input.readAll) {
+    // Older open tabs send the original unscoped action for their own space.
     await context.database.prepare(
       "UPDATE research_notifications SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE space_id = ?",
     ).bind(spaceId).run();
   } else {
     await context.database.prepare(
-      "UPDATE research_notifications SET read_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND space_id = ?",
-    ).bind(input.notificationId!.trim(), spaceId).run();
+      "UPDATE research_notifications SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE id = ? AND space_id = ?",
+    ).bind(id, spaceId).run();
   }
   const notifications = await readNotifications(context.database, spaceId);
   return Response.json({ notifications, unreadCount: notifications.filter((item) => !item.readAt).length });

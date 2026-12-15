@@ -348,6 +348,11 @@
 .pi-focus-today :is(.pi-today-legacy-brief,.pi-today-alerts) li { border-top:1px solid #e2e7ed; padding:12px 0; }
 .pi-today-alerts li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 20px; }
 .v2-app.pi-workspace .pi-today-alerts li h3,.v2-app.pi-workspace .pi-today-legacy-brief li h3 { margin:0; font-size:16px; }
+.pi-today-alerts li>div { min-width:0; overflow-wrap:anywhere; }
+.pi-alert-papers { display:grid; grid-template-columns:minmax(0,1fr); margin-top:4px; }
+.pi-alert-papers button { justify-content:space-between; min-width:0; line-height:1.55; }
+.pi-alert-papers button+button { margin-top:6px; }
+.pi-alert-papers button span:first-child { min-width:0; overflow-wrap:anywhere; }
 .v2-app.pi-workspace .pi-focus-today :is(.pi-today-legacy-brief,.pi-today-alerts) li p { margin:4px 0 0; font-size:14px; color:#4c5d70; }
 .v2-app.pi-workspace .pi-today-alerts li small,.pi-today-legacy-brief time { font-size:13px; color:#4c5d70; }
 .v2-app.pi-workspace .pi-focus-today .pi-paper-abstract-evidence { scroll-margin-top:80px; margin-top:6px; }

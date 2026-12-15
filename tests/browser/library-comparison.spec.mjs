@@ -665,8 +665,14 @@ test('search, filters, pagination, exact selections and drafts survive reading, 
   await selectLibraryRoute(page,'acceptance-other');await checkQuestion(page,'另一条路线的独立问题');
   await selectLibraryRoute(page,'acceptance-quantum');
   await assertSearchRestored(page);await page.reload();await assertSearchRestored(page);
-  await taskClick(page,{name:/^(开始新比较|继续这次比较) →$/});await ready(page);
+  // A saved judgment is the primary action after the route and selection
+  // finish loading. The pre-lookup action is disabled and can disappear.
+  const saved=tray(page).getByRole('button',{name:'查看已保存判断 →',exact:true});
+  await expect(saved).toBeVisible();
+  await expect(tray(page).locator('.pi-selection-compare:visible')).toHaveCount(0);
+  await saved.click();await ready(page);
   await expect(page.getByRole('textbox',{name:'目前的判断及依据',exact:true})).toHaveValue(decision);
+  await expect(page.getByRole('textbox',{name:'仍缺的条件或待解决问题',exact:true})).toHaveValue(unresolved);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:info.outputPath('saved-comparison.png'),fullPage:true});
 });

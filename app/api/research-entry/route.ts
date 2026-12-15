@@ -1,6 +1,8 @@
 import { workspaceOverloadResponse } from '../../../lib/workspace-overload';
 import { readRouteChoice } from "../../../lib/route-design";
 import { ensureSchema, getApiUser, getDatabase } from '../../../db/repository';
+import { REVIEW_SOURCES_SQL, type ReviewSource } from '../../../lib/current-problem-evidence';
+import { currentQuestionCriteria, prepareQuestion } from '../../../lib/scope-citations';
 import { problemBinding, VERIFIED_PROBLEM_SQL } from '../../../lib/problem-evidence';
 import { researchStartDigest, START_ELIGIBLE } from '../../../lib/research-start';
 
@@ -14,24 +16,52 @@ async function owned(request: Request, spaceId: string) {
 async function read(db: D1Database, spaceId: string, goalId = '') {
   // The route editor can change model provenance. Entry IDs stay stable across
   // edits, so provenance alone must not make a saved user question disappear.
-  const goal = await db.prepare(`SELECT p.id, p.track_id AS trackId, p.question, p.scope,
+  const saved = await db.prepare(`SELECT p.id, p.track_id AS trackId, p.question, p.scope, p.confirmed_at IS NOT NULL AS confirmed,
     p.status, t.monitoring_status AS monitoringStatus FROM research_problems p
     JOIN research_tracks t ON t.id=p.track_id AND t.space_id=p.space_id
     WHERE p.space_id=? AND (p.model='user-entry-v1' OR (length(t.id)=70 AND t.id LIKE 'entry-%' AND p.id='question-' || substr(t.id,7)))
     AND (?='' OR p.id=?) ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1`)
-    .bind(spaceId,goalId,goalId).first<{ id: string; trackId: string; question: string; scope: string; status: string; monitoringStatus: string }>();
+    .bind(spaceId,goalId,goalId).first<{ id: string; trackId: string; question: string; scope: string; status: string; monitoringStatus: string; confirmed:number }>();
   // Keep the latest removed entry as a tombstone: never resurrect an older question.
-  if (goal && await db.prepare('SELECT 1 FROM research_entry_removals WHERE space_id=? AND problem_id=?').bind(spaceId,goal.id).first()) return {goal:null,papers:[]};
-  if (!goal || goal.status!=='active' || goal.monitoringStatus!=='active') return {goal,papers:[]};
-  const papers = (await db.prepare(`SELECT p.id,p.title,i.why_read_zh AS whyZh,i.why_read_en AS whyEn,
-    i.reading_focus_zh AS focusZh,i.reading_focus_en AS focusEn,
-    i.limitations_zh AS checkZh,i.limitations_en AS checkEn,
-    i.contribution_zh AS contributionZh,i.contribution_en AS contributionEn
-    FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id
-    WHERE p.space_id=? AND i.research_problem_id=? AND ${START_ELIGIBLE}
-    AND ${VERIFIED_PROBLEM_SQL}
-    AND NOT EXISTS(SELECT 1 FROM paper_reading_progress r WHERE r.paper_id=p.id AND r.space_id=p.space_id AND r.status IN ('read','mastered','cited'))
-    ORDER BY i.quality_score DESC,p.id LIMIT 5`).bind(spaceId,goal.id,...await problemBinding(goal)).all()).results;
+  if (!saved) return {goal:null,papers:[]};
+  const {confirmed,...goal}=saved;
+  if (await db.prepare('SELECT 1 FROM research_entry_removals WHERE space_id=? AND problem_id=?').bind(spaceId,goal.id).first()) return {goal:null,papers:[]};
+  if (!confirmed || goal.status!=='active' || goal.monitoringStatus!=='active') return {goal,papers:[]};
+  const binding=await problemBinding(goal);
+  const request=prepareQuestion(goal.question);
+  type EntryPaper={id:string;title:string;whyZh:string;whyEn:string;focusZh:string;focusEn:string;
+    checkZh:string;checkEn:string;contributionZh:string;contributionEn:string};
+  type Candidate=EntryPaper & ReviewSource & {score:number};
+  const papers:EntryPaper[]=[];
+  // Most questions need one read. If old citations no longer hold, continue
+  // in the same score / id order instead of losing valid lower-ranked papers.
+  let after:Pick<Candidate,"score"|"id">|undefined;
+  while (papers.length<5) {
+    const size=after?20:5;
+    const rows:Candidate[]=(await db.prepare(`SELECT p.id,p.title,i.quality_score AS score,p.doi,p.url,
+      p.canonical_id AS canonicalId,v.preprint_url AS preprintUrl,i.abstract_text AS abstractText,
+      i.verification_status AS verificationStatus,i.verification_json AS verificationJson,
+      ${REVIEW_SOURCES_SQL} AS reviewSources,i.why_read_zh AS whyZh,i.why_read_en AS whyEn,
+      i.reading_focus_zh AS focusZh,i.reading_focus_en AS focusEn,
+      i.limitations_zh AS checkZh,i.limitations_en AS checkEn,
+      i.contribution_zh AS contributionZh,i.contribution_en AS contributionEn
+      FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id
+      LEFT JOIN paper_publication_versions v ON v.paper_id=p.id AND v.space_id=p.space_id
+      WHERE p.space_id=? AND i.research_problem_id=? AND ${START_ELIGIBLE}
+      AND ${VERIFIED_PROBLEM_SQL}
+      AND NOT EXISTS(SELECT 1 FROM paper_reading_progress r WHERE r.paper_id=p.id AND r.space_id=p.space_id AND r.status IN ('read','mastered','cited'))
+      ${after?'AND (i.quality_score<? OR (i.quality_score=? AND p.id>?))':''}
+      ORDER BY i.quality_score DESC,p.id LIMIT ?`)
+      .bind(spaceId,goal.id,...binding,...(after?[after.score,after.score,after.id]:[]),size+1).all<Candidate>()).results;
+    for (const row of rows.slice(0,size)) {
+      if (!currentQuestionCriteria(row,request,binding[1]) || papers.some(x=>x.id===row.id)) continue;
+      const {id,title,whyZh,whyEn,focusZh,focusEn,checkZh,checkEn,contributionZh,contributionEn}=row;
+      papers.push({id,title,whyZh,whyEn,focusZh,focusEn,checkZh,checkEn,contributionZh,contributionEn});
+      if (papers.length===5) break;
+    }
+    if (rows.length<=size) break;
+    after=rows[size-1];
+  }
   return { goal, papers };
 }
 

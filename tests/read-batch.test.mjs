@@ -32,7 +32,7 @@ test("a single analysis budget snapshot counts only this browser and its other m
   const source=readFileSync(new URL("../app/api/monitor/route.ts", import.meta.url),"utf8");
   const tree=ts.createSourceFile("route.ts",source,ts.ScriptTarget.Latest,true);
   const js=ts.transpileModule(tree.statements.filter(node=>ts.isFunctionDeclaration(node)&&
-    ["usageStatement","readMonitorAnalysisBudget"].includes(node.name?.text)).map(fn=>fn.getText(tree)).join("\n"),
+    ["usageStatement","monitorBudgetReads","readMonitorAnalysisBudget","budgetFromUsage"].includes(node.name?.text)).map(fn=>fn.getText(tree)).join("\n"),
     {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   const sql=new DatabaseSync(":memory:");
   let calls=0;

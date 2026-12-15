@@ -227,13 +227,16 @@ export function deniedRequestedFinding(scope:string) {
 // Only the surrounding sentence can reveal a negation across a cut in a
 // long abstract. Never add it to the quoted evidence or import an affirmative
 // result from an unrelated paragraph. One guard belongs to a single paper.
+export function findingRequirement(claim:string) {
+  const parsed=findings(claim);
+  return {absent:parsed.filter(f=>f.explicit),requested:parsed.filter(f=>f.present)};
+}
+
 export function nullFindingGuard(document:string) {
   let full:Finding[] | undefined;
-  return (claim:string, cited:string[]) => {
+  return (claim:string | ReturnType<typeof findingRequirement>, cited:string[]) => {
     if (!claim || !cited.length) return false;
-    const parsed = findings(claim);
-    const absent = parsed.filter(f=>f.explicit);
-    const requested = parsed.filter(f => f.present);
+    const {absent,requested}=typeof claim==="string" ? findingRequirement(claim) : claim;
     if (!requested.length && !absent.length) return false;
     const evidence = cited.map(text => citedResult(document,text.trim()));
     const linked = evidence.map(text => findings(text,document));

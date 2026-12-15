@@ -1,5 +1,6 @@
+import { evidenceCriteria, prepareScopeEvidence } from "./recommendation-scope.ts";
 import { problemSignature } from "./problem-evidence.ts";
-import { evidenceCriteria } from "./recommendation-scope.ts";
+import {replayQuestion, supportsSavedScope, type ReviewSource} from "./current-problem-evidence.ts";
 import { arxivPublicationUrl } from "./publication-versions.ts";
 import { journalSection, scopeSourceUrl } from "./discovery/scope-passages.ts";
 
@@ -43,29 +44,56 @@ export function readingCriteria(paper:{
     return results;
   } catch { return []; }
 }
-type OwnedPaper=Parameters<typeof readingCriteria>[0]&{
-  problemId?:string|null;problemTrackId?:string|null;problemQuestion?:string|null;
+type QuestionPaper=ReviewSource;
+type OwnedPaper=QuestionPaper&{
+  previouslyLinked?:number; problemId?:string|null;problemTrackId?:string|null;problemQuestion?:string|null;
 };
 
-// Reconstruct labels from the current confirmed question, never from generated
-// review text. Don't expose a partial set as support for a complete question.
+// Use one decision for the live list and for the evidence tab. Link validation
+// here is also required after a successful replay of the original passages.
+export function prepareQuestion(question:string) {
+  return prepareScopeEvidence(question.trim(),true);
+}
+
+export function currentQuestionCriteria(paper:QuestionPaper, question:string | ReturnType<typeof prepareQuestion>, signature:string, abstractPreprintUrl?:string) {
+  try {
+    const result=replayQuestion(paper,typeof question==="string"?prepareQuestion(question):question,signature);
+    if (!result) return;
+    const criteria=readingCriteria({...paper,verificationJson:JSON.stringify({
+      scopeEvidence:result.checked
+    })},abstractPreprintUrl);
+    if (criteria.length!==result.checked.checks.length) return;
+    return {criteria,shared:result.shared,legacy:result.legacy};
+  } catch { return; }
+}
+
 export async function readingSelectionCriteria(paper:OwnedPaper,abstractPreprintUrl?:string) {
   const space=readingCriteria(paper,abstractPreprintUrl);
   const {problemId:id,problemTrackId:trackId,problemQuestion:question}=paper;
-  if (!id || !trackId || !question?.trim() || !["verified","revised"].includes(paper.verificationStatus))return space;
-  try {
-    const report=JSON.parse(paper.verificationJson);
-    const proof=report?.problemScopeEvidence;
-    if (report?.scopeEvidence?.passed!==true || proof?.passed!==true || !Array.isArray(proof.checks) ||
-        proof.signature!==await problemSignature({id,trackId,question})) return space;
-    const criteria=evidenceCriteria(question.trim(),true);
-    if (!criteria.length || criteria.length!==proof.required || criteria.length!==proof.checks.length) return space;
-    // Reuse the same quote, DOI, manuscript version and source-link checks.
-    const checked=readingCriteria({...paper,verificationJson:JSON.stringify({
-      scopeEvidence:{passed:proof.passed,criteria,checks:proof.checks}
-    })},abstractPreprintUrl);
-    if (checked.length!==criteria.length) return space;
-    const questionEvidence=checked.map(c=>({...c,forQuestion:true as const}));
-    return proof.shared===true ? questionEvidence : [...questionEvidence,...space];
-  } catch { return space; }
+  const independent=()=>{
+    if (!space.length) return [];
+    try {
+      const proof=JSON.parse(paper.verificationJson)?.problemScopeEvidence;
+      if ((proof?.shared===true || proof===undefined && paper.previouslyLinked) && !supportsSavedScope(paper)) return [];
+      return space;
+    } catch { return []; }
+  };
+  if (!id || !trackId || !question?.trim() || !["verified","revised"].includes(paper.verificationStatus)) return independent();
+  const signature=await problemSignature({id,trackId,question});
+  const result=currentQuestionCriteria(paper,question,signature,abstractPreprintUrl);
+  if (!result) {
+    // An identical, jointly reviewed criterion can't become valid again
+    // just by losing its question label. Keep independent space evidence.
+    try {
+      const report=JSON.parse(paper.verificationJson);
+      const proof=report?.problemScopeEvidence;
+      if (proof?.shared===true && proof.signature===signature) return [];
+      if (proof===undefined && space.length &&
+          JSON.stringify(report?.scopeEvidence?.criteria)===JSON.stringify(evidenceCriteria(question.trim(),true))) return [];
+    } catch { return []; }
+    return independent();
+  }
+  if (result.legacy) return result.criteria;
+  const questionEvidence=result.criteria.map(c=>({...c,forQuestion:true as const}));
+  return result.shared ? questionEvidence : [...questionEvidence,...space];
 }

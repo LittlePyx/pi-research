@@ -5,25 +5,30 @@ import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { readAbstractRecovery, recoverPaperAbstract, type Recovery } from "../../../lib/abstract-recovery";
 import { isCoreReadingExcerpt, selectReadingExcerpt, type ExcerptPaper, type FulltextExcerptClaim } from "../../../lib/paper-reading-excerpt";
 import { quantumEditorial } from "../../../lib/quantum-experiment-preview.mjs";
+import { CURRENT_PROBLEM_JOIN, REVIEW_SOURCES_SQL } from "../../../lib/current-problem-evidence";
 import { readingSelectionCriteria } from "../../../lib/scope-citations";
 import { reviewRefreshFromEvidence } from "../../../lib/paper-review-refresh";
 import { readingGap } from "../../../lib/reading-gap";
 
+type ProblemGuidance = {
+  impactZh:string|null; impactEn:string|null; decisionZh:string|null; decisionEn:string|null;
+};
+
 function readOwnedPaper(db: ReturnType<typeof getDatabase>, spaceId: string, paperId: string, userId: string) {
-  return db.prepare(`SELECT p.title, p.doi, p.url, p.source,
+  return db.prepare(`SELECT p.title, p.doi, p.url, p.source, p.canonical_id AS canonicalId,
+      ${REVIEW_SOURCES_SQL} AS reviewSources, COALESCE(i.research_problem_id,'')<>'' AS previouslyLinked,
+      i.research_problem_impact_zh AS impactZh,i.research_problem_impact_en AS impactEn,
+      i.research_decision_zh AS decisionZh,i.research_decision_en AS decisionEn,
       rp.id AS problemId, rt.id AS problemTrackId, rp.question AS problemQuestion, v.preprint_url AS preprintUrl, COALESCE(i.abstract_text, '') AS abstractText, i.analysis_source AS analysisSource, i.llm_recommended AS llmRecommended,
       COALESCE(i.verification_status, '') AS verificationStatus, COALESCE(i.verification_json, '{}') AS verificationJson,
       COALESCE(i.method_zh, '') AS methodZh, COALESCE(i.method_en, '') AS methodEn,
       COALESCE(i.contribution_zh, '') AS contributionZh, COALESCE(i.contribution_en, '') AS contributionEn
     FROM monitored_papers p JOIN research_spaces s ON s.id = p.space_id
     LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
-    LEFT JOIN research_problems rp ON rp.id=i.research_problem_id AND rp.space_id=p.space_id
-      AND i.llm_recommended=1 AND i.analysis_source='deepseek' AND rp.status='active' AND rp.confirmed_at IS NOT NULL
-      AND NOT EXISTS(SELECT 1 FROM research_entry_removals r WHERE r.space_id=rp.space_id AND r.problem_id=rp.id)
-    LEFT JOIN research_tracks rt ON rt.id=rp.track_id AND rt.space_id=rp.space_id AND rt.monitoring_status='active'
+    ${CURRENT_PROBLEM_JOIN}
     LEFT JOIN paper_publication_versions v ON v.paper_id = p.id AND v.space_id = p.space_id
     WHERE p.id = ? AND p.space_id = ? AND s.owner_user_id = ? LIMIT 1`)
-    .bind(paperId, spaceId, userId).first<ExcerptPaper & { problemId:string|null; problemQuestion:string|null; problemTrackId:string|null; title:string; preprintUrl:string|null; analysisSource: string | null; llmRecommended: number | null }>();
+    .bind(paperId, spaceId, userId).first<ExcerptPaper & ProblemGuidance & { canonicalId:string; reviewSources:string|null; problemId:string|null; problemQuestion:string|null; problemTrackId:string|null; title:string; preprintUrl:string|null; analysisSource: string | null; llmRecommended: number | null }>();
 }
 
 type ReadingPaper = NonNullable<Awaited<ReturnType<typeof readOwnedPaper>>>;
@@ -63,6 +68,9 @@ async function readingResponse(db: ReturnType<typeof getDatabase>, spaceId: stri
   const readingSummary = selectReadingExcerpt(paper, abstractPreprintUrl || (registered?"":recoveredUrl), claims.results);
   const criteria=await readingSelectionCriteria(paper,abstractPreprintUrl);
   const gap=readingGap(paper);
+  const {impactZh,impactEn,decisionZh,decisionEn}=paper;
+  const guidance=criteria.some(c=>c.forQuestion) && (impactZh||impactEn||decisionZh||decisionEn)
+    ? {impactZh,impactEn,decisionZh,decisionEn} : undefined;
   // Only the full reader requests this. A failed status lookup should not
   // hide a readable paper. The client can still use the standalone endpoint.
   const review = includeReview && paper.analysisSource === "deepseek"
@@ -74,7 +82,7 @@ async function readingResponse(db: ReturnType<typeof getDatabase>, spaceId: stri
       }, recovery?.status === "found" && Boolean(recovery.source_url)).catch(() => undefined)
     : undefined;
   return Response.json({ paper: { abstractText: paper.abstractText, analysisSource: paper.analysisSource, readingSummary,
-    ...(gap?{gap}:{}), ...(abstractPreprintUrl?{abstractPreprintUrl}:{}), ...(criteria.length?{criteria}:{}) }, recovery, review },
+    ...(guidance?{guidance}:{}), ...(gap?{gap}:{}), ...(abstractPreprintUrl?{abstractPreprintUrl}:{}), ...(criteria.length?{criteria}:{}) }, recovery, review },
     { headers: { "Cache-Control": "private, no-store" } });
 }
 

@@ -7,7 +7,7 @@ import { requestedBound, requestsBothBounds } from "./discovery/bound-direction.
 import { boundConflict } from "./discovery/algorithm-bounds.ts";
 import { answersBoundRequest, requestsBoundResult } from "./discovery/bound-answers.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
-import { nullFindingGuard } from "./discovery/null-finding.ts";
+import { findingRequirement, nullFindingGuard } from "./discovery/null-finding.ts";
 import { supportsApproximation } from "./discovery/approximation-result.ts";
 import { citedBlockProof } from "./discovery/algorithm-proof.ts";
 import { directMeasurementGaps } from "./direct-measurement.ts";
@@ -273,60 +273,72 @@ export function evidenceCriteria(scope:string,question=false) {
 }
 
 export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[], title="", question=false) {
+  return prepareScopeEvidence(scope,question).check(data,units,title);
+}
+
+// Reuse only the request within a single read. Every paper still gets
+// its own source units, citation checks and independent failure list.
+export function prepareScopeEvidence(scope:string,question=false) {
   const clauses=evidenceCriteria(scope,question);
-  const checks=Array.isArray(data)?data:[];
-  const failures:string[]=[];
-  const accepted:CheckedCondition[]=[];
-  for (const [index,clause] of clauses.entries()) {
-    const matches=checks.filter(c=>c?.criterion===index+1);
-    const c=matches[0];
-    const primary=checkedCitation(c,units);
-    const extra=Array.isArray(c?.additionalEvidence)?c.additionalEvidence.map((v:unknown)=>checkedCitation(v,units)):[];
-    if (matches.length!==1 || c?.verdict!=="supported" || !primary || extra.length>4 || extra.includes(null) ||
-        c.additionalEvidence!==undefined && !Array.isArray(c.additionalEvidence)) {
-      failures.push(clause);
-    } else accepted.push({criterion:index+1,...primary,...(extra.length?{additionalEvidence:extra}:{})});
-  }
   const focus=positiveResearchScope(scope);
   const positive=clauses.length ? comparableScopeText(focus) : "";
-  const abstract = units.filter(u=>!u.sourceUrl).map(u=>u.text).join(" ");
-  const all=comparableScopeText(abstract);
-  if (principalScopeMatch(focus,title,all)===false) failures.push("Evidence does not establish the requested method and primary outcome");
-  const reversesFinding = nullFindingGuard(abstract);
   const excludedSide=clauses.map(excludedBoundOnly).find(Boolean);
   const needsBound=(excludedSide || requestsBoundResult(focus)) && (requestedBound(focus) || requestsBothBounds(focus));
-  for (const condition of accepted) {
-    const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
-    const clause = clauses[condition.criterion-1];
-    const requested = positiveResearchScope(clause);
-    const excluded=excludedBoundOnly(clause);
-    if (excluded || needsBound && (requestedBound(requested) || requestsBothBounds(requested))) {
-      const [result,...extra]=boundQuotations(condition,units);
-      const support=extra.filter(c=>!result.body && !c.body && established(c.row)).map(c=>c.quote);
-      if (!established(result.row) || !answersBoundRequest(result.body ? "" : abstract,focus,result.row,result.quote,support,excluded||excludedSide))
-        failures.push("Criterion "+condition.criterion+": a direct result in the requested bound direction is missing");
+  const requests=clauses.map(clause=>{
+    const requested=positiveResearchScope(clause);
+    return {clause,requested,excluded:excludedBoundOnly(clause),finding:findingRequirement(requested),
+      comparable:clauses.length>1 ? comparableScopeText(requested) : ""} as const;
+  });
+  function check(data:unknown,units:EvidenceUnit[],title="") {
+    const checks=Array.isArray(data)?data:[];
+    const failures:string[]=[];
+    const accepted:CheckedCondition[]=[];
+    for (const [index,clause] of clauses.entries()) {
+      const matches=checks.filter(c=>c?.criterion===index+1);
+      const c=matches[0];
+      const primary=checkedCitation(c,units);
+      const extra=Array.isArray(c?.additionalEvidence)?c.additionalEvidence.map((v:unknown)=>checkedCitation(v,units)):[];
+      if (matches.length!==1 || c?.verdict!=="supported" || !primary || extra.length>4 || extra.includes(null) ||
+          c.additionalEvidence!==undefined && !Array.isArray(c.additionalEvidence)) {
+        failures.push(clause);
+      } else accepted.push({criterion:index+1,...primary,...(extra.length?{additionalEvidence:extra}:{})});
     }
-    if (missingLifetimeResult(requested,excerpts))
-      failures.push("Criterion "+condition.criterion+": The stated logical lifetime or relative improvement is not supported");
-    if (methodConflict(abstract, requested, excerpts))
-      failures.push("Criterion "+condition.criterion+": the evidence conflicts with the requested method or convergence result");
-    if (boundConflict(abstract, requested, excerpts))
-      failures.push("Criterion "+condition.criterion+": the cited object, resource or bound does not establish the requested result");
-    if (observationConflict(abstract, requested, excerpts, clause))
-      failures.push("Criterion "+condition.criterion+": simulated data or a possible measurement cannot establish the requested observation");
-    if (measurementConflict(requested, excerpts))
-      failures.push("Criterion "+condition.criterion+": the citations do not establish the requested measurement by this study");
-    if (reversesFinding(requested, excerpts))
-      failures.push("Criterion "+condition.criterion+": the cited result does not establish the requested detection or non-detection");
-  }
-  if (positive) failures.push(...evidenceGaps(positive,accepted,units,all));
-  if (clauses.length>1 && !failures.length) {
-    for (const check of accepted) {
-      const clause=comparableScopeText(positiveResearchScope(clauses[check.criterion-1]));
-      if (!clause) continue; // Exclusions still need their own verified quotations.
-      const gaps=evidenceGaps(positive,[check],units,all,clause);
-      for (const gap of gaps) failures.push("Criterion "+check.criterion+": "+gap);
+    const abstract = units.filter(u=>!u.sourceUrl).map(u=>u.text).join(" ");
+    const all=comparableScopeText(abstract);
+    if (principalScopeMatch(focus,title,all)===false) failures.push("Evidence does not establish the requested method and primary outcome");
+    const reversesFinding = nullFindingGuard(abstract);
+    for (const condition of accepted) {
+      const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
+      const {clause,requested,excluded,finding}=requests[condition.criterion-1];
+      if (excluded || needsBound && (requestedBound(requested) || requestsBothBounds(requested))) {
+        const [result,...extra]=boundQuotations(condition,units);
+        const support=extra.filter(c=>!result.body && !c.body && established(c.row)).map(c=>c.quote);
+        if (!established(result.row) || !answersBoundRequest(result.body ? "" : abstract,focus,result.row,result.quote,support,excluded||excludedSide))
+          failures.push("Criterion "+condition.criterion+": a direct result in the requested bound direction is missing");
+      }
+      if (missingLifetimeResult(requested,excerpts))
+        failures.push("Criterion "+condition.criterion+": The stated logical lifetime or relative improvement is not supported");
+      if (methodConflict(abstract, requested, excerpts))
+        failures.push("Criterion "+condition.criterion+": the evidence conflicts with the requested method or convergence result");
+      if (boundConflict(abstract, requested, excerpts))
+        failures.push("Criterion "+condition.criterion+": the cited object, resource or bound does not establish the requested result");
+      if (observationConflict(abstract, requested, excerpts, clause))
+        failures.push("Criterion "+condition.criterion+": simulated data or a possible measurement cannot establish the requested observation");
+      if (measurementConflict(requested, excerpts))
+        failures.push("Criterion "+condition.criterion+": the citations do not establish the requested measurement by this study");
+      if (reversesFinding(finding, excerpts))
+        failures.push("Criterion "+condition.criterion+": the cited result does not establish the requested detection or non-detection");
     }
+    if (positive) failures.push(...evidenceGaps(positive,accepted,units,all));
+    if (clauses.length>1 && !failures.length) {
+      for (const check of accepted) {
+        const clause=requests[check.criterion-1].comparable;
+        if (!clause) continue; // Exclusions still need their own verified quotations.
+        const gaps=evidenceGaps(positive,[check],units,all,clause);
+        for (const gap of gaps) failures.push("Criterion "+check.criterion+": "+gap);
+      }
+    }
+    return {passed:failures.length===0,criteria:[...clauses],checks:accepted,failures};
   }
-  return {passed:failures.length===0,criteria:clauses,checks:accepted,failures};
+  return {scope,criteria:[...clauses],check};
 }

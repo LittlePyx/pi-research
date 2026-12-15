@@ -52,7 +52,8 @@ test("daily brief generation is budgeted and does not block scan completion on L
   assert.match(monitor, /spaceCount >= MONITOR_SPACE_DAILY_ANALYSIS_LIMIT/);
   assert.match(monitor, /status: "ready"/);
   assert.match(monitor, /canonicalBrief: "evidence-summary"/);
-  assert.match(monitor, /await saveEvidenceBrief\(error instanceof Error/);
+  // The fallback must propagate the saved priorities to its caller.
+  assert.match(monitor, /return saveEvidenceBrief\(error instanceof Error/);
   assert.match(monitor, /lock_token = NULL, lock_expires_at = NULL/);
 });
 

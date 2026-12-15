@@ -13,7 +13,7 @@ export function batchAll<T>(statement: D1PreparedStatement): BatchRead<D1Result<
   return {statement, decode: data => data as D1Result<T>};
 }
 
-type BatchResult<Reads extends readonly BatchRead<unknown>[]> = {
+export type BatchResult<Reads extends readonly BatchRead<unknown>[]> = {
   [K in keyof Reads]: ReturnType<Reads[K]["decode"]>;
 };
 
