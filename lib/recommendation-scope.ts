@@ -3,7 +3,9 @@ import { missingMatrixGuarantee, missingDeliveryBound } from "./discovery/result
 import { methodConflict } from "./discovery/method-attribution.ts";
 import { referenceOnly } from "./discovery/evidence-locator.ts";
 import { measurementConflict } from "./discovery/measurement-attribution.ts";
+import { requestedBound, requestsBothBounds } from "./discovery/bound-direction.ts";
 import { boundConflict } from "./discovery/algorithm-bounds.ts";
+import { answersBoundRequest, requestsBoundResult } from "./discovery/bound-answers.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
 import { nullFindingGuard } from "./discovery/null-finding.ts";
 import { supportsApproximation } from "./discovery/approximation-result.ts";
@@ -14,7 +16,7 @@ import { citationContext } from "./discovery/citation-context.ts";
 import { storageApparatus, storageParameterValue } from "./discovery/storage-frequency.ts";
 import { cavityExperimentScope, comparableScopeText, comparesQubit, hasDifferentEncoding, principalScopeMatch, sharedCacheScope, sharedLinkScope, worstCaseEvidence } from "./discovery/scope-concepts.ts";
 import { summerReconstruction, requestedSummer, seasonalText } from "./discovery/reconstruction-target.ts";
-import { positiveResearchScope, requiredScopeClauses } from "./discovery/scope-language.ts";
+import { excludedBoundOnly, positiveResearchScope, requiredScopeClauses } from "./discovery/scope-language.ts";
 import { coversRequestedDates, durationText, reconstructionSpan, withoutCalendarYears } from "./discovery/reconstruction-values.ts";
 export { requiredScopeClauses, reconstructionSpan };
 
@@ -179,6 +181,32 @@ function deliveryExcerpts(citations:Citation[],units:EvidenceUnit[]) {
 
 type CheckedCondition = Citation & {criterion:number;additionalEvidence?:Citation[]};
 
+// The audit can split a result into several short quotations. Combine
+// only located, overlapping or adjacent words in the same source unit.
+// Never add even a one-word gap or turn the next sentence into the claim.
+function boundQuotations(condition:CheckedCondition, units:EvidenceUnit[]) {
+  const spans=[condition,...(condition.additionalEvidence || [])].map(c=>{
+    const unit=units.find(u=>u.id===c.evidenceId)!;
+    const start=unit.text.indexOf(c.quote);
+    return {unit,start,end:start+c.quote.length,primary:c===condition};
+  });
+  const groups:typeof spans=[];
+  for (const span of spans.sort((a,b)=>a.unit.id.localeCompare(b.unit.id)||a.start-b.start)) {
+    const last=groups.at(-1);
+    const text=span.unit.text;
+    if (last?.unit===span.unit && (last.end>=span.start ||
+        !text.slice(last.end,span.start).trim() && !/(?<!\bi\.i\.d|\be\.g|\bi\.e)[;；。！？!?.]$/iu.test(text.slice(0,last.end)))) {
+      last.end=Math.max(last.end,span.end);
+      last.primary ||= span.primary;
+    } else groups.push(span);
+  }
+  return groups.sort((a,b)=>Number(b.primary)-Number(a.primary)).map(({unit,start,end})=>{
+    const quote=unit.text.slice(start,end);
+    const row=citedSentence({evidenceId:unit.id,quote},units);
+    return {quote,row,body:!!unit.sourceUrl};
+  });
+}
+
 // Apply the same tests to the whole request and to each numbered
 // condition. One condition can legitimately need several excerpts.
 function evidenceGaps(scope:string,checks:CheckedCondition[],units:EvidenceUnit[],all:string,criterion?:string) {
@@ -265,10 +293,19 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
   const all=comparableScopeText(abstract);
   if (principalScopeMatch(focus,title,all)===false) failures.push("Evidence does not establish the requested method and primary outcome");
   const reversesFinding = nullFindingGuard(abstract);
+  const excludedSide=clauses.map(excludedBoundOnly).find(Boolean);
+  const needsBound=(excludedSide || requestsBoundResult(focus)) && (requestedBound(focus) || requestsBothBounds(focus));
   for (const condition of accepted) {
     const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
     const clause = clauses[condition.criterion-1];
     const requested = positiveResearchScope(clause);
+    const excluded=excludedBoundOnly(clause);
+    if (excluded || needsBound && (requestedBound(requested) || requestsBothBounds(requested))) {
+      const [result,...extra]=boundQuotations(condition,units);
+      const support=extra.filter(c=>!result.body && !c.body && established(c.row)).map(c=>c.quote);
+      if (!established(result.row) || !answersBoundRequest(result.body ? "" : abstract,focus,result.row,result.quote,support,excluded||excludedSide))
+        failures.push("Criterion "+condition.criterion+": a direct result in the requested bound direction is missing");
+    }
     if (missingLifetimeResult(requested,excerpts))
       failures.push("Criterion "+condition.criterion+": The stated logical lifetime or relative improvement is not supported");
     if (methodConflict(abstract, requested, excerpts))

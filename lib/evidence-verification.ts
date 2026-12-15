@@ -2,6 +2,7 @@ import { ambiguousMethodQuote, methodConflict } from "./discovery/method-attribu
 import { referenceOnly } from "./discovery/evidence-locator.ts";
 import { ambiguousMeasurementQuote, measurementConflict } from "./discovery/measurement-attribution.ts";
 import { ambiguousBoundQuote } from "./discovery/bound-direction.ts";
+import { droppedBoundQualification } from "./discovery/qualified-bounds.ts";
 import { boundConflict } from "./discovery/algorithm-bounds.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
 import { nullFindingGuard } from "./discovery/null-finding.ts";
@@ -186,7 +187,7 @@ export function sanitizeEvidenceVerificationDraft(
       && !documents.some(text=>ambiguousBoundQuote(text,evidenceQuote,statements,documents.length>1))
       && !documents.some(text=>ambiguousMethodQuote(text,evidenceQuote,statements,documents.length>1))
       && !documents.some(text=>ambiguousMeasurementQuote(text,evidenceQuote,statements,documents.length>1))
-      && !boundConflict(abstractText,claimExcerpt,contexts)
+      && !boundConflict(abstractText,claimExcerpt,contexts) && (Boolean(options.factDraft) || !droppedBoundQualification(claimExcerpt,contexts))
       && !observationConflict(abstractText,claimExcerpt,contexts)
       && !methodConflict(abstractText || documents.join(" "),claimExcerpt,contexts)
       && !measurementConflict(claimExcerpt,contexts);
@@ -253,7 +254,8 @@ export function sanitizeEvidenceVerificationDraft(
   ) : [];
   const confusedBounds = options.factDraft ? factFields.filter(field =>
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
-      boundConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
+      boundConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []) ||
+      droppedBoundQualification(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
   ) : [];
   const allFieldsCovered = !confusedMethods.length && !confusedBounds.length && uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length && !misattributed.length;
   // One grounded item never cancels an unsupported or malformed sibling,

@@ -24,13 +24,25 @@ const bound=/^(?:(?:不能|不得|不要)(?:少于|低于|小于|大于|高于|�
 const directive=/^(?:找|只(?:看|要|收录|接受|考虑)|仅(?:限|看|收录|接受|考虑)|要求|给出|证明|必须|需要|须(?:有|给出|提供)|(?:give|report|provide|prove|measure|must|require[sd]?|only|we need)\b)/iu;
 const qualifier=/^(?:(?:并且|同时|但是|但|并|请|且|再|先|也)|(?:and|but|please)\s+){1,3}/iu;
 
+// Keep a postposed exclusion separate even after a comma. Restrict it
+// to a single direction, never a threshold, waiver or mixed instruction.
+const boundOnly=/^(不要|排除|不考虑|不纳入|不接受)?(?:只|仅仅?)(?:(?:给出|给|证明|得到|提供|推导|报告|讨论|涉及|包含|有)了?)?\s*([上下])界(?:或(?:只|仅)?(?:讨论|研究)(?:其[它他])(?:图)?问题)?(?:的(?:论文|工作|文章|研究)?)?(不算(?:数|在内)?|不纳入|不考虑|不接受)?[.]?$/u;
+const englishOnly=/^(?:(?:an? )?(upper|lower)[- ]bounds? alone|(?:(?:papers?|studies|articles) (?:that |which )?)?only (?:(?:giv(?:e|ing)|report(?:ing)?|prov(?:e|ing)|provid(?:e|ing)|establish(?:ing)?) )?(?:an? )?(upper|lower)[- ]bounds?) (?:(?:do|does) not count|(?:is|are) (?:not (?:sufficient|enough)|insufficient))[.]?$/iu;
+export function excludedBoundOnly(text:string) {
+  const action=text.trim().replace(qualifier,"").trimStart();
+  const zh=boundOnly.exec(action);
+  if (zh && Boolean(zh[1])!==Boolean(zh[3])) return zh[2]==="上"?"upper":"lower";
+  const match=englishOnly.exec(action);
+  if (match) return (match[1]||match[2]).toLowerCase()==="upper"?"upper":"lower";
+}
+
 function classify(text:string) {
   const action=text.replace(qualifier,"").trimStart();
   if (independence.test(action)) return "required";
   if (optional.test(action) || waived.test(action) || ancillary.test(action) ||
       (!directive.test(action) && !exclusion.test(action) && optionalTail.test(action))) return "optional";
   if (bound.test(action) || /^(?:无[须需]|不需要|不用)(?:微调|标注|监督|预训练|训练|重训|再训练)/u.test(action)) return "required";
-  if (exclusion.test(action) || /^but not\b/iu.test(text)) return "exclude";
+  if (excludedBoundOnly(text) || exclusion.test(action) || /^but not\b/iu.test(text)) return "exclude";
   if (directive.test(action) || explicitOrder.test(action) || /^(?:并|同时)/u.test(text)) return "required";
   return "topic";
 }
@@ -52,7 +64,7 @@ function parts(scope:string) {
       const prior=classify(part.trimStart());
       const separateLimit=(prior==="optional"||prior==="exclude") &&
         limitStart.test(next.trimStart().replace(qualifier,"").trimStart());
-      if(!separateLimit && classify(next.trimStart())==="topic") part+=chunks[i]+next;
+      if(!separateLimit && !excludedBoundOnly(part) && classify(next.trimStart())==="topic") part+=chunks[i]+next;
       else {
         if(part.trim()) clauses.push(part.trim());
         part=next;

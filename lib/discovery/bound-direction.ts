@@ -88,6 +88,30 @@ function changedDirection(claim:string, rows:string[]) {
   return different;
 }
 
+export function requestsBothBounds(scope:string) {
+  const target=cleanBoundText(scope);
+  return together.test(target) && !alternatives.test(target) && !compareOnly.test(target);
+}
+
+// A postposed "only X does not count" is not evidence for Y. An
+// affirmative request must name the other direction unambiguously, and
+// its cited statement must actually give that result.
+export function requestedBound(text:string) {
+  const target=cleanBoundText(text);
+  const directions=sides(target);
+  return directions.size===1 && !alternatives.test(target) ? [...directions][0] : undefined;
+}
+
+const numericUpper=/\b(?:is|are|can be|has (?:a|an) value of) (?:at most|no (?:more|larger|greater) than|less than)\s+[\x24\d\\]|(?:为|是|至多|最多)?不超过\s*[\x24\d\\]|(?:至多|最多)(?:为|是)\s*[\x24\d\\]/iu;
+const numericLower=/\b(?:is|are|can be|has (?:a|an) value of) (?:at least|no (?:less|smaller) than|greater than)\s+[\x24\d\\]|(?:为|是)?不低于\s*[\x24\d\\]|至少(?:为|是)\s*[\x24\d\\]/iu;
+export function affirmsBound(side:Side, text:string) {
+  const row=cleanBoundText(text);
+  if (alternatives.test(row) || notResult.test(row) || unresolved.test(row)) return false;
+  const directions=sides(row);
+  if (directions.size>0) return directions.has(side) && (directions.size===1 || together.test(row));
+  return (side==="upper"?numericUpper:numericLower).test(row);
+}
+
 export function oppositeBound(target:string,rows:string[]) {
   if (!/bounds?|limits?|[上下][界限]/iu.test(target)) return false;
   if (changedDirection(target,rows)) return true;
