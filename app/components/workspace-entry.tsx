@@ -103,7 +103,7 @@ function shouldWarmToday() {
 }
 
 // Offer local typing only on a new, unlinked browser's plain home page.
-// Deep links, account restoration and remembered visits must settle first.
+// This is separate from an empty guest returning after an interrupted start.
 function newVisit() {
   try {
     return window.location.pathname === "/" && !window.location.hash && !window.location.search && !document.hidden &&
@@ -120,7 +120,7 @@ function guestDraftOwner(active?: () => boolean) {
   if (active) return () => active() && !location.hash && !location.search;
   try {
     const id = localStorage.getItem("pi-anonymous-workspace");
-    if (!id) return;
+    if (!id || !/^[a-zA-Z0-9-]{20,64}$/.test(id)) return;
     return () => {
       try {
         return location.pathname === "/" && !location.hash && !location.search &&
@@ -164,23 +164,35 @@ export function WorkspaceEntry() {
     // A retry in a new tab still has the original browser ID. Capture it
     // before the request, never trust an ID sampled only after it resolves.
     const original = !fresh ? guestDraftOwner() : undefined;
+    // An empty guest may have refreshed or opened a replacement tab.
+    // Wait for the normal server check. Never infer empty access from the
+    // lack of a remembered space or start an extra initialization.
+    const returningGuest = original?.() && window === window.top && !document.hidden &&
+      !(document as Document & {prerendering?: boolean}).prerendering;
+    const readLocale = () => {
+      try { if (localStorage.getItem("pi-locale") === "en") setLocale("en"); }
+      catch { /* Storage may be blocked. */ }
+    };
     let emptyGuest = false;
     // Returning researchers can download their tools while the space list loads.
     // The welcome form and account recovery do not depend on that download.
     void readWorkspaceStartup(false, abort.signal, warmWorkspace, session => {
       emptyGuest = true;
-      if (fresh && !abort.signal.aborted && !window.location.hash && !window.location.search) {
-        draftOwner.current ??= guestDraftOwner(sameVisit);
-        if (checkOwner()) setDraft(session);
+      if (abort.signal.aborted || window.location.hash || window.location.search) return;
+      if (fresh || (returningGuest && !document.hidden)) {
+        draftOwner.current ??= fresh ? guestDraftOwner(sameVisit) : original;
+        if (checkOwner()) {
+          readLocale();
+          setDraft(session);
+        }
       }
     }, retry => {
-      if (emptyGuest && fresh && !abort.signal.aborted) setRetryList(() => retry);
+      if (emptyGuest && draftOwner.current && !abort.signal.aborted) setRetryList(() => retry);
     }).then(snapshot => {
       if (abort.signal.aborted || !checkOwner()) return;
       if (snapshot.session?.signedOut) { window.location.replace("/signed-out"); return; }
       if (draftOwner.current && !emptyGuest) { setOwnerLost(true); return; }
-      try { if (localStorage.getItem("pi-locale") === "en") setLocale("en"); }
-      catch { /* Storage may be blocked. */ }
+      readLocale();
       // Another tab may have changed the workspace while the list was in
       // flight. Do not transfer a draft or submit it into that workspace.
       if (emptyGuest && !snapshot.data.spaces.length && !snapshot.data.deletedSpaces?.length) {
@@ -253,7 +265,7 @@ export function WorkspaceEntry() {
   return <WorkspaceWelcome locale={hold ? "zh" : locale} session={hold ? null : draft ?? start?.session ?? null} returnHash={returnHash}
     waiting={waiting ? failed && !hold ? "failed" : "loading" : undefined} checkOwner={checkOwner}
     accessCheck={draft ? start ? "changed" : failed ? "failed" : "pending" : undefined}
-    emptyGuest={!!start && !!draftOwner.current && !draft && start.data.modelConfigured === false &&
+    emptyGuest={!!start && !!draftOwner.current && !draft && !start.data.spaces.length && start.data.modelConfigured === false &&
       start.data.deletedSpaces?.length === 0 && start.data.deletionAvailable === true}
     retryList={retryList && (() => { if (checkOwner()) retryList(); })}
     retryAccess={() => { setFailed(false); setAttempt(value => value + 1); }}

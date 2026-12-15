@@ -23,6 +23,7 @@ async function prepare(context,page,changes={}) {
     }
     if(pathname==='/api/spaces'&&req.method()==='GET'){
       lists++;
+      if(changes.list)return changes.list(r);
       return r.fulfill({json:{...empty,...changes.data}});
     }
     writes++;
@@ -524,4 +525,49 @@ test('a retry never transfers a draft edited in the source page after the click'
   await expect(second(target)).toHaveValue('');
   await expect(second(page)).toHaveValue('点击后改写');
   expect(state().writes).toBe(0);
+});
+
+for (const action of ['copy','edited','cleared','other space','failed']) test('a replacement with a delayed list protects both drafts on '+action,async({page,context})=>{
+  const hold=Promise.withResolvers();
+  const state=await prepare(context,page,{list:async r=>{
+    await hold.promise;
+    if(action==='failed')return r.fulfill({status:403,json:{error:'unavailable'}});
+    const spaces=action==='other space'?[{id:'another-space',name:'别处已建'}]:[];
+    return r.fulfill({json:{...empty,spaces}});
+  }});
+  const next=context.waitForEvent('page');
+  await again(page).click();
+  const target=await next;
+  const create=target.locator('#pi-create-space button[type=submit]');
+  try{
+    await expect(first(target)).toBeEditable();
+    await expect.poll(()=>state().lists).toBe(1);
+    await expect(create).toBeDisabled();
+    // The original window checks for a destination every 250 ms. A pending
+    // guest form can be visible for many such checks before the list arrives.
+    await page.waitForTimeout(950);
+    await expect(first(target)).toHaveValue('');
+    await expect(second(target)).toHaveValue('');
+    if(action==='edited'||action==='cleared'){
+      await second(target).fill('这里只保留我自己写的');
+      if(action==='cleared')await second(target).fill('');
+      await second(target).blur();
+    }
+    expect(state().writes).toBe(0);
+  } finally {hold.resolve()}
+  if(action==='copy'){
+    await expect(first(target)).toHaveValue(name,{timeout:7500});
+    await expect(second(target)).toHaveValue(topic);
+    await expect(create).toBeEnabled();
+    await expect(page.getByText(/文字已带入新页/)).toBeVisible();
+  }else{
+    if(action==='failed'||action==='other space')await expect(target.getByRole('alert')).toBeVisible();
+    else await expect(target.getByRole('button',{name:'恢复工作区',exact:true})).toBeEnabled();
+    await expect(page.getByText(/未带入文字/)).toBeVisible();
+    await expect(first(target)).toHaveValue('');
+    await expect(second(target)).toHaveValue(action==='edited'?'这里只保留我自己写的':'');
+  }
+  await expect(first(page)).toHaveValue(name);
+  await expect(second(page)).toHaveValue(topic);
+  expect(state()).toEqual({checks:2,lists:1,writes:0,navigations:['/','/']});
 });

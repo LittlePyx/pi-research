@@ -10,7 +10,7 @@ import { observationConflict } from "./discovery/observation-source.ts";
 import { findingRequirement, nullFindingGuard } from "./discovery/null-finding.ts";
 import { supportsApproximation } from "./discovery/approximation-result.ts";
 import { citedBlockProof } from "./discovery/algorithm-proof.ts";
-import { directMeasurementGaps } from "./direct-measurement.ts";
+import { prepareDirectMeasurement } from "./direct-measurement.ts";
 import { comparisonOfInterest, currentClaim, established, sentences, usesMethod, opposingHemisphere, proxyIsInput, reconstructionOutcome } from "./discovery/statement-context.ts";
 import { citationContext } from "./discovery/citation-context.ts";
 import { storageApparatus, storageParameterValue } from "./discovery/storage-frequency.ts";
@@ -209,11 +209,20 @@ function boundQuotations(condition:CheckedCondition, units:EvidenceUnit[]) {
 
 // Apply the same tests to the whole request and to each numbered
 // condition. One condition can legitimately need several excerpts.
-function evidenceGaps(scope:string,checks:CheckedCondition[],units:EvidenceUnit[],all:string,criterion?:string) {
-  const failures:string[]=[];
+function planGaps(scope:string,criterion?:string) {
   const positive=criterion || scope;
+  const climate=/重建|reconstruct/iu.test(scope);
+  return {scope,positive,criterion,shared:sharedCacheScope(scope),climate,
+    summer:climate ? requestedSummer(positive) : "",
+    minimum:climate ? requiredReconstructionYears(positive) : 0,
+    measurementGaps:prepareDirectMeasurement(positive)};
+}
+
+function evidenceGaps(plan:ReturnType<typeof planGaps>,checks:CheckedCondition[],units:EvidenceUnit[],all:string) {
+  const failures:string[]=[];
+  const {scope,positive,criterion,shared,summer,minimum,measurementGaps}=plan;
   const citations=checks.flatMap(c=>[c,...(c.additionalEvidence || [])]);
-  const excerpts=sharedCacheScope(scope) ? deliveryExcerpts(citations,units) : citations.map(c=>citedSentence(c,units));
+  const excerpts=shared ? deliveryExcerpts(citations,units) : citations.map(c=>citedSentence(c,units));
   const facts=comparableScopeText([...new Set(excerpts)].join(". "));
   if (missingMatrixGuarantee(positive,facts)) failures.push("Missing evidence for the requested matrix factorization or deterministic algorithm");
   if (missingDeliveryBound(positive,()=>deliveryClaims(facts).filter(reportsDeliveryResult))) failures.push("Missing a bound on the requested side of the delivery problem");
@@ -227,9 +236,7 @@ function evidenceGaps(scope:string,checks:CheckedCondition[],units:EvidenceUnit[
       failures.push("No evidence for randomized block iteration");
     if (!supportsApproximation(positive,sentences(facts).filter(established),linked?.rate)) failures.push("Missing a demonstrated relative error bound or convergence result");
   }
-  const minimum=requiredReconstructionYears(positive);
-  const summer=requestedSummer(positive);
-  if (/重建|reconstruct/iu.test(scope)) {
+  if (plan.climate) {
     const width=/树轮宽度|ring[- ]width/iu.test(positive), density=/木材密度|晚材密度|wood density/iu.test(positive);
     const evidence=sentences(facts).filter(s=>usesMethod(s)&&reconstructionOutcome(s));
     if (opposingHemisphere(positive,evidence)) failures.push("The reconstruction covers a different hemisphere");
@@ -258,8 +265,8 @@ function evidenceGaps(scope:string,checks:CheckedCondition[],units:EvidenceUnit[
     });
     if (!supportsCavityExperiment(scope,facts,all,frequency,criterion)) failures.push("Missing a measured comparison after physical error correction");
   }
-  if (sharedCacheScope(scope) && !supportsSharedDelivery(facts,criterion)) failures.push("Missing a shared-link worst-case delivery guarantee");
-  failures.push(...directMeasurementGaps(positive,facts,all));
+  if (shared && !supportsSharedDelivery(facts,criterion)) failures.push("Missing a shared-link worst-case delivery guarantee");
+  failures.push(...measurementGaps(facts,all));
   return failures;
 }
 
@@ -284,10 +291,12 @@ export function prepareScopeEvidence(scope:string,question=false) {
   const positive=clauses.length ? comparableScopeText(focus) : "";
   const excludedSide=clauses.map(excludedBoundOnly).find(Boolean);
   const needsBound=(excludedSide || requestsBoundResult(focus)) && (requestedBound(focus) || requestsBothBounds(focus));
+  const overall=positive ? planGaps(positive) : undefined;
   const requests=clauses.map(clause=>{
     const requested=positiveResearchScope(clause);
+    const criterion=clauses.length>1 ? comparableScopeText(requested) : "";
     return {clause,requested,excluded:excludedBoundOnly(clause),finding:findingRequirement(requested),
-      comparable:clauses.length>1 ? comparableScopeText(requested) : ""} as const;
+      plan:criterion ? planGaps(positive,criterion) : undefined} as const;
   });
   function check(data:unknown,units:EvidenceUnit[],title="") {
     const checks=Array.isArray(data)?data:[];
@@ -329,12 +338,12 @@ export function prepareScopeEvidence(scope:string,question=false) {
       if (reversesFinding(finding, excerpts))
         failures.push("Criterion "+condition.criterion+": the cited result does not establish the requested detection or non-detection");
     }
-    if (positive) failures.push(...evidenceGaps(positive,accepted,units,all));
+    if (overall) failures.push(...evidenceGaps(overall,accepted,units,all));
     if (clauses.length>1 && !failures.length) {
       for (const check of accepted) {
-        const clause=requests[check.criterion-1].comparable;
+        const clause=requests[check.criterion-1].plan;
         if (!clause) continue; // Exclusions still need their own verified quotations.
-        const gaps=evidenceGaps(positive,[check],units,all,clause);
+        const gaps=evidenceGaps(clause,[check],units,all);
         for (const gap of gaps) failures.push("Criterion "+check.criterion+": "+gap);
       }
     }

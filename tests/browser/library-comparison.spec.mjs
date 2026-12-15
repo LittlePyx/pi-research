@@ -763,6 +763,96 @@ test('task entries preserve local comparison drafts, distinguish saved records a
   expect((await (await request.get(controls+'/counts')).json()).draft).toBe(1);
 });
 
+test('a delayed comparison bar keeps the same paper under the pointer',async({page,hasTouch,browserName})=>{
+  const arrived=Promise.withResolvers(),ready=Promise.withResolvers();
+  await page.route(/\/route-selection-bar-[\w-]+\.js(?:\?.*)?$/,async route=>{
+    arrived.resolve();
+    await ready.promise;
+    await route.continue().catch(()=>{});
+  });
+  try{
+    await page.goto('/__acceptance/start');
+    await selectLibraryRoute(page,'acceptance-quantum');
+    await arrived.promise;
+    await expect(page.locator('.pi-library-result-count')).toContainText('共 63 篇');
+    const paper=page.getByRole('button').filter({has:page.getByRole('heading',{name:sample.sources[0].title,exact:true})});
+    await expect(paper).toBeVisible();
+    const row=paper.locator('xpath=ancestor::article[1]');
+    // Wait for the preview and any pending tool indicator to be painted.
+    await page.waitForTimeout(650);
+    await paper.scrollIntoViewIfNeeded();
+    const point=await paper.evaluate(button=>{
+      const box=button.getBoundingClientRect();
+      const x=box.x+box.width/2, y=Math.min(box.bottom-14,innerHeight-18);
+      return {x,y,top:box.top,hit:button.contains(document.elementFromPoint(x,y))};
+    });
+    expect(point.hit).toBe(true);
+    const before=await row.evaluate(e=>e.getBoundingClientRect().top);
+    const {x,y}=point;
+    const mobile=hasTouch&&browserName==='chromium'?await page.context().newCDPSession(page):null;
+    if(mobile)await mobile.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    else if(!hasTouch){await page.mouse.move(x,y);await page.mouse.down()}
+    const response=page.waitForResponse(r=>r.url().includes('/route-selection-bar-'));
+    ready.resolve();
+    expect((await response).ok()).toBe(true);
+    await expect(page.locator('#workspace-content > .pi-deferred-surface, .pi-selection-wait')).toHaveCount(0);
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    const after=await row.evaluate(e=>e.getBoundingClientRect().top);
+    const same=await paper.evaluate((button,{x,y})=>button.contains(document.elementFromPoint(x,y)),point);
+    if(mobile){await mobile.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await mobile.detach()}
+    else if(hasTouch)await page.touchscreen.tap(x,y);
+    else await page.mouse.up();
+    expect(Math.abs(after-before),'article top before/after '+before+' / '+after).toBeLessThan(2);
+    expect(same).toBe(true);
+    await expect(page.locator('.pi-paper-reading-guide blockquote').first()).toContainText('optimal success probability is equal to');
+    await page.getByRole('button',{name:'← 论文库',exact:true}).click();
+    await expect(paper).toBeFocused();
+    await expect.poll(async()=>Math.abs(await row.evaluate(e=>e.getBoundingClientRect().top)-before)).toBeLessThan(8);
+  }finally{ready.resolve()}
+});
+
+for (const broken of [false,true]) test('paper selection remains accessible while the comparison bar '+(broken?'fails':'loads'),async({page})=>{
+  const release=Promise.withResolvers();
+  let calls=0;
+  await page.route(/\/route-selection-bar-[\w-]+\.js(?:\?.*)?$/,async request=>{
+    calls++;
+    await release.promise;
+    if(broken)return request.fulfill({status:503,contentType:'text/plain',body:'unavailable'});
+    await request.continue();
+  });
+  const waiting=page.locator('.pi-selection-wait');
+  let before;
+  try {
+    await page.goto('/__acceptance/start');
+    await selectLibraryRoute(page,'acceptance-quantum');
+    await expect(waiting).toHaveText('正在载入比较选材栏…');
+    const item=choose(page,0);
+    await item.check();
+    await expect(item).toBeChecked();
+    await expect(waiting).toHaveCSS('position','fixed');
+    await expect(waiting).toHaveCSS('pointer-events','none');
+    before=await item.evaluate(e=>e.getBoundingClientRect().top);
+    expect(calls).toBe(1);
+  } finally { release.resolve() }
+  const bar=broken?page.getByRole('alert').filter({hasText:'比较选材栏暂未载入'}):tray(page);
+  await expect(bar).toBeVisible();
+  await expect(bar).toHaveCSS('position','fixed');
+  await expect(waiting).toHaveCount(0);
+  await expect(choose(page,0)).toBeChecked();
+  const after=await choose(page,0).evaluate(e=>e.getBoundingClientRect().top);
+  expect(Math.abs(after-before)).toBeLessThan(2);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBe(0);
+  if(broken){
+    await expect(bar).toContainText('未保存的内容');
+    await expect(bar.getByRole('button',{name:'重新加载页面'})).toBeEnabled();
+    await expect(query(page)).toHaveValue('erasure');
+  } else {
+    await expect(bar).toContainText('1/3');
+    await expandTask(page);
+    await expect(bar).toContainText(sample.sources[0].title);
+  }
+});
+
 test('compact library and paper position survive reading refresh, draft recovery and return',async({page},info)=>{
   await page.goto('/__acceptance/start');
   await selectLibraryRoute(page,'acceptance-quantum');

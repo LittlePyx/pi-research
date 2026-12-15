@@ -146,7 +146,7 @@ export const firstVisitScript = `(async () => {
     // first response should not start a second wait before typing is possible.
     // Use the existing response, never fetch a list or post
     // a draft here. These exact two DOM nodes survive client hydration.
-    const draftStyle = document.querySelector('style[data-pi-welcome]');
+    let draftStyle;
     let draft, slow, lost, markup, expired = false;
     const valid = () => !returning && active() && !location.hash && !location.search;
     const reveal = setTimeout(async () => {
@@ -165,6 +165,9 @@ export const firstVisitScript = `(async () => {
           const card = document.getElementById('pi-first-draft');
           if (!card?.querySelector('textarea')) return;
           markup?.disconnect();
+          // Access can finish while the inline style is still in transit.
+          // Capture it with the fields for recovery after a render failure.
+          draftStyle = document.querySelector('style[data-pi-welcome]');
           draft = card;
           draft.hidden = false;
           // A pending module may never fire load or error. Offer the
@@ -232,7 +235,11 @@ export const firstVisitScript = `(async () => {
             if (tab.location.href !== 'about:blank' && tab.location.href !== location.origin + '/') return stop();
             const form = tab.document.getElementById('pi-create-space');
             if (!form) return setTimeout(copy, 250);
-            if (!form.dataset.emptyGuest || tab.localStorage.getItem(key) !== id) return stop();
+            if (tab.localStorage.getItem(key) !== id) return stop();
+            // The replacement may show an editable form before the directory
+            // arrives. Only a verified, untouched destination may receive text.
+            if (form.dataset.checkingGuest === 'true') return setTimeout(copy, 250);
+            if (form.dataset.emptyGuest !== 'true') return stop();
             const [a, b] = form.elements;
             if (!a || !b || a.tagName !== 'INPUT' || b.tagName !== 'TEXTAREA' ||
                 a.readOnly || b.readOnly || !a.getClientRects().length || !b.getClientRects().length ||

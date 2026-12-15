@@ -1,7 +1,7 @@
 import {abstractEvidenceUnits} from "./evidence-verification.ts";
 import {journalSourceDoi, parseScopeSources, scopeSourceUrl} from "./discovery/scope-passages.ts";
 import {prepareScopeEvidence, evidenceCriteria, requiredScopeClauses} from "./recommendation-scope.ts";
-import {publicationBlocked} from "./verified-abstract-claims.ts";
+import {publicationNotice} from "./discovery/publication-notice.ts";
 
 // Both the reader and the library require the same active, confirmed
 // question. A library paper remains visible after its question is removed.
@@ -53,8 +53,12 @@ function locate(c:Citation, units:Unit[], allowOldId:boolean) {
 export function replayQuestion(paper:ReviewSource, plan:ReturnType<typeof prepareScopeEvidence>, signature:string) {
   const {scope:question,criteria}=plan;
   if (!question || !signature || !["verified","revised"].includes(paper.verificationStatus) ||
-      publicationBlocked(paper.title||"",paper.abstractText,paper.verificationJson)) return;
-  const report=JSON.parse(paper.verificationJson);
+      publicationNotice(paper.title||"",paper.abstractText)) return;
+  // Check the stored publication hold and the question against the same
+  // decoded audit. A malformed audit or any hold still blocks the paper.
+  let report;
+  try { report=JSON.parse(paper.verificationJson); }
+  catch { return; }
   const space=report?.scopeEvidence;
   if (space?.passed!==true || space.failures?.length || report.publicationHold!=null && report.publicationHold!==false) return;
   const legacy=report.problemScopeEvidence===undefined;

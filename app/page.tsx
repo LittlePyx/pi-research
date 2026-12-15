@@ -8,8 +8,8 @@ declare const __PI_FIRST_VISIT_SCRIPT__: string;
 export default function Home() {
   return <>
     {/* Keep the first visible page and recovery controls independent of stylesheet downloads. */}
-    <style data-pi-welcome="" dangerouslySetInnerHTML={{__html:welcomeStyle + spacesStyle}}/>
     <script dangerouslySetInnerHTML={{__html:__PI_FIRST_VISIT_SCRIPT__}}/>
+    <style data-pi-welcome="" dangerouslySetInnerHTML={{__html:welcomeStyle + spacesStyle}}/>
     <WorkspaceEntry/>
   </>;
 }

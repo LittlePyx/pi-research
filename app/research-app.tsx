@@ -49,7 +49,7 @@ import "./components/research-memory-sources.css";
 import { type AbstractPaperStatus } from "./components/quality-review-status";
 import { supplementaryReading, fieldBriefReading } from "../lib/supplementary-reading.mjs";
 
-import { FormEvent, type ComponentType, type DOMAttributes, type ReactNode, lazy, Suspense, useEffect, useEffectEvent, useCallback, useMemo, useRef, useState } from "react";
+import { FormEvent, type ComponentProps, type ComponentType, type DOMAttributes, type ReactNode, lazy, Suspense, useEffect, useEffectEvent, useCallback, useMemo, useRef, useState } from "react";
 import { MathText } from "./components/math-text";
 import { InterfaceIcon, type InterfaceIconName } from "./components/interface-icon";
 import type { GraphDeskPaper } from "./components/graph-research-desk";
@@ -130,7 +130,16 @@ function deferredPanel<P extends {locale: Locale}>(load: () => Promise<{default:
 
 const EmailSubscription = deferredPanel(async () => ({ default: (await import("./components/email-subscription")).EmailSubscription }));
 const LibraryComparisonControls = deferredPanel(async () => ({ default: (await import("./components/library-comparison-controls")).LibraryComparisonControls }));
-const RouteSelectionBar = deferredPanel(async () => ({ default: (await import("./components/route-selection-bar")).RouteSelectionBar }));
+const SelectionBar = lazy(async () => ({ default: (await import("./components/route-selection-bar")).RouteSelectionBar }));
+// The tray is fixed or absent. A full-height inline placeholder above the
+// library would move a paper while the reader was pressing its title.
+function RouteSelectionBar(props: ComponentProps<typeof SelectionBar>) {
+  const pending = <span className={props.selection.value.papers.length ? "pi-route-selection-bar pi-selection-wait" : "sr-only pi-selection-wait"}
+    role="status" style={{pointerEvents:"none"}}>{props.locale==="zh" ? "正在载入比较选材栏…" : "Loading the comparison tray…"}</span>;
+  return <WorkspacePanelBoundary locale={props.locale} selectionBar>
+    <Suspense fallback={pending}><SelectionBar {...props}/></Suspense>
+  </WorkspacePanelBoundary>;
+}
 const LearningStageWorkspace = deferredPanel(async () => ({ default: (await import("./components/learning-stage-workspace")).LearningStageWorkspace }));
 const ResearchPreferencesPanel = deferredPanel(async () => ({ default: (await import("./components/research-preferences-panel")).ResearchPreferencesPanel }));
 const ResearchMaintenance = deferredPanel(async () => ({ default: (await import("./components/research-maintenance")).ResearchMaintenance }));

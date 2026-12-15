@@ -13,11 +13,19 @@ export function readingCriteria(paper:{
   doi:string|null; url:string; preprintUrl?:string|null;
 },abstractPreprintUrl?:string):ReadingCriterion[] {
   if (!["verified","revised"].includes(paper.verificationStatus)) return [];
+  try { return projectReadingCriteria(paper,JSON.parse(paper.verificationJson)?.scopeEvidence,abstractPreprintUrl); }
+  catch { return []; }
+}
+
+type CheckedScope = ReturnType<ReturnType<typeof prepareScopeEvidence>["check"]>;
+
+// Use the validated check directly. A round trip through JSON would repeat
+// the same work on every previously recommended paper in the library.
+function projectReadingCriteria(paper:ReviewSource,audit:CheckedScope,abstractPreprintUrl?:string):ReadingCriterion[] {
   const source=abstractPreprintUrl&&abstractPreprintUrl===arxivPublicationUrl(paper.preprintUrl)?abstractPreprintUrl:undefined;
   const abstract=paper.abstractText.replace(/\s+/gu," ").trim();
   const preprint=scopeSourceUrl(paper.url,paper.doi,paper.preprintUrl);
   try {
-    const audit=JSON.parse(paper.verificationJson)?.scopeEvidence;
     if (audit?.passed!==true || !Array.isArray(audit.criteria) || !Array.isArray(audit.checks) ||
         audit.criteria.length!==audit.checks.length || audit.criteria.length>24) return [];
     const results:ReadingCriterion[]=[];
@@ -59,9 +67,7 @@ export function currentQuestionCriteria(paper:QuestionPaper, question:string | R
   try {
     const result=replayQuestion(paper,typeof question==="string"?prepareQuestion(question):question,signature);
     if (!result) return;
-    const criteria=readingCriteria({...paper,verificationJson:JSON.stringify({
-      scopeEvidence:result.checked
-    })},abstractPreprintUrl);
+    const criteria=projectReadingCriteria(paper,result.checked,abstractPreprintUrl);
     if (criteria.length!==result.checked.checks.length) return;
     return {criteria,shared:result.shared,legacy:result.legacy};
   } catch { return; }

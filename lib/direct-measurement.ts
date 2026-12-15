@@ -348,8 +348,18 @@ export function hasGraphTestPassage(scope:string,text:string) {
 }
 
 export function directMeasurementGaps(scope:string,facts:string,abstract:string) {
+ return prepareDirectMeasurement(scope)(facts,abstract);
+}
+
+// Reuse only the question. Each paper still supplies its own proof and
+// abstract and is independently checked for a result and evaluation split.
+export function prepareDirectMeasurement(scope:string) {
  const desired=reportedSignal(fold(scope));
- if(!/σ|sigma|检出|探测到|测得|检测到|detect|训练|unseen|not (?:seen|present|used)/iu.test(desired)&&!asksForHeldOutGraphs(desired))return [];
+ if(!/σ|sigma|检出|探测到|测得|检测到|detect|训练|unseen|not (?:seen|present|used)/iu.test(desired)&&!asksForHeldOutGraphs(desired))return () => [];
+ return (facts:string,abstract:string) => measurementGaps(desired,facts,abstract);
+}
+
+function measurementGaps(desired:string,facts:string,abstract:string) {
  const proof=sentences(facts).filter(s=>!absentResult(s)&&!externalResult(s)), all=sentences(abstract);
  const issues:string[]=[];
  if(!satisfiesSignals(desired,proof,all))

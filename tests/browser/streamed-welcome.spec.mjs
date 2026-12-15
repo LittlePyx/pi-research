@@ -5,12 +5,13 @@ const emptyGuest={mode:"browser",signedIn:false,linked:false,differentWorkspace:
 
 // Stop the actual HTML stream twice. The access response can arrive before
 // either field, and the RSC payload can arrive much later than both fields.
-for(const scenario of ["empty","changed","locked","slow framework","pending"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
+for(const scenario of ["empty","changed","locked","slow framework","late style","pending"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
   const html=await (await page.request.get("/")).text();
   // Pause after the preview script but before the draft. An incomplete
   // welcome must not be mistaken for the fully interactive welcome.
   const pending=scenario==="pending";
   const first=pending ? html.indexOf('</script>',html.indexOf('id="pi-bootstrap-retry"'))+9
+    : scenario==="late style" ? html.indexOf('<style data-pi-welcome')
     : html.indexOf('<main class="pi-workspace-welcome"');
   const end=html.indexOf("</main>",first)+7;
   expect(first).toBeGreaterThan(html.indexOf("pi-anonymous-workspace"));
@@ -97,7 +98,8 @@ for(const scenario of ["empty","changed","locked","slow framework","pending"]) t
     const input=page.locator("#pi-first-draft input"),question=page.locator("#pi-first-draft textarea");
     await question.waitFor({state:"attached"});
     if(slower)expect([framework,modules]).toEqual([1,1]);
-    if(scenario==="empty"||slower){
+    const editable=scenario==="empty"||scenario==="late style"||slower;
+    if(editable){
       await expect(input).toBeVisible();
       await input.fill("空白页测试");
       await question.fill("公开样例\n数学");
@@ -110,7 +112,7 @@ for(const scenario of ["empty","changed","locked","slow framework","pending"]) t
     expect(await page.evaluate(()=>document.readyState)).toBe("loading");
     await expect(page.locator("#pi-create-space")).toHaveCount(0);
     expect({visits,checks,lists,faults}).toEqual({visits:1,checks:1,lists:0,faults:[]});
-    if(scenario!=="empty"&&!slower)return;
+    if(!editable)return;
     tail.resolve();
     await expect(page.locator("#pi-create-space button[type=submit]")).toBeEnabled();
     await expect(page.getByRole("textbox",{name:"空间名称"})).toHaveValue("空白页测试");

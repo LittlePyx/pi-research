@@ -247,7 +247,6 @@ export function nullFindingGuard(document:string) {
         (outcomes[target.kind]===eclipse && /(?:且|并|还)(?:要求|需)?(?:给出|报告|测得).{0,14}上限|\band (?:also )?(?:give|set|report|provide)\w* (?:an? )?upper limit/iu.test(target.clause) &&
          !evidence.some(text => measuredLimit(text,target.sample))))) return true;
     if (!requested.length) return false;
-    const all = full ??= findings(document);
     return requested.some(target => {
       const same = (item:Finding) => item.kind === target.kind && (!target.name || sameSubject(item.name,target.name));
       const citesSubject = (item:Finding) => !target.sample || item.sample === target.sample;
@@ -259,6 +258,7 @@ export function nullFindingGuard(document:string) {
       // A study may report a detection and a null result for different samples.
       if (linked.some(items => affirmed(items) && !denied(items))) return false;
       if (linked.some(denied)) return true;
+      const all = full ??= findings(document);
       return denied(all) && (Boolean(target.name) || !affirmed(all));
     });
   };
