@@ -221,3 +221,14 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
     </section>}
   </>;
 }
+
+// Both tabs are part of this module. Reuse one lazy component so changing
+// tabs cannot suspend a second time for code already in memory. Each child
+// still reads its own authorized record and cancels it on unmount.
+type PanelProps =
+  | ({panel:"reading"} & Parameters<typeof PaperReadingContent>[0])
+  | ({panel:"source"} & Parameters<typeof PaperEvidenceCitation>[0]);
+
+export default function PaperReadingPanel(props:PanelProps) {
+  return props.panel==="reading" ? <PaperReadingContent {...props}/> : <PaperEvidenceCitation {...props}/>;
+}

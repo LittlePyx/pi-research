@@ -100,9 +100,9 @@ test("library and paper detail keep reading primary while management and audit s
   assert.match(toolbar, /PaperPanelNavigation[\s\S]*v2-paper-primary-actions/);
   assert.match(toolbar, /<details className="v2-paper-more-actions"(?=[\s>])/);
   assert.doesNotMatch(paperHead, /askAboutMonitorPaper/);
-  assert.match(paperDetail, /论文速览[\s\S]*pi-reading-brief[\s\S]*阅读要点[\s\S]*适用边界[\s\S]*PaperReadingContent/);
+  assert.match(paperDetail, /论文速览[\s\S]*pi-reading-brief[\s\S]*阅读要点[\s\S]*适用边界[\s\S]*PaperReadingPanel panel="reading"/);
   assert.doesNotMatch(paperDetail, /pi-reading-source-note|v2-paper-analysis|为什么值得读/);
-  assert.match(paperDetail, /paperPanel==="record"[\s\S]*推荐依据[\s\S]*PaperEvidenceCitation/);
+  assert.match(paperDetail, /paperPanel==="record"[\s\S]*推荐依据[\s\S]*PaperReadingPanel panel="source"/);
   assert.doesNotMatch(paperDetail, /<h2>\{isRecommendationQualityStage/);
   assert.match(paperDetail, /<PaperPanelNavigation/);
   for(const panel of ['reading','notes'])assert.ok(paperDetail.includes(`hidden={paperPanel!=="${panel}"}`));

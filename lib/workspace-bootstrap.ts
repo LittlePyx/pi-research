@@ -98,7 +98,8 @@ export const workspaceBootstrap = `(() => {
           heading.querySelector('[role=status] p').textContent = typed
             ? '文字还在本页，尚未提交。' : '部分页面文件未载入，请检查网络后刷新。';
           slow.querySelector('p').textContent = typed
-            ? '刷新会清空本页文字，请先复制要保留的内容。' : '刷新后会重新核对当前工作区。';
+            ? '如需从头开始，请先复制要保留的文字。' : '刷新后会重新核对当前工作区。';
+          if (typed) button.textContent = '放弃输入并刷新';
           reveal(slow, 0);
         }
         if (typed) window.__piFirstVisit?.offerRetry?.();

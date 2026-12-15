@@ -30,15 +30,19 @@ const firstVisitScript = `(async () => {
         };
         const loaded = () => finish(true);
         const failed = () => finish(false);
+        const arrived = r => r?.decodedBodySize > 0 && (r.responseStatus === undefined || r.responseStatus === 200);
         const inspect = () => {
-          if (document.readyState === 'loading' || performance.getEntriesByName(boot.src, 'resource').length) return;
+          // WebKit may postpone a module's load event until the last
+          // bytes of the document, even when every entry has downloaded.
+          const runtime = performance.getEntriesByName(boot.src, 'resource').at(-1);
+          if (document.readyState === 'loading' ? !arrived(runtime) : runtime) return;
           const urls = new Set([...document.querySelectorAll('script[type="module"][src],link[rel="modulepreload"]')]
             .map(node => node.src || node.href).filter(url => url && url !== boot.src &&
               url.startsWith(location.origin + '/_next/static/chunks/') && new URL(url).pathname.endsWith('.js')));
           if (urls.size < 2) return;
           for (const url of urls) {
             const r = performance.getEntriesByName(url, 'resource').at(-1);
-            if (!(r?.decodedBodySize > 0) || (r.responseStatus !== undefined && r.responseStatus !== 200)) return;
+            if (!arrived(r)) return;
           }
           loaded();
         };
@@ -85,7 +89,7 @@ const firstVisitScript = `(async () => {
     // Use the existing response, never fetch a list or post
     // a draft here. These exact two DOM nodes survive client hydration.
     const draftStyle = document.querySelector('style[data-pi-welcome]');
-    let draft, slow, lost, expired = false;
+    let draft, slow, lost, markup, expired = false;
     const valid = () => active() && !location.hash && !location.search;
     const reveal = setTimeout(async () => {
       const pending = () => window.__piFirstVisit === visit && valid() && !document.hidden &&
@@ -96,8 +100,14 @@ const firstVisitScript = `(async () => {
         const s = await result.clone().json();
         if (!pending() || !s || s.mode !== 'browser' || s.signedOut || s.signedIn !== false ||
             s.linked !== false || s.differentWorkspace !== false || s.canReturnToBrowser || s.spaceCount !== 0) return;
-        draft = document.getElementById('pi-first-draft');
-        if (draft) {
+        // The access response can beat the two fields in a streamed
+        // document. Only wait for their markup, never for hydration.
+        const show = () => {
+          if (!pending() || expired) { markup?.disconnect(); return; }
+          const card = document.getElementById('pi-first-draft');
+          if (!card?.querySelector('textarea')) return;
+          markup?.disconnect();
+          draft = card;
           draft.hidden = false;
           // A pending module may never fire load or error. Offer the
           // existing, user-initiated handoff without interrupting typing.
@@ -105,7 +115,11 @@ const firstVisitScript = `(async () => {
             draft.addEventListener('input', checkDelay);
             checkDelay();
           }, Math.max(2000, 8000 - performance.now()));
-        }
+        };
+        if (document.readyState === 'loading' && !document.querySelector('#pi-first-draft textarea')) {
+          markup = new MutationObserver(show);
+          markup.observe(document, {childList: true, subtree: true});
+        } else show();
       } catch { /* The regular access check and retry logic own all failures. */ }
     }, Math.max(0, 300 - performance.now()));
     // Only an explicit click can open a replacement. Nothing is written
@@ -179,6 +193,7 @@ const firstVisitScript = `(async () => {
       };
     };
     const remove = () => {
+      markup?.disconnect();
       clearTimeout(slow);
       draft?.removeEventListener('input', checkDelay);
       clearTimeout(reveal);

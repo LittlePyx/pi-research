@@ -159,7 +159,16 @@ test('a missing startup chunk preserves multiline text only in a newly verified 
   const state=await prepare(context,page);
   await expect(again(page)).toBeInViewport();
   await expect(again(page)).toHaveCSS('background-color','rgb(40, 80, 121)');
-  await expect(page.locator('#pi-bootstrap-retry')).not.toHaveCSS('background-color','rgb(40, 80, 121)');
+  const discard=page.getByRole('button',{name:'放弃输入并刷新',exact:true});
+  await expect(discard).toHaveAttribute('id','pi-bootstrap-retry');
+  await expect(discard).not.toHaveCSS('background-color','rgb(40, 80, 121)');
+  const confirm=page.waitForEvent('dialog').then(async dialog=>{
+    const message=dialog.message();await dialog.dismiss();return message;
+  });
+  await discard.click();
+  expect(await confirm).toMatch(/清空/);
+  await expect(first(page)).toHaveValue(name);
+  await expect(second(page)).toHaveValue(topic);
   const next=context.waitForEvent('page');
   await again(page).click();
   const target=await next;

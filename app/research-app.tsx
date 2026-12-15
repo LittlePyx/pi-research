@@ -146,8 +146,7 @@ const AnswerMarkdown = lazy(() => import("./components/answer-markdown").then(mo
 const GraphResearchDesk = lazy(() => import("./components/graph-research-desk").then(module => ({ default: module.GraphResearchDesk })));
 const LibraryExplorer = lazy(() => import("./components/library-explorer").then(module => ({ default: module.LibraryExplorer })));
 const SynthesisReading = lazy(() => import("./components/synthesis-reading").then(module => ({ default: module.SynthesisReading })));
-const PaperReadingContent = lazy(() => import("./components/paper-reading-content").then(module => ({ default: module.PaperReadingContent })));
-const PaperEvidenceCitation = lazy(() => import("./components/paper-reading-content").then(module => ({ default: module.PaperEvidenceCitation })));
+const PaperReadingPanel = lazy(() => import("./components/paper-reading-content"));
 const ReadingCalendar = lazy(() => import("./components/reading-calendar").then(module => ({ default: module.ReadingCalendar })));
 const ResearchEntry = lazy(() => import("./components/research-entry").then(module => ({ default: module.ResearchEntry })));
 const ResearchLeads = lazy(() => import("./components/research-leads").then(module => ({ default: module.ResearchLeads })));
@@ -6871,7 +6870,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                       <h2>{locale==="zh"?"已保存的摘要":"Saved abstract"}</h2>
                       <p><MathText>{selectedMonitorPaper.savedAbstract}</MathText></p>
                     </section> : undefined}>
-                    <PaperReadingContent savedAbstract={selectedMonitorPaper.savedAbstract} figureTarget={importedPaper?"pi-import-figures":undefined} showReview={false} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} stage={selectedMonitorPaper.qualityStage} reason={selectedMonitorPaper.screeningReason} onReviewStage={updateOpenedPaperReviewStage} onReviewUpdated={demo ? undefined : refreshOpenedPaperReview} />
+                    <PaperReadingPanel panel="reading" savedAbstract={selectedMonitorPaper.savedAbstract} figureTarget={importedPaper?"pi-import-figures":undefined} showReview={false} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} stage={selectedMonitorPaper.qualityStage} reason={selectedMonitorPaper.screeningReason} onReviewStage={updateOpenedPaperReviewStage} onReviewUpdated={demo ? undefined : refreshOpenedPaperReview} />
                   </DeferredWorkspacePanel>
                 </div>}
                 {!showFigureFirst && readerFigure}
@@ -6897,8 +6896,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                   </details>}
                   {demo&&selectedMonitorPaper.demoReadingContext&&<RecommendationMemoryLink locale={locale} example={selectedMonitorPaper.demoReadingContext} onPaper={id=>void openRoutePaper(id,"memory")} onMemory={()=>void openRecommendationMemory()}/>}
                 </section>}
-                <DeferredWorkspacePanel locale={locale}>
-                  <PaperEvidenceCitation key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale}
+                <DeferredWorkspacePanel locale={locale} loadingLabel={locale==="zh"?"正在读取原文依据…":"Loading source evidence…"}>
+                  <PaperReadingPanel panel="source" key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale}
                     originalUrl={paperSourceUrl} figureLink={paperFigureSource?.linkedFigures?.[0]||paperFigureSource?.figure||undefined}/>
                 </DeferredWorkspacePanel>
                 <details className="pi-paper-evidence-details">
