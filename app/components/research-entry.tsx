@@ -11,7 +11,7 @@ import {editorialFullText} from '../../lib/paper-source-identity';
 import type {LivePaper} from '../../lib/live-recommendations';
 import type {TaskBriefView} from '../../lib/task-brief';
 import {emptyReviewSummary} from '../../lib/discovery/review-summary';
-import {TaskBriefEvidence} from './task-brief-evidence';
+import {prepareBriefEvidence,TaskBriefEvidence} from './brief-evidence-panel';
 import {publishedBriefReading,taskBriefReading} from '../../lib/task-brief-presentation.mjs';
 import {ProblemDiscovery} from './problem-discovery';
 import {ResearchBulletin} from './research-bulletin';
@@ -138,6 +138,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
  const canAddQuestion=mode==='home'&&Boolean(result)&&!readError&&!goal;
  const inactive=Boolean(goal&&(goal.status!=='active'||goal.monitoringStatus!=='active'));
  const currentBrief=published?taskBrief:result&&taskBrief&&(!demo||!goal||goal.trackId)&&(taskBrief.scope.problemId||'')===(goal?.id||'')?taskBrief:null;
+ useEffect(()=>{if(currentBrief)prepareBriefEvidence()},[currentBrief]);
  const evidencePaperId=evidenceRequest.snapshotId===currentBrief?.snapshotId?evidenceRequest.paperId:'';
  const showEvidence=(paperId:string)=>{
   if(currentBrief)setEvidenceRequest(current=>({paperId:evidencePaperId===paperId?'':paperId,snapshotId:currentBrief.snapshotId,nonce:current.nonce+1}));

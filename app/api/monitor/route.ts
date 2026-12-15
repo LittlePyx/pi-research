@@ -5657,15 +5657,19 @@ export async function libraryExportRows(database:D1Database,spaceId:string,after
 }
 
 async function readState(database: D1Database, space: SpaceRow, extra: Record<string, unknown> = {}, focusPaperId: string | null = null) {
-  const preference = await ensurePreference(database, space);
-  const [dailyReview, restricted] = await Promise.all([
-    readDailyReviewProgress(database, space.id, Date.now()),
+  // These reads depend on the authorized space, not on each other. The
+  // reporting queries below still wait for the preference update, publication
+  // holds and missing abstracts before counting or showing any papers.
+  const reportTime = new Date();
+  const [preference, dailyReview, restricted, abstractDetails, automationCounters] = await Promise.all([
+    ensurePreference(database, space),
+    readDailyReviewProgress(database, space.id, reportTime.getTime()),
     restrictedLibraryIds(database, space.id),
+    database.prepare(qualityAbstractDetailsSql(activeResearchRouteSupplyPredicate("p")))
+      .bind(space.id, MONITOR_REVIEW_PIPELINE_RELEASED_AT, MONITOR_REVIEW_PIPELINE_RELEASED_AT)
+      .all<{ id: string; title: string; status: string; attempted_json: string; retry_at: number; updated_at: string | null }>(),
+    readAutomationCounters(database, space.id),
   ]);
-  const abstractDetails = await database.prepare(qualityAbstractDetailsSql(activeResearchRouteSupplyPredicate("p")))
-    .bind(space.id, MONITOR_REVIEW_PIPELINE_RELEASED_AT, MONITOR_REVIEW_PIPELINE_RELEASED_AT)
-    .all<{ id: string; title: string; status: string; attempted_json: string; retry_at: number; updated_at: string | null }>();
-  const reportTime=new Date();
   const reportDay=shanghaiDateKey(reportTime),weekStart=isoDate(dateBefore(reportTime,6)),fortnightStart=isoDate(dateBefore(reportTime,13));
   const [qualityQueue, run, papers, known, job, coverage, queryPlanRow, preferenceSignals, mapChanges, recentTrackActivity, inferredMapChanges, feedbackMetrics, sourcePerformance, trackPerformance, acceptedAuthorRows, readingCounts, dailyScanRows, dailyUsageRows, horizonRows, ledgerRows, readingMemoryRows, feedbackReasonRows, tierRows, dailyBriefRow, weeklyReviewRow, notificationRows, pilotJobMetrics, pilotWrongType, acceptedCostMetrics, reliabilityJobs, reliabilitySources, reliabilityCalibration, reliabilityStages] = await Promise.all([
     database.prepare(qualityQueueCountsSql(activeResearchRouteSupplyPredicate("p")))
@@ -5916,7 +5920,6 @@ async function readState(database: D1Database, space: SpaceRow, extra: Record<st
        ORDER BY created_at DESC LIMIT 300`,
     ).bind(space.id).all<{ stage: string; outcome: string; duration_ms: number }>(),
   ]);
-  const automationCounters = await readAutomationCounters(database, space.id);
   const now = Date.now();
   const currentPapers = papers.results.map(currentPaperReview);
   const duePapers = currentPapers

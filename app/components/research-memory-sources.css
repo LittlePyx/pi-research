@@ -1,9 +1,3 @@
-.pi-memory-focus { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 30px; padding: 24px 0; border-top: 1px solid #d7ddda; border-bottom: 1px solid #d7ddda; }
-.pi-memory-focus > div > span { color: #617469; font-size: 12px; font-weight: 600; }
-.pi-memory-focus h2 { font-size: 23px; line-height: 1.5; margin: 8px 0; }
-.pi-memory-focus p { max-width: 850px; font-size: 15px; line-height: 1.8; margin: 8px 0; color: #4a5650; }
-.pi-memory-focus small { font-size: 12px; color: #647067; }
-.pi-memory-focus-actions { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 10px; }
 .pi-memory-focus-actions button, .pi-memory-notebook button, .pi-source-suggestions button, .pi-memory-preferences button { cursor: pointer; border: 1px solid #cdd7d0; border-radius: 3px; background: #fff; color: #365946; padding: 9px 13px; font-size: 13px; line-height: 1.5; }
 .pi-memory-notebook { margin: 32px 0; }
 .pi-memory-notebook > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
@@ -34,10 +28,6 @@
 .pi-memory-notebook button:disabled { opacity: .45; cursor: default; }
 .pi-memory-preferences { border-top: 1px solid #d7ddda; padding: 20px 0; }
 .pi-memory-preferences > summary { cursor: pointer; color: #3c5847; font-size: 16px; font-weight: 600; }
-.pi-memory-preferences .v2-layered-memory { margin: 15px 0 0; }
-.pi-memory-preferences .v2-layered-memory article > div { flex: 1; }
-.pi-memory-preferences .v2-layered-memory article button { width: auto; height: auto; flex: none; }
-.pi-memory-preferences .v2-layered-memory article summary { cursor: pointer; color: #627268; font-size: 12px; margin-top: 8px; }
 .pi-source-suggestions { border: 1px solid #d5dfd8; padding: 20px; margin: 18px 0; background: #f7f9f6; }
 .pi-source-suggestions > header { display: flex; justify-content: space-between; gap: 15px; align-items: flex-start; }
 .pi-source-suggestions > header span { font-size: 11px; color: #576d5e; }
@@ -56,9 +46,6 @@
 .pi-source-suggestions article details button { display: block; border: 0; padding: 8px 0; text-align: left; }
 .pi-source-suggestions > small { font-size: 11px; line-height: 1.7; display: block; color: #687469; margin-top: 12px; }
 @media (max-width: 720px) {
-  .pi-memory-focus { grid-template-columns: 1fr; gap: 16px; }
-  .pi-memory-focus-actions { flex-direction: row; flex-wrap: wrap; }
   .pi-memory-notebook > header, .pi-source-suggestions > header { flex-direction: column; }
   .pi-source-suggestions { padding: 12px; }
-  .pi-memory-preferences .v2-layered-memory > div { grid-template-columns: 1fr; }
 }

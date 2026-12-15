@@ -4,7 +4,7 @@ import { reviewRefreshSchema } from "../lib/paper-review-refresh";
 import { readingCalendarBootstrapSql } from "../lib/reading-calendar";
 import { env } from "cloudflare:workers";
 import {accountCookie, platformUser, anonymousWorkspaceId} from '../lib/workspace-identity';
-import { schemaInitializer } from "../lib/schema-initialization";
+import { schemaInitializer, schemaSequence } from "../lib/schema-initialization";
 import { ensureRouteMaintenanceSchema } from "./research-maintenance-schema";
 import { researchWorkbookBootstrapSql, researchGapDiscoveryBootstrapSql, researchMapEvidenceProposalBootstrapSql, researchProblemBootstrapSql, researchRouteRevisionBootstrapSql, researchSynthesisBootstrapSql } from "./schema";
 
@@ -239,11 +239,13 @@ async function ensureResearchGapDiscoveryColumns(database: D1Database) {
   }
 }
 
-const initializeSchema = schemaInitializer(bootstrapSchema);
+const initializeSchema = schemaSequence(
+  schemaInitializer(bootstrapSchema),
+  ensureFigureStorage,
+  ensureRouteMaintenanceSchema,
+);
 export async function ensureSchema(database = getDatabase()) {
   await initializeSchema(database);
-  await ensureFigureStorage(database);
-  await ensureRouteMaintenanceSchema(database);
 }
 
 async function bootstrapSchema(database: D1Database) {

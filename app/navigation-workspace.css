@@ -33,13 +33,6 @@
 .v2-app.pi-workspace .pi-explorer-scope { display:flex; gap:8px 12px; align-items:center; flex-wrap:wrap; margin-bottom:12px; color:#52647b; font-size:.875rem; }
 .v2-app.pi-workspace .pi-explorer-scope select { min-height:40px; width:min(100%, 26rem); padding:6px 10px; border:1px solid #cbd6e3; border-radius:8px; background:#fff; color:#182a40; font:inherit; }
 .v2-app.pi-workspace :is(.pi-leads-page,.v2-route-workspace) :is(h1,h2,h3,h4) { font-family:var(--font-geist-sans,Arial),sans-serif; }
-.v2-app.pi-workspace .pi-paper-title-link { border:0; padding:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
-.v2-app.pi-workspace .pi-paper-title-link:hover { color:#245dc1; }
-.v2-app.pi-workspace .pi-paper-title-link:focus-visible { outline:2px solid #245dc1; outline-offset:4px; }
-.v2-app.pi-workspace .v2-route-workspace nav.pi-route-navigation { display:flex; flex-wrap:nowrap; gap:28px; overflow-x:auto; border-bottom:1px solid #dce0e5; }
-.v2-app.pi-workspace .v2-route-workspace nav.pi-route-navigation button { white-space:nowrap; }
-.v2-app.pi-workspace .v2-route-workspace nav.pi-route-navigation button { flex:0 0 auto; min-width:0; border:0; border-bottom:2px solid transparent; border-radius:0; padding:14px 0; background:none; }
-.v2-app.pi-workspace .v2-route-workspace nav.pi-route-navigation button.active { border-bottom-color:#245dc1; background:none; }
 .v2-app.pi-workspace .v2-ask-modal .v2-ask-panel { width:min(690px,100%); padding:20px; }
 .v2-app.pi-workspace .v2-ask-modal :is(p,textarea,button,strong,h2,h3) { font-family:var(--font-geist-sans,system-ui),sans-serif; }
 .v2-app.pi-workspace .v2-ask-modal .v2-modal-head { padding:8px 0 20px; }
@@ -50,8 +43,6 @@
 .v2-app.pi-workspace .v2-ask-panel h2 { font:600 24px/1.4 var(--font-geist-sans,Arial),sans-serif; }
 
 @media(max-width:600px) {
- .v2-app.pi-workspace .v2-route-workspace nav.pi-route-navigation { gap:22px; }
- .v2-app.pi-workspace .v2-route-workspace nav.pi-route-navigation button { font-size:13px; }
  .v2-app.pi-workspace .v2-ask-modal .v2-ask-panel { padding:18px; }
 }
 
