@@ -212,37 +212,84 @@ for (const started of [false,true]) {
   });
 }
 
-test('shared links, recovery, exit, blocked storage and remembered visits skip pre-initialization',async({page,context,baseURL})=>{
+const guardedStarts=[
+  ['shared links','/#today?space=kept'],
+  ['access recovery','/?workspace-access=1'],
+  ['remembered identity','/'],
+  ['exit view','/'],
+  ['blocked storage','/'],
+];
+
+async function setGuardedState(page,context,baseURL,kind){
+  if(kind==='remembered identity'){
+    await page.addInitScript(()=>{
+      if(location.pathname==='/')localStorage.setItem('pi-anonymous-workspace','browser-with-existing-identity');
+    });
+  }
+  if(kind==='exit view')await context.addCookies([{url:baseURL,name:'pi_workspace_view',value:'new-browser'}]);
+  if(kind==='blocked storage')await page.addInitScript(()=>{
+    Object.defineProperty(window,'localStorage',{get(){throw new DOMException('disabled','SecurityError')}});
+  });
+}
+
+async function denyAccess(page){
   const calls=[];
   await page.route('**/api/workspace-session',r=>{
     calls.push(r.request().postDataJSON().action);
     return r.fulfill({status:403,json:{error:'Forbidden'}});
   });
-  for(const [i,target] of ['/#today?space=kept','/?workspace-access=1','/','/','/'].entries()){
-    const entry=Promise.withResolvers();
-    const hold=async r=>{await entry.promise;await r.continue()};
-    const script=/\/index-[^/]+\.js$/;
-    if(i)await page.evaluate(()=>localStorage.clear());
-    if(i===2)await page.evaluate(()=>localStorage.setItem('pi-anonymous-workspace','browser-with-existing-identity'));
-    // Leave the previous document before changing its view cookie. A live
-    // workspace correctly replaces the page on an identity change.
-    if(i>=3)await page.goto('about:blank');
-    if(i===3)await context.addCookies([{url:baseURL,name:'pi_workspace_view',value:'new-browser'}]);
-    if(i===4){
-      await context.clearCookies();
-      await page.addInitScript(()=>Object.defineProperty(window,'localStorage',{get(){throw new DOMException('disabled','SecurityError')}}));
-    }
-    await page.route(script,hold);
+  return calls;
+}
+
+// A new context for every case. On repeat navigation WebKit can reuse an
+// already loaded module without reaching a route handler for that script.
+for(const [kind,target] of guardedStarts){
+  test(kind+' skips pre-initialization with the entry held',async({page,context,baseURL})=>{
+    const calls=await denyAccess(page),entry=Promise.withResolvers();
+    let held=0;
+    await setGuardedState(page,context,baseURL,kind);
+    await page.route(/\/index-[^/]+\.js$/,async r=>{
+      held++;
+      await entry.promise;
+      await r.continue();
+    });
     try{
       await page.goto(target,{waitUntil:'commit'});
+      await expect.poll(()=>held).toBe(1);
       await expect(page.locator('.pi-workspace-welcome')).toBeVisible();
-      expect(await page.evaluate(()=>Boolean(window.__piFirstVisit))).toBe(false);
-      expect(calls).toHaveLength(i);
+      expect(await page.evaluate(()=>[Boolean(window.__piFirstVisit),Boolean(window.__piStartupClaimed)])).toEqual([false,false]);
+      expect(calls).toEqual([]);
     }finally{entry.resolve()}
     await expect(page.getByRole('alert')).toContainText('研究空间暂时未能载入');
-    expect(calls).toHaveLength(i+1);
     await page.waitForLoadState('load');
-    await page.unroute(script,hold);
+    expect(calls).toEqual(['initialize']);
+  });
+}
+
+test('shared links, recovery, exit, blocked storage and remembered visits skip pre-initialization on repeat navigation',async({page,context,baseURL})=>{
+  const calls=await denyAccess(page);
+  await page.addInitScript(()=>{
+    const send=window.fetch;
+    window.checkOwners=[];
+    window.fetch=function(input,...args){
+      const path=new URL(input instanceof Request?input.url:input,location.href).pathname;
+      if(path==='/api/workspace-session')window.checkOwners.push(window.__piStartupClaimed===true && !window.__piFirstVisit);
+      return send.call(this,input,...args);
+    };
+  });
+  for(const [i,[kind,target]] of guardedStarts.entries()){
+    // Leave a live document before changing its cookie or identity.
+    if(i)await page.evaluate(()=>localStorage.clear());
+    if(i>=3){
+      await page.goto('about:blank');
+      await context.clearCookies();
+    }
+    if(kind==='remembered identity')await page.evaluate(()=>localStorage.setItem('pi-anonymous-workspace','browser-with-existing-identity'));
+    else await setGuardedState(page,context,baseURL,kind);
+    await page.goto(target);
+    await expect(page.getByRole('alert')).toContainText('研究空间暂时未能载入');
+    expect(await page.evaluate(()=>window.checkOwners),kind).toEqual([true]);
+    expect(calls,kind).toEqual(Array(i+1).fill('initialize'));
   }
 });
 

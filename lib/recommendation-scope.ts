@@ -1,3 +1,4 @@
+import {observationConfidence} from "./discovery/observation-confidence.ts";
 import { missingLifetimeResult } from "./discovery/lifetime-result.ts";
 import { missingMatrixGuarantee, missingDeliveryBound } from "./discovery/result-requirements.ts";
 import { methodConflict } from "./discovery/method-attribution.ts";
@@ -316,6 +317,7 @@ export function prepareScopeEvidence(scope:string,question=false) {
     const all=comparableScopeText(abstract);
     if (principalScopeMatch(focus,title,all)===false) failures.push("Evidence does not establish the requested method and primary outcome");
     const reversesFinding = nullFindingGuard(abstract);
+    const overstates = observationConfidence(abstract);
     for (const condition of accepted) {
       const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
       const {clause,requested,excluded,finding}=requests[condition.criterion-1];
@@ -335,6 +337,8 @@ export function prepareScopeEvidence(scope:string,question=false) {
         failures.push("Criterion "+condition.criterion+": simulated data or a possible measurement cannot establish the requested observation");
       if (measurementConflict(requested, excerpts))
         failures.push("Criterion "+condition.criterion+": the citations do not establish the requested measurement by this study");
+      if (overstates(requested, excerpts))
+        failures.push("Criterion "+condition.criterion+": the observation is explicitly tentative or inconclusive");
       if (reversesFinding(finding, excerpts))
         failures.push("Criterion "+condition.criterion+": the cited result does not establish the requested detection or non-detection");
     }

@@ -7,6 +7,17 @@ const question = page => page.getByRole("textbox", {name:/研究方向/});
 const text = "星团的多波段光谱\n包括红外观测";
 const fresh = {mode:"browser",signedIn:false,linked:false,differentWorkspace:false,spaceCount:0};
 
+// Fields can be editable before the empty directory request starts.
+// Check the first action that actually needs a confirmed empty directory.
+async function expectReadyToContinue(page) {
+  await expect(page.locator("#pi-create-space")).toBeVisible();
+  await input(page).fill("声学分析");
+  await question(page).fill(text);
+  await expect(page.locator("#pi-create-space button[type=submit]")).toBeEnabled();
+  await expect(input(page)).toHaveValue("声学分析");
+  await expect(question(page)).toHaveValue(text);
+}
+
 async function hold(page, {failure=false, session=fresh, second=false, target="/"}={}) {
   const entry = Promise.withResolvers(), companion = Promise.withResolvers(), events = [];
   const state = {visits:0,held:0,checks:0,lists:0,writes:0};
@@ -68,9 +79,8 @@ test("an isolated runtime delay counts time already spent opening the page",asyn
     await expect(input(page)).toBeVisible({timeout:2200});
     expect(state).toEqual({visits:1,held:1,checks:1,lists:0,writes:0});
   } finally {release();await page.clock.resume();}
-  await expect(page.locator("#pi-create-space")).toBeVisible();
-  expect(state.checks).toBe(1);
-  expect(state.lists).toBe(1);
+  await expectReadyToContinue(page);
+  expect(state).toEqual({visits:1,held:1,checks:1,lists:1,writes:0});
 });
 
 test("a lone delayed runtime lets a verified new guest type before loading the list",async({page})=>{
@@ -103,8 +113,8 @@ test("a timer cannot establish a visitor while a second startup file is pending"
     await expect(input(page)).toBeVisible({timeout:4500});
     expect(state).toEqual({visits:1,held:2,checks:1,lists:0,writes:0});
   } finally {other();release();}
-  await expect(page.locator("#pi-create-space")).toBeVisible();
-  expect(state.lists).toBe(1);
+  await expectReadyToContinue(page);
+  expect(state).toEqual({visits:1,held:2,checks:1,lists:1,writes:0});
 });
 
 for(const failure of ["503","empty","syntax"])test("a late runtime failure cannot discard edits or run another initialization - "+failure,async({page})=>{
@@ -133,6 +143,44 @@ test("an existing identity never gets an empty draft from the delayed runtime pa
   expect(state.lists).toBe(0);
 });
 
+test("a failed runtime during the last companion's disconnect grace creates no visitor",async({page})=>{
+  const start=new Date("2026-02-12T12:00:00Z");
+  await page.clock.install({time:start});
+  await page.clock.pauseAt(new Date(start.getTime()+1000));
+  await page.addInitScript(()=>{
+    // The installed clock hides the native time line. Keep only actual
+    // arrivals, recorded on the test clock shared with the grace timer.
+    const resources=[];
+    new PerformanceObserver(list=>{
+      for(const r of list.getEntries()){
+        resources.push({name:r.name,entryType:r.entryType,initiatorType:r.initiatorType,
+          decodedBodySize:r.decodedBodySize,responseStatus:r.responseStatus,responseEnd:performance.now()});
+      }
+    }).observe({type:"resource",buffered:true});
+    performance.getEntriesByName=(name,type)=>resources.filter(r=>r.name===name&&(!type||type===r.entryType));
+    performance.getEntriesByType=type=>type==="navigation"?[{domInteractive:1}]:resources.filter(r=>r.entryType===type);
+  });
+  const {state,release,other}=await hold(page,{second:true,failure:true});
+  try{
+    await expect.poll(()=>state.held).toBe(2);
+    await expect.poll(()=>page.evaluate(()=>document.readyState)).toBe("interactive");
+    await page.clock.runFor(800);
+    other();
+    await expect.poll(()=>page.evaluate(()=>{
+      const urls=[...document.querySelectorAll('script[type="module"][src],link[rel="modulepreload"]')]
+        .map(el=>el.src||el.href).filter(url=>url.includes("/_next/static/chunks/")&&!url.includes("rolldown-runtime-"));
+      return urls.some(url=>url.includes("/framework-")) &&
+        urls.every(url=>performance.getEntriesByName(url,"resource").at(-1)?.decodedBodySize>0);
+    })).toBe(true);
+    await page.clock.runFor(160);
+    release();
+    await expect.poll(()=>page.evaluate(()=>Boolean(window.__piBootFailed))).toBe(true);
+    await page.clock.runFor(180);
+    expect(await page.evaluate(()=>localStorage.getItem("pi-anonymous-workspace"))).toBeNull();
+    expect(state).toEqual({visits:1,held:2,checks:0,lists:0,writes:0});
+  } finally {other();release()}
+});
+
 test("a second delayed runtime after automatic recovery must arrive before a guest can start",async({page})=>{
   await page.addInitScript(()=>sessionStorage.setItem("pi:bootstrap-reload-at",String(Date.now())));
   const {state,release}=await hold(page);
@@ -142,7 +190,7 @@ test("a second delayed runtime after automatic recovery must arrive before a gue
     expect(state).toEqual({visits:1,held:1,checks:0,lists:0,writes:0});
     expect(await page.evaluate(()=>localStorage.getItem("pi-anonymous-workspace"))).toBeNull();
   } finally {release();}
-  await expect(page.locator("#pi-create-space")).toBeVisible();
+  await expectReadyToContinue(page);
   expect(state).toEqual({visits:1,held:1,checks:1,lists:1,writes:0});
 });
 
@@ -157,4 +205,41 @@ test("the delayed runtime path still leaves recovery links alone",async({page})=
   await page.waitForLoadState("load");
   await expect(input(page)).toHaveCount(0);
   expect(state.lists).toBe(0);
+});
+
+test("a disconnected runtime is detected even when another deferred script holds its error event",async({page})=>{
+  const barrier=Promise.withResolvers();
+  let docs=0, blocked=0, scripts=0;
+  const checks=[],lists=[];
+  await page.route(url=>url.pathname==="/",async route=>{
+    if(!route.request().isNavigationRequest() || ++docs!==1)return route.continue();
+    const response=await route.fetch(), html=await response.text();
+    await route.fulfill({response,body:html.replace("<head>",'<head><script defer src="/ordering.js"></script>')});
+  });
+  await page.route("**/ordering.js",async route=>{
+    blocked++;
+    await barrier.promise;
+    await route.fulfill({contentType:"text/javascript",body:"/* released */"}).catch(()=>{});
+  });
+  await page.route(runtime,route=>++scripts===1?route.abort("connectionfailed"):route.continue());
+  page.on("request",req=>{
+    const path=new URL(req.url()).pathname;
+    if(path==="/api/workspace-session")checks.push(docs);
+    if(path==="/api/spaces")lists.push(docs);
+  });
+  try{
+    await page.goto("/",{waitUntil:"commit"});
+    await expect.poll(()=>blocked).toBe(1);
+    // Do not unblock script execution to get the error event. A retry
+    // needs a real failure signal from this request, never a timeout.
+    await expect.poll(()=>docs,{timeout:10000}).toBe(2);
+    await expect(input(page)).toBeVisible();
+    await input(page).fill("恢复后输入");
+    await expect(page.locator('#pi-create-space button[type="submit"]')).toBeEnabled();
+    await expect(input(page)).toHaveValue("恢复后输入");
+    expect(scripts).toBe(2);
+    expect(docs).toBe(2);
+    expect(checks).toEqual([2]);
+    expect(lists).toEqual([2]);
+  }finally{barrier.resolve()}
 });

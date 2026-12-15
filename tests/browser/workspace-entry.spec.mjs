@@ -48,7 +48,12 @@ test('an owned deep link takes priority over the browser default and a foreign l
     const response=await route.fetch(),body=await response.json();
     return route.fulfill({response,json:{...body,spaces:[...body.spaces,{...body.spaces[0],id:own,name:'链接指定的空间'}]}});
   });
+  const opening = page.waitForRequest(req => {
+    const url = new URL(req.url());
+    return req.method() === 'GET' && url.pathname === '/api/monitor' && url.searchParams.get('spaceId') === own;
+  });
   await page.goto('/?acceptance=linked#today?space='+own);
+  await opening;
   await expect(page.locator('.v2-space-switch')).toContainText('链接指定的空间');
   await expect(page.locator('.pi-navigation-notice')).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp('space='+own+'$'));
@@ -1163,4 +1168,67 @@ test('archived evaluation links open the matching published report',async({page}
     await expect(page).toHaveURL(new RegExp('/demo/process\\?view=pilot&version='+version+'$'));
     await expect(page.getByRole('combobox',{name:'运行记录'})).toHaveValue(version);
   }
+});
+
+test('changing the link while the monitor is pending starts no background reads for either space',async({page})=>{
+  const own='acceptance-library', other='acceptance-unavailable-space';
+  await page.request.get('/__acceptance/start',{maxRedirects:0});
+  await page.addInitScript(({own,other})=>{
+    localStorage.setItem('pi-active-space',own);
+    // A request that was already in flight can reach page.route after the URL changes.
+    // Check the actual dispatch inside this document as well.
+    const fetch=window.fetch;
+    window.lateReads=[];window.completedBriefReads=0;
+    window.fetch=function(input){
+      const url=new URL(input instanceof Request?input.url:input,document.baseURI);
+      if(location.hash.includes(other)&&url.pathname.startsWith('/api/'))window.lateReads.push(url.pathname);
+      const response=fetch.apply(this,arguments);
+      if(url.pathname==='/api/task-brief' && url.searchParams.has('archive'))
+          response.then(r=>r.clone().text()).then(()=>window.completedBriefReads++).catch(()=>{});
+      return response;
+    };
+  },{own,other});
+  const held=Promise.withResolvers(), release=Promise.withResolvers();
+  const foreign=[];
+  let pending=false;
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),url=new URL(request.url());
+    if(url.searchParams.get('spaceId')===other||request.postData()?.includes(other))foreign.push(url.pathname);
+    if(!pending&&url.pathname==='/api/monitor'&&request.method()==='GET'&&url.searchParams.get('spaceId')===own){
+      pending=true;
+      held.resolve();
+      await release.promise;
+    }
+    await route.continue().catch(()=>{});
+  });
+  try {
+    await page.goto('/?acceptance=linked#today?space='+own,{waitUntil:'domcontentloaded'});
+    await held.promise;
+    await page.waitForFunction(()=>window.completedBriefReads>0);
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    // A focus event can reach the previous page before the hashchange handler.
+    await page.evaluate(id=>{
+      location.hash='#paper/missing?space='+id;
+      window.dispatchEvent(new Event('focus'));
+    },other);
+    const notice=page.getByRole('alert').filter({hasText:'当前工作区无法访问这个链接'});
+    await expect(notice).toBeVisible();
+    release.resolve();
+    await notice.getByRole('button',{name:'访问与恢复',exact:true}).click();
+    await expect(page.getByRole('link',{name:'登录 ChatGPT',exact:true})).toBeVisible();
+    await expect(page.locator('main.v2-today,.v2-sidebar,.v2-topbar')).toHaveCount(0);
+    expect(await page.evaluate(()=>localStorage.getItem('pi-active-space'))).toBe(own);
+    expect(await page.evaluate(()=>window.lateReads)).toEqual([]);
+    const resumed=page.waitForRequest(req=>{
+      const url=new URL(req.url());
+      return url.pathname==='/api/research-entry'&&url.searchParams.get('spaceId')===own;
+    });
+    await notice.getByRole('button',{name:'返回当前空间'}).click();
+    await expect(page.locator('main.v2-today')).toBeVisible();
+    await resumed;
+    await page.goBack();
+    await expect(notice).toBeVisible();
+    expect(foreign).toEqual([]);
+    expect(await page.evaluate(()=>window.lateReads)).toEqual([]);
+  } finally { release.resolve(); }
 });

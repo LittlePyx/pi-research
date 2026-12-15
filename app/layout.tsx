@@ -1,17 +1,11 @@
 /// <reference types="vite/client" />
 import { WorkspaceExitBoundary } from './components/workspace-exit-boundary';
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist } from "next/font/google";
 import baseStyle from "./base.css?inline";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
-  subsets: ["latin"],
-  preload: false,
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
   subsets: ["latin"],
   preload: false,
 });
@@ -47,7 +41,7 @@ export default function RootLayout({
     <html lang="zh-CN">
       <head><style data-pi-base="" dangerouslySetInnerHTML={{__html:baseStyle}}/></head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
+        className={`${geistSans.variable} antialiased`}
       >
         <WorkspaceExitBoundary />{children}
       </body>

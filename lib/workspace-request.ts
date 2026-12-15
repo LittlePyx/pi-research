@@ -1,3 +1,4 @@
+import {readWorkspaceLocation} from "./workspace-navigation.ts";
 import {workspaceLookup} from "./workspace-lookup.ts";
 
 let currentReads: { controller: AbortController } | undefined;
@@ -33,6 +34,13 @@ export function watchWorkspaceReads() {
   };
 }
 
+// The address changes before React cleans up the previous workspace's effects.
+export function workspaceLinkChanged(spaceId: string) {
+  const hash = typeof window !== "undefined" && window.location.hash;
+  const target = hash && readWorkspaceLocation(hash).space;
+  return Boolean(target && target !== spaceId);
+}
+
 /** Browser-only transport boundary. Demo requests never fall through to the network. */
 export async function workspaceFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   if (typeof window !== "undefined" && window.location.pathname.replace(/\/$/, "") === "/demo") {
@@ -41,9 +49,23 @@ export async function workspaceFetch(input: RequestInfo | URL, init?: RequestIni
     if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     return demoResponse(input, init, new URLSearchParams(window.location.search).get("preview") === "field");
   }
+  // A focus or visibility event can start an older component's read
+  // before the new hash is handled. Check the original GET before a
+  // private continuation is moved into a read-only request body.
+  const reading = (init?.method || "GET").toUpperCase() === "GET";
+  const inPage = reading && typeof input === "string" &&
+    /^\/api\/(?:task-brief|library-thumbnail|workspace-continuation|paper-(?:reading|review-refresh|figure)|research-(?:map|entry|workbook))(?:\?|$)/.test(input);
+  if (currentReads && inPage) {
+    const space = new URLSearchParams(input.slice(input.indexOf("?") + 1)).get("spaceId");
+    if (space && workspaceLinkChanged(space)) throw new DOMException("Aborted", "AbortError");
+  }
   const [url, options] = workspaceLookup(input, init);
-  if (currentReads && typeof url === "string" && (options?.method || "GET").toUpperCase() === "GET" &&
-      /^\/api\/(?:monitor|task-brief|paper-(?:reading|review-refresh|figure))(?:\?|$)/.test(url)) {
+  // A selection lookup sends the research question in the body. Saves
+  // use the plain workbook URL and keep their own lifetime.
+  if (currentReads && typeof url === "string" && (inPage ||
+    reading && /^\/api\/monitor(?:\?|$)/.test(url) ||
+    init?.method?.toUpperCase() === "POST" && url === "/api/research-workbook?lookup=1"
+  )) {
     const page = currentReads.controller.signal;
     page.throwIfAborted();
     const signal = options?.signal ? AbortSignal.any([options.signal, page]) : page;

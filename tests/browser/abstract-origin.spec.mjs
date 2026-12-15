@@ -62,3 +62,46 @@ test('the source tab reuses the open reading module but rechecks access to the s
   await expect(page.getByRole('link',{name:/出处链接/})).toHaveAttribute('href','https://arxiv.org/abs/2501.00005');
   expect(reads).toBe(2);
 });
+
+test('a delayed quotation keeps the bibliographic disclosure under a pointer or tap',async({page,isMobile})=>{
+  if(isMobile)await page.setViewportSize({width:320,height:740});
+  const paper=sample.sources[0];
+  let reads=0;
+  const verified='A statement from a test fixture. '.repeat(8).trim();
+  const first='First view of a saved abstract. '.repeat(11);
+  const wait=Promise.withResolvers();
+  await page.route(url=>url.pathname==='/api/paper-reading',async route=>{
+    if(route.request().method()!=='GET')return route.abort();
+    const initial=++reads===1;
+    if(!initial)await wait.promise;
+    const summary={kind:'source-excerpt',en:verified,zh:verified,sourceUrl:'https://arxiv.org/abs/2501.00005',locatorZh:'出处链接',locatorEn:'Link'};
+    await route.fulfill({json:{paper:{abstractText:first,...(initial?{}:{readingSummary:summary})},recovery:null}});
+  });
+  await page.request.get('/__acceptance/start',{maxRedirects:0});
+  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+  await expect(page.locator('.pi-paper-abstract')).toContainText('First view of a saved abstract.');
+  const record=page.locator('.pi-paper-evidence-details'),control=record.locator('summary');
+  await page.locator('nav.pi-paper-panel-navigation').getByRole('button',{name:'依据',exact:true}).click();
+  try {
+    await expect(page.getByText('正在读取已保存的出处…')).toBeVisible();
+    await control.scrollIntoViewIfNeeded();
+    await expect(control).toBeInViewport();
+    const box=await control.boundingBox(), x=box.x+box.width*.43,y=box.y+box.height/2;
+    expect(await control.evaluate((el,{x,y})=>document.elementFromPoint(x,y)===el,{x,y})).toBeTruthy();
+    if(!isMobile){await page.mouse.move(x,y);await page.mouse.down()}
+    wait.resolve();
+    await expect(page.locator('.pi-paper-evidence-section blockquote')).toHaveText(verified);
+    const current=await control.boundingBox();
+    const stable=await control.evaluate((el,{x,y})=>document.elementFromPoint(x,y)===el,{x,y});
+    if(isMobile)await page.touchscreen.tap(x,y);else await page.mouse.up();
+    expect(stable).toBeTruthy();
+    expect(Math.abs(current.y-box.y)).toBeLessThanOrEqual(1);
+    await expect(record).toHaveAttribute("open","");
+    await expect(record.getByText('评审状态',{exact:true})).toBeVisible();
+    expect(reads).toBe(2);
+    await control.focus();await page.keyboard.press('Space');
+    await expect(record).not.toHaveAttribute('open','');
+    await page.keyboard.press('Enter');await expect(record).toHaveAttribute('open','');
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  } finally {wait.resolve()}
+});

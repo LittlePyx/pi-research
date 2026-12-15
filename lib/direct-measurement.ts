@@ -154,6 +154,16 @@ function reportedSignal(row:string) {
    // Exclude a stellar catalog designation only in a planet context.
    .replace(/\b(atmosphere of|planet|orbiting) [A-Z]{2,7}[- ]\d{3,8} [b-z]\b/gu,'$1 the planet');
 }
+// Used only to distinguish explicit names in adjacent clauses of an
+// observation. A name alone cannot establish a measurement or its strength.
+export function namedSignals(text:string) {
+ const row=reportedSignal(fold(text))
+   .replace(/\bwater\b|(?<!海|污|河|雨|湖|降)水(?!平|分|位|体|面|库)/giu,"H2O")
+   .replace(/\bsul(?:f|ph)ur dioxide\b|二氧化硫/giu,"SO2")
+   .replace(/\bhydrogen sul(?:f|ph)ide\b|硫化氢/giu,"H2S");
+ return new Set(Array.from(row.matchAll(anyFormula),x=>x[0]).filter(isFormula));
+}
+
 // Two independently quantified results can have different certainty.
 // Only set aside the qualifier of a second, distinct target. Keep any
 // shared condition (e.g. both signals were simulated) in force.

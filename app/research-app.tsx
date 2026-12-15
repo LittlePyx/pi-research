@@ -6933,23 +6933,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
 
               </div>
               {paperPanel==="record" && <div className="pi-paper-panel pi-paper-evidence">
-                {(paperWhyRead || paperProblemImpact || paperDecision || paperQuestions.length>0 || paperRouteImpact?.impact) && <section className="pi-paper-evidence-section">
-                  <h2>{selectedMonitorPaper.qualityStage==="recommended" ? (locale==="zh"?"推荐依据":"Why it was selected") : (locale==="zh"?"相关依据":"Relevance")}</h2>
-                  {paperWhyRead&&<p><MathText inline>{paperWhyRead}</MathText></p>}
-                  {(paperProblemImpact||paperDecision)&&<dl>
-                    {paperProblemImpact&&<div><dt>{locale==="zh"?"与研究问题的关系":"Research question"}</dt><dd><MathText inline>{paperProblemImpact}</MathText></dd></div>}
-                    {paperDecision&&<div><dt>{locale==="zh"?"读后核对":"Check after reading"}</dt><dd><MathText inline>{paperDecision}</MathText></dd></div>}
-                  </dl>}
-                  {paperRouteImpact?.impact&&<RouteImpactNote paper={selectedMonitorPaper} locale={locale}/>}
-                  {paperQuestions.length>0&&<details><summary>{locale==="zh"?"后续可查的问题":"Questions to pursue"}</summary>
-                    <ul>{paperQuestions.map(question=><li key={question}><MathText inline>{question}</MathText></li>)}</ul>
-                  </details>}
-                  {demo&&selectedMonitorPaper.demoReadingContext&&<RecommendationMemoryLink locale={locale} example={selectedMonitorPaper.demoReadingContext} onPaper={id=>void openRoutePaper(id,"memory")} onMemory={()=>void openRecommendationMemory()}/>}
-                </section>}
-                <DeferredWorkspacePanel locale={locale} loadingLabel={locale==="zh"?"正在读取原文依据…":"Loading source evidence…"}>
-                  <PaperReadingPanel panel="source" key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale}
-                    originalUrl={paperSourceUrl} figureLink={paperFigureSource?.linkedFigures?.[0]||paperFigureSource?.figure||undefined}/>
-                </DeferredWorkspacePanel>
+                {/* A saved excerpt can arrive during a click. Keep the disclosure above the changing content. */}
                 <details className="pi-paper-evidence-details">
                   <summary>{locale==="zh"?"来源与书目信息":"Discovery and bibliographic details"}</summary>
                   <dl>
@@ -6975,6 +6959,23 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                   </dl>
                   {selectedMonitorPaper.screeningReason&&!selectedMonitorPaper.screeningReason.startsWith("Independent evidence gate withheld")&&selectedMonitorPaper.qualityStage!=="recommended"&&<p><MathText>{selectedMonitorPaper.screeningReason}</MathText></p>}
                 </details>
+                {(paperWhyRead || paperProblemImpact || paperDecision || paperQuestions.length>0 || paperRouteImpact?.impact) && <section className="pi-paper-evidence-section">
+                  <h2>{selectedMonitorPaper.qualityStage==="recommended" ? (locale==="zh"?"推荐依据":"Why it was selected") : (locale==="zh"?"相关依据":"Relevance")}</h2>
+                  {paperWhyRead&&<p><MathText inline>{paperWhyRead}</MathText></p>}
+                  {(paperProblemImpact||paperDecision)&&<dl>
+                    {paperProblemImpact&&<div><dt>{locale==="zh"?"与研究问题的关系":"Research question"}</dt><dd><MathText inline>{paperProblemImpact}</MathText></dd></div>}
+                    {paperDecision&&<div><dt>{locale==="zh"?"读后核对":"Check after reading"}</dt><dd><MathText inline>{paperDecision}</MathText></dd></div>}
+                  </dl>}
+                  {paperRouteImpact?.impact&&<RouteImpactNote paper={selectedMonitorPaper} locale={locale}/>}
+                  {paperQuestions.length>0&&<details><summary>{locale==="zh"?"后续可查的问题":"Questions to pursue"}</summary>
+                    <ul>{paperQuestions.map(question=><li key={question}><MathText inline>{question}</MathText></li>)}</ul>
+                  </details>}
+                  {demo&&selectedMonitorPaper.demoReadingContext&&<RecommendationMemoryLink locale={locale} example={selectedMonitorPaper.demoReadingContext} onPaper={id=>void openRoutePaper(id,"memory")} onMemory={()=>void openRecommendationMemory()}/>}
+                </section>}
+                <DeferredWorkspacePanel locale={locale} loadingLabel={locale==="zh"?"正在读取原文依据…":"Loading source evidence…"}>
+                  <PaperReadingPanel panel="source" key={`${activeSpace.id}:${selectedMonitorPaper.id}`} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale}
+                    originalUrl={paperSourceUrl} figureLink={paperFigureSource?.linkedFigures?.[0]||paperFigureSource?.figure||undefined}/>
+                </DeferredWorkspacePanel>
               </div>}
             </div>
           </main>

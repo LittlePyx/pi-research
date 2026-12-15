@@ -1,7 +1,7 @@
 import { sites } from "@openai/sites-vite-plugin";
 import vinext from "vinext";
 import { defineConfig, minify } from "vite";
-import { firstVisitScript } from "./lib/first-visit-script";
+import { firstVisitScript, firstVisitDraftScript } from "./lib/first-visit-script";
 import { workspaceBootstrap } from "./lib/workspace-bootstrap";
 import hostingConfig from "./.openai/hosting.json";
 
@@ -37,7 +37,7 @@ const localBindingConfig = {
     : [],
 };
 
-// Both scripts must run without hydration. Their source stays readable in
+// These scripts must run without hydration. Their source stays readable in
 // lib/, but the browser also receives the HTML through the RSC stream.
 // Do not optimize control flow or property names on the recovery path.
 async function inlineStartup(name:string, source:string) {
@@ -60,6 +60,7 @@ export default defineConfig(async () => {
   return {
     define: {
       __PI_FIRST_VISIT_SCRIPT__: await inlineStartup("first-visit.js",firstVisitScript),
+      __PI_FIRST_VISIT_DRAFT__: await inlineStartup("first-visit-draft.js",firstVisitDraftScript),
       __PI_WORKSPACE_BOOTSTRAP__: await inlineStartup("workspace-bootstrap.js",workspaceBootstrap),
     },
     build: {

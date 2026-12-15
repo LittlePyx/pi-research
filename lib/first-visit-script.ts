@@ -19,7 +19,7 @@ export const firstVisitScript = `(async () => {
       window.dispatchEvent(new Event('pi:boot-error'));
     };
     // A 200 or load event can still represent an empty file or a module
-    // that threw. Check the browser's module map only after arrival.
+    // that threw. Verify the same URL in the browser's module map.
     const usable = async () => {
       if (!boot.isConnected || boot.src !== url || boot.integrity || window.__piBootFailed) return false;
       const runtime = await import(url).catch(() => null);
@@ -27,8 +27,11 @@ export const firstVisitScript = `(async () => {
       failure();
       return false;
     };
-    const timing = performance.getEntriesByName(boot.src, 'resource').pop();
-    let waitingForRuntime = false;
+    const arrival = src => performance.getEntriesByName(src, 'resource').pop();
+    const navigation = () => performance.getEntriesByType('navigation')[0];
+    const remainingPause = () => Math.max(0, 300 - performance.now());
+    const timing = arrival(boot.src);
+    let probe, waitingForRuntime = false;
     if (!timing) {
       const ready = await new Promise(resolve => {
         let observer, grace;
@@ -51,28 +54,37 @@ export const firstVisitScript = `(async () => {
         const inspect = () => {
           // WebKit may postpone a module's load event until the last
           // bytes of the document, even when every entry has downloaded.
-          const runtime = performance.getEntriesByName(boot.src, 'resource').at(-1);
+          const runtime = arrival(boot.src);
           if (arrived(runtime)) return loaded();
           if (runtime || document.readyState !== 'interactive') return;
-          // WebKit omits the resource entry on an early disconnect. Give
-          // the parser's pending error a chance to arrive before treating
-          // the only missing entry as slow. Never delay a usable runtime.
-          if (typeof PerformanceResourceTiming !== 'undefined' && !('responseStatus' in PerformanceResourceTiming.prototype)) {
-            const parsed = performance.getEntriesByType('navigation')[0]?.domInteractive;
-            const remaining = parsed + 300 - performance.now();
-            if (parsed > 0 && remaining > 0) {
-              clearTimeout(grace);
-              grace = setTimeout(inspect, Math.ceil(remaining));
-              return;
-            }
-          }
           const urls = new Set([...document.querySelectorAll('script[type="module"][src],link[rel="modulepreload"]')]
             .map(node => node.src || node.href).filter(url => url && url !== boot.src &&
               url.startsWith(location.origin + '/_next/static/chunks/') && new URL(url).pathname.endsWith('.js')));
           if (urls.size < 2) return;
+          // Firefox can still be retrying a disconnected request when
+          // parsing finishes. WebKit may not record a failed resource at
+          // all. Allow the error to arrive after the last companion, too.
+          // A usable runtime bypasses this wait (load or observer above).
+          const parsed = navigation()?.domInteractive;
+          let last = parsed;
           for (const url of urls) {
-            const r = performance.getEntriesByName(url, 'resource').at(-1);
+            const r = arrival(url);
             if (!arrived(r)) return;
+            last = Math.max(last, r.responseEnd);
+          }
+          // A failed request may have no timing entry, with its error
+          // event queued behind an unrelated deferred script. Join the
+          // same module load while the grace period runs. A pending
+          // import alone is not a failure and must not prevent typing.
+          if (!probe) {
+            probe = usable();
+            probe.then(ok => finish(ok && 'runtime'));
+          }
+          const remaining = last + 300 - performance.now();
+          if (parsed > 0 && remaining > 0) {
+            clearTimeout(grace);
+            grace = setTimeout(inspect, Math.ceil(remaining));
+            return;
           }
           // After a failed start the same file may be broken again.
           // Do not assign a new visitor on that file's absence alone.
@@ -89,7 +101,7 @@ export const firstVisitScript = `(async () => {
           } catch { /* Inspect once when resource observation is unavailable. */ }
           document.addEventListener('readystatechange', inspect);
           inspect();
-        }, Math.max(0, 300 - performance.now()));
+        }, remainingPause());
         boot.addEventListener('load', loaded);
         boot.addEventListener('error', failed);
         addEventListener('pagehide', failed);
@@ -97,18 +109,17 @@ export const firstVisitScript = `(async () => {
       if (!ready) return;
       waitingForRuntime = ready === 'companions';
     } else if (timing.responseStatus >= 400 || (timing.responseStatus === 0 && !timing.decodedBodySize)) return;
-    if (waitingForRuntime) {
-      // An isolated late file can also fail after typing has started.
-      boot.addEventListener('load', usable, {once:true});
-    } else if (!await usable()) return;
+    // If still pending, the probe keeps watching for a late failure.
+    if (!waitingForRuntime && !await (probe || usable())) return;
     // If a different entry chunk is already known missing, let the guarded
     // reload run before creating any visitor ID or starting a session.
     if (window.__piBootFailed || performance.getEntriesByType('resource').some(${failedBootResource})) return;
     const key = 'pi-anonymous-workspace';
+    const stored = name => localStorage.getItem(name);
     // Only resume an intact browser/space pair. It may start the usual
     // identity check, never an early draft or a directory/content read.
-    const previous = localStorage.getItem(key);
-    const space = localStorage.getItem('pi-active-space');
+    const previous = stored(key);
+    const space = stored('pi-active-space');
     const returning = !!(previous || space);
     if (returning && (waitingForRuntime || !/^[a-zA-Z0-9-]{20,64}$/.test(previous || '') ||
         !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(space || ''))) return;
@@ -116,19 +127,19 @@ export const firstVisitScript = `(async () => {
     // document. Don't compete with it to check a returning visitor.
     if (returning) {
       const link = navigator.connection;
-      const nav = performance.getEntriesByType('navigation')[0];
+      const nav = navigation();
       if (link?.saveData || /^(?:slow-)?[23]g$/.test(link?.effectiveType || '') ||
           (link?.downlink > 0 && link.downlink < 3.5) ||
           nav?.responseEnd === 0 || document.readyState === 'loading') return;
     }
-    const unchanged = () => localStorage.getItem('pi-active-space') === space && !localStorage.getItem('pi-workspace-exit') &&
+    const unchanged = () => stored('pi-active-space') === space && !stored('pi-workspace-exit') &&
       !/(?:^|;\\s*)pi_workspace_(?:view|signed_out)=/.test(document.cookie);
     if (window !== window.top || location.pathname !== '/' || location.search || location.hash ||
         document.hidden || document.prerendering || !navigator.onLine || !unchanged() || window.__piStartupClaimed ||
         !navigator.cookieEnabled || !crypto.randomUUID || window.__piFirstVisit) return;
     const id = previous || crypto.randomUUID();
     if (!returning) localStorage.setItem(key, id);
-    if (localStorage.getItem(key) !== id) return;
+    if (stored(key) !== id) return;
     const abort = new AbortController();
     const startedAt = performance.now();
     const response = fetch('/api/workspace-session', {
@@ -140,17 +151,17 @@ export const firstVisitScript = `(async () => {
     let headersAt;
     response.then(() => { headersAt = performance.now(); }, () => {});
     const active = () => {
-      try { return location.pathname === '/' && unchanged() && localStorage.getItem(key) === id; } catch { return false; }
+      try { return location.pathname === '/' && unchanged() && stored(key) === id; } catch { return false; }
     };
     // Count the navigation and runtime download toward the delay. A slow
     // first response should not start a second wait before typing is possible.
     // Use the existing response, never fetch a list or post
     // a draft here. These exact two DOM nodes survive client hydration.
-    let draftStyle;
-    let draft, slow, lost, markup, expired = false;
+    let draft, markup, expired = false;
+    const current = () => window.__piFirstVisit === visit;
     const valid = () => !returning && active() && !location.hash && !location.search;
     const reveal = setTimeout(async () => {
-      const pending = () => window.__piFirstVisit === visit && valid() && !document.hidden &&
+      const pending = () => current() && valid() && !document.hidden &&
         !document.prerendering && !window.__piBootFailed && !document.getElementById('pi-bootstrap-retry')?.dataset.ready;
       try {
         const result = await response;
@@ -165,102 +176,21 @@ export const firstVisitScript = `(async () => {
           const card = document.getElementById('pi-first-draft');
           if (!card?.querySelector('textarea')) return;
           markup?.disconnect();
-          // Access can finish while the inline style is still in transit.
-          // Capture it with the fields for recovery after a render failure.
-          draftStyle = document.querySelector('style[data-pi-welcome]');
-          draft = card;
-          draft.hidden = false;
-          // A pending module may never fire load or error. Offer the
-          // existing, user-initiated handoff without interrupting typing.
-          slow = setTimeout(() => {
-            draft.addEventListener('input', checkDelay);
-            checkDelay();
-          }, Math.max(2000, 8000 - performance.now()));
+          // The helper is immediately before the form. Even when the first
+          // script arrives alone, no callback can run before the helper.
+          if (typeof piMountFirstDraft === "function" && !draft)
+            draft = piMountFirstDraft(card, valid, current,
+              tab => tab.localStorage.getItem(key) === id);
         };
         if (document.readyState === 'loading' && !document.querySelector('#pi-first-draft textarea')) {
           markup = new MutationObserver(show);
           markup.observe(document, {childList: true, subtree: true});
         } else show();
       } catch { /* The regular access check and retry logic own all failures. */ }
-    }, Math.max(0, 300 - performance.now()));
-    // Only an explicit click can open a replacement. Nothing is written
-    // to storage, the URL, the clipboard or an API. The old page retains
-    // its fields even if the new page cannot finish its own access checks.
-    const checkDelay = () => {
-      if (window.__piFirstVisit !== visit || document.hidden || document.prerendering ||
-          document.getElementById('pi-bootstrap-retry')?.dataset.ready ||
-          ![...draft.querySelectorAll('input,textarea')].some(field => field.value)) return;
-      offerRetry();
-    };
-    const offerRetry = () => {
-      if (!draft || draft.hidden || !valid()) return;
-      const note = draft.querySelector('.pi-welcome-form-note');
-      const [name, topic] = draft.querySelectorAll('input,textarea');
-      // Keep the server-rendered structure intact. Hydration may resume
-      // at any time and must reuse the exact same fields and selection.
-      const status = note?.querySelector('span');
-      const again = note?.querySelector('button');
-      if (!status || !again || !name || !topic || again.onclick) return;
-      status.textContent = '在新页重试，本页文字保留。';
-      again.hidden = false;
-      again.onclick = () => {
-        if (!valid() || draft.hidden || !draft.isConnected || again.disabled) return;
-        const stop = () => {
-          status.textContent = '未带入文字，请从本页手动复制。';
-          again.disabled = false;
-        };
-        again.disabled = true;
-        const until = Date.now() + 30000;
-        const typedName = name.value, typedTopic = topic.value;
-        let tab;
-        try {
-          tab = window.open('about:blank', '_blank');
-          if (!tab) return stop();
-          tab.opener = null;
-          // WebKit can otherwise wait on the very same stalled module in
-          // both tabs. Only release an unfinished boot after explicit retry
-          // and a successful open. A blocked popup must not stop this page.
-          // A separate 404 does not imply the stalled module finished.
-          if (window.__piFirstVisit === visit &&
-              document.readyState === 'interactive' && draft.id === 'pi-first-draft' &&
-              !document.getElementById('pi-bootstrap-retry')?.dataset.ready) {
-            try { window.stop(); } catch { /* Keep the original fields. */ }
-          }
-          tab.location.replace('/');
-        } catch { return stop(); }
-        status.textContent = '正在新页核对空白工作区…';
-        const copy = () => {
-          try {
-            if (!valid() || draft.hidden || !draft.isConnected || Date.now() >= until || tab.closed) return stop();
-            if (tab.location.href !== 'about:blank' && tab.location.href !== location.origin + '/') return stop();
-            const form = tab.document.getElementById('pi-create-space');
-            if (!form) return setTimeout(copy, 250);
-            if (tab.localStorage.getItem(key) !== id) return stop();
-            // The replacement may show an editable form before the directory
-            // arrives. Only a verified, untouched destination may receive text.
-            if (form.dataset.checkingGuest === 'true') return setTimeout(copy, 250);
-            if (form.dataset.emptyGuest !== 'true') return stop();
-            const [a, b] = form.elements;
-            if (!a || !b || a.tagName !== 'INPUT' || b.tagName !== 'TEXTAREA' ||
-                a.readOnly || b.readOnly || !a.getClientRects().length || !b.getClientRects().length ||
-                a.value || b.value || form.matches(':focus-within') ||
-                a === tab.document.activeElement || b === tab.document.activeElement) return stop();
-            if (name.value !== typedName || topic.value !== typedTopic) return stop();
-            a.value = typedName;
-            b.value = typedTopic;
-            for (const field of [a,b]) field.dispatchEvent(new tab.Event('input', {bubbles:true}));
-            status.textContent = '文字已带入新页，尚未提交。';
-            if (document.activeElement === again) name.focus({preventScroll:true});
-            again.hidden = true;
-          } catch { stop(); }
-        };
-        setTimeout(copy, 250);
-      };
-    };
+    }, remainingPause());
     const remove = () => {
       markup?.disconnect();
-      clearTimeout(slow);
-      draft?.removeEventListener('input', checkDelay);
+      draft?.detach();
       clearTimeout(reveal);
       clearTimeout(expiry);
       removeEventListener('focus', recheck);
@@ -273,11 +203,7 @@ export const firstVisitScript = `(async () => {
     const cancel = () => {
       remove();
       abort.abort();
-      if (draft) {
-        draft.hidden = true;
-        for (const field of draft.querySelectorAll('input,textarea')) field.value = '';
-        lost?.();
-      }
+      draft?.clear();
     };
     const recheck = () => { if (draft && !valid()) cancel(); };
     const changed = e => {
@@ -295,18 +221,9 @@ export const firstVisitScript = `(async () => {
     addEventListener('pagehide', cancel);
     addEventListener('storage', changed);
     const visit = window.__piFirstVisit = {
-      active: () => !returning && active(), offerRetry, startedAt,
-      retainDraft(target, onLoss) {
-        if (window.__piFirstVisit !== visit || !valid() || !draft || draft.hidden ||
-            draft.id !== 'pi-first-draft' || !target.isConnected) return false;
-        const fields = [...draft.querySelectorAll('input,textarea')];
-        if (fields.length !== 2 || fields.some(field => field.form) || !fields.some(field => field.value)) return false;
-        if (draftStyle && !draftStyle.isConnected) target.append(draftStyle);
-        target.append(draft);
-        lost = onLoss;
-        offerRetry();
-        return true;
-      },
+      active: () => !returning && active(), startedAt,
+      offerRetry: () => draft?.offerRetry(),
+      retainDraft: (target, onLoss) => draft?.retainDraft(target, onLoss) ?? false,
       take(candidate, signal) {
         remove();
         if (expired || candidate !== id || !active() || signal.aborted ||
@@ -318,3 +235,118 @@ export const firstVisitScript = `(async () => {
     };
   } catch { /* Hydration always works independently of this optimization. */ }
 })();`;
+
+// A plain script installed before the first input. No page, account or draft
+// state is created by loading it. Only the verified visit can show the card.
+// Keeping user-initiated recovery separate lets the parser start a check
+// while the rest of the document, including these controls, is in flight.
+export const firstVisitDraftScript = `function piMountFirstDraft(draft, valid, current, sameBrowser) {
+  let lost;
+  // Only an explicit click can open a replacement. Nothing is written
+  // to storage, the URL, the clipboard or an API. The old page retains
+  // its fields even if the new page cannot finish its own access checks.
+  const checkDelay = () => {
+    if (!current() || document.hidden || document.prerendering ||
+        document.getElementById('pi-bootstrap-retry')?.dataset.ready ||
+        ![...draft.querySelectorAll('input,textarea')].some(field => field.value)) return;
+    offerRetry();
+  };
+  const offerRetry = () => {
+    if (!draft || draft.hidden || !valid()) return;
+    const note = draft.querySelector('.pi-welcome-form-note');
+    const [name, topic] = draft.querySelectorAll('input,textarea');
+    // Keep the server-rendered structure intact. Hydration may resume
+    // at any time and must reuse the exact same fields and selection.
+    const status = note?.querySelector('span');
+    const again = note?.querySelector('button');
+    if (!status || !again || !name || !topic || again.onclick) return;
+    status.textContent = '在新页重试，本页文字保留。';
+    again.hidden = false;
+    again.onclick = () => {
+      if (!valid() || draft.hidden || !draft.isConnected || again.disabled) return;
+      const stop = () => {
+        status.textContent = '未带入文字，请从本页手动复制。';
+        again.disabled = false;
+      };
+      again.disabled = true;
+      const until = Date.now() + 30000;
+      const typedName = name.value, typedTopic = topic.value;
+      let tab;
+      try {
+        tab = window.open('about:blank', '_blank');
+        if (!tab) return stop();
+        tab.opener = null;
+        // WebKit can otherwise wait on the very same stalled module in
+        // both tabs. Only release an unfinished boot after explicit retry
+        // and a successful open. A blocked popup must not stop this page.
+        // A separate 404 does not imply the stalled module finished.
+        if (current() &&
+            document.readyState === 'interactive' && draft.id === 'pi-first-draft' &&
+            !document.getElementById('pi-bootstrap-retry')?.dataset.ready) {
+          try { window.stop(); } catch { /* Keep the original fields. */ }
+        }
+        tab.location.replace('/');
+      } catch { return stop(); }
+      status.textContent = '正在新页核对空白工作区…';
+      const copy = () => {
+        try {
+          if (!valid() || draft.hidden || !draft.isConnected || Date.now() >= until || tab.closed) return stop();
+          if (tab.location.href !== 'about:blank' && tab.location.href !== location.origin + '/') return stop();
+          const form = tab.document.getElementById('pi-create-space');
+          if (!form) return setTimeout(copy, 250);
+          if (!sameBrowser(tab)) return stop();
+          // The replacement may show an editable form before the directory
+          // arrives. Only a verified, untouched destination may receive text.
+          if (form.dataset.checkingGuest === 'true') return setTimeout(copy, 250);
+          if (form.dataset.emptyGuest !== 'true') return stop();
+          const [a, b] = form.elements;
+          if (!a || !b || a.tagName !== 'INPUT' || b.tagName !== 'TEXTAREA' ||
+              a.readOnly || b.readOnly || !a.getClientRects().length || !b.getClientRects().length ||
+              a.value || b.value || form.matches(':focus-within') ||
+              a === tab.document.activeElement || b === tab.document.activeElement) return stop();
+          if (name.value !== typedName || topic.value !== typedTopic) return stop();
+          a.value = typedName;
+          b.value = typedTopic;
+          for (const field of [a,b]) field.dispatchEvent(new tab.Event('input', {bubbles:true}));
+          status.textContent = '文字已带入新页，尚未提交。';
+          if (document.activeElement === again) name.focus({preventScroll:true});
+          again.hidden = true;
+        } catch { stop(); }
+      };
+      setTimeout(copy, 250);
+    };
+  };
+  // Access can finish while the inline style is still in transit.
+  // Capture it with the fields for recovery after a render failure.
+  const draftStyle = document.querySelector('style[data-pi-welcome]');
+  draft.hidden = false;
+  // A pending module may never fire load or error. Offer the
+  // existing, user-initiated handoff without interrupting typing.
+  const slow = setTimeout(() => {
+    draft.addEventListener('input', checkDelay);
+    checkDelay();
+  }, Math.max(2000, 8000 - performance.now()));
+  return {
+    offerRetry,
+    clear() {
+      draft.hidden = true;
+      for (const field of draft.querySelectorAll('input,textarea')) field.value = '';
+      lost?.();
+    },
+    detach() {
+      clearTimeout(slow);
+      draft.removeEventListener('input', checkDelay);
+    },
+    retainDraft(target, onLoss) {
+      if (!current() || !valid() || !draft || draft.hidden ||
+          draft.id !== 'pi-first-draft' || !target.isConnected) return false;
+      const fields = [...draft.querySelectorAll('input,textarea')];
+      if (fields.length !== 2 || fields.some(field => field.form) || !fields.some(field => field.value)) return false;
+      if (draftStyle && !draftStyle.isConnected) target.append(draftStyle);
+      target.append(draft);
+      lost = onLoss;
+      offerRetry();
+      return true;
+    },
+  };
+}`;

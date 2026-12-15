@@ -1,3 +1,4 @@
+import {observationConfidence} from "./discovery/observation-confidence.ts";
 import { ambiguousMethodQuote, methodConflict } from "./discovery/method-attribution.ts";
 import { referenceOnly } from "./discovery/evidence-locator.ts";
 import { ambiguousMeasurementQuote, measurementConflict } from "./discovery/measurement-attribution.ts";
@@ -146,6 +147,7 @@ export function sanitizeEvidenceVerificationDraft(
   // canonical ID. Never apply a different paper's negative result across a set.
   const abstractText = options.factDraft ? (options.evidenceTexts || []).join(" ") : "";
   const reversesFinding = nullFindingGuard(abstractText);
+  const overstates = observationConfidence(abstractText);
   const numberedEvidence = options.evidenceById !== undefined || options.allowedEvidenceIds !== undefined;
   const submitted = Array.isArray(draft.claimChecks) ? draft.claimChecks : [];
   const citedByField = new Map<string,string[]>();
@@ -190,6 +192,7 @@ export function sanitizeEvidenceVerificationDraft(
       && !boundConflict(abstractText,claimExcerpt,contexts) && (Boolean(options.factDraft) || !droppedBoundQualification(claimExcerpt,contexts))
       && !observationConflict(abstractText,claimExcerpt,contexts)
       && !methodConflict(abstractText || documents.join(" "),claimExcerpt,contexts)
+      && !overstates(claimExcerpt,contexts)
       && !measurementConflict(claimExcerpt,contexts);
     if(quoteVerified && verdict!=="unsupported") {
       const passages=citedByField.get(field)||[];
@@ -240,6 +243,10 @@ export function sanitizeEvidenceVerificationDraft(
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
       reversesFinding(options.factDraft?.[`${field}${lang}`] || "", citedByField.get(field) || []))
   ) : [];
+  const overstated = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      overstates(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
+  ) : [];
   const simulated = options.factDraft ? factFields.filter(field =>
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
       observationConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", citedByField.get(field) || []))
@@ -257,7 +264,7 @@ export function sanitizeEvidenceVerificationDraft(
       boundConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []) ||
       droppedBoundQualification(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
   ) : [];
-  const allFieldsCovered = !confusedMethods.length && !confusedBounds.length && uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length && !misattributed.length;
+  const allFieldsCovered = !overstated.length && !confusedMethods.length && !confusedBounds.length && uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length && !misattributed.length;
   // One grounded item never cancels an unsupported or malformed sibling,
   // even if both checks concern the same field or the list was oversized.
   const invalidChecks = submitted.length !== claimChecks.length || claimChecks.some(item => !item.grounded);
@@ -276,6 +283,7 @@ export function sanitizeEvidenceVerificationDraft(
       ...(confusedBounds.length ? ["unsupported algorithm or bound in: " + confusedBounds.join(", ")] : []),
       ...(reversed.length ? ["unsupported detection or non-detection in: " + reversed.join(", ")] : []),
       ...(misattributed.length ? ["unsupported measurement or attribution in: " + misattributed.join(", ")] : []),
+      ...(overstated.length ? ["uncertain observation presented as established in: " + overstated.join(", ")] : []),
       ...(simulated.length ? ["simulated evidence or measurement capability presented as observed data in: " + simulated.join(", ")] : []),
       ...(!groundedFields.size ? ["no grounded claim checks"] : []),
       ...(invalidChecks ? ["unsupported, unlinked or incomplete claim checks"] : []),

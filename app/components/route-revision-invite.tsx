@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useState} from "react";
-import {workspaceFetch} from "../../lib/workspace-request";
+import {workspaceFetch,workspaceLinkChanged} from "../../lib/workspace-request";
 import "./route-designer.css";
 
 type Pending={id:string;trackId:string;titleZh:string;titleEn:string;reasonZh:string;reasonEn:string};
@@ -12,7 +12,7 @@ export function RevisionInvitation({spaceId,locale,onReview}:{spaceId:string;loc
       const res=await workspaceFetch("/api/research-map?"+new URLSearchParams({spaceId,pendingRevisions:"1"}),{signal:req.signal});
       if(!res.ok)return;
       const {pending}=await res.json() as {pending?: Pending[]};
-      if(!Array.isArray(pending)||req.signal.aborted)return;
+      if(!Array.isArray(pending)||req.signal.aborted||workspaceLinkChanged(spaceId))return;
       const key="pi-route-notices:"+spaceId;
       let seen:string[]=[];
       try {const v=JSON.parse(localStorage.getItem(key)||"[]");if(Array.isArray(v))seen=v}catch{/* A missing or unreadable list is the same as a first visit. */}
