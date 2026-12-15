@@ -70,9 +70,9 @@ function ratioTerm(left:string,right:string) {
  return /\/\s*(?:N\s*\()?\s*$/u.test(left)
    || /^\s*\)?\s*[/]/u.test(right);
 }
-const afterNegative=/^\s*(?:(?:is|was|are|were|has been) )?(?:not (?:detected|observed|found)|non[- ]?detection|(?:remains? )?undetected|could not be detected|未检出|未检测到)/iu;
+const afterNegative=/^\s*(?:(?:signals?|lines?|features?)\s+)?(?:(?:is|was|are|were|has been|have been) )?(?:not (?:detected|observed|found|confirmed)\b|non[- ]?detection|(?:remains? )?undetected|could not be detected|未检出|未检测到)/iu;
 function noSubject(left:string,right:string) {
- return /\b(?:no|neither)\s*$/iu.test(left) && /^\s*(?:lines? |features? )?(?:was|is|were|are) (?:observed|detected|found)\b/iu.test(right);
+ return /\b(?:no|neither)\s*$/iu.test(left) && /^\s*(?:signals? |lines? |features? )?(?:was|is|were|are) (?:observed|detected|found)\b/iu.test(right);
 }
 function nonDetection(left:string,right:string) {
  if(noSubject(left,right))return true;
@@ -206,7 +206,8 @@ function observationForTarget(row:string,target:string) {
 // when another part of this sentence reports an actual measurement.
 function contextOnly(left:string,right:string) {
  const before=left.slice(-95);
- return /\b(?:compar(?:e|ed|ison) (?:with|to)|(?:use|used|using) (?:a |the )?|(?:cut|threshold|requirement) (?:for|of) (?:a |the )?detection of)\s*$/iu.test(before)
+ return /\b(?:neither|rather than|instead of|(?:contamination|(?:a )?change|variations?) (?:of|in))\s+(?:the )?$/iu.test(before)
+   || /\b(?:compar(?:e|ed|ison) (?:with|to)|(?:use|used|using) (?:a |the )?|(?:cut|threshold|requirement) (?:for|of) (?:a |the )?detection of)\s*$/iu.test(before)
    || /^\s*(?:is |was )?(?:a |the )?(?:comparison|template|reference|calibration|control|baseline)\b/iu.test(right)
    || /^[^,;]{0,55}\b(?:is|are|were|was) (?:masked|absent|unsupported|not confirmed)\b/iu.test(right);
 }
@@ -293,6 +294,17 @@ function signalLimits(groups:SignalGroup[],limits:RegExpMatchArray[],text:string
 
 // Keep target, sign and threshold together. With a single shared minimum
 // all positive detections must meet it, even if reported in separate units.
+// A null measurement of lag, bias or variation does not contradict a
+// separate detection. This exception is for the whole-paper veto only.
+// The cited observation still has to pass the original target, certainty
+// and significance checks; the property statement supplies no new proof.
+function contradictsDetection(left:string,right:string,allowProperty:boolean) {
+  if (!association(left,right)) return false;
+  if (!allowProperty || afterNegative.test(right) || !/^\s+(?:signals?|lines?|features?)\b/iu.test(right)) return true;
+  const property = /\bno (?:(?:evidence of (?:a )?)?(?:(?:significant|measurable) )?(?:lag|bias|variation|mismatch|calibration errors?)(?: (?:was|were) (?:found|observed))? (?:in|between|for) (?:the )?(?:amplitudes? of the )?(?:measured )?|additional training was required to detect )$/iu.exec(left);
+  return !property || notDetected.test(left.slice(0,property.index)) || association("",right);
+}
+
 function satisfiesSignals(desired:string,proof:string[],all:string[]) {
  const groups=mentionedTargets(desired);
  const limits=Array.from(desired.matchAll(lowerBound));
@@ -302,12 +314,19 @@ function satisfiesSignals(desired:string,proof:string[],all:string[]) {
  const assigned=signalLimits(groups,limits,desired);
  if(!assigned)return false;
  const abstractRows=all.map(reportedSignal);
- const cited=proof.map(reportedSignal);
+ const cited=proof.map(row=>reportedSignal(row)
+   .replace(/, with no prior assumptions, (?=detected [A-Z][A-Za-z0-9]{0,13} signals?$)/gu," ")
+   .replace(/^(我们|本研究)观察到了?(?=\s*[A-Z][A-Za-z0-9]{0,13}\s*信号$)/u,"$1检测到"));
  return groups.every((group,index)=>{
    const limit=assigned[index];
    const supported=(target:string)=>{
+     const explicit=cited.some(row=>
+       !uncertain.test(row)&&!notObservation.test(row)&&!indirect.test(row)&&!notDetected.test(row) &&
+       Array.from(row.matchAll(occurrence(target))).some(m=>
+         /(?:^|\b)we (?:detected|observed) (?:the )?$/iu.test(row.slice(0,m.index)) &&
+         /^\s+(?:signals?|lines?|features?)(?: in [\w -]+)?$/iu.test(row.slice(m.index+target.length))));
      if(!group.negative&&abstractRows.some(row=>!uncertain.test(row)&&Array.from(row.matchAll(occurrence(target))).some(
-       m=>nonDetectionList(row,target)||association(row.slice(0,m.index),row.slice(m.index+target.length)))))return false;
+       m=>nonDetectionList(row,target)||contradictsDetection(row.slice(0,m.index),row.slice(m.index+target.length),explicit))))return false;
      const evidence=cited.map(row=>observationForTarget(row,target))
        .filter(row=>!uncertain.test(row)&&!notObservation.test(row)&&!indirect.test(row)&&(group.negative||(result.test(row)&&!(definiteDetection(desired)&&evidenceOnly(row,target)))));
      return evidence.some(row=>linkedMeasurements(row,target,group.negative,Boolean(limit)).some(part=>!limit||meets(limit,part)));

@@ -317,7 +317,7 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
     if (measurementConflict(requested, excerpts))
       failures.push("Criterion "+condition.criterion+": the citations do not establish the requested measurement by this study");
     if (reversesFinding(requested, excerpts))
-      failures.push("Criterion "+condition.criterion+": the reported non-detection does not establish the requested positive finding");
+      failures.push("Criterion "+condition.criterion+": the cited result does not establish the requested detection or non-detection");
   }
   if (positive) failures.push(...evidenceGaps(positive,accepted,units,all));
   if (clauses.length>1 && !failures.length) {

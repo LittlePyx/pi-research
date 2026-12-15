@@ -14,6 +14,8 @@ async function hold(page, {failure=false, session=fresh, second=false, target="/
   await page.route(runtime, async route => {
     state.held++;
     await entry.promise;
+    if(failure==="syntax")return route.fulfill({status:200,contentType:"text/javascript",body:"export const invalid = )"}).catch(()=>{});
+    if(failure==="empty")return route.fulfill({status:200,contentType:"text/javascript",body:""}).catch(()=>{});
     if(failure) return route.fulfill({status:503,contentType:"text/plain",body:"unavailable"}).catch(()=>{});
     await route.continue().catch(()=>{});
   });
@@ -105,8 +107,8 @@ test("a timer cannot establish a visitor while a second startup file is pending"
   expect(state.lists).toBe(1);
 });
 
-test("a late runtime failure cannot discard edits or run another initialization",async({page})=>{
-  const {state,release}=await hold(page,{failure:true});
+for(const failure of ["503","empty","syntax"])test("a late runtime failure cannot discard edits or run another initialization - "+failure,async({page})=>{
+  const {state,release}=await hold(page,{failure});
   try {
     await expect(input(page)).toBeVisible({timeout:4500});
     await input(page).fill("观察网络");
@@ -129,6 +131,19 @@ test("an existing identity never gets an empty draft from the delayed runtime pa
   await expect(input(page)).toHaveCount(0);
   expect(state.checks).toBe(1);
   expect(state.lists).toBe(0);
+});
+
+test("a second delayed runtime after automatic recovery must arrive before a guest can start",async({page})=>{
+  await page.addInitScript(()=>sessionStorage.setItem("pi:bootstrap-reload-at",String(Date.now())));
+  const {state,release}=await hold(page);
+  try {
+    await page.locator("#pi-first-draft").waitFor({state:"attached"});
+    await page.evaluate(()=>new Promise(r=>setTimeout(r,1200)));
+    expect(state).toEqual({visits:1,held:1,checks:0,lists:0,writes:0});
+    expect(await page.evaluate(()=>localStorage.getItem("pi-anonymous-workspace"))).toBeNull();
+  } finally {release();}
+  await expect(page.locator("#pi-create-space")).toBeVisible();
+  expect(state).toEqual({visits:1,held:1,checks:1,lists:1,writes:0});
 });
 
 test("the delayed runtime path still leaves recovery links alone",async({page})=>{

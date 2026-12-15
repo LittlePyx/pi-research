@@ -1,3 +1,4 @@
+import {matchesPassiveNull} from "./null-finding.ts";
 import {measurementCapability, requestsMeasurement} from "./measurement-results.ts";
 import {absentResult, currentClaim, externalResult} from "./statement-context.ts";
 
@@ -156,7 +157,10 @@ export function measurementConflict(claim:string, citations:string[]) {
   const statements = citations.flatMap(t=>t.split(boundary)).map(t=>t.trim()).filter(Boolean);
   if (!statements.length) return false;
   const possible = statements.filter(s=>!nonMeasurement(s));
-  if (!possible.length) return true;
+  if (!possible.length) {
+    if (requested.length===1 && statements.length===1 && matchesPassiveNull(requested[0],statements[0])) return false;
+    return true;
+  }
   return requested.some(r=>{
     const wanted = objects(r);
     if (!wanted.length) return false;

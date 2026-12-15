@@ -97,13 +97,14 @@ test('an explicit failure and a pending dependency preserve both fields on a man
 
 // The head and the error listener do not necessarily arrive together.
 // A real, interrupted module fetch must be recognized before window.load.
-test('recover from an early disconnect during a streamed document without waiting for the entry',async({page,baseURL})=>{
+for(const stalled of [true,false])test('recover from an early disconnect during a streamed document '+(stalled?'without waiting for the entry':'with all companions ready'),async({page,baseURL})=>{
   const {createServer}=await import('node:http');
   const html=await (await page.request.get('/')).text();
   const cut=html.indexOf('<style data-pi-base');
   expect(cut).toBeGreaterThan(html.indexOf('rolldown-runtime-'));
   const lost=Promise.withResolvers(),gate=Promise.withResolvers();
   let visits=0,entries=0,runtimes=0,checks=0,lists=0;
+  const entryLoads=[],sessions=[];
   const listener=createServer(async(req,res)=>{
     if(req.url!=='/'){res.writeHead(404).end();return}
     res.writeHead(200,{'content-type':'text/html;charset=utf-8'});
@@ -114,8 +115,12 @@ test('recover from an early disconnect during a streamed document without waitin
   });
   await new Promise(resolve=>listener.listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+listener.address().port;
+  page.on('request',req=>{
+    if(req.url().includes('/index-'))entryLoads.push(visits);
+    if(req.url().endsWith('/api/workspace-session'))sessions.push(visits);
+  });
   page.on('requestfailed',req=>{
-    if(req.url().includes('/rolldown-runtime-'))setTimeout(lost.resolve,200);
+    if(req.url().includes('/rolldown-runtime-'))setTimeout(lost.resolve,stalled?200:650);
   });
   await page.route('**/*',async route=>{
     const url=new URL(route.request().url());
@@ -125,7 +130,7 @@ test('recover from an early disconnect during a streamed document without waitin
     if(url.pathname==='/api/spaces'){lists++;return route.fulfill({json:empty})}
     if(url.pathname.startsWith('/api/')||route.request().method()!=='GET')return route.abort();
     if(url.pathname.includes('/rolldown-runtime-')&&++runtimes===1)return route.abort('connectionfailed');
-    if(url.pathname.includes('/index-')&&++entries===1){await gate.promise;return route.abort().catch(()=>{})}
+    if(url.pathname.includes('/index-')&&++entries===1&&stalled){await gate.promise;return route.abort().catch(()=>{})}
     const response=await page.request.get(new URL(url.pathname+url.search,baseURL).href);
     await route.fulfill({response}).catch(()=>{});
   });
@@ -134,10 +139,52 @@ test('recover from an early disconnect during a streamed document without waitin
     await expect(page.locator('#pi-create-space')).toBeVisible({timeout:10000});
     await first(page).fill(name);
     await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeEnabled();
-    expect({visits,runtimes,entries,checks,lists}).toEqual({visits:2,runtimes:2,entries:2,checks:1,lists:1});
+    // WebKit can supply a successful companion from its module preload on
+    // reload without going through route() a second time.
+    expect({visits,runtimes,checks,lists,sessions}).toEqual({visits:2,runtimes:2,checks:1,lists:1,sessions:[2]});
+    expect(entryLoads).toEqual([1,2]);
+    if(stalled)expect(entries).toBe(2);
+    else expect([1,2]).toContain(entries);
   }finally{
     lost.resolve();gate.resolve();
     listener.closeAllConnections();listener.close();
+  }
+});
+
+for(const issue of ['empty','syntax','exception','persistent'])test('an unusable 200 runtime recovers at most once - '+issue,async({page})=>{
+  const seen={visits:0,scripts:0,checks:[],lists:[],other:0};
+  page.on('request',req=>{if(req.isNavigationRequest())seen.visits++});
+  await page.route('**/api/**',r=>{
+    const req=r.request(),path=new URL(req.url()).pathname;
+    if(path==='/api/workspace-session'&&req.method()==='POST'&&req.postDataJSON().action==='initialize'){
+      seen.checks.push(seen.visits);
+      return r.fulfill({json:guest});
+    }
+    if(path==='/api/spaces'&&req.method()==='GET'){
+      seen.lists.push(seen.visits);
+      return r.fulfill({json:empty});
+    }
+    seen.other++;
+    return r.abort();
+  });
+  await page.route(/\/rolldown-runtime-[\w-]+\.js$/,r=>{
+    seen.scripts++;
+    if(seen.visits>1&&issue!=='persistent')return r.continue();
+    const body=issue==='syntax'?'export const x = )':issue==='exception'?'throw Error("broken runtime")':'';
+    return r.fulfill({status:200,contentType:'text/javascript',headers:{'cache-control':'no-store'},body});
+  });
+  await page.goto('/',{waitUntil:'commit'});
+  if(issue==='persistent'){
+    await expect(page.getByRole('heading',{name:'工作区未能载入'})).toBeVisible({timeout:9000});
+    await expect(page.locator('#pi-bootstrap-retry')).toBeVisible();
+    await expect(first(page)).toHaveCount(0);
+    expect(await page.evaluate(()=>localStorage.getItem('pi-anonymous-workspace'))).toBeNull();
+    expect(seen).toEqual({visits:2,scripts:2,checks:[],lists:[],other:0});
+  }else{
+    await expect(page.locator('#pi-create-space')).toBeVisible({timeout:9000});
+    await first(page).fill(name);
+    await expect(page.locator('#pi-create-space button[type=submit]')).toBeEnabled();
+    expect(seen).toEqual({visits:2,scripts:2,checks:[2],lists:[2],other:0});
   }
 });
 

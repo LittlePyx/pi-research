@@ -5,14 +5,15 @@ const emptyGuest={mode:"browser",signedIn:false,linked:false,differentWorkspace:
 
 // Stop the actual HTML stream twice. The access response can arrive before
 // either field, and the RSC payload can arrive much later than both fields.
-for(const scenario of ["empty","changed","locked"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
+for(const scenario of ["empty","changed","locked","slow framework"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
   const html=await (await page.request.get("/")).text();
   const first=html.indexOf('<main class="pi-workspace-welcome"');
   const end=html.indexOf("</main>",first)+7;
   expect(first).toBeGreaterThan(html.indexOf("pi-anonymous-workspace"));
   expect(end).toBeGreaterThan(first);
   const fields=Promise.withResolvers(),tail=Promise.withResolvers();
-  let visits=0,checks=0,lists=0;
+  const slower=scenario==="slow framework";
+  let visits=0,checks=0,lists=0,framework=0,modules=0;
   const faults=[];
   const server=createServer(async(req,res)=>{
     try {
@@ -45,6 +46,13 @@ for(const scenario of ["empty","changed","locked"]) test("streamed welcome with 
       expect(url.origin).toBe(new URL(baseURL).origin);
       expect(req.method).toBe("GET");
       expect(url.pathname).not.toMatch(/^\/api\//);
+      // Pause both the end of the document and another module. WebKit
+      // can defer the runtime's load event until the document finishes.
+      if(slower&&url.pathname.includes("/framework-")){framework++;await tail.promise}
+      if(slower&&url.pathname.includes("/rolldown-runtime-")){
+        modules++;
+        await new Promise(r=>setTimeout(r,350));
+      }
       const asset=await page.request.get(url.href);
       res.writeHead(asset.status(),{"Content-Type":asset.headers()["content-type"]||"application/octet-stream"});
       res.end(await asset.body());
@@ -65,7 +73,8 @@ for(const scenario of ["empty","changed","locked"]) test("streamed welcome with 
     fields.resolve();
     const input=page.locator("#pi-first-draft input"),question=page.locator("#pi-first-draft textarea");
     await question.waitFor({state:"attached"});
-    if(scenario==="empty"){
+    if(slower)expect([framework,modules]).toEqual([1,1]);
+    if(scenario==="empty"||slower){
       await expect(input).toBeVisible();
       await input.fill("空白页测试");
       await question.fill("公开样例\n数学");
@@ -78,12 +87,13 @@ for(const scenario of ["empty","changed","locked"]) test("streamed welcome with 
     expect(await page.evaluate(()=>document.readyState)).toBe("loading");
     await expect(page.locator("#pi-create-space")).toHaveCount(0);
     expect({visits,checks,lists,faults}).toEqual({visits:1,checks:1,lists:0,faults:[]});
-    if(scenario!=="empty")return;
+    if(scenario!=="empty"&&!slower)return;
     tail.resolve();
     await expect(page.locator("#pi-create-space button[type=submit]")).toBeEnabled();
     await expect(page.getByRole("textbox",{name:"空间名称"})).toHaveValue("空白页测试");
     const live=page.getByRole("textbox",{name:/研究方向/});
     await expect(live).toHaveValue("公开样例\n数学");
+    if(slower)expect(modules).toBe(1);
     expect(await live.evaluate(n=>[n===window.firstField,n===document.activeElement,n.selectionStart,n.selectionEnd])).toEqual([true,true,1,3]);
     expect({visits,checks,lists,faults}).toEqual({visits:1,checks:1,lists:1,faults:[]});
   } finally {

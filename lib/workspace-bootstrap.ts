@@ -63,7 +63,7 @@ export const workspaceBootstrap = `(() => {
     const url = new URL(value, location.href);
     return url.origin === location.origin && url.pathname.startsWith('/_next/static/chunks/') && url.pathname.endsWith('.js');
   };
-  let failed = false, scheduled = false;
+  let failed = window.__piBootFailed === true, scheduled = false;
   // The parser has to finish first so a typed draft can be detected.
   // A missing entry must not wait for unrelated scripts or images to
   // finish. Never infer failure just because a download is slow.
@@ -134,7 +134,13 @@ export const workspaceBootstrap = `(() => {
   };
   const onError = event => {
     const el = event.target;
-    if ((el instanceof HTMLScriptElement && localScript(el.src)) ||
+    // WebKit can omit both element events on a parse failure. Accept
+    // only the browser's own error for the exact local runtime on this page.
+    const parseFailure = el === window && event.isTrusted && event.error?.name === 'SyntaxError' &&
+      event.filename?.startsWith(location.origin + '/_next/static/chunks/rolldown-runtime-') &&
+      /\\/rolldown-runtime-[\\w-]{8}\\.js$/.test(event.filename) &&
+      [...document.scripts].some(script => script.type === 'module' && script.src === event.filename);
+    if (parseFailure || (el instanceof HTMLScriptElement && localScript(el.src)) ||
         (el instanceof HTMLLinkElement && el.rel === 'modulepreload' && localScript(el.href))) {
       if (el instanceof HTMLLinkElement) {
         // Firefox may report a redundant preload as failed while a slow
@@ -149,6 +155,13 @@ export const workspaceBootstrap = `(() => {
       handleFailure();
     }
   };
+  // Some browsers report an empty or throwing module as loaded. The
+  // first-visit script can finish checking it before or after this runs.
+  addEventListener('pi:boot-error', () => {
+    if (window.__piBootFailed !== true) return;
+    failed = true;
+    handleFailure();
+  }, {once:true});
   addEventListener('error', onError, true);
   if (document.readyState === 'loading')
     document.addEventListener('readystatechange', handleFailure, {once:true});

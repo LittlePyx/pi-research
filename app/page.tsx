@@ -14,13 +14,30 @@ const firstVisitScript = `(async () => {
     // before allocating a visitor. A single late request need not block
     // access checks once every other startup module has arrived.
     const boot = document.querySelector('script[src^="/_next/static/chunks/rolldown-runtime-"]');
-    if (!boot) return;
+    const url = boot?.src, prefix = location.origin + '/_next/static/chunks/rolldown-runtime-';
+    if (!boot?.isConnected || boot.type !== 'module' || boot.integrity || !url.startsWith(prefix) ||
+        !/^[a-zA-Z0-9_-]{8}[.]js$/.test(url.slice(prefix.length))) return;
+    const failure = () => {
+      window.__piBootFailed = true;
+      window.dispatchEvent(new Event('pi:boot-error'));
+    };
+    // A 200 or load event can still represent an empty file or a module
+    // that threw. Check the browser's module map only after arrival.
+    const usable = async () => {
+      if (!boot.isConnected || boot.src !== url || boot.integrity || window.__piBootFailed) return false;
+      const runtime = await import(url).catch(() => null);
+      if (runtime && Object.keys(runtime).length) return !window.__piBootFailed;
+      failure();
+      return false;
+    };
     const timing = performance.getEntriesByName(boot.src, 'resource').pop();
+    let waitingForRuntime = false;
     if (!timing) {
       const ready = await new Promise(resolve => {
-        let observer;
+        let observer, grace;
         const finish = ok => {
           clearTimeout(timer);
+          clearTimeout(grace);
           observer?.disconnect();
           boot.removeEventListener('load', loaded);
           boot.removeEventListener('error', failed);
@@ -28,14 +45,30 @@ const firstVisitScript = `(async () => {
           document.removeEventListener('readystatechange', inspect);
           resolve(ok);
         };
-        const loaded = () => finish(true);
-        const failed = () => finish(false);
+        const loaded = () => finish('runtime');
+        const failed = event => {
+          if (event.type === 'error') failure();
+          finish(false);
+        };
         const arrived = r => r?.decodedBodySize > 0 && (r.responseStatus === undefined || r.responseStatus === 200);
         const inspect = () => {
           // WebKit may postpone a module's load event until the last
           // bytes of the document, even when every entry has downloaded.
           const runtime = performance.getEntriesByName(boot.src, 'resource').at(-1);
-          if (document.readyState === 'loading' ? !arrived(runtime) : runtime) return;
+          if (arrived(runtime)) return loaded();
+          if (runtime || document.readyState !== 'interactive') return;
+          // WebKit omits the resource entry on an early disconnect. Give
+          // the parser's pending error a chance to arrive before treating
+          // the only missing entry as slow. Never delay a usable runtime.
+          if (typeof PerformanceResourceTiming !== 'undefined' && !('responseStatus' in PerformanceResourceTiming.prototype)) {
+            const parsed = performance.getEntriesByType('navigation')[0]?.domInteractive;
+            const remaining = parsed + 300 - performance.now();
+            if (parsed > 0 && remaining > 0) {
+              clearTimeout(grace);
+              grace = setTimeout(inspect, Math.ceil(remaining));
+              return;
+            }
+          }
           const urls = new Set([...document.querySelectorAll('script[type="module"][src],link[rel="modulepreload"]')]
             .map(node => node.src || node.href).filter(url => url && url !== boot.src &&
               url.startsWith(location.origin + '/_next/static/chunks/') && new URL(url).pathname.endsWith('.js')));
@@ -44,7 +77,13 @@ const firstVisitScript = `(async () => {
             const r = performance.getEntriesByName(url, 'resource').at(-1);
             if (!arrived(r)) return;
           }
-          loaded();
+          // After a failed start the same file may be broken again.
+          // Do not assign a new visitor on that file's absence alone.
+          try {
+            const retry = Number(sessionStorage.getItem('pi:bootstrap-reload-at'));
+            if (retry && Date.now() - retry < 120000) return;
+          } catch { return; }
+          finish('companions');
         };
         const timer = setTimeout(() => {
           try {
@@ -59,7 +98,12 @@ const firstVisitScript = `(async () => {
         addEventListener('pagehide', failed);
       });
       if (!ready) return;
-    } else if (timing.responseStatus >= 400 || (!timing.responseStatus && !timing.decodedBodySize)) return;
+      waitingForRuntime = ready === 'companions';
+    } else if (timing.responseStatus >= 400 || (timing.responseStatus === 0 && !timing.decodedBodySize)) return;
+    if (waitingForRuntime) {
+      // An isolated late file can also fail after typing has started.
+      boot.addEventListener('load', usable, {once:true});
+    } else if (!await usable()) return;
     // If a different entry chunk is already known missing, let the guarded
     // reload run before creating any visitor ID or starting a session.
     if (window.__piBootFailed || performance.getEntriesByType('resource').some(${failedBootResource})) return;

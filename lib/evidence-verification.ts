@@ -274,7 +274,7 @@ export function sanitizeEvidenceVerificationDraft(
       ...(ungroundedNumbers.length ? ["unsupported or inconsistent measurements in: " + ungroundedNumbers.join(", ")] : []),
       ...(confusedMethods.length ? ["unsupported use of method or convergence result in: " + confusedMethods.join(", ")] : []),
       ...(confusedBounds.length ? ["unsupported algorithm or bound in: " + confusedBounds.join(", ")] : []),
-      ...(reversed.length ? ["non-detection stated as a positive result in: " + reversed.join(", ")] : []),
+      ...(reversed.length ? ["unsupported detection or non-detection in: " + reversed.join(", ")] : []),
       ...(misattributed.length ? ["unsupported measurement or attribution in: " + misattributed.join(", ")] : []),
       ...(simulated.length ? ["simulated evidence or measurement capability presented as observed data in: " + simulated.join(", ")] : []),
       ...(!groundedFields.size ? ["no grounded claim checks"] : []),

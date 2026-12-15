@@ -15,9 +15,11 @@ const joint = /\b(?:(?:synthetic|simulated|mock)(?: (?:data(?:sets?)?|samples?|s
 
 function assertsObservation(text:string) {
   return text.split(split).some(row => {
-    const source = observed.exec(row);
+    const source = observed.exec(row) || /(?:观测|实验)证据/u.exec(row);
     if (!source) return false;
     const before = row.slice(0,source.index).split(/[,，]|\b(?:but|however)\b|然而|但是/iu).at(-1) || "";
+    if (/^(?:观测|实验)证据$/u.test(source[0]) &&
+        /(?:模拟|仿真|预报|预测|可行性|能否|是否|尚无|未见|并非|不构成|无法提供)/u.test(before)) return false;
     if (/\b(?:without|no|lack of|(?:did|does|do|can|was|were|is|are|have|has) not|not yet|not from|not using|instead of|future|will|plan to|would require|remains? to be|consistent with|agree\w* with|(?:matching|match|resemble|mimic)\w*)\b|尚未|未(?:用|使用|进行|报告|基于|在)|缺少|缺乏|没有|未来|有待|仍需/iu.test(before)) return false;
     if (/\b(?:remains? for future work|(?:is|are|was|were) (?:still )?(?:needed|absent|not (?:available|used|measured)))\b|与.{0,20}(?:一致|吻合)|(?:仍|尚|有)待验证/iu.test(row)) return false;
     return !(/\bor\b|或/iu.test(row) && /\b(?:simulations?|simulated|synthetic|mocks?)\b|模拟|合成|仿真/iu.test(row));
@@ -58,6 +60,13 @@ function simulationPassage(document:string, excerpt:string) {
   return false;
 }
 
+// A proposed instrument may be able to detect an effect. That alone
+// cannot demonstrate that the survey has actually found it in the sky.
+function prospective(text:string) {
+  return /\b(?:future|proposed|planned|upcoming)\b[^.;]{0,110}\b(?:will|would|could|may|might|can) (?:also |potentially )?(?:detect|observe|measure)\b|(?:未来|计划中|拟议).{0,42}(?:将|可以|可能|有望)(?:检出|观测到|测得|探测到)/iu.test(text) &&
+    !/\b(?:we (?:have )?(?:observed|detected|measured)|(?:was|were|has been) (?:detected|observed|measured))\b|(?:已经|我们)(?:观测到|探测到|检出|测得)/iu.test(text);
+}
+
 export function observationConflict(document:string, claim:string, citations:string[], exclusion="") {
   // A standalone exclusion is removed from positiveResearchScope. It still
   // has to cite material other than an explicitly simulated measurement.
@@ -66,9 +75,12 @@ export function observationConflict(document:string, claim:string, citations:str
   const observedClaim = !!claim && assertsObservation(claim);
   // A capability or prerequisite alone cannot establish a completed result.
   // Keep requests for a design, a forecast or feasibility independent.
-  if ((observedClaim || requestsMeasurement(claim)) && !measurementCapability(claim) &&
+  if ((observedClaim || requestsMeasurement(claim)) && !measurementCapability(claim) && !prospective(claim) &&
       !/\b(?:would|will|hypothetical|proposed|plans? to|forecasts?|not yet|not (?:observed|measured|detected)|how to|could|whether)\b|计划|拟测|能否|如何|有待|预计|尚未|未曾|是否/iu.test(claim) &&
-      citations.every(c=>c.trim() && measurementCapability(citedResult(document,c.trim())))) return true;
+      citations.every(c=>{
+        const line=c.trim() && citedResult(document,c.trim());
+        return line && (measurementCapability(line) || prospective(line));
+      })) return true;
   if (!observedClaim && claim) {
     // An unqualified "we measured pressure" must not be backed exclusively
     // by measurements on mock samples. Calibration and comparisons can
