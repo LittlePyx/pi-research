@@ -19,6 +19,34 @@ async function openEmpty(page,metrics,windowInfo={}){
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
  return result;
 }
+for(const destination of ['discovery','library']) test('a late question cannot move the pressed '+destination+' link in an empty edition',async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:740});
+ const hold=Promise.withResolvers();
+ const question='哪些信道条件能支持已发表的有限码长结论？';
+ const goal={id:'late-entry',trackId:'late-track',question,scope:question,status:'active',monitoringStatus:'active'};
+ await page.route(url=>url.pathname==='/api/research-entry',async r=>{
+   expect(r.request().method()).toBe('GET');
+   await hold.promise;
+   await r.fulfill({json:{goal,papers:[]}});
+ });
+ const progress=destination==='discovery';
+ const entry=page.locator('.pi-today-question');
+ try {
+   const result=await openEmpty(page,progress?
+     {checkedQueries:7,failedQueries:4,screened:0,deepReviewed:0,checked:0,newCandidates:0,recommended:0}:
+     {screened:2,deepReviewed:0,reviewed:2,checked:0});
+   const button=result.getByRole('button',{name:progress?/发现进度/:/查看论文库/});
+   await button.hover();
+   const before=await button.boundingBox();
+   await page.mouse.down();
+   hold.resolve();
+   await expect(entry.getByText(question,{exact:true})).toBeVisible();
+   const after=await button.boundingBox();
+   await page.mouse.up();
+   expect(Math.max(Math.abs(before.x-after.x),Math.abs(before.y-after.y))).toBeLessThan(2);
+   await expect(page).toHaveURL(progress?/panel=discovery/:/#library/);
+ } finally {hold.resolve()}
+});
 test('first empty result distinguishes a source delay and opens progress',async({page})=>{
  const result=await openEmpty(page,{screened:0,deepReviewed:0,awaitingAbstract:2,delayedAbstract:1,checked:0});
  await expect(result).toContainText('2 篇待补摘要');

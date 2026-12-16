@@ -5,6 +5,7 @@ type LoadingProps = {
   locale: "zh" | "en";
   failed?: boolean | "changed";
   opening?: boolean;
+  retryLocal?: () => void;
 };
 
 export function WorkspaceLoading({children,...props}: LoadingProps & {children?: React.ReactNode}) {
@@ -16,7 +17,7 @@ export function WorkspaceLoading({children,...props}: LoadingProps & {children?:
   </main>;
 }
 
-export function WorkspaceLoadingHeading({locale, failed: workspaceLoadFailed = false, opening = false, intro, preview}: LoadingProps & {
+export function WorkspaceLoadingHeading({locale, failed: workspaceLoadFailed = false, opening = false, intro, preview, retryLocal}: LoadingProps & {
   intro?:React.ReactNode;
   preview?:React.ReactElement;
 }) {
@@ -30,7 +31,7 @@ export function WorkspaceLoadingHeading({locale, failed: workspaceLoadFailed = f
       </>}
     </div>
     {workspaceLoadFailed
-      ?<button type="button" className="pi-workspace-reload" onClick={()=>window.location.reload()}>{zh?"重新载入":"Retry loading"}</button>
+      ?<button type="button" className="pi-workspace-reload" onClick={retryLocal ?? (()=>window.location.reload())}>{retryLocal?(zh?"重新核对空间":"Check spaces again"):(zh?"重新载入":"Retry loading")}</button>
       :<>
         {/* The same anchor must retain focus and its destination while React
             takes over the first draft, even in the middle of a tap. */}

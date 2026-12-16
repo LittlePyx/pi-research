@@ -53,7 +53,10 @@ test('refresh before creating a first space allows local typing only after ident
   await expect(name(page)).toHaveValue('访客准备创建');
   await expect(page.getByRole('textbox',{name:/研究方向/})).toHaveValue('先核对原文');
   expect(checks[0].legacyWorkspaceId).toBeTruthy();
-  expect(checks).toEqual(Array(3).fill({action:'initialize',legacyWorkspaceId:checks[0].legacyWorkspaceId}));
+  // Older servers still return only identity for the combined request.
+  // A list retry must keep the same visitor ID, including manual retries.
+  const initial={action:'initialize',legacyWorkspaceId:checks[0].legacyWorkspaceId};
+  expect(checks).toEqual([initial,{...initial,includeSpaces:true},{...initial,includeSpaces:true}]);
   expect(reads).toBe(3);
   expect(writes).toEqual([]);
   await name(page).press('Enter');
@@ -89,7 +92,7 @@ for (const step of ['identity','typing','submit','new space']) test('an empty br
     await expect(page.getByRole('textbox')).toHaveCount(0);
     if(step==='identity')await change();
     access.resolve();
-    await expect.poll(()=>reads).toBe(1);
+    if(step!=='identity')await expect.poll(()=>reads).toBe(1);
     if(step!=='identity'){
       await expect(name(page)).toBeEditable();
       await name(page).fill('仅用于此处');
@@ -111,7 +114,7 @@ for (const step of ['identity','typing','submit','new space']) test('an empty br
   else await expect(page.getByRole('textbox')).toHaveCount(0);
   await expect(page.locator('.pi-workspace')).toHaveCount(0);
   await expect(submit(page)).toHaveCount(0);
-  expect([checks,reads,writes]).toEqual([1,1,0]);
+  expect([checks,reads,writes]).toEqual([1,step==='identity'?0:1,0]);
 });
 
 test('a saved visitor id never establishes empty access by itself',async({page})=>{

@@ -2,17 +2,8 @@
 .pi-workspace-welcome [hidden]{display:none!important}
 .pi-workspace-welcome>header{display:flex;justify-content:space-between;align-items:center;gap:20px;max-width:1280px;margin:auto}
 .pi-welcome-brand{display:flex;align-items:center;gap:12px;white-space:nowrap}
-.pi-welcome-account,.pi-welcome-language{display:flex;align-items:center;white-space:nowrap}
-.pi-welcome-account{gap:10px;margin-inline-start:auto}
-.pi-welcome-account:empty{display:none}
-.pi-welcome-account a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;color:#21569a;font-size:14px;font-weight:600;text-decoration:none}
-.pi-welcome-account a:hover{text-decoration:underline}
-.pi-workspace-welcome>header .pi-welcome-language button{min-width:44px}
-.pi-workspace-welcome>header .pi-welcome-account button{color:#52637a}
 .pi-welcome-brand strong,.pi-workspace-welcome>header>strong{font:700 23px Georgia,serif;letter-spacing:-.03em}
 .pi-welcome-mark{width:32px;height:29px;background:url('/pi-research-mark.png') center/contain no-repeat}
-.pi-workspace-welcome>header button{min-height:44px;padding:0 12px;color:#57677c;border:0;background:transparent;border-bottom:2px solid transparent;font-family:inherit;font-size:14px;cursor:pointer}
-.pi-workspace-welcome>header button[aria-pressed=true]{border-color:#355d85;color:#243f60;font-weight:600}
 .pi-welcome-layout{width:100%;max-width:560px;margin:clamp(20px,4vh,48px) auto 0}
 .pi-welcome-heading{margin-bottom:18px;text-align:center}
 .pi-welcome-heading p{text-wrap:balance}
@@ -48,41 +39,26 @@
 @media(max-width:620px){.pi-welcome-layout:has(#pi-first-draft:not([hidden])) .pi-wait-sample{margin-bottom:12px}}
 @media(max-width:324px){.pi-welcome-heading:has(.pi-welcome-links) h1+p{min-height:3.5em}}
 .pi-welcome-card{background:#fff;border:1px solid #e2e6ec;border-radius:12px;padding:30px 34px;box-shadow:0 8px 32px #263c5a05}
-.pi-welcome-intent{display:flex;gap:16px;border-bottom:1px solid #e5e9ef;margin-bottom:28px}
-.pi-welcome-intent button{flex:1;min-width:0;min-height:44px;padding:0 0 14px;margin-bottom:-1px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:#57677c;font-size:15px;line-height:1.5;cursor:pointer}
-.pi-welcome-intent button[aria-pressed=true]{color:#234b76;border-bottom-color:#355d85;font-weight:600}
 .pi-workspace-welcome form,.pi-create-fields{display:grid;gap:22px;margin:0}
 .pi-workspace-welcome label{display:grid;gap:9px;font-size:14px;font-weight:500;color:#34455c}
 .pi-workspace-welcome input,.pi-workspace-welcome textarea{width:100%;box-sizing:border-box;padding:12px 14px;background:#fff;border:1px solid #ccd5e0;border-radius:6px;font-family:inherit;font-size:16px;line-height:1.6;color:#243243;transition:border-color .15s}
 .pi-workspace-welcome :is(input,textarea)::placeholder{color:#616f83;opacity:1}
 .pi-workspace-welcome textarea{min-height:100px;resize:vertical}
 .pi-workspace-welcome .pi-welcome-form-note{font-size:13px;margin-top:-8px;line-height:1.7;color:#57677c}
-.pi-workspace-welcome button[type=submit],.pi-workspace-access :is(.pi-access-actions,.pi-access-confirm,.pi-access-secondary) :is(a,button){display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box;padding:11px 18px;border:1px solid #cdd7e3;border-radius:6px;background:#fff;color:#3d5471;font-family:inherit;font-size:14px!important;line-height:1.5;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s}
-.pi-workspace-welcome button[type=submit],.pi-workspace-access :is(.pi-access-actions,.pi-access-confirm) .pi-access-primary{background:#2f547f;border-color:#2f547f;color:#fff}
-.pi-workspace-welcome button[type=submit]{font-size:15px!important;min-height:48px;margin-top:2px}
-.pi-workspace-welcome button[type=submit]:hover:not(:disabled),.pi-workspace-access :is(.pi-access-actions,.pi-access-confirm) .pi-access-primary:hover:not(:disabled){background:#244367;border-color:#244367}
-.pi-workspace-access :is(.pi-access-actions,.pi-access-confirm,.pi-access-secondary) :is(a,button):hover:not(:disabled):not(.pi-access-primary){background:#f4f7fb;border-color:#abbcd1}
 .pi-workspace-welcome button:disabled,.pi-workspace-access button:disabled{opacity:.5;cursor:default}
 .pi-welcome-demo{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;width:fit-content;margin:16px auto 0;color:#57677c;font-size:14px;text-decoration:none}
 .pi-welcome-demo:hover{color:#244b75;text-decoration:underline;text-underline-offset:5px}
-.pi-workspace-welcome [role=alert],.pi-workspace-access [role=alert]{padding:12px 14px;border-left:2px solid #b3595d;background:#fcf5f5;color:#9b4248;font-size:13px!important;line-height:1.8;margin-top:16px}
 .pi-workspace-welcome :is(input,textarea,button,a):focus-visible,.pi-workspace-access :is(button,a,summary):focus-visible{outline:2px solid #6389b2;outline-offset:3px}
 @media(max-width:800px){
  .pi-workspace-welcome>header{display:grid;grid-template-columns:1fr auto;gap:4px 10px}
- .pi-welcome-language{grid-area:1/2}
- .pi-welcome-account{grid-area:2/1/3/3;justify-content:space-between;flex-wrap:wrap;margin:0;border-top:1px solid #dfe5ed;gap:0 8px}
- .pi-workspace-welcome>header .pi-welcome-account button{padding:0}
- .pi-workspace-welcome>header .pi-welcome-account :is(a,button){font-size:13px}
 }
 @media(max-width:620px){
  .pi-workspace-welcome{padding:20px 20px 32px}
  .pi-welcome-brand{gap:9px}.pi-welcome-brand strong{font-size:21px}.pi-welcome-mark{width:27px;height:25px}
- .pi-workspace-welcome>header button{padding:0 8px}
  .pi-welcome-layout{margin-top:16px}.pi-welcome-heading{margin-bottom:12px}
- .pi-welcome-card{padding:20px 18px}.pi-welcome-intent{gap:16px;margin-bottom:18px}
+ .pi-welcome-card{padding:20px 18px}
  .pi-workspace-welcome form,.pi-create-fields{gap:18px}
  .pi-workspace-welcome textarea{min-height:92px}
- .pi-welcome-intent button{font-size:14px}
 }
 @media(prefers-reduced-motion:reduce){.pi-workspace-welcome :is(input,textarea,button),.pi-workspace-access :is(a,button){transition:none}}
 #pi-first-draft .pi-list-delayed{line-height:1.5;min-height:44px}

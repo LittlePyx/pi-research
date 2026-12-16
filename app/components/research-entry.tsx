@@ -221,15 +221,21 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
   {mode==="home"&&readingFigure(resume.id,true)}
   <button className="primary" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续阅读与笔记':'Continue reading & notes'} →</button>
  </article>;
- if(mode==="discovery")return goal&&!demo?<ProblemDiscovery key={spaceId+goal.id} spaceId={spaceId} problemId={goal.id} locale={locale} onRead={readPaper} expanded/>:null;
- // Keep active question actions above live progress and older unread items
- // when there is no current issue. An automated scan can start mid-click.
  const emptyEdition=!taskBriefError&&!digestPapers.length&&(!pendingFullReviews||currentBrief);
  // The question request may finish during a press. Keep first-use actions
  // above both possible results (saved question or field controls).
  const returnActions=published&&!briefLoading&&emptyEdition&&!archived&&!emptyReview&&
    scanState!=="running"&&scanState!=="error"&&firstScanPrompt?.actions;
- const questionFirst=mode==="home"&&published&&!archived&&goal&&!digestPapers.length&&!returnActions;
+ // Keep the first available action in place. A saved question can finish
+ // loading during a press on the review link, or a scan can start during
+ // a press on the question. Neither may insert above the other mid-press.
+ const tracked=mode==="home"&&published&&!archived&&!!goal&&!digestPapers.length&&!returnActions;
+ const reviewAction=pendingFullReviews>0||(!briefLoading&&emptyEdition&&
+   (!!emptyReview||scanState==="running"||scanState==="error"));
+ const [leadingQuestion,setLeadingQuestion]=useState<string>();
+ const questionFirst=tracked&&(!reviewAction||leadingQuestion===spaceId);
+ useEffect(()=>setLeadingQuestion(questionFirst?spaceId:undefined),[questionFirst,spaceId]);
+ if(mode==="discovery")return goal&&!demo?<ProblemDiscovery key={spaceId+goal.id} spaceId={spaceId} problemId={goal.id} locale={locale} onRead={readPaper} expanded/>:null;
  const questionControls=<div className="pi-today-question">
     <header><div><h2 ref={questionHeading} tabIndex={-1}>{zh?'研究问题':'Research question'}</h2>
       {goal&&!editing&&(!topic||mode!=='home'||removing)&&<p className="pi-question-title"><MathText inline>{goal.question}</MathText></p>}</div>
@@ -323,6 +329,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
           (zh?'点击「扫描新文献」开始检索。通过核验的论文会在这里显示。':'Choose Scan for papers to start. Verified papers will appear here.')}</p>))
       :readError||!result?<p role="status">{readError?(zh?'问题关联暂未核对，推荐稍后显示。':'Question links could not be verified. Recommendations will appear when available.'):(zh?'正在整理已有阅读…':'Loading saved readings…')}</p>:
       !digestPapers.length&&<p className="pi-digest-empty">{goal?(zh?'当前问题暂无可读的已核验推荐。可到「发现进度」查看检索材料。':'No verified reading is available for this question. Open Discovery to see retrieved materials.'):(zh?'本领域暂无可读的正式推荐。可到「发现进度」查看检索材料。':'No published reading is available for this field. Open Discovery to see retrieved materials.')}</p>}
+    {tracked&&!questionFirst&&!removing&&questionControls}
     {(showEditionRecommendations||unreadRecommendations)&&<section id="today-recommendations" className="pi-today-recommendations" aria-label={zh?'更多推荐':'More recommendations'}>
       {showEditionRecommendations&&<section id="today-issue-reading" className="pi-bulletin-more" aria-labelledby="today-issue-reading-title">
       <header><h2 id="today-issue-reading-title">{zh?'本期其他入选':'More in this edition'}</h2><span>{zh?`${moreReadings.length} 篇`:`${moreReadings.length} papers`}</span></header>
@@ -342,7 +349,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       </section>}
       {unreadRecommendations}
     </section>}
-    {!questionFirst&&!archived&&!editing&&!removing&&(!published||!!result||readError&&!briefLoading)&&(!fieldEdition||removed)&&questionControls}
+    {!tracked&&!archived&&!editing&&!removing&&(!published||!!result||readError&&!briefLoading)&&(!fieldEdition||removed)&&questionControls}
    {!archived&&resume&&<button className="pi-field-resume" type="button" onClick={()=>readPaper(resume.id)}>{zh?'继续上次阅读：':'Continue reading: '}<MathText inline>{resume.title}</MathText>{resume.readingNote&&<small><MathText inline>{resume.readingNote}</MathText></small>}<span className="pi-resume-action">{zh?'继续阅读与笔记':'Continue reading & notes'} →</span></button>}
    {!published&&showNextAction&&<section className="pi-home-next-action" aria-label={zh?'下一步':'Next step'}><div><h3>{viewProgress?(zh?'先查看当前任务与恢复进度':'Check the current task and recovery'):goal?(zh?'围绕当前问题查找可读材料':'Find reading for your research question'):(zh?'从论文库开始浏览':'Explore papers in the library')}</h3></div><button type="button" disabled={busy} onClick={()=>{if(viewProgress)onProgress();else if(goal)onDiscover();else (onLibrary||onProgress)()}}>{viewProgress?(zh?'查看进度与恢复':'View progress & recovery'):goal?(zh?'查找相关文献':'Find related papers'):(zh?'浏览论文库':'Browse paper library')} →</button></section>}
    {inactive&&<p className="pi-question-status">{zh?'此问题已暂停或结束':'This problem is paused or resolved'}</p>}

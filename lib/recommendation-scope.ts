@@ -1,3 +1,6 @@
+import {expansionMeasurementConflict} from "./discovery/expansion-measurement.ts";
+import {secondaryDepthRequest, secondaryDepthEvidence} from "./discovery/secondary-eclipse.ts";
+import {requestedSpectralDrift, driftRequirement, supportsSpectralDrift} from "./discovery/observed-drift.ts";
 import { estimateCriterion, requestsUniformEstimate, supportsUniformEstimate } from "./discovery/robust-estimator.ts";
 import {observationConfidence} from "./discovery/observation-confidence.ts";
 import { missingLifetimeResult } from "./discovery/lifetime-result.ts";
@@ -297,6 +300,9 @@ export function prepareScopeEvidence(scope:string,question=false) {
   const {focus,excluded}=boundEvidenceRequest(clauses,scope);
   const required=clauses.join(" ");
   const uniformEstimate=requestsUniformEstimate(focus);
+  const spectralDrift=requestedSpectralDrift(focus,required);
+  const depthRequest=secondaryDepthRequest(focus);
+  const viscosity=/[黏粘]|viscos/iu.test(focus);
   const positive=clauses.length ? comparableScopeText(focus) : "";
   const excludedSide=excluded.find(Boolean);
   const boundFocus=boundQuestion(focus);
@@ -329,16 +335,32 @@ export function prepareScopeEvidence(scope:string,question=false) {
     if (principalScopeMatch(focus,title,all)===false) failures.push("Evidence does not establish the requested method and primary outcome");
     const reversesFinding = nullFindingGuard(abstract);
     const overstates = observationConfidence(abstract);
+    const cited = new Map<CheckedCondition,ReturnType<typeof boundQuotations>>();
+    const passages = (condition:CheckedCondition) => {
+      let found=cited.get(condition);
+      if (!found) {
+        found=boundQuotations(condition,units);
+        cited.set(condition,found);
+      }
+      return found;
+    };
     for (const condition of accepted) {
       const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
       const {clause,requested,excluded,estimate,directional,finding}=requests[condition.criterion-1];
       if (excluded || directional) {
-        const [result,...extra]=boundQuotations(condition,units);
+        const [result,...extra]=passages(condition);
         const support=extra.filter(c=>!result.body && !c.body && established(c.row)).map(c=>c.quote);
         if (!established(result.row) || !matchingRegime(required,result.quote,support) || !answersBoundRequest(result.body ? "" : abstract,boundFocus,result.row,result.quote,support,excluded||excludedSide))
           failures.push("Criterion "+condition.criterion+": a direct result in the requested bound direction is missing");
       }
-      if (estimate && !supportsUniformEstimate(abstract,boundQuotations(condition,units),required))
+      if (secondaryDepthRequest(requested) && !secondaryDepthEvidence(requested,abstract,passages(condition)))
+        failures.push("Criterion "+condition.criterion+": cite the measured eclipse depth or its limit from the requested observations");
+      if (viscosity && expansionMeasurementConflict(requested,passages(condition).map(c=>({quote:c.quote,text:c.row})),abstract))
+        failures.push("Criterion "+condition.criterion+": cite a measurement of the requested viscosity from experimental expansion");
+      if (spectralDrift && driftRequirement(requested) &&
+          !supportsSpectralDrift(spectralDrift,abstract,passages(condition)))
+        failures.push("Criterion "+condition.criterion+": cite the paper's measured redshift drift or empirical limit from the requested astronomical spectra");
+      if (estimate && !supportsUniformEstimate(abstract,passages(condition),required))
         failures.push("Criterion "+condition.criterion+": the estimator and its independence of diffusion must be documented");
       if (missingLifetimeResult(requested,excerpts))
         failures.push("Criterion "+condition.criterion+": The stated logical lifetime or relative improvement is not supported");
@@ -355,6 +377,14 @@ export function prepareScopeEvidence(scope:string,question=false) {
       if (reversesFinding(finding, excerpts))
         failures.push("Criterion "+condition.criterion+": the cited result does not establish the requested detection or non-detection");
     }
+    if (depthRequest && clauses.length>1 && !accepted.some(c=>{
+      const clause=requests[c.criterion-1].requested;
+      return /secondary[- ]eclipse|次食/iu.test(clause) &&
+        secondaryDepthEvidence(focus,abstract,passages(c));
+    })) failures.push("The citations do not link the secondary eclipse depth to these observations");
+    if (viscosity && clauses.length>1 && expansionMeasurementConflict(focus,accepted.flatMap(c=>
+      passages(c).map(p=>({quote:p.quote,text:p.row}))),abstract))
+      failures.push("The citations do not establish the requested experimental viscosity result");
     if (overall) failures.push(...evidenceGaps(overall,accepted,units,all));
     if (clauses.length>1 && !failures.length) {
       for (const check of accepted) {

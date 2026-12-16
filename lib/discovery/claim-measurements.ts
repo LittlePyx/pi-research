@@ -4,7 +4,7 @@ import { supportsSignalClaims } from "../direct-measurement.ts";
 // Only unambiguous written units. A date, iteration index or name containing
 // a number cannot authenticate a measurement. Do not round to a tolerance.
 const units:Record<string,[string,number]> = {
-  ratio:["%",2], percent:["%",0], pp:["pp",0], sigma:["σ",0], celsius:["°C",0],
+  ratio:["%",2], percent:["%",0], ppm:["%",-4], pp:["pp",0], sigma:["σ",0], celsius:["°C",0],
   s:["s",0], ms:["s",-3], μs:["s",-6], ns:["s",-9], ps:["s",-12],
   Hz:["Hz",0], kHz:["Hz",3], MHz:["Hz",6], GHz:["Hz",9], THz:["Hz",12], mHz:["Hz",-3],
 };
@@ -21,6 +21,7 @@ function normalize(text:string) {
     .replace(/(?<=[\d%])\s*-\s*(?=\d)/gu," - ")
     .replace(/百分之\s*(\d+(?:\.\d+)?)/gu,"$1%")
     .replace(/percentage[- ]points?\b|个百分点|\bp\.p\.(?=\s|$)/giu," pp")
+    .replace(/parts? per million\b/giu," ppm")
     .replace(/percent\b|pct\b|%/giu," percent")
     .replace(/sigma\b|σ/giu," sigma")
     .replace(/°\s*C\b|degrees? Celsius\b|摄氏度/giu," celsius")
@@ -44,9 +45,9 @@ function canonical(number:string,unit:string) {
 }
 
 function limit(before:string,after:string) {
-  if(/(?:no (?:more|higher) than|not (?:more|greater) than|upper (?:limit|bound)(?: of)?|at most|up to|≤|<=|不超过|至多|不高于|不大于)\s*$/iu.test(before) ||
+  if(/(?:no (?:more|higher) than|not (?:more|greater) than|upper (?:limit|bound)(?: of)?|at most|up to|≤|<=|不超过|至多|不高于|不大于|上(?:限|界)\s*[为是]?)\s*$/iu.test(before) ||
      /^\s*(?:or less|or lower|以下|以内)/iu.test(after))return "upper";
-  if(/(?:no (?:less|lower) than|not less than|lower (?:limit|bound)(?: of)?|at least|≥|>=|至少|不低于|不小于)\s*$/iu.test(before) ||
+  if(/(?:no (?:less|lower) than|not less than|lower (?:limit|bound)(?: of)?|at least|≥|>=|至少|不低于|不小于|下(?:限|界)\s*[为是]?)\s*$/iu.test(before) ||
      /^\s*(?:or more|or higher|以上)/iu.test(after))return "lower";
   if(/(?:below|under|less than|lower than|<|低于|小于|不足)\s*$/iu.test(before))return "below";
   if(/(?:above|over|greater than|more than|higher than|>|超过|高于|大于)\s*$/iu.test(before))return "above";
@@ -108,7 +109,7 @@ function metric(label:string|undefined) {
   return "";
 }
 
-const writtenUnit=String.raw`(?:percent|pp|sigma|celsius|[mμnp]?s|[kMGTm]?Hz)(?![a-zA-Z])`;
+const writtenUnit=String.raw`(?:percent|ppm|pp|sigma|celsius|[mμnp]?s|[kMGTm]?Hz)(?![a-zA-Z])`;
 const number=String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?`;
 const amountPattern=new RegExp("(?<![\\d.])("+number+")(?:\\s*-?\\s*("+writtenUnit+"))?","gu");
 const connector=/^\s*(to|and|[-到至]|(?:下降|下跌|降|减少|降低|升高|上升|提高|增加|升|增)[到至])\s*$/iu;
@@ -183,7 +184,7 @@ function uncertaintyText(value:string) {
   return value.replace(/\\pm(?![A-Za-z])|\+\s*\/\s*[-−]/gu,"±")
     .replace(/\\(?:left|right|[()[\]])/gu,"").replace(/\\rm\b/gu,"");
 }
-const physicalUnit = String.raw`(?:min(?:ute)?s?|ppm|ppt|ppb|mag|[mμn]?Jy|light-days?|[kMG]?pc|[pkMGμncm]?m|[mμ]?K|[kmμn]?g|[kmMGμn]?eV|[mμk]?[AVW]|[MR](?:Jup|_?\\odot|⊙)|radians?|rad|arcsec|${writtenUnit})`;
+const physicalUnit = String.raw`(?:min(?:ute)?s?|ppt|ppb|mag|[mμn]?Jy|light-days?|[kMG]?pc|[pkMGμncm]?m|[mμ]?K|[kmμn]?g|[kmMGμn]?eV|[mμk]?[AVW]|[MR](?:Jup|_?\\odot|⊙)|radians?|rad|arcsec|${writtenUnit})`;
 const unitToken = physicalUnit + "(?![A-Za-z])(?:\\s*\\^\\s*[-+]?\\d+)?";
 const uncertaintyUnit = new RegExp("^(" + unitToken + "(?:\\s*(?:/|per\\s+|(?=[A-Za-z]+\\^-))\\s*"+unitToken+"){0,3})","u");
 const uncertaintyWord = /(?:\b(?:uncertaint(?:y|ies)|error bar|standard (?:error|deviation)|margin of error)\s*(?:of|is|was|=|:)?|误差|不确定度|标准差|标准误)(?:为|是|约为)?\s*$/iu;

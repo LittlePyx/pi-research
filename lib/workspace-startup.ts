@@ -1,4 +1,4 @@
-import {readWorkspaceList, SavedReadError, type SlowWorkspaceList} from "./saved-read";
+import {readWorkspaceList, SavedReadError, WorkspaceDraftChanged, type DraftCheck, type SlowWorkspaceList} from "./saved-read";
 import {initializeWorkspaceSession} from "./workspace-initialization";
 import type {WorkspaceSession} from "./workspace-identity";
 
@@ -27,26 +27,63 @@ export type WorkspaceStartup = {
   invitation?: string;
 };
 
+// Only a hydrated visit with an existing browser ID can ask to receive
+// its directory together with the normal session check. The early access
+// probe never fetches space names. Discard a result if the browser changed.
+function returningGuest() {
+  try {
+    if (typeof window==="undefined" || window!==window.top || document.hidden ||
+        location.pathname!=="/" || location.search ||
+        (document as Document & {prerendering?:boolean}).prerendering) return;
+    const key="pi-anonymous-workspace";
+    const id=localStorage.getItem(key);
+    const space=localStorage.getItem("pi-active-space");
+    if (!id || !/^[a-zA-Z0-9-]{20,64}$/.test(id)) return;
+    const active=()=>localStorage.getItem(key)===id && localStorage.getItem("pi-active-space")===space &&
+      !localStorage.getItem("pi-workspace-exit") &&
+      !/(?:^|;\s*)pi_workspace_(?:view|signed_out)=/.test(document.cookie);
+    if (active()) return active;
+  } catch { /* The regular initialization also supports unavailable storage. */ }
+}
+
+function directory(value:unknown) {
+  const list=value as WorkspaceStartup["data"] | null;
+  if (!list || !Array.isArray(list.spaces)) throw new SavedReadError("invalid");
+  return list;
+}
+
 /** A single access check belongs to this navigation. Never cache it across tabs or users. */
 export async function readWorkspaceStartup(
   demo: boolean, signal: AbortSignal, onExisting?: () => void,
   onEmptyGuest?: (session: WorkspaceSession) => void,
   slowList?: SlowWorkspaceList,
+  draft?: DraftCheck & {checked:()=>boolean},
 ): Promise<WorkspaceStartup> {
   // take() detaches the visit and records any overlap only on a match.
   const visit = typeof window === "undefined" ? undefined : window.__piFirstVisit;
-  const session = await initializeWorkspaceSession(demo, signal);
+  const sameGuest = !demo && !visit && !draft?.local ? returningGuest() : undefined;
+  const response = await initializeWorkspaceSession(demo, signal, Boolean(sameGuest), draft);
+  const {initialSpaces, ...access} = response || {};
+  const session = response ? access as WorkspaceSession : null;
   signal.throwIfAborted();
+  const local=draft?.checked();
+  if (draft?.previous && !session?.draftCheck) throw new WorkspaceDraftChanged();
   if (session?.signedOut || session?.mode === "locked") return {session, data: {spaces: []}};
-  if (session?.spaceCount) onExisting?.();
-  if (session?.mode === "browser" && session.spaceCount === 0 && session.signedIn === false &&
-      session.linked === false && session.differentWorkspace === false && !session.canReturnToBrowser) {
-    onEmptyGuest?.(session);
+  const guest = session?.mode==="browser" && session.signedIn===false &&
+    session.linked===false && session.differentWorkspace===false && !session.canReturnToBrowser;
+  if (local && (!guest || session.spaceCount!==0 || !session.draftCheck)) throw new WorkspaceDraftChanged();
+  let verified: WorkspaceStartup["data"] | undefined;
+  if (initialSpaces!==undefined && sameGuest && guest) {
+    if (!sameGuest()) throw new SavedReadError("access");
+    verified=directory(initialSpaces);
+    if (!Array.isArray(verified.deletedSpaces) ||
+        session.spaceCount!==verified.spaces.length+verified.deletedSpaces.length ||
+        verified.deletionAvailable!==true || typeof verified.modelConfigured!=="boolean") {
+      throw new SavedReadError("invalid");
+    }
   }
-  const data = await readWorkspaceList(value => {
-    const list = value as WorkspaceStartup["data"] | null;
-    if (!list || !Array.isArray(list.spaces)) throw new SavedReadError("invalid");
-    return list;
-  }, signal, slowList, !demo && session?.mode === "browser" && session.spaceCount ? visit?.listGraceMs : 0);
+  if (session?.spaceCount) onExisting?.();
+  if (guest && session.spaceCount===0) onEmptyGuest?.(session);
+  const data = verified ?? await readWorkspaceList(directory, signal, slowList, !demo && session?.mode === "browser" && session.spaceCount ? visit?.listGraceMs : 0, session?.draftCheck);
   return {session, data};
 }

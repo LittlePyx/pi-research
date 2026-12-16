@@ -161,14 +161,18 @@ export const firstVisitScript = `(async () => {
     if (stored(key) !== id) return;
     const abort = new AbortController();
     const startedAt = performance.now();
+    // An uncached new document is a hint to offer local typing only.
+    // The session must independently confirm this exact empty guest.
+    const local = !returning && !document.cookie &&
+      navigation()?.serverTiming?.some(t => t.name === 'pi-new');
     const response = fetch('/api/workspace-session', {
       mode: 'same-origin',
-      method: 'POST', headers: {'Content-Type':'application/json'}, cache: 'no-store', redirect: 'error',
+      method: 'POST', headers: {'Content-Type':'application/json', 'X-Pi-Local-Draft':local?'1':'empty'}, cache: 'no-store', redirect: 'error',
       body: JSON.stringify({action:'initialize', legacyWorkspaceId:id}), signal: abort.signal,
     });
     // A network failure can precede hydration. Surface it to the normal retry loop.
-    let headersAt;
-    response.then(() => { headersAt = performance.now(); }, () => {});
+    let headersAt, finished = false;
+    response.then(r => { headersAt = performance.now(); finished = !r.ok; }, () => { finished = true; });
     const active = () => {
       try { return location.pathname === '/' && unchanged() && stored(key) === id; } catch { return false; }
     };
@@ -176,9 +180,35 @@ export const firstVisitScript = `(async () => {
     // first response should not start a second wait before typing is possible.
     // Use the existing response, never fetch a list or post
     // a draft here. These exact two DOM nodes survive client hydration.
-    let draft, markup, expired = false;
+    let draft, panel, markup, expired = false;
     const current = () => window.__piFirstVisit === visit;
     const valid = () => !returning && active() && !location.hash && !location.search;
+    // No form, button, persistence or cross-tab recovery before verification.
+    const offer = () => {
+      if (expired || finished || broken() || document.hidden ||
+          document.prerendering || !valid() || document.cookie) return false;
+      const card = document.getElementById('pi-first-draft');
+      const fields = card?.querySelectorAll('input,textarea');
+      if (!card?.hidden || fields?.length !== 2 || [...fields].some(f => f.form)) return false;
+      panel = card;
+      card.hidden = false;
+      return true;
+    };
+    const clear = () => {
+      if (!panel) return;
+      panel.hidden = true;
+      for (const f of panel.querySelectorAll('input,textarea')) f.value = '';
+      panel = undefined;
+    };
+    // Count navigation time as well. Don't add another long pause when
+    // it took over a second just to receive the page and its runtime.
+    const delay = Math.min(900, Math.max(180, 1100 - startedAt));
+    const slow = local && setTimeout(async () => {
+      // A check started while the runtime was late can still be pending
+      // once that exact module succeeds. Never use a timer as proof.
+      if (waitingForRuntime && !await probe) return;
+      if (current() && !document.getElementById('pi-bootstrap-retry')?.dataset.ready) offer();
+    }, delay);
     const reveal = setTimeout(async () => {
       const pending = () => current() && valid() && !document.hidden &&
         !document.prerendering && !window.__piBootFailed && !document.getElementById('pi-bootstrap-retry')?.dataset.ready;
@@ -186,8 +216,12 @@ export const firstVisitScript = `(async () => {
         const result = await response;
         if (!pending() || !result.ok || result.bodyUsed) return;
         const s = await result.clone().json();
-        if (!pending() || !s || s.mode !== 'browser' || s.signedOut || s.signedIn !== false ||
-            s.linked !== false || s.differentWorkspace !== false || s.canReturnToBrowser || s.spaceCount !== 0) return;
+        if (!current()) return;
+        finished = true;
+        if (!s || s.mode !== 'browser' || s.signedOut || s.signedIn !== false ||
+            s.linked !== false || s.differentWorkspace !== false || s.canReturnToBrowser || s.spaceCount !== 0 ||
+            (panel && !s.draftCheck)) return clear();
+        if (!pending()) return;
         // The access response can beat the two fields in a streamed
         // document. Only wait for their markup, never for hydration.
         const show = () => {
@@ -210,6 +244,7 @@ export const firstVisitScript = `(async () => {
     const remove = () => {
       markup?.disconnect();
       draft?.detach();
+      clearTimeout(slow);
       clearTimeout(reveal);
       clearTimeout(expiry);
       removeEventListener('focus', recheck);
@@ -223,14 +258,15 @@ export const firstVisitScript = `(async () => {
       remove();
       abort.abort();
       draft?.clear();
+      clear();
     };
-    const recheck = () => { if (draft && !valid()) cancel(); };
+    const recheck = () => { if ((draft || panel) && !valid()) cancel(); };
     const changed = e => {
       if (!e.key || [key, 'pi-workspace-exit','pi-active-space'].includes(e.key)) cancel();
     };
     const expiry = setTimeout(() => {
       // Keep the owner check for a slow writer, but do not reuse an old session.
-      if (!draft || !valid()) return cancel();
+      if ((!draft && !panel) || !valid()) return cancel();
       expired = true;
       abort.abort();
     }, 20000);
@@ -241,12 +277,13 @@ export const firstVisitScript = `(async () => {
     addEventListener('storage', changed);
     const visit = window.__piFirstVisit = {
       active: () => !returning && active(), startedAt,
+      localDraft: local ? {offer, at:startedAt + delay, shown: () => !!panel} : undefined,
       offerRetry: () => draft?.offerRetry(),
       retainDraft: (target, onLoss) => draft?.retainDraft(target, onLoss) ?? false,
       take(candidate, signal) {
         remove();
         if (expired || candidate !== id || !active() || signal.aborted ||
-            (returning && (location.hash || location.search))) { abort.abort(); return; }
+            (returning && (location.hash || location.search))) { if (!valid()) clear(); abort.abort(); return; }
         if (returning) visit.listGraceMs = (headersAt ?? performance.now()) - startedAt;
         signal.addEventListener('abort', () => abort.abort(), { once:true });
         return response;
@@ -256,7 +293,7 @@ export const firstVisitScript = `(async () => {
 })();`;
 
 // A plain script installed before the first input. No page, account or draft
-// state is created by loading it. Only the verified visit can show the card.
+// state is created by loading it. Only a verified visit can offer recovery.
 // Keeping user-initiated recovery separate lets the parser start a check
 // while the rest of the document, including these controls, is in flight.
 export const firstVisitDraftScript = `function piMountFirstDraft(draft, valid, current, sameBrowser) {

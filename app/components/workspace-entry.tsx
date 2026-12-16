@@ -1,6 +1,7 @@
 "use client";
 
 import {Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore} from "react";
+import {WorkspaceDraftChanged} from "../../lib/saved-read";
 import {watchWorkspaceReads} from "../../lib/workspace-request";
 import {loadEntryChunk, watchChunkPreloads} from "../../lib/client-chunk-recovery";
 import {readWorkspaceStartup, type WorkspaceSpace, type WorkspaceStartup} from "../../lib/workspace-startup";
@@ -138,9 +139,16 @@ export function WorkspaceEntry() {
   const [draft, setDraft] = useState<NonNullable<WorkspaceStartup["session"]>>();
   const [attempt, setAttempt] = useState(0);
   const draftOwner = useRef<(() => boolean) | undefined>(undefined);
+  const localDraft = useRef(false);
+  const draftCheck = useRef<string | undefined>(undefined);
   const [ownerLost, setOwnerLost] = useState(false);
+  const accessRead = useRef<AbortController | undefined>(undefined);
   const checkOwner = useCallback(() => {
     if (!draftOwner.current || draftOwner.current()) return true;
+    // A later storage event may switch back before the network settles.
+    // This page's original draft must stay closed for the entire attempt.
+    draftOwner.current = () => false;
+    accessRead.current?.abort();
     setOwnerLost(true);
     return false;
   }, []);
@@ -152,11 +160,14 @@ export function WorkspaceEntry() {
   useEffect(() => {
     if (leaveIfSignedOut()) return;
     const abort = new AbortController();
-    const sameVisit = window.__piFirstVisit?.active;
+    accessRead.current = abort;
+    const visit = window.__piFirstVisit;
+    const sameVisit = visit?.active;
     const firstDraft = document.getElementById("pi-first-draft");
     if (!draftOwner.current && firstDraft && !firstDraft.hidden) {
       // Hold only a check, never the text. A different browser identity must
       // mount a different set of fields, even if its own space list is empty.
+      localDraft.current = !!visit?.localDraft?.shown();
       draftOwner.current = sameVisit ? guestDraftOwner(sameVisit) : () => false;
     }
     if (!checkOwner()) return;
@@ -170,14 +181,27 @@ export function WorkspaceEntry() {
     const returningGuest = original?.() && window === window.top && !document.hidden &&
       !(document as Document & {prerendering?: boolean}).prerendering;
     const readLocale = () => {
+      if (emptyGuest && (location.search === "?lang=en" || location.search === "?lang=zh")) {
+        setLocale(location.search === "?lang=en" ? "en" : "zh");
+        return;
+      }
       try { if (localStorage.getItem("pi-locale") === "en") setLocale("en"); }
       catch { /* Storage may be blocked. */ }
     };
     let emptyGuest = false;
+    // Hydration may win the race with the inline timer. Use the same
+    // fields and deadline while the original session is still pending.
+    const offer = visit?.localDraft && !draftOwner.current ? setTimeout(() => {
+      if (!abort.signal.aborted && !draftOwner.current && visit.localDraft?.offer()) {
+        draftOwner.current = guestDraftOwner(sameVisit);
+        localDraft.current = true;
+      }
+    }, Math.max(0, visit.localDraft.at - performance.now())) : undefined;
     // Returning researchers can download their tools while the space list loads.
     // The welcome form and account recovery do not depend on that download.
     void readWorkspaceStartup(false, abort.signal, warmWorkspace, session => {
       emptyGuest = true;
+      draftCheck.current = session.draftCheck;
       if (abort.signal.aborted || window.location.hash || window.location.search) return;
       if (fresh || (returningGuest && !document.hidden)) {
         draftOwner.current ??= fresh ? guestDraftOwner(sameVisit) : original;
@@ -188,7 +212,15 @@ export function WorkspaceEntry() {
       }
     }, retry => {
       if (emptyGuest && draftOwner.current && !abort.signal.aborted) setRetryList(() => retry);
+    }, {
+      local:localDraft.current, previous:draftCheck.current,
+      checked:() => {
+        clearTimeout(offer);
+        if (!checkOwner()) throw new WorkspaceDraftChanged();
+        return localDraft.current;
+      },
     }).then(snapshot => {
+      clearTimeout(offer);
       if (abort.signal.aborted || !checkOwner()) return;
       if (snapshot.session?.signedOut) { window.location.replace("/signed-out"); return; }
       if (draftOwner.current && !emptyGuest) { setOwnerLost(true); return; }
@@ -210,13 +242,18 @@ export function WorkspaceEntry() {
       }
       const invitation = recoveredInvitation(snapshot.data.spaces);
       setStart(invitation ? {...snapshot, invitation} : snapshot);
-    }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
+    }).catch(error => {
+      clearTimeout(offer);
+      if (abort.signal.aborted) return;
+      if (error instanceof WorkspaceDraftChanged) setOwnerLost(true);
+      else setFailed(true);
+    });
     // Start the access check first so it never waits for a script slot.
     if (returningBrowser()) {
       warmWorkspace();
       if (shouldWarmToday()) void loadResearchEntry().catch(() => { /* The panel can report failure when mounted. */ });
     }
-    return () => abort.abort();
+    return () => { clearTimeout(offer); abort.abort(); };
   }, [attempt, checkOwner]);
   useEffect(() => { document.documentElement.lang = locale === "zh" ? "zh-CN" : "en"; }, [locale]);
 
@@ -248,6 +285,13 @@ export function WorkspaceEntry() {
   const waiting = hold || (!start && !draft);
   const target = waiting ? undefined : readWorkspaceLocation(window.location.hash);
   const returnHash = target?.view === "today" && target.space ? workspaceHash(target) : "";
+  const saveGuestLanguage = (next: Language) => {
+    try { localStorage.setItem("pi-locale", next); } catch { /* Keep this tab's choice. */ }
+    if (location.search === "?lang=en" || location.search === "?lang=zh") {
+      const language = next === "en" ? "?lang=en" : "?lang=zh";
+      window.history.replaceState(window.history.state, "", "/" + language + location.hash);
+    }
+  };
   const enter = (space: WorkspaceSpace, invite: boolean) => {
     if (!start || draft || !checkOwner()) return;
     draftOwner.current = undefined;
@@ -268,10 +312,11 @@ export function WorkspaceEntry() {
     emptyGuest={!!start && !!draftOwner.current && !draft && !start.data.spaces.length && start.data.modelConfigured === false &&
       start.data.deletedSpaces?.length === 0 && start.data.deletionAvailable === true}
     retryList={retryList && (() => { if (checkOwner()) retryList(); })}
+    retryLocal={localDraft.current} onOwnerLost={() => setOwnerLost(true)}
     retryAccess={() => { setFailed(false); setAttempt(value => value + 1); }}
     onLocale={next => {
       setLocale(next);
-      try { localStorage.setItem("pi-locale", next); } catch { /* Keep this tab's choice. */ }
+      saveGuestLanguage(next);
     }}
     deletedSpaces={draft ? [] : start?.data.deletedSpaces} onRestored={space => enter(space, false)}
     onCreating={warmDuringCreation}

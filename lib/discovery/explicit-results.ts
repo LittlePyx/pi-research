@@ -9,19 +9,19 @@ const commonTerms = /\b(?:find|list|give|obtain|prove|show|papers?|studies|resul
 const matchTerms = /\b(?:algorithms?|streams?|streaming|graph|maximum|matching|approximat\w*|space|memory|complexity|lower|bounds?)\b|(?:图|数据)?流(?:式)?|近似|最大匹配|算法|空间|内存|复杂度|下界/giu;
 
 const estimatorTerms = /\b(?:posteriori|error|analysis|estimat(?:ors?|es?|ion)|finite|elements?|discreti[zs]ation|convection|diffusion|equations?|robust|robustness|small|low|high|or|p[eé]clet|number)\b|后验|误差|估计|分析|有限元|离散|对流|扩散|方程|鲁棒性?|稳健性?|小|低|高|或|佩克莱数/giu;
-const only=(s:string,terms:RegExp)=>!s.replace(terms," ").replace(commonTerms," ").replace(/[?？\s.。,-]/gu,"");
+export const onlyResultTerms=(s:string,terms:RegExp)=>!s.replace(terms," ").replace(commonTerms," ").replace(/[?？\s.。,-]/gu,"");
 const matchingRequest=(s:string)=>/\bmaximum matching\b|最大匹配/iu.test(s)&&/\bapproximat\w*\b|近似/iu.test(s)&&
   /\bstream(?:ing|s)?\b|流式|图流/iu.test(s)&&/\b(?:space|memory)\b|空间|内存/iu.test(s)&&
-  /\blower[- ]bounds?\b|下界/iu.test(s)&&only(s,matchTerms);
+  /\blower[- ]bounds?\b|下界/iu.test(s)&&onlyResultTerms(s,matchTerms);
 
-const estimatorRequest=(s:string,query:boolean)=>requestsUniformEstimate(s,query)&&only(s,estimatorTerms);
+const estimatorRequest=(s:string,query:boolean)=>requestsUniformEstimate(s,query)&&onlyResultTerms(s,estimatorTerms);
 const priorEstimateOnly=/^(?:a priori (?:error )?estimates?(?: or other equations)? (?:are adjacent|alone (?:are not enough|do not count))\.?|(?:只有|仅有)先验误差估计(?:或只讨论其他方程)?的?不算)$/iu;
+export const compactResultScope=(text:string)=>text.replace(/[.。?？;,，；!\s！]/gu,"");
 function topic(scope:string,q:string):Topic|undefined{
   if(!scope.trim()||!q.trim()||scope.length>460||q.length>160)return;
   const clauses=requiredScopeClauses(scope);
   const {focus,excluded}=boundEvidenceRequest(clauses,scope);
-  const words=(text:string)=>text.replace(/[.。?？;,，；!\s！]/gu,"");
-  if (!clauses.length || words(clauses.join(" "))!==words(scope)) return;
+  if (!clauses.length || compactResultScope(clauses.join(" "))!==compactResultScope(scope)) return;
   if (clauses.length>2 || /不能删除|不允许|不接受|只允许|仅限|仅能|不得|排除|\b(?:must|exclude|only for|without|with no)\b/iu.test(scope)) return;
   if (clauses.every((part,i)=>excluded[i] || matchingRequest(part)) &&
       matchingRequest(focus) && matchingRequest(q))return "matching";

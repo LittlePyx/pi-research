@@ -11,7 +11,9 @@ function removePrivateItems(storage:Storage) {
 function leaveFor(url:"/"|"/signed-out") {
   try{removePrivateItems(sessionStorage)}catch{/* Protect the view even if storage is disabled. */}
   document.documentElement.style.visibility="hidden";
-  location.replace(url);
+  // Clearing storage can signal the old document during an English
+  // sign-out redirect. Preserve its language even if this navigation wins.
+  location.replace(url==="/signed-out" && document.documentElement.lang==="en" ? "/signed-out?lang=en" : url);
 }
 
 // The layout can already be leaving as the workspace mounts. Do not

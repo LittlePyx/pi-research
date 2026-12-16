@@ -10,7 +10,7 @@ export default async function SignedOut({searchParams}:{searchParams:Promise<{la
     <section className="pi-welcome-layout pi-welcome-card pi-exit-card">
       <h1>{exited?(en?"Signed out of Pi Research":"已退出 Pi Research"):(en?"Pi Research workspace":"Pi Research 工作区")}</h1>
       {exited?<><p>{en?"Sign in to restore a connected workspace, or start a new browser workspace.":"登录原账号可恢复已连接的工作区，也可以开始新的浏览器工作区。"}</p>
-        <div className="pi-access-actions">{(["signin","guest"] as const).map(action=><form key={action} method="post" target="_top" action={"/api/workspace-session?action="+action}>
+        <div className="pi-access-actions">{(["signin","guest"] as const).map(action=><form key={action} method="post" target="_top" action={"/api/workspace-session?action="+action+(action==="guest"?(en?"&lang=en":"&lang=zh"):"")}>
           <button className={action==="signin"?"pi-access-primary":undefined} type="submit">{action==="signin"?(en?"Sign in with ChatGPT":"登录 ChatGPT"):(en?"Start a new browser workspace":"开始新浏览器工作区")}</button>
         </form>)}</div>
         <a href={en?"/privacy?lang=en":"/privacy"}>{en?"Data & privacy":"数据与隐私"}</a>

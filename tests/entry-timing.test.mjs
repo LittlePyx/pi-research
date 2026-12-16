@@ -44,3 +44,25 @@ test("entry time is a coarse duration on the original stream without any new dat
   assert.equal(withEntryTime(immutable,0),immutable);
   assert.equal(await immutable.text(),"immutable");
 });
+
+test("only an uncached top-level navigation without credentials gets the local editing hint",()=>{
+  const nav={"sec-fetch-dest":"document","sec-fetch-mode":"navigate"};
+  const probe=(headers={},path="/",init={})=>{
+    const url=new URL(path,origin);
+    const req=new Request(url,{headers:{...nav,...headers}});
+    const response=withEntryTime(new Response("ok",init),startEntryRead(req,url),req);
+    return response.headers;
+  };
+  const opened=probe();
+  assert.match(opened.get("server-timing"),/(?:^|, )pi-new(?:,|$)/);
+  assert.equal(opened.get("cache-control"),"private, no-store");
+  for(const headers of [
+    {cookie:"pi_anonymous_workspace=remembered-browser-profile"},{cookie:"pi_workspace_account=linked"},
+    {cookie:"pi_workspace_signed_out=1"},{cookie:"another=1"},{authorization:"private"},
+    {"sec-fetch-mode":"cors"},{"sec-fetch-dest":"iframe"},{"sec-purpose":"prefetch"},{purpose:"prefetch"},
+    {"oai-authenticated-user-id":"a","oai-authenticated-user-email":"a@example.test"}, {rsc:"1"},
+  ])assert.doesNotMatch(probe(headers).get("server-timing")||"",/pi-new/);
+  for(const path of ["/?lang=en","/api/spaces","/demo"])assert.doesNotMatch(probe({},path).get("server-timing")||"",/pi-new/);
+  for(const init of [{status:503},{headers:{"set-cookie":"a=b; HttpOnly"}}])
+    assert.doesNotMatch(probe({},"/",init).get("server-timing")||"",/pi-new/);
+});

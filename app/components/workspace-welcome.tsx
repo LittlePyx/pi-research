@@ -7,7 +7,7 @@ import {WorkspaceAccess} from './workspace-access';
 import {SpaceManagementList,type ManagedSpace} from './space-management-list';
 
 type Space={id:string;name:string;memberName:string;description:string;accent:string};
-export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,accessCheck,emptyGuest,retryList,retryAccess,onCreating,onCreated,deletedSpaces=[],onRestored,demo=false,returnHash=''}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;waiting?:'loading'|'failed';checkOwner?:()=>boolean;accessCheck?:'pending'|'failed'|'changed';emptyGuest?:boolean;retryList?:()=>void;retryAccess?:()=>void;onCreating?:()=>void;onCreated:(space:Space,seeded?:boolean)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean;returnHash?:string}){
+export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,accessCheck,emptyGuest,retryList,retryAccess,retryLocal,onOwnerLost,onCreating,onCreated,deletedSpaces=[],onRestored,demo=false,returnHash=''}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;waiting?:'loading'|'failed';checkOwner?:()=>boolean;accessCheck?:'pending'|'failed'|'changed';emptyGuest?:boolean;retryList?:()=>void;retryAccess?:()=>void;retryLocal?:boolean;onOwnerLost?:()=>void;onCreating?:()=>void;onCreated:(space:Space,seeded?:boolean)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean;returnHash?:string}){
  const zh=locale==='zh';
  const nameField=useRef<HTMLInputElement>(null), descriptionField=useRef<HTMLTextAreaElement>(null);
  const [hasName,setHasName]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -31,17 +31,22 @@ export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,acc
   if(waiting||locked||accessCheck||busy||(checkOwner&&!checkOwner()))return;
   const name=nameField.current?.value||'',description=descriptionField.current?.value||'';
   if(!quantum&&!name.trim())return;
+  const draftHeaders:Record<string,string>=session?.draftCheck ? {'X-Pi-Draft-Check':session.draftCheck} : {};
+  const changed=(r:Response|null)=>!!session?.draftCheck && !!r && [401,412].includes(r.status);
   setBusy(true);setError('');
   try{
-   const request=workspaceFetch('/api/spaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...(quantum?{template:'quantum-experiments'}:{name,description}),preferredLocale:locale}),signal:AbortSignal.timeout(20000)});
+   const request=workspaceFetch('/api/spaces',{method:'POST',headers:{'Content-Type':'application/json',...draftHeaders},body:JSON.stringify({...(quantum?{template:'quantum-experiments'}:{name,description}),preferredLocale:locale}),signal:AbortSignal.timeout(20000)});
    onCreating?.();
    const r=await request;
+   if(changed(r)){onOwnerLost?.();return}
    const data=await r.json() as {space?:Space};if(!r.ok||!data.space?.id)throw Error();
    if(quantum){const url=new URL(window.location.href);url.searchParams.delete('space-template');window.history.replaceState(window.history.state,'',url);}
    onCreated(data.space,quantum)
   }catch{
    // A response can fail after the insert committed. Reconcile before offering another insert.
-   const r=quantum?null:await workspaceFetch('/api/spaces',{signal:AbortSignal.timeout(10000)}).catch(()=>null);const data=r?.ok?await r.json().catch(()=>null) as {spaces?:Space[]}|null:null;
+   const r=quantum?null:await workspaceFetch('/api/spaces',{headers:draftHeaders,signal:AbortSignal.timeout(10000)}).catch(()=>null);
+   if(changed(r)){onOwnerLost?.();return}
+   const data=r?.ok?await r.json().catch(()=>null) as {spaces?:Space[]}|null:null;
    const match=data?.spaces?.find(s=>s.name===name.trim().slice(0,80)&&s.description===description.trim().slice(0,300));if(match){onCreated(match);return}
    setError(zh?'创建暂未确认，填写内容已保留。请重试；同名空间不会重复创建。':'Creation could not be confirmed. Your input is preserved. Retry; a duplicate name will not create another space.');setBusy(false)
   }
@@ -59,7 +64,7 @@ export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,acc
    </div></>}
   </header>
   <div className="pi-welcome-layout">
-   <WorkspaceLoadingHeading locale={locale} failed={waiting==="failed"}
+   <WorkspaceLoadingHeading locale={locale} failed={waiting==="failed"} retryLocal={retryLocal ? retryAccess : undefined}
      preview={waiting==="loading"||showPreview ? previewLink : undefined}
      intro={waiting ? undefined : <><h1>{demo?(zh?'恢复演示空间':'Restore a demo space'):locked||returnHash?(zh?'回到你的研究':'Return to your research'):(zh?'开始你的研究':'Start your research')}</h1><p>{demo?(zh?'选择一个空间，继续体验。刷新后演示会重置。':'Choose a space to continue. The demo resets on reload.'):locked||returnHash?(zh?'用原账号恢复工作区后，可以继续打开这个链接。':'Recover your workspace with the original account to open this link.'):(zh?'从问题出发，找论文、查原文、记下判断。':'Find papers for your question, check the evidence and save your notes.')}</p></>}/>
    {/* The static bootstrap can reveal just these unbound fields. There is no

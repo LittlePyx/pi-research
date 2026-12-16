@@ -39,7 +39,8 @@ import { openJournalPapers, openJournalTopic, openJournalUrl } from "../../../li
 import { boundedFigureHtml } from "../../../lib/paper-figure";
 import { buildPreferenceGuidance, feedbackExampleContext, FEEDBACK_POLICY_VERSION, PREFERENCE_GUIDANCE_RULES } from "../../../lib/feedback-policy.mjs";
 import { catalogSource, mergeSourceTitles, normalizeSourceTitle, priorityJournalWindow, researchSourcePlan, sourcePlanIssn } from "../../../lib/research-source-plan";
-import { readDailyReviewProgress, needsDailyReviewTopup, dailyReviewTopupDue, DAILY_TOPUP_INTERVAL_MS } from "../../../lib/daily-review-target";
+import { readDailyReviewProgress, dailyReviewStatement, dailyReviewProgress, type DailyReviewRow,
+  needsDailyReviewTopup, dailyReviewTopupDue, DAILY_TOPUP_INTERVAL_MS } from "../../../lib/daily-review-target";
 import { CITATION_SCAN_SEEDS_SQL, citationDiscoveryDescription } from "../../../lib/citation-scan-seeds";
 import { pendingQualityCandidateCondition, qualityQueueCountsSql, qualityAbstractDetailsSql } from "../../../lib/monitor-quality-status-sql.mjs";
 import { ABSTRACT_BLOCK_REASON, recoverPaperAbstract, parseAbstractAttempts } from "../../../lib/abstract-recovery";
@@ -2463,9 +2464,8 @@ function budgetFromUsage(usage:BatchResult<ReturnType<typeof monitorBudgetReads>
 
 type AutomationPauseReason = "unattended_runs" | "inactive" | "daily_budget" | "model_unavailable" | "space_deleted";
 
-async function readAutomationCounters(database: D1Database, spaceId: string) {
-  const usageDate = shanghaiDateKey(new Date());
-  const [pending, usage] = await readBatch(database, [
+function automationReads(database: D1Database, spaceId: string, usageDate: string) {
+  return [
     batchFirst<{ count: number }>(database.prepare(
       `SELECT COUNT(*) AS count
        FROM monitored_papers p JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
@@ -2480,7 +2480,14 @@ async function readAutomationCounters(database: D1Database, spaceId: string) {
        COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) AS tokens
        FROM ai_usage_daily WHERE scope = ? AND usage_date = ? LIMIT 1`,
     ).bind("monitor-space:" + spaceId, usageDate)),
-  ]);
+  ] as const;
+}
+
+async function readAutomationCounters(database: D1Database, spaceId: string) {
+  return automationFromRows(await readBatch(database, automationReads(database,spaceId,shanghaiDateKey(new Date()))));
+}
+
+function automationFromRows([pending,usage]: BatchResult<ReturnType<typeof automationReads>>) {
   return {
     pendingRecommendations: pending?.count || 0,
     dailyRequests: usage?.requests || 0,
@@ -5712,14 +5719,9 @@ async function readState(
   // user's automation state. Neither paper eligibility nor the preference
   // checks consult that state.
   const reportTime = new Date();
-  const [preference, dailyReview, restricted, abstractDetails, automationCounters] = await Promise.all([
+  const [preference, restricted] = await Promise.all([
     ensurePreference(database, space),
-    readDailyReviewProgress(database, space.id, reportTime.getTime()),
     restrictedLibraryIds(database, space.id),
-    database.prepare(qualityAbstractDetailsSql(activeResearchRouteSupplyPredicate("p")))
-      .bind(space.id, MONITOR_REVIEW_PIPELINE_RELEASED_AT, MONITOR_REVIEW_PIPELINE_RELEASED_AT)
-      .all<{ id: string; title: string; status: string; attempted_json: string; retry_at: number; updated_at: string | null }>(),
-    readAutomationCounters(database, space.id),
     visit,
   ]);
   const reportDay=shanghaiDateKey(reportTime),weekStart=isoDate(dateBefore(reportTime,6)),fortnightStart=isoDate(dateBefore(reportTime,13));
@@ -5961,6 +5963,13 @@ async function readState(
        WHERE space_id = ? AND created_at >= datetime('now', '-13 days') AND duration_ms > 0
        ORDER BY created_at DESC LIMIT 300`,
     ).bind(space.id)),
+    // Read daily totals and the 20 pending abstract details with the queue
+    // they describe. Keep the budget and these counters on the same day.
+    batchFirst<DailyReviewRow>(dailyReviewStatement(database,space.id,reportDay)),
+    batchAll<{ id: string; title: string; status: string; attempted_json: string; retry_at: number; updated_at: string | null }>(
+      database.prepare(qualityAbstractDetailsSql(activeResearchRouteSupplyPredicate("p")))
+        .bind(space.id, MONITOR_REVIEW_PIPELINE_RELEASED_AT, MONITOR_REVIEW_PIPELINE_RELEASED_AT)),
+    ...automationReads(database,space.id,reportDay),
     ...monitorBudgetReads(database, space.ownerUserId, space.id, reportDay),
   ]);
   const [papers, known, preferenceSignals, [
@@ -5969,7 +5978,8 @@ async function readState(
     trackPerformance, acceptedAuthorRows, readingCounts, dailyScanRows, dailyUsageRows,
     horizonRows, ledgerRows, readingMemoryRows, feedbackReasonRows, tierRows,
     dailyBriefRow, weeklyReviewRow, notificationRows, pilotJobMetrics, pilotWrongType,
-    acceptedCostMetrics, reliabilityJobs, reliabilitySources, reliabilityCalibration, reliabilityStages, ...budgetUsage
+    acceptedCostMetrics, reliabilityJobs, reliabilitySources, reliabilityCalibration, reliabilityStages,
+    dailyRow, abstractDetails, pendingRow, usageRow, ...budgetUsage
   ]] = await Promise.all([
     database.prepare(
       `${LIBRARY_PAPER_SELECT}
@@ -5980,6 +5990,8 @@ async function readState(
     readPreferenceSignals(database, space.id, 32),
     report,
   ]);
+  const dailyReview = dailyReviewProgress(dailyRow);
+  const automationCounters = automationFromRows([pendingRow,usageRow]);
   const currentPapers = await currentPaperReviews(papers.results);
   const outside = currentPapers.length < 2000 ? [] : await priorityAlertPapers(
     database,space.id,missingPriorityIds(notificationRows.results,currentPapers),

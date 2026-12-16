@@ -1,7 +1,7 @@
-import {readWorkspaceInitialization} from './saved-read';
+import {readWorkspaceInitialization,type DraftCheck} from './saved-read';
 import type {WorkspaceSession} from './workspace-identity';
 
-export async function initializeWorkspaceSession(demo: boolean, signal: AbortSignal = new AbortController().signal): Promise<WorkspaceSession|null> {
+export async function initializeWorkspaceSession(demo: boolean, signal: AbortSignal = new AbortController().signal, includeSpaces=false, draft?:DraftCheck): Promise<(WorkspaceSession & {initialSpaces?:unknown})|null> {
   if (demo) return null;
   // Preserve the legacy browser token as a fallback. A server cookie wins over it after account recovery.
   let legacyWorkspaceId: string | undefined;
@@ -16,5 +16,5 @@ export async function initializeWorkspaceSession(demo: boolean, signal: AbortSig
     const session = value as WorkspaceSession | null;
     if (!session || !['browser','account','locked'].includes(session.mode)) throw Error('Invalid workspace access response');
     return session;
-  },signal);
+  },signal,includeSpaces,draft);
 }

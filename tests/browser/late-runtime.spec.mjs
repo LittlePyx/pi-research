@@ -101,6 +101,47 @@ test("a lone delayed runtime lets a verified new guest type before loading the l
   expect(events).toEqual([["POST","/api/workspace-session"],["GET","/api/spaces"]]);
 });
 
+test("a runtime that recovers during a slow guest check unlocks only the two local fields", async ({page}) => {
+  const entry=Promise.withResolvers(), access=Promise.withResolvers(), events=[];
+  await page.route(runtime, async route=>{
+    await entry.promise;
+    await route.continue().catch(()=>{});
+  });
+  await page.route("**/api/**", async route=>{
+    const request=route.request(), path=new URL(request.url()).pathname;
+    events.push([request.method(),path]);
+    if(path==="/api/workspace-session"&&request.method()==="POST"&&request.postDataJSON().action==="initialize"){
+      await access.promise;
+      return route.continue().catch(()=>{});
+    }
+    if(path==="/api/spaces"&&request.method()==="GET")return route.continue();
+    await route.abort();
+  });
+  const check=[["POST","/api/workspace-session"]];
+  try {
+    await page.goto("/",{waitUntil:"commit"});
+    await expect.poll(()=>events).toEqual(check);
+    await page.waitForFunction(()=>{
+      const visit=window.__piFirstVisit;
+      return visit && performance.now()>Math.max(1150,visit.startedAt+300);
+    },null,{timeout:3500,polling:50});
+    await expect(input(page)).toHaveCount(0);
+    entry.resolve();
+    await expect(input(page)).toBeVisible({timeout:3500});
+    await input(page).fill("迟到的脚本");
+    await question(page).fill(text);
+    await question(page).evaluate(el=>{window.sameField=el; el.setSelectionRange(3,6)});
+    await expect(page.locator("form")).toHaveCount(0);
+    expect(events).toEqual(check);
+  } finally {entry.resolve();access.resolve()}
+  await expect(page.locator("#pi-create-space button[type=submit]")).toBeEnabled();
+  await expect(input(page)).toHaveValue("迟到的脚本");
+  await expect(question(page)).toHaveValue(text);
+  await expect(question(page)).toBeFocused();
+  expect(await question(page).evaluate(el=>[el===window.sameField,el.selectionStart,el.selectionEnd])).toEqual([true,3,6]);
+  expect(events).toEqual([...check,["GET","/api/spaces"]]);
+});
+
 test("a timer cannot establish a visitor while a second startup file is pending",async({page})=>{
   const {state,release,other}=await hold(page,{second:true});
   try {

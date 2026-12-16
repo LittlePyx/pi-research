@@ -2,6 +2,7 @@ export type WorkspaceSession = {
   mode: 'browser' | 'account' | 'locked';
   signedIn: boolean;
   signedOut?: boolean;
+  draftCheck?: string;
   accountLabel: string | null;
   linked: boolean;
   differentWorkspace: boolean;

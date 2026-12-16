@@ -1,36 +1,16 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
-import { resolveDeepSeekCredential, usesBailian } from "../../../lib/model-credentials";
+import {changedDraft} from "../../../lib/workspace-draft";
+import {spaceListFor, toSpace} from "../../../lib/space-list-response";
 import {purgeDeletedSpace} from '../../../lib/purge-space';
 import {spaceDeletionAvailable} from '../../../lib/space-deletion';
 import {workspaceDirectory,workspaceUnavailable} from '../../../lib/workspace-directory';
 import { quantumScope } from '../../../lib/quantum-experiment-preview.mjs';
 import { seedQuantumWorkspace } from '../../../lib/quantum-workspace';
-
-type SpaceRow = {
-  id: string;
-  name: string;
-  member_name: string;
-  description: string;
-  accent: string;
-  preferred_locale: string;
-  created_at: string;
-  deleted_at?:string|null;
-};
-
-function toSpace(row: SpaceRow) {
-  return {
-    id: row.id,
-    name: row.name,
-    memberName: row.member_name,
-    description: row.description,
-    accent: row.accent,
-    preferredLocale: row.preferred_locale,
-    createdAt: row.created_at,
-    ...(row.deleted_at?{deletedAt:row.deleted_at}:{}),
-  };
-}
+import {takeGuestSpaces, type SpaceRow} from "../../../lib/guest-spaces";
 
 async function readSpaces(db:D1Database,owner:string) {
+  const verified=takeGuestSpaces(db,owner);
+  if (verified) return {result:{results:verified},deletionAvailable:true};
   const list = (deletions:boolean) => db.prepare(deletions
     ? "SELECT s.id,s.name,s.member_name,s.description,s.accent,s.preferred_locale,s.created_at,d.deleted_at "+
       "FROM research_spaces s LEFT JOIN research_space_deletions d ON d.space_id=s.id WHERE s.owner_user_id=? ORDER BY s.created_at ASC"
@@ -51,20 +31,12 @@ export async function GET(request: Request) {
   if (!user) return Response.json({ error: "Anonymous workspace is not initialized" }, { status: 401 });
 
   try {
+    const changed=await changedDraft(request,user.userId);
+    if (changed) return changed;
     const {result,deletionAvailable}=await readSpaces(getDatabase(),user.userId);
 
-    const credential = resolveDeepSeekCredential(request);
-    const modelConfigured = Boolean(credential.apiKey);
-    return Response.json({
-      spaces: result.results.filter(row=>!row.deleted_at).map(toSpace),
-      deletedSpaces:result.results.filter(row=>row.deleted_at).map(toSpace),deletionAvailable,
-      user: {displayName:user.displayName},
-      modelConfigured,
-      modelConnectionState: modelConfigured ? "configured" : "unconfigured",
-      provider: modelConfigured ? (usesBailian(credential.apiKey)?"bailian-cn":"deepseek") : null,
-      model: modelConfigured ? credential.model : null,
-      modelCredentialSource: credential.source,
-    },{headers:{'Cache-Control':'private, no-store'}});
+    const list=spaceListFor(request,result.results,deletionAvailable,user.displayName);
+    return Response.json(list,{headers:{'Cache-Control':'private, no-store'}});
   } catch (error) {
     return workspaceUnavailable("spaces",error);
   }
@@ -108,6 +80,8 @@ export async function POST(request: Request) {
   if (!user) return Response.json({ error: "Anonymous workspace is not initialized" }, { status: 401 });
 
   try {
+    const changed=await changedDraft(request,user.userId);
+    if (changed) return changed;
     const payload = await request.json() as {
       name?: string;
       memberName?: string;

@@ -1,3 +1,6 @@
+import {driftClaimConflict} from "./discovery/observed-drift.ts";
+import {eclipseClaimConflict} from "./discovery/secondary-eclipse.ts";
+import {expansionMeasurementConflict,collectionConflict} from "./discovery/expansion-measurement.ts";
 import {observationConfidence} from "./discovery/observation-confidence.ts";
 import { ambiguousMethodQuote, methodConflict } from "./discovery/method-attribution.ts";
 import { referenceOnly } from "./discovery/evidence-locator.ts";
@@ -151,6 +154,10 @@ export function sanitizeEvidenceVerificationDraft(
   const numberedEvidence = options.evidenceById !== undefined || options.allowedEvidenceIds !== undefined;
   const submitted = Array.isArray(draft.claimChecks) ? draft.claimChecks : [];
   const citedByField = new Map<string,string[]>();
+  const physicalConflict = (statement:string, sources:string[]) =>
+    measurementConflict(statement,sources) || collectionConflict(statement,sources) ||
+    eclipseClaimConflict(statement,sources) || driftClaimConflict(statement,sources);
+  const quotesByField = new Map<string,{text:string;quote:string}[]>();
   const contextsByField = new Map<string,string[]>();
   const measurementsByField = new Map<string,string[]>();
   const claimChecks = submitted.slice(0, 40).flatMap((raw) => {
@@ -178,6 +185,7 @@ export function sanitizeEvidenceVerificationDraft(
     const fact = factFields.find(name=>name===field);
     const statements = fact && options.factDraft
       ? [claimExcerpt, options.factDraft[`${fact}Zh`] || "", options.factDraft[`${fact}En`] || ""] : [claimExcerpt];
+    const linked = contexts.map(text=>({text,quote:evidenceQuote || rawIdEvidence}));
     const quoteVerified = (numberedEvidence
       ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
       : !evidenceId && normalizedQuote.length >= 8 && contexts.length > 0)
@@ -193,8 +201,12 @@ export function sanitizeEvidenceVerificationDraft(
       && !observationConflict(abstractText,claimExcerpt,contexts)
       && !methodConflict(abstractText || documents.join(" "),claimExcerpt,contexts)
       && !overstates(claimExcerpt,contexts)
-      && !measurementConflict(claimExcerpt,contexts);
+      && !physicalConflict(claimExcerpt,contexts)
+      && linked.every(p=>!expansionMeasurementConflict(claimExcerpt,[p],abstractText));
     if(quoteVerified && verdict!=="unsupported") {
+      const verified=quotesByField.get(field)||[];
+      verified.push(...linked);
+      quotesByField.set(field,verified);
       const passages=citedByField.get(field)||[];
       if(!passages.includes(passage))passages.push(passage);
       citedByField.set(field,passages);
@@ -253,7 +265,8 @@ export function sanitizeEvidenceVerificationDraft(
   ) : [];
   const misattributed = options.factDraft ? factFields.filter(field =>
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
-      measurementConflict(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
+      physicalConflict(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []) ||
+      expansionMeasurementConflict(options.factDraft?.[`${field}${lang}`] || "", quotesByField.get(field) || [], abstractText))
   ) : [];
   const confusedMethods = options.factDraft ? factFields.filter(field =>
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>

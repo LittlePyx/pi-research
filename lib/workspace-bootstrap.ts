@@ -169,33 +169,70 @@ export const workspaceBootstrap = `(() => {
         }
         if (typed) window.__piFirstVisit?.offerRetry?.();
       };
-      if (window.__piLeaving()) return;
-      if (editing() || document.hidden || !navigator.onLine) return manual();
-      try {
-        const key = 'pi:bootstrap-reload-at';
-        const now = Date.now();
-        const last = Number(sessionStorage.getItem(key) || 0);
-        if (!Number.isFinite(last) || now - last < 120000) return manual();
-        sessionStorage.setItem(key, String(now));
-        if (sessionStorage.getItem(key) !== String(now)) return manual();
-      } catch { return manual(); }
-      window.location.reload();
+      // A tab hidden or disconnected at the instant the module fails can
+      // still recover on return. Recheck ownership of the screen and the
+      // live fields before consuming the usual single reload allowance.
+      let stopped = false, refreshing = false, recovery;
+      const stop = () => {
+        stopped = true;
+        recovery?.abort();
+      };
+      const canResume = () => {
+        if (stopped) return false;
+        if (window.__piLeaving() || !button.isConnected || button.dataset.ready) stop();
+        else if (editing()) { stop(); manual(); }
+        else return !document.hidden && navigator.onLine;
+        return false;
+      };
+      const resume = async () => {
+        if (!canResume() || refreshing) return;
+        while (deferred.size) {
+          refreshing = true;
+          const paths = [...deferred];
+          deferred.clear();
+          await Promise.all(paths.map(refresh));
+          refreshing = false;
+          if (!canResume()) return;
+        }
+        stop();
+        try {
+          const key = 'pi:bootstrap-reload-at';
+          const now = Date.now();
+          const last = Number(sessionStorage.getItem(key) || 0);
+          if (!Number.isFinite(last) || now - last < 120000) return manual();
+          sessionStorage.setItem(key, String(now));
+          if (sessionStorage.getItem(key) !== String(now)) return manual();
+        } catch { return manual(); }
+        window.location.reload();
+      };
+      if ((document.hidden || !navigator.onLine) && !window.__piLeaving() && !editing()) {
+        manual();
+        recovery = new AbortController();
+        const options = {signal: recovery.signal};
+        document.addEventListener('visibilitychange', resume, options);
+        addEventListener('online', resume, options);
+        addEventListener('pagehide', stop, options);
+      } else resume();
     }, failureDelay());
   };
   // WebKit may retain a rejected module preload across reloads, even
   // when the response was not cacheable. Revalidate the failed public
   // link only. No HTML, credentialed API or alternate script is fetched.
-  const refreshed = new Set();
+  const refreshed = new Set(), deferred = new Set();
+  const refresh = async path => {
+    try {
+      await fetch(path, {method:'HEAD', cache:'reload', mode:'same-origin', referrerPolicy:'no-referrer',
+        redirect:'error', signal:AbortSignal.timeout(1200)});
+    } catch { /* The normal recovery is still available. */ }
+  };
   const releasePreload = link => {
     if (typeof PerformanceResourceTiming !== 'undefined' && 'responseStatus' in PerformanceResourceTiming.prototype) return;
     const path = link.getAttribute('href');
     if (!path || !/^\\/_next\\/static\\/chunks\\/(?:workspace-shell|index)-[\\w-]{8}\\.js$/.test(path) ||
-        refreshed.has(path) || refreshed.size >= 2 || !navigator.onLine) return;
+        refreshed.has(path) || refreshed.size >= 2) return;
     refreshed.add(path);
-    try {
-      fetch(path, {method:'HEAD', cache:'reload', mode:'same-origin', referrerPolicy:'no-referrer',
-        redirect:'error', signal:AbortSignal.timeout(1200)}).catch(() => {});
-    } catch { /* The normal recovery is still available. */ }
+    if (!navigator.onLine) deferred.add(path);
+    else void refresh(path);
   };
   const onError = event => {
     const el = event.target;

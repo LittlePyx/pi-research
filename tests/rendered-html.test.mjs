@@ -565,11 +565,13 @@ test("imports public research materials into reviewed, space-isolated profile me
 });
 
 test("keeps a durable, view-aware paper inbox with reversible decisions", async () => {
-  const [monitor, feedback, ask, spaces, client, css, library] = await Promise.all([
+  const [monitor, feedback, ask, spaces, session, directory, client, css, library] = await Promise.all([
     readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/feedback/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/ask/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/spaces/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/workspace-session/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/space-list-response.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../app/components/primary-library.tsx", import.meta.url), "utf8"),
@@ -588,7 +590,13 @@ test("keeps a durable, view-aware paper inbox with reversible decisions", async 
   assert.match(client, /window\.history\.pushState/);
   assert.doesNotMatch(client, /<section className="v2-library-overview"/);
   assert.match(ask, /const model = credential\.model/);
-  assert.match(spaces, /modelConfigured \? credential\.model/);
+  for (const route of [spaces, session]) {
+    assert.match(route, /from "\.\.\/\.\.\/\.\.\/lib\/space-list-response"/);
+    assert.match(route, /spaceListFor\(request,/);
+  }
+  assert.match(directory, /const modelConfigured = Boolean\(credential\.apiKey\)/);
+  assert.match(directory, /model: modelConfigured \? credential\.model : null/);
+  assert.doesNotMatch(directory, /apiKey\s*:/);
   assert.match(css, /Pi Research V7 — durable reading inbox and calmer navigation/);
   assert.match(library, /onClick=\{\(\) => props\.onReturnInbox\(paper\)\}/);
 });

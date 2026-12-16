@@ -16,11 +16,37 @@ test('onboarding and account recovery preserve all original records and isolate 
  const cookies=r=>r.headers.getSetCookie().map(s=>s.split(';')[0]).join('; ');
  try{
   const empty=await call('/api/spaces');assert.deepEqual((await empty.json()).spaces,[]);
+  const local=async(cookie='',account='',headers={},suffix='',id=old)=>{
+    const response=await call('/api/workspace-session'+suffix,{action:'initialize',legacyWorkspaceId:id},
+      cookie,account,{'Sec-Fetch-Site':'same-origin','X-Pi-Local-Draft':'1',...headers});
+    const value=await response.json();
+    assert.equal(JSON.stringify(value).includes(old),false);
+    if(!value.draftCheck)return;
+    assert.match(value.draftCheck,/^[a-f0-9]{32}\.[a-f0-9]{64}$/);
+    return true;
+  };
+  const checkDraft=async()=>{
+    assert.equal(await local(),true);
+    assert.equal(await local(browser(old)),true);
+    assert.equal(await local(browser(other)),undefined);
+    assert.equal(await local('','alice'),undefined);
+    assert.equal(await local('pi_workspace_signed_out=1'),undefined);
+    assert.equal(await local('pi_workspace_account=stale'),undefined);
+    assert.equal(await local('','',{'X-Pi-Local-Draft':'0'}),undefined);
+    assert.equal(await local('','',{'Sec-Fetch-Site':'same-site'}),undefined);
+    assert.equal(await local('','',{origin:'http://example.invalid'}),undefined);
+    assert.equal(await local('','',{authorization:'test'}),undefined);
+    assert.equal(await local('','',{},'?from=elsewhere'),undefined);
+    assert.equal(await local('','',{},'','invalid'),undefined);
+  };
+  await checkDraft();
   const migration=await readFile(new URL('../drizzle/0071_workspace_accounts.sql',import.meta.url),'utf8');await sql(migration.split('--> statement-breakpoint').map(sql=>({sql})));
+  await checkDraft();
   const fresh=await call('/api/workspace-session',{action:'initialize',legacyWorkspaceId:old},'');assert.equal(fresh.status,200);assert.equal((await fresh.json()).spaceCount,0);assert.match(fresh.headers.get('set-cookie'),/HttpOnly/);assert.match(fresh.headers.get('set-cookie'),/SameSite=Strict/);
   assert.equal((await sql([{sql:'SELECT COUNT(*) n FROM research_spaces'}]))[0].results[0].n,0,'GET and initialize never seed sample spaces');
   assert.equal((await (await call('/api/model-settings')).json()).configured,false,'anonymous sessions cannot use the hosted key');
   const created=await call('/api/spaces',{name:'My source coding',description:'Finite blocklength assumptions'});assert.equal(created.status,201);const space=(await created.json()).space;
+  assert.equal(await local(),undefined,'an existing space cannot inherit a local draft');
   await sql([insert('research_spaces',{id:'second',owner_user_id:'anonymous:'+old,name:'Original mathematics',member_name:'Original',description:'Original direction'}),insert('research_spaces',{id:'other',owner_user_id:'anonymous:'+other,name:'Other browser work',member_name:'Original'}),insert('monitored_papers',{id:'paper',space_id:space.id,canonical_id:'fixture:paper',title:'Original paper',authors:'Fixture',venue:'Fixture',url:'https://example.test/p',horizon:'years'}),insert('paper_reading_progress',{id:'note',space_id:space.id,paper_id:'paper',status:'reading',note:'Original personal note'}),insert('paper_feedback',{id:'feedback',space_id:space.id,paper_id:'paper',saved:1,feedback:'relevant'}),insert('research_tracks',{id:'track',space_id:space.id,title_zh:'原研究路线',title_en:'Original route'})]);
   const unchanged=(await sql([{sql:'SELECT * FROM research_spaces ORDER BY id'},{sql:'SELECT * FROM paper_reading_progress'},{sql:'SELECT * FROM monitored_papers'},{sql:'SELECT * FROM paper_feedback'},{sql:'SELECT * FROM research_tracks'}])).map(x=>x.results);
   assert.equal((await call('/api/workspace-session',{action:'connect'})).status,401);
@@ -33,6 +59,7 @@ test('onboarding and account recovery preserve all original records and isolate 
   const unsubscribe=await call('/api/email-subscription/unsubscribe?token='+'a'.repeat(72),null,browser(old));
   assert.equal(unsubscribe.status,200,'the public unsubscribe page does not require private workspace access');
   const guestState=await (await call('/api/workspace-session',{action:'initialize',legacyWorkspaceId:old},'')).json();
+  assert.equal(await local(),undefined,'a locked identity cannot inherit a local draft');
   assert.equal(guestState.mode,'locked');assert.equal(guestState.spaceCount,0);
   const recovered=await call('/api/workspace-session',{action:'initialize',legacyWorkspaceId:'brand-new-browser-000000000000'},'','alice');const recoveredState=await recovered.json();assert.equal(recoveredState.mode,'account');assert.equal(recoveredState.spaceCount,2);assert.equal(JSON.stringify(recoveredState).includes(old),false,'no browser credential returned in JSON');
   assert.equal((await (await call('/api/model-settings',null,accountCookies,'alice')).json()).source,'server');
@@ -60,6 +87,21 @@ test('onboarding and account recovery preserve all original records and isolate 
   assert.equal((await late.json()).signedOut,true);assert.equal(late.headers.get('set-cookie'),null);
   assert.equal((await navigate('guest',leftCookies,'','https://elsewhere.example')).status,403);
   const restarted=await navigate('guest',leftCookies,'');assert.equal(restarted.status,303);
+  assert.equal(restarted.headers.get('location'),'/');
+  for(const lang of ['en','zh']){
+    const newGuest=await navigate('guest&lang='+lang,leftCookies,'');
+    assert.equal(newGuest.status,303);
+    assert.equal(newGuest.headers.get('location'),'/?lang='+lang);
+    assert.ok(!cookies(newGuest).includes(old));
+    const remaining=await navigate('guest&lang='+lang,leftCookies,'alice');
+    assert.equal(remaining.headers.get('location'),'/signout-with-chatgpt?return_to='+encodeURIComponent('/?lang='+lang));
+  }
+  const invalid=await navigate('guest&lang='+encodeURIComponent('en&other=1'),leftCookies,'');
+  assert.equal(invalid.headers.get('location'),'/');
+  const stillSignedIn=await navigate('guest&lang=en',accountCookies,'alice');
+  assert.equal(stillSignedIn.status,303);
+  assert.equal(stillSignedIn.headers.get('location'),'http://localhost/');
+  assert.equal(stillSignedIn.headers.get('set-cookie'),null);
   assert.ok(!cookies(restarted).includes(old));assert.ok(!cookies(restarted).includes(other));
   const clean=await call('/api/spaces',null,cookies(restarted));assert.deepEqual((await clean.json()).spaces,[]);
   const bobSession=await navigate('switch-account',accountCookies,'bob');

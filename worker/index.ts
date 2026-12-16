@@ -9,6 +9,7 @@ import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } fr
 import nativeHandler from "vinext/server/app-router-entry";
 import {deletedSpaceRequest} from '../lib/space-deletion';
 import {workspaceLocked} from '../lib/workspace-binding';
+import {checkGuestSpaces} from '../lib/guest-spaces';
 import {accountCookie,anonymousWorkspaceId,platformUser} from '../lib/workspace-identity';
 import {workspaceOverloadResponse} from '../lib/workspace-overload';
 import {MONITOR_YIELD_RUN_LEASE_SQL} from "../lib/monitor-runtime-control.mjs";
@@ -1037,7 +1038,10 @@ const worker = {
     try{apiPath=decodeURIComponent(url.pathname).replace(/\/+$/, "")}catch{return new Response("Invalid path",{status:400})}
     if (env.DB && workspaceId && apiPath.startsWith("/api/") && !["/api/workspace-session", "/api/share-figure", "/api/email-subscription/unsubscribe"].includes(apiPath)) {
       try {
-        if (await workspaceLocked(request, env.DB, workspaceId)) return Response.json({error:"Sign in with the connected account",code:"workspace_locked"},{status:401,headers:{"Cache-Control":"private, no-store"}});
+        const guestList = request.method === "GET" && url.pathname === "/api/spaces" && !url.search &&
+          !platformUser(request) && !accountCookie(request);
+        const locked = guestList ? await checkGuestSpaces(env.DB,workspaceId) : undefined;
+        if (locked ?? await workspaceLocked(request, env.DB, workspaceId)) return Response.json({error:"Sign in with the connected account",code:"workspace_locked"},{status:401,headers:{"Cache-Control":"private, no-store"}});
       } catch {
         return Response.json({error:"Workspace access unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}});
       }
@@ -1095,7 +1099,7 @@ const worker = {
       return response;
     }
     const response=await handler.fetch(request, env, ctx);
-    return withEntryTime(retryMissingEntry(request,response),entryStart);
+    return withEntryTime(retryMissingEntry(request,response),entryStart,request);
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runScheduledMonitorSweep(env, ctx, "cloudflare_cron"));

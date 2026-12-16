@@ -12,11 +12,20 @@ export const DAILY_REVIEW_PROGRESS_SQL = `SELECT
    AND COALESCE(json_extract(j.work_queue_json,'$.scanMode'),'full')!='quality_queue') AS discoveryRounds`;
 
 export type DailyReviewProgress = { completed: number; discoveryRounds: number; target: number };
+export type DailyReviewRow = Pick<DailyReviewProgress, "completed" | "discoveryRounds">;
+
+export function dailyReviewStatement(db: D1Database, spaceId: string, day: string) {
+  return db.prepare(DAILY_REVIEW_PROGRESS_SQL).bind(spaceId, day, spaceId, day);
+}
+
+export function dailyReviewProgress(row: DailyReviewRow | null): DailyReviewProgress {
+  return { completed: row?.completed || 0, discoveryRounds: row?.discoveryRounds || 0, target: DAILY_DEEP_REVIEW_TARGET };
+}
+
 export async function readDailyReviewProgress(db: D1Database, spaceId: string, now: number): Promise<DailyReviewProgress> {
   const day = new Date(now + 8 * 3600000).toISOString().slice(0, 10);
-  const row = await db.prepare(DAILY_REVIEW_PROGRESS_SQL).bind(spaceId, day, spaceId, day)
-    .first<{ completed: number; discoveryRounds: number }>();
-  return { completed: row?.completed || 0, discoveryRounds: row?.discoveryRounds || 0, target: DAILY_DEEP_REVIEW_TARGET };
+  const row = await dailyReviewStatement(db,spaceId,day).first<DailyReviewRow>();
+  return dailyReviewProgress(row);
 }
 
 export function needsDailyReviewTopup(progress: DailyReviewProgress) {

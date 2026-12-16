@@ -470,7 +470,13 @@ for (const firstFailure of ['recovery','workspace-shell']) test('a failure in a 
 for (const mode of ['manual','automatic','owner']) test('an unanswered list keeps draft ownership during '+mode+' recovery',async({page})=>{
   const hold=Promise.withResolvers();
   let session=0,lists=0,writes=0;
-  await page.route('**/api/workspace-session',r=>{session++;return r.fulfill({json:guest})});
+  // Let the normal API confirm the local draft if the browser began
+  // typing before the access response. Only the list is unresponsive.
+  await page.route('**/api/workspace-session',r=>{
+    expect(r.request().postDataJSON().action).toBe('initialize');
+    session++;
+    return r.continue();
+  });
   await page.route('**/api/spaces',async r=>{
     if(r.request().method()!=='GET'){writes++;return r.fulfill({status:403,json:{}})}
     if(++lists===1){

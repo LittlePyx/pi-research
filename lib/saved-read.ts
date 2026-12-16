@@ -1,6 +1,9 @@
 import {workbookLookup} from './workbook-lookup';
 import {workspaceFetch} from './workspace-request';
 
+export class WorkspaceDraftChanged extends Error {}
+export type DraftCheck={local:boolean; previous?:string};
+
 export type SavedReadFailure = 'timeout' | 'unavailable' | 'access' | 'missing' | 'invalid' | 'cancelled';
 export class SavedReadError extends Error {
   constructor(public kind:SavedReadFailure,public retryAfterMs?:number){super(kind);this.name='SavedReadError'}
@@ -34,6 +37,7 @@ declare global {
     __piStartupClaimed?: boolean;
     __piFirstVisit?: {
       active(): boolean;
+      localDraft?: {at:number; offer():boolean; shown():boolean};
       retainDraft?(target: HTMLElement, lost: () => void): boolean;
       startedAt?: number;
       listGraceMs?: number;
@@ -96,6 +100,10 @@ async function readAttempt<T>(url:string,decode:(value:unknown)=>T,signal:AbortS
       received();
       if(!response.ok){
         const status=response.status;
+        // 412 is an identity mismatch. A locked or missing session is 401.
+        // A transient 403 must leave the draft available for a guarded retry.
+        if ((status===412 || status===401) && new Headers(init.headers).has('X-Pi-Draft-Check'))
+          throw new WorkspaceDraftChanged();
         if(status===410&&decodeGone)return decodeGone(await response.json());
         if(status===408||status===429||status>=500)throw new SavedReadError('unavailable',retryDelay(response));
         throw new SavedReadError([401,403].includes(status)?'access':[404,410].includes(status)?'missing':'invalid');
@@ -183,7 +191,7 @@ export function readComparisonStatus<T>(
 }
 
 // Initializing reads the current binding. Explicit login, logout and account changes use separate requests.
-export function readWorkspaceInitialization<T>(legacyWorkspaceId:string|undefined,decode:(value:unknown)=>T,signal:AbortSignal){
+export function readWorkspaceInitialization<T>(legacyWorkspaceId:string|undefined,decode:(value:unknown)=>T,signal:AbortSignal,includeSpaces=false,draft?:DraftCheck){
   // Only attempt zero may adopt the same navigation's pending response.
   // HTTP errors, parsing, cancellation, access checks and retries stay unchanged.
   // A late module can finish its readiness check after this very call.
@@ -191,13 +199,14 @@ export function readWorkspaceInitialization<T>(legacyWorkspaceId:string|undefine
   if (typeof window !== "undefined") window.__piStartupClaimed=true;
   const pending = typeof window === "undefined" ? undefined : window.__piFirstVisit;
   return readWithRetry('/api/workspace-session',decode,signal,true,{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'initialize',legacyWorkspaceId}),
+    method:'POST',headers:{'Content-Type':'application/json','X-Pi-Local-Draft':draft?.local || pending?.localDraft ? '1' : 'empty',
+      ...(draft?.previous ? {'X-Pi-Draft-Check':draft.previous} : {})},body:JSON.stringify({action:'initialize',legacyWorkspaceId,...(includeSpaces && !pending ? {includeSpaces:true} : {})}),
   },undefined,pending ? stop => pending.take(legacyWorkspaceId,stop) : undefined,{startedAt:pending?.startedAt});
 }
 // A manual list retry consumes the same retry slot. It never repeats the
 // session request or an action such as creating or restoring a space.
-export function readWorkspaceList<T>(decode:(value:unknown)=>T,signal:AbortSignal,slowList?:SlowWorkspaceList,listGraceMs=0){
-  return readWithRetry('/api/spaces',decode,signal,true,{method:'GET'},undefined,undefined,{slowList,listGraceMs});
+export function readWorkspaceList<T>(decode:(value:unknown)=>T,signal:AbortSignal,slowList?:SlowWorkspaceList,listGraceMs=0,draftCheck?:string){
+  return readWithRetry('/api/spaces',decode,signal,true,{method:'GET',...(draftCheck ? {headers:{'X-Pi-Draft-Check':draftCheck}} : {})},undefined,undefined,{slowList,listGraceMs});
 }
 export function savedReadFailure(error:unknown):SavedReadFailure{return error instanceof SavedReadError?error.kind:'unavailable'}
 

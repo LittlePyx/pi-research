@@ -1,3 +1,4 @@
+import {changedDraft,guardDraft} from "../../../lib/workspace-draft";
 import {withEntryTime} from "../../../lib/entry-timing";
 import {ensureSchema, getDatabase, getApiUser} from '../../../db/repository';
 import {anonymousWorkspaceId, accountCookie, platformUser, workspaceCookies, workspaceSignedOut} from '../../../lib/workspace-identity';
@@ -6,6 +7,8 @@ import type {WorkspaceSession} from '../../../lib/workspace-identity';
 import {workspaceLocked} from '../../../lib/workspace-binding';
 import {guestDirectory,workspaceDirectory,workspaceUnavailable} from '../../../lib/workspace-directory';
 
+import {checkGuestSpaces, takeGuestSpaces} from "../../../lib/guest-spaces";
+import {spaceListFor} from "../../../lib/space-list-response";
 import {clearModelKeyCookie} from '../../../lib/model-credentials';
 
 const privateHeaders = {'Cache-Control': 'private, no-store'};
@@ -49,10 +52,14 @@ function navigateSession(request:Request, action:string) {
     headers.append('Set-Cookie',clearModelKeyCookie(request));
     headers.set('Clear-Site-Data','"cache", "storage"');
   }
-  const signout = '/signout-with-chatgpt?return_to='+encodeURIComponent(logout ? landing : '/');
+  // Signing out clears browser storage. A fresh workspace can still
+  // use the language chosen on the signed-out page without any prior state.
+  const preferred = url.searchParams.get("lang");
+  const home = action==="guest" && (preferred==="en" || preferred==="zh") ? "/?lang="+preferred : "/";
+  const signout = '/signout-with-chatgpt?return_to='+encodeURIComponent(logout ? landing : home);
   const destination = logout ? (platformUser(request) ? signout : landing)
     : action === 'signin' ? '/signin-with-chatgpt?return_to='+encodeURIComponent('/?workspace-access=1')
-    : platformUser(request) ? signout : '/';
+    : platformUser(request) ? signout : home;
   headers.set('Location',destination);
   return new Response(null,{status:303,headers});
 }
@@ -103,23 +110,48 @@ export async function POST(request: Request) {
   // JSON + same-origin prevents a third-party form from linking or switching an identity.
   const origin = request.headers.get('origin');
   if (request.headers.get('sec-fetch-site') === 'cross-site' || origin && origin !== new URL(request.url).origin || !request.headers.get('content-type')?.startsWith('application/json')) return Response.json({error:'Same-origin JSON required'},{status:403,headers:privateHeaders});
-  const body = await request.json().catch(()=>null) as {action?:string;legacyWorkspaceId?:string}|null;
+  const body = await request.json().catch(()=>null) as {action?:string;legacyWorkspaceId?:string;includeSpaces?:boolean}|null;
   if (!body || !['initialize','connect','restore','browser'].includes(body.action || '')) return Response.json({error:'Unknown action'},{status:400,headers:privateHeaders});
   try {
     if(workspaceSignedOut(request))return Response.json(signedOutState,{status:body.action==='initialize'?200:401,headers:privateHeaders});
     const current = anonymousWorkspaceId(request);
     const legacy = typeof body.legacyWorkspaceId === 'string' && /^[a-zA-Z0-9-]{20,64}$/.test(body.legacyWorkspaceId) ? body.legacyWorkspaceId : null;
+    if (body.action==="initialize" && request.headers.has("x-pi-draft-check")) {
+      const changed=await changedDraft(request,getApiUser(request)?.userId ?? null);
+      if (changed) return changed;
+    }
     // Only guests without an account or account cookie qualify. Active
     // accounts and browsers with an account hint still need full recovery.
     if (body.action==='initialize' && !accountCookie(request) && !platformUser(request)) {
       const id=current || legacy || crypto.randomUUID();
-      const guest=await guestDirectory(getDatabase(),id);
+      const db=getDatabase();
+      let list,guest;
+      const url=new URL(request.url);
+      // A prior, still valid HttpOnly cookie is required. Never deliver
+      // space names based on a browser ID submitted during initialization.
+      if (body.includeSpaces===true && current && current===legacy && !url.search &&
+          url.pathname==="/api/workspace-session" && request.headers.get("sec-fetch-site")==="same-origin" &&
+          origin===url.origin) {
+        const user=getApiUser(request);
+        if (user?.userId==="anonymous:"+current) {
+          const locked=await checkGuestSpaces(db,current);
+          if (locked===true) guest={locked:true,spaceCount:0};
+          else if (locked===false) {
+            const rows=takeGuestSpaces(db,user.userId);
+            if (!rows) throw Error("No directory for this visitor");
+            list=spaceListFor(request,rows,true,user.displayName);
+            guest={locked:false,spaceCount:rows.length};
+          }
+        }
+      }
+      guest??=await guestDirectory(db,id);
       if (guest) {
         const next:WorkspaceSession = {
           mode:guest.locked?'locked':'browser',spaceCount:guest.spaceCount,accountAvailable:true,
           signedIn:false,accountLabel:null,linked:false,differentWorkspace:false,
         };
-        const response=Response.json(next,{headers:guest.locked?privateHeaders:workspaceCookies(request,id)});
+        const session=await guardDraft(request,next,id,legacy);
+        const response=Response.json(list?{...session,initialSpaces:list}:session,{headers:guest.locked?privateHeaders:workspaceCookies(request,id)});
         return guest.locked || new URL(request.url).search ? response : withEntryTime(response,started);
       }
     }
@@ -133,13 +165,13 @@ export async function POST(request: Request) {
       if (ctx.linked && (!next.spaceCount || ctx.linked.owner_user_id === 'anonymous:' + id)) {
         id = ctx.linked.owner_user_id.slice('anonymous:'.length);
         next = {...await state(request,ctx,id),mode:'account'};
-        return Response.json(await browserAccess(ctx,legacy,id,next),{headers:workspaceCookies(request,id,ctx.account!.id)});
+        return Response.json(await guardDraft(request,await browserAccess(ctx,legacy,id,next),id,legacy),{headers:workspaceCookies(request,id,ctx.account!.id)});
       }
-      const response=Response.json(next,{headers:workspaceCookies(request,id)});
       // A fresh database or a deployment without linking tables can use
       // the full directory path even for an empty guest.
       const guest=next.mode==='browser' && !ctx.account && !ctx.linked &&
         !accountCookie(request) && !platformUser(request) && !new URL(request.url).search;
+      const response=Response.json(await guardDraft(request,next,id,legacy),{headers:workspaceCookies(request,id)});
       return guest ? withEntryTime(response,started) : response;
     }
     if(body.action==='browser'){
