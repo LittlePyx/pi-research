@@ -154,11 +154,18 @@ export function WorkspaceEntry() {
   }, []);
   const hasSpaces = !draft && Boolean(start?.data.spaces.length);
   useEffect(() => hasSpaces ? watchWorkspaceReads() : undefined, [hasSpaces]);
+  const [retrySession, setRetrySession] = useState<() => void>();
   const [retryList, setRetryList] = useState<() => void>();
   const [failed, setFailed] = useState(false);
   const [locale, setLocale] = useState<Language>("zh");
   useEffect(() => {
     if (leaveIfSignedOut()) return;
+    // An early local draft may already have been removed by the
+    // ownership check. Do not start a second session or load a directory.
+    if (document.getElementById("pi-first-changed")?.hidden === false) {
+      setOwnerLost(true);
+      return;
+    }
     const abort = new AbortController();
     accessRead.current = abort;
     const visit = window.__piFirstVisit;
@@ -219,6 +226,10 @@ export function WorkspaceEntry() {
         if (!checkOwner()) throw new WorkspaceDraftChanged();
         return localDraft.current;
       },
+    }, retry => {
+      // Only the first unanswered initialization may be interrupted.
+      // A late click after headers arrive is ignored by the read itself.
+      if (!abort.signal.aborted) setRetrySession(() => retry);
     }).then(snapshot => {
       clearTimeout(offer);
       if (abort.signal.aborted || !checkOwner()) return;
@@ -311,6 +322,7 @@ export function WorkspaceEntry() {
     accessCheck={draft ? start ? "changed" : failed ? "failed" : "pending" : undefined}
     emptyGuest={!!start && !!draftOwner.current && !draft && !start.data.spaces.length && start.data.modelConfigured === false &&
       start.data.deletedSpaces?.length === 0 && start.data.deletionAvailable === true}
+    retrySession={!hold && retrySession ? () => { if (checkOwner()) retrySession(); } : undefined}
     retryList={retryList && (() => { if (checkOwner()) retryList(); })}
     retryLocal={localDraft.current} onOwnerLost={() => setOwnerLost(true)}
     retryAccess={() => { setFailed(false); setAttempt(value => value + 1); }}

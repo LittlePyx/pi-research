@@ -30,6 +30,10 @@ export const firstVisitScript = `(async () => {
       return false;
     };
     const arrival = src => performance.getEntriesByName(src, 'resource').pop();
+    const arrived = r => r?.decodedBodySize > 0 && (r.responseStatus === undefined || r.responseStatus === 200);
+    const companions = () => new Set([...document.querySelectorAll('script[type="module"][src],link[rel="modulepreload"]')]
+      .map(node => node.src || node.href).filter(url => url && url !== boot.src &&
+        url.startsWith(location.origin + '/_next/static/chunks/') && new URL(url).pathname.endsWith('.js')));
     const navigation = () => performance.getEntriesByType('navigation')[0];
     const remainingPause = () => Math.max(0, 300 - performance.now());
     const timing = arrival(boot.src);
@@ -52,16 +56,13 @@ export const firstVisitScript = `(async () => {
           if (event.type === 'error') failure();
           finish(false);
         };
-        const arrived = r => r?.decodedBodySize > 0 && (r.responseStatus === undefined || r.responseStatus === 200);
         const inspect = () => {
           // WebKit may postpone a module's load event until the last
           // bytes of the document, even when every entry has downloaded.
           const runtime = arrival(boot.src);
           if (arrived(runtime)) return loaded();
           if (runtime || document.readyState !== 'interactive') return;
-          const urls = new Set([...document.querySelectorAll('script[type="module"][src],link[rel="modulepreload"]')]
-            .map(node => node.src || node.href).filter(url => url && url !== boot.src &&
-              url.startsWith(location.origin + '/_next/static/chunks/') && new URL(url).pathname.endsWith('.js')));
+          const urls = companions();
           if (urls.size < 2) return;
           // Firefox can still be retrying a disconnected request when
           // parsing finishes. WebKit may not record a failed resource at
@@ -152,6 +153,47 @@ export const firstVisitScript = `(async () => {
             broken()) return;
       }
       if (navigation()?.responseEnd === 0) return;
+      // When the startup files arrive together, hydration can verify
+      // both the cookie and directory in one round trip. Otherwise
+      // overlap the normal identity check with the slow download.
+      const runtime = arrival(url);
+      const complete = () => {
+        const files = [...companions()];
+        return files.some(src => src.includes('/index-')) && files.every(src => arrived(arrival(src)));
+      };
+      if (complete()) return;
+      // Give companions that arrive together one short opportunity to
+      // finish. A fast runtime alone should not hold up a slow entry.
+      const entry = () => [...companions()].some(src => src.includes('/index-') && arrived(arrival(src)));
+      const budget = entry() ? 70 : Math.min(70, Math.max(28, runtime?.duration / 5));
+      const remaining = runtime?.responseEnd + budget - performance.now();
+      if (remaining > 0 && remaining <= budget) {
+        if (document.hidden || !unchanged() || window.__piStartupClaimed) return;
+        const active = await new Promise(resolve => {
+          const stop = () => done(false);
+          const done = ok => {
+            clearTimeout(timer);
+            removeEventListener('pagehide', stop);
+            removeEventListener('storage', stop);
+            document.removeEventListener('visibilitychange', stop);
+            resolve(ok);
+          };
+          let timer = setTimeout(() => {
+            if (budget < 70 && entry() && !complete()) {
+              const left = runtime.responseEnd + 70 - performance.now();
+              if (left > 0) {
+                timer = setTimeout(() => done(true), Math.ceil(left));
+                return;
+              }
+            }
+            done(true);
+          }, Math.ceil(remaining));
+          addEventListener('pagehide', stop);
+          addEventListener('storage', stop);
+          document.addEventListener('visibilitychange', stop);
+        });
+        if (!active || limited() || stored(key) !== previous || broken() || complete()) return;
+      }
     }
     if (window !== window.top || location.pathname !== '/' || location.search || location.hash ||
         document.hidden || document.prerendering || !navigator.onLine || !unchanged() || window.__piStartupClaimed ||
@@ -183,6 +225,22 @@ export const firstVisitScript = `(async () => {
     let draft, panel, markup, expired = false;
     const current = () => window.__piFirstVisit === visit;
     const valid = () => !returning && active() && !location.hash && !location.search;
+    // The access response or the local typing deadline can arrive
+    // before the fields. Observe only until that same card is parsed.
+    const whenReady = show => {
+      markup?.disconnect();
+      const check = () => {
+        const card = document.getElementById('pi-first-draft');
+        if (!card?.querySelector('textarea') && document.readyState === 'loading') return false;
+        markup?.disconnect();
+        if (card && current() && !expired) show(card);
+        return true;
+      };
+      if (!check()) {
+        markup = new MutationObserver(check);
+        markup.observe(document, {childList: true, subtree: true});
+      }
+    };
     // No form, button, persistence or cross-tab recovery before verification.
     const offer = () => {
       if (expired || finished || broken() || document.hidden ||
@@ -199,15 +257,21 @@ export const firstVisitScript = `(async () => {
       panel.hidden = true;
       for (const f of panel.querySelectorAll('input,textarea')) f.value = '';
       panel = undefined;
+      // The response can disprove draft ownership while the app is
+      // still downloading. Keep that decision after clearing the fields.
+      const changed = document.getElementById('pi-first-changed');
+      if (changed) changed.hidden = false;
     };
     // Count navigation time as well. Don't add another long pause when
     // it took over a second just to receive the page and its runtime.
-    const delay = Math.min(900, Math.max(180, 1100 - startedAt));
+    const delay = Math.max(32, 760 - startedAt);
     const slow = local && setTimeout(async () => {
       // A check started while the runtime was late can still be pending
       // once that exact module succeeds. Never use a timer as proof.
       if (waitingForRuntime && !await probe) return;
-      if (current() && !document.getElementById('pi-bootstrap-retry')?.dataset.ready) offer();
+      if (current() && !finished) whenReady(() => {
+        if (!document.getElementById('pi-bootstrap-retry')?.dataset.ready) offer();
+      });
     }, delay);
     const reveal = setTimeout(async () => {
       const pending = () => current() && valid() && !document.hidden &&
@@ -222,23 +286,14 @@ export const firstVisitScript = `(async () => {
             s.linked !== false || s.differentWorkspace !== false || s.canReturnToBrowser || s.spaceCount !== 0 ||
             (panel && !s.draftCheck)) return clear();
         if (!pending()) return;
-        // The access response can beat the two fields in a streamed
-        // document. Only wait for their markup, never for hydration.
-        const show = () => {
-          if (!pending() || expired) { markup?.disconnect(); return; }
-          const card = document.getElementById('pi-first-draft');
-          if (!card?.querySelector('textarea')) return;
-          markup?.disconnect();
+        whenReady(card => {
+          if (!pending()) return;
           // The helper is immediately before the form. Even when the first
           // script arrives alone, no callback can run before the helper.
           if (typeof piMountFirstDraft === "function" && !draft)
             draft = piMountFirstDraft(card, valid, current,
               tab => tab.localStorage.getItem(key) === id);
-        };
-        if (document.readyState === 'loading' && !document.querySelector('#pi-first-draft textarea')) {
-          markup = new MutationObserver(show);
-          markup.observe(document, {childList: true, subtree: true});
-        } else show();
+        });
       } catch { /* The regular access check and retry logic own all failures. */ }
     }, remainingPause());
     const remove = () => {

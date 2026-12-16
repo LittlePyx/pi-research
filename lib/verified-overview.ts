@@ -5,6 +5,7 @@ export type OverviewPaper = {
   methodZh?: string; methodEn?: string;
   contributionZh?: string; contributionEn?: string;
   verificationStatus?: string;
+  citedMeasurement?: boolean;
 };
 
 export function paragraph(parts: Array<string | undefined>, locale: "zh" | "en") {
@@ -26,6 +27,10 @@ export function verifiedOverview(paper: OverviewPaper, locale: "zh" | "en"): str
   const summary=locale==="zh"?paper.summaryZh:paper.summaryEn;
   const limit=locale==="zh"?120:235;
   if((summary?.trim().length||0)>=limit)return paragraph([summary],locale);
+  if (paper.citedMeasurement===true && summary?.trim()) {
+    return locale==="zh" ? paragraph([paper.problemZh,paper.methodZh,summary],locale)
+      : paragraph([paper.problemEn,paper.methodEn,summary],locale);
+  }
   return locale==="zh"
     ? paragraph([paper.problemZh,paper.methodZh,paper.contributionZh,!(paper.problemZh&&paper.methodZh&&paper.contributionZh)?summary:undefined],locale)
     : paragraph([paper.problemEn,paper.methodEn,paper.contributionEn,!(paper.problemEn&&paper.methodEn&&paper.contributionEn)?summary:undefined],locale);

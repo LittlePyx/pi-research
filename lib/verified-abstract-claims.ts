@@ -1,3 +1,4 @@
+import { splitsNumber } from "./discovery/evidence-numbers.ts";
 import { publicationNotice } from "./discovery/publication-notice.ts";
 
 /** Read-only bridge from the shared recommendation audit to research evidence.
@@ -35,6 +36,58 @@ export function publicationRestriction(title: string, abstract: string, report: 
 
 export function publicationBlocked(title: string, abstract: string, report: string) {
   return Boolean(publicationRestriction(title, abstract, report));
+}
+
+type MeasuredReview = {
+  verificationStatus: string; verificationCoverageScore: number; verificationReport?: unknown;
+  summaryZh: string; summaryEn: string; contributionZh: string; contributionEn: string;
+};
+
+// Presentation only. Use the whole approved sentence, never reconstruct a
+// measurement from its digits. Keep unrecognised units and multi-result
+// comparisons in the ordinary overview and the evidence reader.
+function singleReading(value: string) {
+  const text=normalize(value).normalize("NFKC");
+  const number=[...text.matchAll(/\d+(?:\.\d+)?/gu)];
+  if (number.length!==1 || /(?:[±−+\-]|\\pm)\s*$|\.$/u.test(text.slice(0,number[0].index))) return;
+  const lower=/\b(?:below|less than|lower than|under)\b|低于|小于|不到|</iu.test(text);
+  const higher=/\b(?:above|more than|higher than|over)\b|高于|大于|超过|>/iu.test(text);
+  if (lower && higher) return;
+  const unit=text.match(/\d\s*(%|分贝|毫秒|微秒|纳秒|秒|千赫兹?|兆赫兹?|吉赫兹?|赫兹|(?:dB|[kMGT]?Hz|[mnμ]?s)(?![a-zA-Z]))/u)?.[1];
+  if (!unit) return;
+  const aliases:Record<string,string>={"分贝":"dB","毫秒":"ms","微秒":"μs","纳秒":"ns","秒":"s",
+    "赫兹":"Hz","千赫":"kHz","千赫兹":"kHz","兆赫":"MHz","兆赫兹":"MHz","吉赫":"GHz","吉赫兹":"GHz"};
+  return (lower?"<":higher?">":"")+number[0][0]+(aliases[unit]||unit);
+}
+
+export function hasCitedMeasurement(review: MeasuredReview, abstractText: string) {
+  const {verificationStatus:status, verificationCoverageScore:coverage,
+    summaryZh:zh,summaryEn:en,contributionZh,contributionEn}=review;
+  if (!["verified","revised"].includes(status) || !Number.isFinite(coverage) || coverage<70 ||
+      typeof abstractText!=="string" || abstractText.length<120 ||
+      typeof zh!=="string" || typeof en!=="string" || zh.length<40 || en.length<30 ||
+      typeof contributionZh!=="string" || typeof contributionEn!=="string" ||
+      zh.length>=120 || en.length>=235 || /\d/u.test(contributionZh+contributionEn) || !/\d/u.test(zh)) return false;
+  const reading=singleReading(zh);
+  if (!reading || singleReading(en)!==reading) return false;
+  let raw=review.verificationReport;
+  if (typeof raw==="string") {
+    try { raw=JSON.parse(raw); } catch { return false; }
+  }
+  const report=raw as Record<string,unknown> | null;
+  if (!report || report.status!==status || report.publicationHold || report.evidenceSource!=="abstract" ||
+      report.coverageScore!==coverage || !Array.isArray(report.supportedFields) || !report.supportedFields.includes("summary") ||
+      !Array.isArray(report.claimChecks)) return false;
+  const abstract=normalize(abstractText);
+  return report.claimChecks.some((check:unknown)=>{
+    if (!check || typeof check!=="object") return false;
+    const c=check as Record<string,unknown>;
+    if (c.field!=="summary" || c.verdict!=="supported" || c.grounded!==true ||
+        typeof c.evidenceQuote!=="string" || typeof c.claimExcerpt!=="string" ||
+        normalize(c.claimExcerpt)!==normalize(en)) return false;
+    const quote=normalize(c.evidenceQuote);
+    return quote.length>=20 && singleReading(quote)===reading && abstract.includes(quote) && !splitsNumber(abstract,quote);
+  });
 }
 
 export async function verifiedAbstractClaims(row: VerifiedAbstractRow) {

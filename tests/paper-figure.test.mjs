@@ -784,6 +784,9 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(thumbnail.figure.url,'/api/library-thumbnail?spaceId=s&paperId=p');
  assert.equal(calls,1,'today previews prefer saved bytes without opening the source again');
  assert.equal((await (await get(request('owner','s','p2'))).json()).status,'unavailable');assert.equal(calls,2);
+ assert.equal((await (await get(request('owner','s','p2',true))).json()).status,'unavailable');
+ assert.equal((await (await coldGet(request('owner','s','p2',true))).json()).status,'unavailable');
+ assert.equal(calls,2,'a just-completed empty lookup is shared across the list and reading view');
  const read=async gallery=>(await get(request('owner','s','recover-gallery',gallery))).json();
  assert.equal((await read(false)).status,'unavailable');
  assert.equal((await read(false)).status,'unavailable');
@@ -793,6 +796,15 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(galleryCalls,2);
  assert.equal(calls,5,'a failed HTML lookup also checks arXiv metadata, and concurrent gallery lookups share work');
  const detail=(paper,retry=false)=>get(request('owner','s',paper,true,retry)).then(response=>response.json());
+ const beforeRetry=calls;
+ assert.equal((await detail('p2',true)).status,'unavailable');
+ assert.equal(calls,beforeRetry+1,'a user can check an empty lookup immediately');
+ const now=Date.now();
+ const later={...ctx,Date:class extends Date{static now(){return now+20_001}},module:{exports:{}},exports:{}};
+ vm.runInNewContext(result.outputFiles[0].text,later);
+ const expired=await later.module.exports.GET(request('owner','s','p2',true));
+ assert.equal((await expired.json()).status,'unavailable');
+ assert.equal(calls,beforeRetry+2,'a new worker can check again once the short miss expires');
  const transient=await detail('manual-retry');
  assert.equal(transient.status,'unavailable');
  assert.equal(transient.retryAfterMs,3000);
@@ -860,12 +872,16 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const original=readFileSync(new URL('../public/brief-demo/caldwell-time-transfer-figure-1b.png',import.meta.url));
  sqlite.prepare("INSERT INTO paper_thumbnails(paper_key,state,metadata_json) VALUES(?,'ready','{}')")
   .run(JSON.stringify(['pdf-thumbnail','s','arxiv:2401.54328']));
- const writeCrop=(user,pdfSource=pdfOnly.pdf.url)=>ctx.module.exports.POST(new Request(
-  'https://site/api/paper-figure?'+new URLSearchParams({spaceId:'s',paperId:'pdf-only',label:'1',page:'1',thumbBytes:String(preview.length),pdfSource}),
+ const writeCrop=(user,pdfSource=pdfOnly.pdf.url,pdfRevision)=>ctx.module.exports.POST(new Request(
+  'https://site/api/paper-figure?'+new URLSearchParams({spaceId:'s',paperId:'pdf-only',label:'1',page:'1',thumbBytes:String(preview.length),pdfSource,...(pdfRevision?{pdfRevision}:{})}),
   {method:'POST',headers:{'x-user':user,Origin:'https://site','Content-Type':'application/octet-stream'},body:Buffer.concat([preview,original])},
  ));
  assert.equal((await writeCrop('other')).status,404);
  assert.equal((await writeCrop('owner','https://example.test/incorrect.pdf')).status,409);
+ const stale=await writeCrop('owner',pdfOnly.pdf.url,'b'.repeat(64));
+ assert.equal(stale.status,409,'same URL but different catalogue');
+ assert.match(stale.headers.get('cache-control'),/private, no-store/);
+ assert.deepEqual(await stale.json(),{code:'source_changed'});
  assert.equal((await writeCrop('owner')).status,204);
  assert.equal((await writeCrop('owner')).status,204,'revisiting a saved PDF is idempotent');
  const beforeSavedRead=calls;

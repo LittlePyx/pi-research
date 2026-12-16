@@ -1,4 +1,5 @@
 import {expect, test} from '@playwright/test';
+import {emptyBrowserSession} from './empty-browser.mjs';
 
 test('a fresh visit reaches an editable welcome form in a small script budget', async ({page}) => {
   const scripts = new Set(), reads = [];
@@ -102,7 +103,7 @@ for(const shown of [false,true])test('changed browser identity discards an early
     calls.push(r.request().postDataJSON().legacyWorkspaceId);
     access.resolve();
     await reply.promise;
-    await r.fulfill({json:{mode:calls.length===1?'browser':'locked',signedIn:false,spaceCount:0,linked:false,differentWorkspace:false}});
+    await r.fulfill({json:calls.length===1?emptyBrowserSession(r.request()):{mode:'locked',signedIn:false,spaceCount:0,linked:false,differentWorkspace:false}});
   });
   try {
     const first=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/workspace-session',{timeout:12000});
@@ -169,7 +170,7 @@ for (const started of [false,true]) {
     });
     await page.route('**/api/workspace-session',async r=>{
       checks++;await session.promise;
-      await r.fulfill({json:{mode:'browser',signedIn:false,spaceCount:0,linked:false,differentWorkspace:false}});
+      await r.fulfill({json:emptyBrowserSession(r.request())});
     });
     try{
       const access=page.waitForResponse('**/api/workspace-session',{timeout:12000});

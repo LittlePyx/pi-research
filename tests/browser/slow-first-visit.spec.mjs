@@ -1,4 +1,5 @@
 import {expect, test} from '@playwright/test';
+import {emptyBrowserSession} from './empty-browser.mjs';
 
 const script = /\/index-[^/]+\.js$/;
 const name = page => page.getByRole('textbox',{name:'空间名称',exact:true});
@@ -195,7 +196,7 @@ for (const stage of ['pending','ready','submit']) test('a hydrated first draft s
   let writes=0;
   await page.route('**/api/workspace-session',async r=>{
     await access.promise;
-    await r.fulfill({json:guest});
+    await r.fulfill({json:emptyBrowserSession(r.request())});
   });
   await page.route('**/api/spaces',async r=>{
     if(r.request().method()!=='GET'){writes++;return r.fulfill({status:403,json:{}})}

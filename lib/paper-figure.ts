@@ -19,6 +19,17 @@ export type PaperFigureResult={
  alternatePdfs?:PaperFigurePdf[];
 };
 export const MAX_PAPER_FIGURES=12;
+// Match the public catalogue at download and save time, even when an
+// archive keeps the same URL while the edition or permission changes.
+// This is a consistency check only. The route verifies ownership and
+// resolves the authorised PDF independently for both requests.
+export async function figurePdfRevision(pdf:PaperFigurePdf){
+  const bytes=new TextEncoder().encode(JSON.stringify([pdf.url,pdf.sourceUrl,pdf.version,pdf.credit,pdf.license,
+    pdf.figures.map(({label,caption})=>[label,caption])]));
+  const digest=await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+
 export const MAX_FIGURE_PDF_PAGES=48;
 export const pdfFigureLabel=/^(?:ED|[A-Z])?[1-9]\d{0,2}(?:\.[1-9]\d?)?$/;
 const numberedFigure=/^(?:(Supplementary|Extended Data)\s+)?Fig(?:ure)?\.?\s*((?:ED|[A-Z])?[1-9]\d{0,2}(?:\.[1-9]\d?)?)\b/i;

@@ -47,7 +47,7 @@ test("new recommendations stay provisional until confirmed evidence updates rout
   assert.match(client, /ResearchPreferences/);
   assert.match(client, /v2-feedback-options/);
   assert.match(client, /feedbackEffectCopy/);
-  assert.match(client, /reasonCode === "duplicate_known" \? "mastered" : item\.readingStatus/);
+  assert.match(client, /reasonCode === "duplicate_known" && value \? "mastered"(?: as const)? : item\.readingStatus/);
   assert.match(client, /"duplicate_known", "内容很好，但我已掌握"/);
   assert.match(evidence, /ever_recommended = 1/);
   assert.match(evidence, /verification_status IN \('verified', 'revised'\)/);

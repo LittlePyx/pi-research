@@ -1,3 +1,4 @@
+import {checkFeedbackWithdrawal} from './fixtures/check-feedback-withdrawal.mjs';
 import {publishPriorityAlerts} from "../lib/research-notifications.ts";
 import {problemSignature} from "../lib/problem-evidence.ts";
 import {checkScopeEvidence} from "../lib/recommendation-scope.ts";
@@ -293,5 +294,6 @@ test('Question entry persists an owned idempotent problem and exposes only verif
   assert.equal(saved.results[0].summary_en, question);
   assert.equal(saved.results[0].objective, design.firstStep);
   assert.match(saved.results[0].success_criteria, /relevant findings/);
+  await checkFeedbackWithdrawal({request,insert,sql});
  } finally {await mf.dispose()}
 });

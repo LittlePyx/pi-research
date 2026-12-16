@@ -484,6 +484,53 @@ test('research memory finds an older saved comparison after a new draft and retu
   await expect(record).toHaveCount(0);
   await filter.selectOption('acceptance-quantum');await expect(record).toBeVisible();
 });
+for(const outcome of ['resolved','stalled','denied'])test('opening the same paper while its cover is pending keeps a separate gallery check '+outcome,async({page})=>{
+ const hold=Promise.withResolvers(),seen=Promise.withResolvers(),requests=[];
+ const session=await page.request.get('/__acceptance/start',{maxRedirects:0});
+ expect(session.status()).toBe(302);
+ const url='/api/library/search?spaceId=acceptance-library&q=&filter=all&stage=all&inbox=all&sort=priority&tag=all&offset=0';
+ const data=await (await page.request.get(url)).json();
+ const first=data.papers[0];delete first.thumbnail;
+ const photo={url:'/brief-demo/fitzke-star-qkd-figure-1.png',label:'1',caption:'Current gallery figure.',
+   sourceUrl:'https://doi.org/10.1103/PRXQuantum.3.020341',version:'published'};
+ await page.route(u=>u.pathname+u.search===url,route=>route.fulfill({json:data}));
+ let released=false;
+ await page.route(u=>u.pathname==='/api/paper-figure',async route=>{
+  const q=new URL(route.request().url()).searchParams;
+  if(q.get('paperId')!==first.id)return route.fulfill({json:{status:'no_figure',figure:null}});
+  if(q.has('thumbnail')){
+    requests.push('cover');seen.resolve();await hold.promise;
+    await route.fulfill({json:{status:'available',figure:{...photo,caption:'Cover only.'}}}).catch(()=>{});
+    return;
+  }
+  if(q.has('gallery'))requests.push(released?'gallery':'concurrent');
+  if(outcome==='denied')return route.fulfill({status:403,json:{}});
+  await route.fulfill({json:{status:'available',figure:photo}});
+ });
+ try{
+  await page.goto('/#library?space=acceptance-library');
+  const row=page.locator('[data-library-paper="'+first.id+'"]');
+  await expect(row).toBeVisible();
+  await seen.promise;
+  await row.locator('.v2-library-paper-main').click();
+  await expect(page.locator('nav.pi-paper-panel-navigation')).toBeVisible();
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  expect(requests).toEqual(['cover']);
+  if(outcome==='stalled'){
+    await expect(page.getByRole('img',{name:'Current gallery figure.'})).toBeVisible({timeout:4500});
+    expect(requests).toEqual(['cover','concurrent']);
+  }
+  released=true;
+  hold.resolve();
+  if(outcome==='denied'){
+    await expect(page.locator('.pi-paper-figure-state[data-status="unavailable"]')).toBeVisible();
+    await expect(page.getByRole('img',{name:'Current gallery figure.'})).toHaveCount(0);
+  }else await expect(page.getByRole('img',{name:'Current gallery figure.'})).toBeVisible();
+  expect(requests).toEqual(['cover',outcome==='stalled'?'concurrent':'gallery']);
+  await expect(page.getByRole('img',{name:'Cover only.'})).toHaveCount(0);
+ }finally{hold.resolve()}
+});
+
 test('library reuses saved thumbnails and automatically finds covers near the viewport',async({page})=>{
  // Prepare a real unfiltered result once. Opening a paper cancels the library's
  // background refresh. A second, uncancellable route.fetch() could otherwise

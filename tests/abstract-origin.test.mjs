@@ -129,6 +129,23 @@ test('a stored abstract and its origin remain consistent across batches, other w
   }finally{await mf.dispose()}
 });
 
+test('a DOI record can accompany a checked abstract without claiming it is full text or a manuscript',()=>{
+  const quote='The estimate holds only on a specified set of samples.';
+  const scopeEvidence={passed:true,criteria:['Verify the scope'],checks:[{criterion:1,quote}]};
+  const paper={...journal,verificationStatus:'verified',verificationJson:JSON.stringify({scopeEvidence})};
+  assert.deepEqual(readingCriteria(paper)[0].citations,[{quote,recordDoi:doi}]);
+  assert.deepEqual(readingCriteria({...paper,abstractText:'A different result.'}),[]);
+  const change=id=>({doi:id,canonicalId:'doi:'+id,url:'https://doi.org/'+id});
+  for(const edit of [{preprintUrl:url},{canonicalId:'doi:10.1234/another'},{source:'manual'},
+    {url:'https://doi.org/10.1234/another'},{url:'https://arxiv.org/abs/2501.00005'},
+    change('10.48550/arxiv.2501.00005'),change('10.1234/work#more'),change('10.1234/../other'),
+    change('10.1234/work?redirect=x'),change('10.1234/%2Fother'),change('10.1234/a\\b')])
+    assert.deepEqual(readingCriteria({...paper,...edit})[0].citations,[{quote}]);
+  assert.deepEqual(readingCriteria(paper,url)[0].citations,[{quote}]);
+  const data=JSON.stringify({scopeEvidence:{...scopeEvidence,checks:[{criterion:1,quote,sourceUrl:'https://doi.org/'+doi}]}});
+  assert.deepEqual(readingCriteria({...paper,verificationJson:data}),[]);
+});
+
 test('abstract quotes expose only the matching arXiv abstract and remain independent of body anchors',()=>{
   const source='https://api.datacite.org/dois/10.48550%2Farxiv.2501.00005';
   assert.equal(recoveryManuscript(source),url);

@@ -1,4 +1,4 @@
-import {readWorkspaceList, SavedReadError, WorkspaceDraftChanged, type DraftCheck, type SlowWorkspaceList} from "./saved-read";
+import {readWorkspaceList, SavedReadError, WorkspaceDraftChanged, type DraftCheck, type SlowWorkspaceRead} from "./saved-read";
 import {initializeWorkspaceSession} from "./workspace-initialization";
 import type {WorkspaceSession} from "./workspace-identity";
 
@@ -56,13 +56,14 @@ function directory(value:unknown) {
 export async function readWorkspaceStartup(
   demo: boolean, signal: AbortSignal, onExisting?: () => void,
   onEmptyGuest?: (session: WorkspaceSession) => void,
-  slowList?: SlowWorkspaceList,
+  slowList?: SlowWorkspaceRead,
   draft?: DraftCheck & {checked:()=>boolean},
+  slowAccess?: SlowWorkspaceRead,
 ): Promise<WorkspaceStartup> {
   // take() detaches the visit and records any overlap only on a match.
   const visit = typeof window === "undefined" ? undefined : window.__piFirstVisit;
   const sameGuest = !demo && !visit && !draft?.local ? returningGuest() : undefined;
-  const response = await initializeWorkspaceSession(demo, signal, Boolean(sameGuest), draft);
+  const response = await initializeWorkspaceSession(demo, signal, Boolean(sameGuest), draft, slowAccess);
   const {initialSpaces, ...access} = response || {};
   const session = response ? access as WorkspaceSession : null;
   signal.throwIfAborted();

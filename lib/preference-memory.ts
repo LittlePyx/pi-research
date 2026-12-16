@@ -124,14 +124,15 @@ export async function readPreferenceSignals(database: D1Database, spaceId: strin
       confidence: row.confidence,
       effectiveConfidence: bounded(row.confidence * decay * Math.max(0.3, row.weight / 100)),
       sourceType: row.source_type,
-      sourcePaperId: ["paper_feedback", "reading_note"].includes(row.source_type) ? row.source_id?.split(":")[0] || null : null,
+      sourcePaperId: row.source_type === "paper_feedback" ? row.source_id?.split(":").slice(0, -1).join(":") || null
+        : row.source_type === "reading_note" ? row.source_id?.split(":")[0] || null : null,
       observedAt: row.observed_at,
       expiresAt: row.expires_at,
     } satisfies PreferenceSignal;
   });
 }
 
-export async function recordPaperFeedbackSignal(
+export function recordPaperFeedbackSignalStatement(
   database: D1Database,
   spaceId: string,
   paperId: string,
@@ -144,7 +145,7 @@ export async function recordPaperFeedbackSignal(
   const mastered = reasonCode === "duplicate_known";
   const prefixZh = positive ? "偏好" : mastered ? "已掌握" : reason.kind === "quality" ? "证据要求" : reason.kind === "depth" ? "阅读深度" : reason.kind === "format" ? "文献类型" : reason.kind === "paper" ? "单篇判断" : "排除";
   const prefixEn = positive ? "Prefer" : mastered ? "Mastered" : reason.kind === "quality" ? "Evidence quality" : reason.kind === "depth" ? "Reading depth" : reason.kind === "format" ? "Document type" : reason.kind === "paper" ? "Paper decision" : "Exclude";
-  await upsertPreferenceSignal(database, {
+  return preferenceSignalStatement(database, {
     spaceId,
     layer: "explicit",
     kind: reason.kind,

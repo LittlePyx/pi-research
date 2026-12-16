@@ -757,6 +757,111 @@ test('a failed open figure automatically requests an approved PDF and retains it
  await expect(page.getByRole('button',{name:'重新定位原图'})).toBeVisible();
 });
 
+for(const phase of ['download','save'])test('an edition change at '+phase+' on the same PDF URL never reuses the stale crop',async({page})=>{
+ const url='https://arxiv.org/pdf/1706.02458';
+ const old={url,version:'preprint',credit:'Earlier edition',figures:[]};
+ const next={url,version:'accepted',credit:'Updated attribution',sourceUrl:'https://arxiv.org/abs/1706.02458v2',figures:[]};
+ const fixture=fileURLToPath(new URL('../fixtures/paper-figure-recovery.pdf',import.meta.url));
+ const gets=[],posts=[];
+ await page.route(u=>u.pathname==='/api/paper-figure'&&u.searchParams.get('paperId')===paper.id,route=>{
+  const q=new URL(route.request().url()).searchParams;
+  const revision=q.get('pdfRevision');
+  if(route.request().method()==='POST'){
+   posts.push(revision);
+   if(phase==='save'&&revision===gets[0])return route.fulfill({status:409,json:{code:'source_changed'}});
+   return route.fulfill({status:204});
+  }
+  if(!q.has('pdf'))return route.fulfill({json:{status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:url,pdf:old}});
+  gets.push(revision);
+  if((phase==='download'||gets.length>1)&&revision===gets[0])
+   return route.fulfill({status:404,json:{code:'source_changed',pdf:next}});
+  return route.fulfill({path:fixture,contentType:'application/pdf'});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ if(phase==='save'){
+  const changed=page.getByText('原图来源信息已变化，请重新定位原图。',{exact:true});
+  await expect(changed).toBeVisible();
+  await expect(page.getByText(/Earlier edition/)).toHaveCount(0);
+  expect(posts).toEqual([gets[0]]);
+  await page.getByRole('button',{name:'重新定位原图'}).click();
+ }
+ await expect(page.getByRole('img',{name:'Circuit layout for robust verification.'})).toBeVisible();
+ await expect(page.locator('figcaption').filter({hasText:'Updated attribution'}).first()).toBeVisible();
+ await expect(page.locator('a[href="'+next.sourceUrl+'#page=1"]').first()).toBeVisible();
+ await expect(page.getByText(/Earlier edition/)).toHaveCount(0);
+ await expect.poll(()=>posts.length).toBe(phase==='save'?2:1);
+ expect(gets.length).toBe(phase==='save'?3:2);
+ if(phase==='save')expect(gets[1]).toBe(gets[0]);
+ expect(gets.at(-1)).not.toBe(gets[0]);
+ expect(posts.at(-1)).toBe(gets.at(-1));
+ expect(gets.every(x=>/^[a-f0-9]{64}$/.test(x))).toBe(true);
+});
+
+for(const change of ['reordered','removed','rotating'])test('PDF identity survives a '+change+' source list',async({page})=>{
+ const old={url:'https://www.mdpi.com/1099-4300/19/7/364/pdf?version=1',version:'published',credit:'Journal owner',figures:[]};
+ const copy={url:'https://arxiv.org/pdf/1706.02458',version:'preprint',credit:'Manuscript author',figures:[]};
+ const fixture=fileURLToPath(new URL('../fixtures/paper-figure-recovery.pdf',import.meta.url));
+ const downloads=[],saves=[],revisions=[];
+ let lookups=0;
+ await page.route(target=>target.pathname==='/api/paper-figure'&&target.searchParams.get('paperId')===paper.id,route=>{
+  const q=new URL(route.request().url()).searchParams,url=q.get('pdfSource');
+  if(route.request().method()==='POST'){
+   saves.push([url,q.get('page'),q.get('label'),q.get('pdfRevision')]);return route.fulfill({status:204});
+  }
+  if(!q.has('pdf')){
+   lookups++;
+   return route.fulfill({json:{status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:old.url,pdf:old}});
+  }
+  downloads.push(q.getAll('pdfSource'));revisions.push(q.get('pdfRevision'));
+  // Without a selection the current default is the other edition.
+  if(url===old.url&&change!=='reordered'||url===copy.url&&change==='rotating')
+   return route.fulfill({status:404,json:{code:'source_changed',pdf:url===copy.url?old:copy}});
+  return route.fulfill({path:fixture,contentType:'application/pdf'});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ if(change==='rotating'){
+  await expect(page.getByRole('button',{name:'重新定位原图'})).toBeVisible();
+  await expect(page.getByRole('button',{name:/从我的 PDF 取图/})).toBeVisible();
+  expect(saves).toEqual([]);
+ }else{
+  const source=change==='reordered'?old:copy;
+  await expect(page.getByRole('img',{name:'Circuit layout for robust verification.'})).toBeVisible();
+  await expect.poll(()=>saves).toHaveLength(1);
+  expect(saves).toEqual([[source.url,'1','1',revisions.at(-1)]]);
+  await expect(page.locator('a[href="'+source.url+'#page=1"]').first()).toBeVisible();
+ }
+ expect(downloads).toEqual(change==='reordered'?[[old.url]]:[[old.url],[copy.url]]);
+ expect(lookups).toBe(1);
+ expect(revisions.every(x=>/^[a-f0-9]{64}$/.test(x))).toBe(true);
+ expect(new Set(revisions).size).toBe(downloads.length);
+});
+
+test('a short busy PDF then no download keeps the readable copy without fetching it twice',async({page})=>{
+ const url='https://www.mdpi.com/1099-4300/19/7/364/pdf',other='https://arxiv.org/pdf/1706.02458';
+ const fixture=fileURLToPath(new URL('../fixtures/paper-figure-recovery.pdf',import.meta.url));
+ const actions=[];
+ await page.route(target=>target.pathname==='/api/paper-figure'&&target.searchParams.get('paperId')===paper.id,route=>{
+  const q=new URL(route.request().url()).searchParams;
+  if(route.request().method()==='POST'){actions.push('unexpected save');return route.abort()}
+  if(q.has('pdf')){
+   actions.push(q.get('pdfSource'));
+   if(actions.length===1)return route.fulfill({status:429,headers:{'Retry-After':'1'}});
+   if(q.get('pdfSource')===other)return route.fulfill({path:fixture,contentType:'application/pdf'});
+   return route.fulfill({status:404,json:{code:'no_download'}});
+  }
+  return route.fulfill({json:{status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:url,
+   pdf:{url,version:'published',credit:'Author',figures:[]},
+   alternatePdfs:[{url:other,version:'preprint',credit:'Author',figures:[{label:'9',caption:'Missing figure'}]}]}});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ await expect(page.getByRole('button',{name:'重新定位原图'})).toBeVisible();
+ await expect(page.getByRole('link',{name:'查看预印本 PDF'})).toHaveAttribute('href',other);
+ expect(actions).toEqual([url,other,url]);
+});
+
 test('a busy PDF does not re-download a readable preprint without a matching figure',async({page})=>{
  const journal='https://www.mdpi.com/1099-4300/19/7/364/pdf',backup='https://arxiv.org/pdf/1706.02458';
  const fixture=fileURLToPath(new URL('../fixtures/paper-figure-recovery.pdf',import.meta.url));

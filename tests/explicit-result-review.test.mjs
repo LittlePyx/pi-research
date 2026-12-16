@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {reportedResultForReview} from "../lib/discovery/reported-results.ts";
+import {preferRequestedFinding} from "../lib/discovery/review-preference.ts";
 import {firstArrivalPriority} from "../lib/discovery/query-evidence.ts";
 import {checkScopeEvidence, evidenceCriteria} from "../lib/recommendation-scope.ts";
 import {abstractEvidenceUnits} from "../lib/evidence-verification.ts";
@@ -42,6 +44,66 @@ test("screening preferences require an explicit result and cannot award a review
     for(const extra of [condition," 其他条件由作者决定。"," Require another theorem."])
       assert.equal(check(scope+extra,[query]),undefined);
   }
+});
+
+test("a located statement may replace a clear detour only within the same review allocation",()=>{
+  const cut={title:"Streaming lower bounds for Max-Cut",abstractText:"We study the Max-Cut problem in graph streams. We prove lower bounds on the memory needed to estimate the maximum cut size."};
+  const simulation={title:"Finite element simulations of convection-diffusion equations",
+    abstractText:"We investigate transport equations by stabilized finite elements. Numerical experiments show an improvement in accuracy in several tests of convection-diffusion problems."};
+  const make=(canonicalId,candidate,options={})=>({
+    canonicalId,candidate,score:82,horizon:"years",primary:{relevanceScore:87,qualityScore:81},
+    directionKey:"topic:same",evidenceReady:true,isCurrentDiscovery:true,isRouteOrigin:false,qualityQueueLane:"",...options
+  });
+  for(const [scope,query,detour,text,other] of [
+    [graph,graphSearch,cut,article("",lower),article("",lower.replace("maximum","maximal"))],
+    [estimate,estimateSearch,simulation,article(method,result),article(method,result.replace("diffusion coefficient","mesh size"))]
+  ]){
+    const initial=make("present",detour);
+    const target=make("new",{title:query,abstractText:text});
+    const choose=(other=target,current=initial,goal=scope,pins=[],terms=[query])=>
+      preferRequestedFinding([current],[current,other],new Set(pins),goal,{queries:{years:terms}})[0].canonicalId;
+    assert.equal(choose(),"new",query);
+    assert.equal(choose({...target,candidate:{title:query,abstractText:other}}),"present");
+    assert.equal(choose({...target,candidate:{title:query,abstractText:text+" We withdraw this result."}}),"present");
+    for(const extra of [{directionKey:"topic:other"},{horizon:"days"},{isRouteOrigin:true},{isCurrentDiscovery:false},
+      {evidenceReady:false},{primary:{relevanceScore:86,qualityScore:83}},{primary:{relevanceScore:92,qualityScore:80}},
+      {qualityQueueLane:"audit"},{candidate:{...target.candidate,verificationPending:true}}]){
+      assert.equal(choose({...target,...extra}),"present");
+    }
+    assert.equal(choose(target,initial,scope,["present"]),"present");
+    assert.equal(choose(target,initial,scope+" 必须满足附加条件。"),"present");
+    assert.equal(choose(target,initial,scope,[],[query,"another direction"]),"present");
+    assert.equal(choose(target,make("present",{title:detour.title,abstractText:detour.abstractText+" "+text})),"present");
+    assert.equal(choose(target,make("present",{title:"Additional analysis",abstractText:"This paper explores an extension. Additional cases are discussed in the appendix."})),"present");
+  }
+});
+
+test("an explicit pass count is not a space lower bound but a space-pass tradeoff is protected",()=>{
+  const list=reportedResultForReview(graph,[graphSearch]);
+  const title="Pass complexity of maximum matching in dynamic graph streams";
+  const definition="A semi-streaming algorithm processes the edges of an input graph using O(n log n) space.";
+  const result="We prove that any semi-streaming algorithm for approximating maximum matching requires at least three passes.";
+  const evaluate=(text,titleText=title)=>list({title:titleText,abstractText:text});
+  assert.equal(evaluate(definition+" "+result),"indirect");
+  assert.equal(evaluate(result+details),"indirect");
+  for(const extra of [
+    "We also show that memory and pass counts trade off.",
+    "The lower bound is conditional on available storage.",
+    "The algorithm requires two passes or exponentially many bits.",
+    "We give a space lower bound when the pass count is fixed.",
+    "The sketch has two different memory bounds.",
+  ])assert.notEqual(evaluate(result+" "+extra),"indirect",extra);
+  for(const other of [
+    result.replace("passes","passes over the memory"),
+    result.replace("We prove","Earlier work proved"),
+    result.replace("We prove","We conjecture"),
+    result.replace("We prove","We have not proved"),
+    result.replace("maximum matching","an unrelated optimization problem"),
+    result.replace("requires at least three passes","attains this approximation"),
+  ])assert.notEqual(evaluate(definition+" "+other),"indirect",other);
+  assert.notEqual(evaluate(result+details,title+" with a space bound"),"indirect");
+  assert.notEqual(evaluate("We prove a multi-pass lower bound for approximating maximum matching in this model."+details,
+    "Multi-pass lower bounds for approximate matchings"),"indirect");
 });
 
 test("a streaming lower bound must constrain the space of the requested algorithm class",()=>{

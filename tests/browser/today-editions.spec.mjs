@@ -392,6 +392,84 @@ test('Today groups all remaining selections and unread recommendations with orig
  await page.unrouteAll({behavior:'wait'});
 });
 
+test('published paper status tracks feedback without replacing evidence or a later decision',async({page})=>{
+ const first=sample.sources[0],last=sample.sources[1],initial={paperId:first.id,readingStatus:'unread',feedback:null,saved:false,recommended:true,snoozed:false};
+ const papers=[first,{id:'brief-second',title:'Second in this issue'}, {id:'brief-third',title:'Third in this issue'},last];
+ const reasons=papers.map((_,index)=>'当期入选理由 '+(index+1));
+ const records=papers.map((p,index)=>({paperId:p.id,title:p.title,selected:true,signalZh:reasons[index],url:first.url,queries:[]}));
+ const issue={snapshotId:'feedback-issue',capturedAt:'2026-10-21T08:00:00Z',job:{id:'published-job',trigger:'manual'},
+  scope:{problemId:null},summary:{briefDate:'2026-10-21'},records,
+  coverage:{bounded:false,capturedCount:4,candidateCount:4,reviewCount:4}};
+ const archive={currentId:issue.snapshotId,changes:null,editions:[{id:issue.snapshotId,publishedAt:issue.capturedAt,trigger:'manual'}]};
+ const state={...initial,feedback:'not_relevant'},updates=[],writes=[];
+ let hold,conflicting=false;
+ await page.route('**/api/task-brief*',async route=>{
+  const currentStates=[{...initial,paperId:last.id,readingStatus:'cited'},{...state},
+   {...initial,paperId:papers[2].id,readingStatus:'mastered',feedback:'not_relevant'},
+   {...initial,paperId:papers[1].id,snoozed:true}];
+  if(hold)await hold.promise;
+  return route.fulfill({json:{brief:{...issue,currentStates},archive}});
+ });
+ await page.route(url=>url.pathname==='/api/monitor'&&!url.searchParams.has('paperId'),async route=>{
+  if(route.request().method()!=='GET'){writes.push('scan');return route.abort()}
+  const response=await route.fetch(),result=await response.json();
+  return route.fulfill({response,json:{...result,monitor:{...result.monitor,status:'ready',lastRunAt:issue.capturedAt,qualityQueue:null,scanJob:null,
+   automation:{...result.monitor.automation,userEnabled:false,dailySearchEnabled:false,paused:true,pauseReason:'user_paused'}}}});
+ });
+ await page.route('**/api/feedback',route=>{
+  const b=route.request().postDataJSON();
+  if(['open','shown','detail_dwell','engaged_view'].includes(b.kind))return route.fulfill({json:{ok:true}});
+  updates.push(b);
+  const clash=conflicting&&!b.value;
+  if(clash){state.feedback='not_relevant';state.saved=true}
+  else state.feedback=b.value?'relevant':null;
+  const paperState={feedback:state.feedback,saved:Number(state.saved),readingStatus:'unread',snoozedUntil:null};
+  return route.fulfill({status:clash?409:200,json:{ok:!clash,paperState,...(clash?{code:'feedback_changed'}:{})}});
+ });
+ try{
+  await page.goto('/__acceptance/start');await page.goto('/#today?space=acceptance-library');
+  const top=page.locator('.pi-bulletin-paper'),main=top.first(),status=main.locator('.pi-bulletin-role');
+  const tail=page.locator('.pi-bulletin-more .pi-recommendation-row').first();
+  const check=async()=>{
+   await expect(top).toHaveCount(3);
+   for(const [i,p] of papers.entries()){
+    const item=i===3?tail:top.nth(i);
+    await expect(item).toContainText(p.title);
+    await expect(item).toContainText(reasons[i]);
+   }
+   await expect(top.nth(1).locator('.pi-bulletin-role')).toContainText('已推迟阅读');
+   await expect(top.nth(2).locator('.pi-bulletin-role')).toContainText('已掌握');
+   await expect(tail.locator('.pi-bulletin-more-meta')).toContainText('已引用');
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  };
+  await check();
+  await expect(status).toContainText('已反馈排除');await expect(status).not.toContainText('建议先读');
+  for(const changed of [false,true]){
+   conflicting=changed;
+   await main.getByRole('heading').first().getByRole('button').click();
+   const actions=page.locator('.v2-paper-more-actions');
+   await actions.locator('summary').click();
+   await actions.getByRole('button',{name:'标记与我相关',exact:true}).click();
+   await page.getByRole('dialog',{name:'反馈原因'}).getByRole('button',{name:/方法值得借鉴/}).click();
+   const receipt=page.locator('.pi-feedback-receipt');
+   await receipt.getByRole('button',{name:'撤回判断'}).click();
+   await expect(receipt).toHaveCount(0);
+   if(changed){
+    await expect(page.getByText(/已保留最新判断/)).toBeVisible();
+    await expect(page.locator('.pi-paper-bookmark')).toHaveAttribute('aria-pressed','true');
+   }
+   expect(updates.at(-1)).toMatchObject({spaceId:'acceptance-library',paperId:first.id,kind:'relevant',value:false,withdrawal:{reasonCode:'method_fit',note:''}});
+   hold=Promise.withResolvers();
+   await page.getByRole('button',{name:/^← 返回今日$/}).click({timeout:10000});
+   await check();
+   if(changed)await expect(status).toContainText('已反馈排除 · 已收藏');
+   else await expect(main).not.toContainText(/已反馈排除|已标记相关|已收藏/);
+   hold.resolve();hold=null;
+  }
+  expect(updates).toHaveLength(4);expect(writes).toEqual([]);
+ }finally{hold?.resolve();await page.unrouteAll({behavior:'wait'})}
+});
+
 test('two browsers reconcile the latest issue on focus and keep a pinned issue unchanged',async({browser,baseURL})=>{
  const first=await browser.newPage({baseURL}),second=await browser.newPage({baseURL});
  try{

@@ -50,10 +50,13 @@ const verdict = { verdict: 'verified', coverageScore: 95, supportedFields: ['sum
     evidenceId: 'abstract-1', verdict: 'supported', reason: 'Within supplied evidence.' })), reason: 'Grounded in the supplied abstract.' };
 const response = payload => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(payload) } }],
   usage: { prompt_tokens: 20, completion_tokens: 10 } }) });
-async function verify(records, correction = false, draftFields = {}, evidenceText = sentence, researchScope = "") {
+async function verify(records, correction = false, draftFields = {}, evidenceText = sentence, researchScope = "", prompts) {
   const run = load('verifyRecommendationBatch', {
     recommendationVerificationEvidence: async () => ({ source: 'abstract', units: [{ id: 'abstract-1', text: evidenceText }] }),
-    fetch: async () => response(correction ? { corrections: records } : { verifications: records }),
+    fetch: async (_url, init) => {
+      if(prompts)prompts.push(JSON.parse(init.body).messages.map(m=>m.content).join("\n"));
+      return response(correction ? { corrections: records } : { verifications: records });
+    },
   });
   const inputReview = { ...structuredClone(review), ...draftFields };
   if (correction) inputReview.verificationReport = { correctionRequested: true, audit: { ...verdict, verdict: 'revise' } };
@@ -95,6 +98,48 @@ test('the final recommendation and a corrected draft cannot use a tight norm bou
     assert.equal(good.recommended,true);
     assert.deepEqual([good.recommendationTier,good.proposedRecommendationTier],['must_read','must_read']);
     assert.equal(good.verificationStatus,correction?'revised':'verified');
+  }
+});
+
+test('audit and correction can identify the original measurement in a mixed evidence unit',async()=>{
+  const prior='Previous studies reported a sensor with compressed optical noise.';
+  const finding='We measured optomechanical displacement sensitivity 1.5 dB below the standard quantum limit.';
+  const text=[prior,finding,sentence].join(' ');
+  const scope='Optomechanical experiments reporting displacement sensitivity below the standard quantum limit.';
+  for(const correction of [false,true]){
+    const checks=[];
+    const evaluate=async(quote,amount='1.5')=>{
+      const fields={
+        summaryEn:finding.replace('1.5',amount),
+        summaryZh:'作者在光机械实验中测得位移灵敏度低于标准量子极限 '+amount+' 分贝，这一数值对应本文的位移测量结果。',
+        recommendationTier:"must_read",proposedRecommendationTier:"must_read"
+      };
+      const audit={...verdict,
+        scopeChecks:requiredScopeClauses(scope).map((_,i)=>({criterion:i+1,verdict:'supported',evidenceId:'abstract-1',quote:finding})),
+        claimChecks:verdict.claimChecks.map(c=>c.field==='summary'?{...c,claimExcerpt:fields.summaryEn,evidenceQuote:quote}:c)};
+      const entry=correction?{canonicalId:id,corrected:fields,verification:audit}:{canonicalId:id,...audit};
+      return (await verify([entry],correction,fields,text,scope,checks))[0];
+    };
+    const good=await evaluate(finding);
+    assert.equal(good.recommended,true);
+    assert.equal(good.verificationStatus,correction?'revised':'verified');
+    assert.ok(!good.verificationRetryable);
+    for (const rejected of [await evaluate(prior),await evaluate(finding,'3.5')]){
+      assert.equal(rejected.verificationStatus,correction?'degraded':'pending');
+      if (correction)assert.equal(rejected.recommended,false);
+      else assert.equal(rejected.verificationRetryable,true);
+    }
+    assert.equal(checks.length,3);
+    for(const prompt of checks){
+      assert.match(prompt,/evidenceQuote/u);
+      assert.match(prompt,/multiple results|several results/u);
+      assert.match(prompt,/lead with the measured result or limit/i);
+      assert.match(prompt,/claimExcerpt.{0,90}only the clause.{0,110}source/i);
+      assert.match(prompt,/every numbered criterion.{0,110}exclusions/i);
+      assert.match(prompt,/additionalEvidence.{0,150}data collection/i);
+      assert.doesNotMatch(prompt,/return only the evidenceId/u);
+      assert.match(prompt,/1000 output tokens per paper/u);
+    }
   }
 });
 

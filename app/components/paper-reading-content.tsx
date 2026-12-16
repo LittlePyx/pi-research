@@ -31,9 +31,10 @@ function citationGroups(criteria:ReadingCriterion[]) {
     const role=forQuestion?"question":"space";
     const same=citations.length && groups.find(group=>
       !group[role] && group.citations.length===citations.length &&
-      citations.every(({quote,context,sourceUrl},i)=>{
+      citations.every(({quote,context,sourceUrl,recordDoi},i)=>{
         const ref=group.citations[i];
-        return sourceUrl && sourceUrl===ref.sourceUrl && quote===ref.quote && context===ref.context;
+        return (sourceUrl||recordDoi) && sourceUrl===ref.sourceUrl && recordDoi===ref.recordDoi &&
+          quote===ref.quote && context===ref.context;
       }));
     if (same) same[role]=label;
     else groups.push({[role]:label,citations});
@@ -44,11 +45,11 @@ function citationGroups(criteria:ReadingCriterion[]) {
 // Keep each source separate. When two phrases point into the
 // same sentence, show it once with both locations. Never split math markup.
 function citationPassages(citations:ReadingCriterion["citations"]) {
-  const rows:{sourceUrl?:string;text:string;quotes:string[]}[]=[];
-  for (const {quote,context,sourceUrl} of citations) {
+  const rows:{sourceUrl?:string;recordDoi?:string;text:string;quotes:string[]}[]=[];
+  for (const {quote,context,sourceUrl,recordDoi} of citations) {
     const text=context||quote;
-    let row=rows.find(r=>r.sourceUrl===sourceUrl&&r.text===text);
-    if (!row) rows.push(row={sourceUrl,text,quotes:[]});
+    let row=rows.find(r=>r.sourceUrl===sourceUrl&&r.recordDoi===recordDoi&&r.text===text);
+    if (!row) rows.push(row={sourceUrl,recordDoi,text,quotes:[]});
     if (context && context.includes(quote)) row.quotes.push(quote);
   }
   return rows;
@@ -100,11 +101,13 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
   const journal=(url?:string)=>url?.startsWith("https://pmc.ncbi.nlm.nih.gov/articles/");
   const impact=(zh?guidance?.impactZh:guidance?.impactEn)?.trim();
   const decision=(zh?guidance?.decisionZh:guidance?.decisionEn)?.trim();
+  const hasPassages=criteria.some(c=>c.citations.length>0);
   const hasJournal=criteria.some(c=>c.citations.some(ref=>journal(ref.sourceUrl)));
   return <section className="pi-paper-evidence-section" aria-labelledby="pi-paper-citation-title">
     <h2 id="pi-paper-citation-title">{zh?"原文依据":"Source evidence"}</h2>
     <SelectionGap gap={gap} locale={locale}/>
     {excerpt?<blockquote cite={excerpt.sourceUrl} lang={excerpt.quoteLanguage||"en"}><MathText>{zh?excerpt.zh:excerpt.en}</MathText></blockquote>:
+      hasPassages?<p>{guide&&(zh?"导读为转述。":"The guide paraphrases the source. ")}{zh?"下方按推荐条件列出原句。":"Source passages are grouped by selection criterion."}</p>:
       guide?<p>{zh?"导读为转述，未摘录原文。可在下方核对出处。":"The guide paraphrases the source. No direct quotation is saved."}</p>:
       <p role={summary===undefined?"status":undefined}>{summary===undefined?(zh?"正在读取已保存的出处…":"Loading saved evidence…"):
         failed?(zh?"暂时无法读取已保存的出处。":"Saved evidence is temporarily unavailable."):(zh?"当前记录暂无可定位的原文节选。":"No located source excerpt is saved for this paper.")}</p>}
@@ -118,10 +121,12 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
       <dl>{citationGroups(criteria).map(({question,space,citations},i)=><div key={i} data-question-evidence={question?true:undefined}>
         {question&&<dt>{zh?"研究问题 · ":"Research question · "}<MathText inline>{question}</MathText></dt>}
         {space&&<dt data-space-evidence="true">{question&&(zh?"研究方向 · ":"Research scope · ")}<MathText inline>{space}</MathText></dt>}
-        {citationPassages(citations).map(({quotes,sourceUrl,text},j)=><dd key={j}>
+        {citationPassages(citations).map(({quotes,sourceUrl,recordDoi,text},j)=><dd key={j}>
           {sourceUrl?<a href={sourceUrl} target="_blank" rel="noreferrer">{journal(sourceUrl)?
             (zh?"期刊正文 · PMC":"Journal · PMC"):sourceUrl.startsWith("https://arxiv.org/abs/")?
-              (zh?"预印本摘要":"Preprint abstract"):(zh?"预印本正文":"Preprint")} ↗</a>:<span>{zh?"摘要":"Abstract"}</span>}
+              (zh?"预印本摘要":"Preprint abstract"):(zh?"预印本正文":"Preprint")} ↗</a>:
+            recordDoi?<a href={"https://doi.org/"+recordDoi} target="_blank" rel="noreferrer">{zh?"摘要 · DOI":"Abstract · DOI"} ↗</a>:
+            <span>{zh?"摘要":"Abstract"}</span>}
           <q className={/^\\\[[\s\S]+\\\]$/u.test(text)?"pi-cited-equation":undefined}>{highlightedPassage(text,quotes)}</q>
         </dd>)}
       </div>)}</dl>

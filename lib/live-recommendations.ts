@@ -1,4 +1,4 @@
-import {publicationBlocked} from './verified-abstract-claims';
+import {hasCitedMeasurement,publicationBlocked} from './verified-abstract-claims';
 import {monitorPaperNotDismissedSql} from './monitor-route-planning';
 
 export type LivePaper = {
@@ -41,6 +41,8 @@ export async function readLiveRecommendations(db:D1Database, spaceId:string):Pro
       )
       SELECT i.abstract_text AS abstractText,i.verification_json AS report,a.verification_json AS audit,
       p.id,p.title,p.authors,p.venue,p.published_at AS publishedAt,p.doi,p.url,
+      i.summary_zh AS summaryZh,i.summary_en AS summaryEn,i.verification_status AS verificationStatus,
+      i.verification_coverage_score AS verificationCoverageScore,
       COALESCE(NULLIF(i.contribution_zh,''),i.summary_zh) AS contributionZh,
       COALESCE(NULLIF(i.contribution_en,''),i.summary_en) AS contributionEn,
       i.why_read_zh AS whyZh,i.why_read_en AS whyEn,i.reading_focus_zh AS focusZh,i.reading_focus_en AS focusEn,
@@ -53,10 +55,17 @@ export async function readLiveRecommendations(db:D1Database, spaceId:string):Pro
         AND ${monitorPaperNotDismissedSql('p.space_id','p.id')}
         AND NOT EXISTS (SELECT 1 FROM paper_delivery_state d WHERE d.space_id=p.space_id AND d.paper_id=p.id
           AND julianday(d.snoozed_until)>julianday('now'))
-      ORDER BY datetime(a.reviewed_at),a.auditOrder LIMIT 6`).bind(spaceId,jobId).all<LivePaper & {abstractText:string;report:string;audit:string}>();
+      ORDER BY datetime(a.reviewed_at),a.auditOrder LIMIT 6`).bind(spaceId,jobId).all<LivePaper & {abstractText:string;report:string;audit:string;
+        summaryZh:string;summaryEn:string;verificationStatus:string;verificationCoverageScore:number}>();
     // Consult both current paper and job-specific notices. Only return public card fields.
-    papers = result.results.flatMap(({abstractText,report,audit,...card}) =>
-      publicationBlocked(card.title,abstractText,report) || publicationBlocked("","",audit) ? [] : [card]);
+    papers = result.results.flatMap(({abstractText,report,audit,summaryZh,summaryEn,verificationStatus,verificationCoverageScore,...card}) => {
+      if (publicationBlocked(card.title,abstractText,report) || publicationBlocked("","",audit)) return [];
+      const review={...card,summaryZh,summaryEn,verificationStatus,verificationCoverageScore};
+      if (hasCitedMeasurement({...review,verificationReport:report},abstractText) &&
+          hasCitedMeasurement({...review,verificationReport:audit},abstractText))
+        return [{...card,contributionZh:summaryZh,contributionEn:summaryEn}];
+      return [card];
+    });
   }
   return {jobId, running:Boolean(jobId && run?.jobStatus!=='error'), lastRunAt:run?.lastRunAt || null, papers};
 }

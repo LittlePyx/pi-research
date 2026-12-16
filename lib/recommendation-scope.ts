@@ -1,5 +1,8 @@
+import {splitsNumber} from "./discovery/evidence-numbers.ts";
+import {missingScalingResult} from "./discovery/scaling-evidence.ts";
+import {missingQuantumResult} from "./discovery/quantum-evidence.ts";
 import {expansionMeasurementConflict} from "./discovery/expansion-measurement.ts";
-import {secondaryDepthRequest, secondaryDepthEvidence} from "./discovery/secondary-eclipse.ts";
+import {secondaryDepthRequest, secondaryDepthEvidence, setupPrecedesDepth} from "./discovery/secondary-eclipse.ts";
 import {requestedSpectralDrift, driftRequirement, supportsSpectralDrift} from "./discovery/observed-drift.ts";
 import { estimateCriterion, requestsUniformEstimate, supportsUniformEstimate } from "./discovery/robust-estimator.ts";
 import {observationConfidence} from "./discovery/observation-confidence.ts";
@@ -119,7 +122,7 @@ function checkedCitation(value:unknown,units:EvidenceUnit[]):Citation|null {
   const unit=units.find(u=>u.id===c?.evidenceId);
   // A repeated fragment cannot locate which sentence made the claim. Asking
   // for more context is safer than silently using its first occurrence.
-  if (!unit || quote.length<8 || quote.length>260 || !unit.text.includes(quote) ||
+  if (!unit || quote.length<8 || quote.length>260 || !unit.text.includes(quote) || splitsNumber(unit.text,quote) ||
       unit.text.indexOf(quote)!==unit.text.lastIndexOf(quote) || referenceOnly(quote) ||
       /^(?:in this (?:paper|study|work)|we (?:present|propose|show|investigate)|本研究的主要目的)[, .。]*$/iu.test(quote)) return null;
   const context=citationContext(unit.text,quote);
@@ -331,6 +334,16 @@ export function prepareScopeEvidence(scope:string,question=false) {
       } else accepted.push({criterion:index+1,...primary,...(extra.length?{additionalEvidence:extra}:{})});
     }
     const abstract = units.filter(u=>!u.sourceUrl).map(u=>u.text).join(" ");
+    if (depthRequest) {
+      for (const condition of accepted) {
+        const extra=condition.additionalEvidence;
+        if (extra?.length!==1 || extra[0].evidenceId!==condition.evidenceId) continue;
+        if (!setupPrecedesDepth(focus,abstract,boundQuotations(condition,units))) continue;
+        const setup={quote:condition.quote,evidenceId:condition.evidenceId};
+        condition.quote=extra[0].quote;
+        condition.additionalEvidence=[setup];
+      }
+    }
     const all=comparableScopeText(abstract);
     if (principalScopeMatch(focus,title,all)===false) failures.push("Evidence does not establish the requested method and primary outcome");
     const reversesFinding = nullFindingGuard(abstract);
@@ -353,6 +366,10 @@ export function prepareScopeEvidence(scope:string,question=false) {
         if (!established(result.row) || !matchingRegime(required,result.quote,support) || !answersBoundRequest(result.body ? "" : abstract,boundFocus,result.row,result.quote,support,excluded||excludedSide))
           failures.push("Criterion "+condition.criterion+": a direct result in the requested bound direction is missing");
       }
+      if (missingScalingResult(requested,passages(condition),units.filter(u=>!u.sourceUrl).map(u=>u.text)))
+        failures.push("Criterion "+condition.criterion+": cite the code, channel and scaling exponent bound or estimate together");
+      if (missingQuantumResult(requested,passages(condition),abstract,false,units.filter(u=>!u.sourceUrl).map(u=>u.text)))
+        failures.push("Criterion "+condition.criterion+": cite the measured observable and experimental conditions for this result");
       if (secondaryDepthRequest(requested) && !secondaryDepthEvidence(requested,abstract,passages(condition)))
         failures.push("Criterion "+condition.criterion+": cite the measured eclipse depth or its limit from the requested observations");
       if (viscosity && expansionMeasurementConflict(requested,passages(condition).map(c=>({quote:c.quote,text:c.row})),abstract))

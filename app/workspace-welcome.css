@@ -5,7 +5,9 @@
 .pi-welcome-brand strong,.pi-workspace-welcome>header>strong{font:700 23px Georgia,serif;letter-spacing:-.03em}
 .pi-welcome-mark{width:32px;height:29px;background:url('/pi-research-mark.png') center/contain no-repeat}
 .pi-welcome-layout{width:100%;max-width:560px;margin:clamp(20px,4vh,48px) auto 0}
-.pi-welcome-heading{margin-bottom:18px;text-align:center}
+.pi-welcome-heading,#pi-first-changed{margin-bottom:18px;text-align:center}
+#pi-first-changed:not([hidden])+.pi-welcome-heading{display:none}
+#pi-first-changed a{display:inline-flex;align-items:center;min-height:44px;color:#235387;font-weight:600}
 .pi-welcome-heading p{text-wrap:balance}
 .pi-welcome-heading .pi-welcome-demo{margin:4px auto 0;color:#235387;font-weight:600}
 .pi-welcome-heading .pi-welcome-demo:focus-visible{outline:2px solid #235387;outline-offset:3px;border-radius:4px}

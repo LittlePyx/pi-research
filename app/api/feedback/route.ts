@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { passiveEngagementWeight, passiveInterestConfidence } from "../../../lib/passive-engagement.mjs";
-import { FEEDBACK_REASONS, recordPaperFeedbackSignal, upsertPreferenceSignal, type FeedbackReasonCode } from "../../../lib/preference-memory";
+import { FEEDBACK_REASONS, recordPaperFeedbackSignalStatement, upsertPreferenceSignal, type FeedbackReasonCode } from "../../../lib/preference-memory";
 import { readResearchMapEvidenceOutcome, reconcileResearchMapEvidenceStatements, type ResearchMapEvidenceOutcome } from "../../../lib/research-map-evidence";
 
 type PassiveEngagementKind = "engaged_view" | "detail_dwell" | "original_click" | "share" | "ask_pi";
@@ -15,6 +15,7 @@ type FeedbackPayload = {
   value?: boolean;
   reasonCode?: string;
   note?: string;
+  withdrawal?: { reasonCode: string | null; note: string };
   eventKey?: string;
   dwellMs?: number;
   context?: string;
@@ -28,6 +29,7 @@ function feedbackEffect(
   reasonCode: FeedbackReasonCode | null,
   routeEvidence: (ResearchMapEvidenceOutcome & { changed: boolean }) | null = null,
 ) {
+  if (kind === "later" && !value) return { zh: "已取消推迟。", en: "Snooze cancelled." };
   if (!value) return {
     zh: "已撤回这项反馈；阅读状态与笔记保留，已完成的推荐不会重算。",
     en: "This feedback was withdrawn. Reading records remain; completed recommendations are not recalculated.",
@@ -243,8 +245,8 @@ export async function POST(request: Request) {
   }
 
   const body = (await request.json().catch(() => null)) as FeedbackPayload | null;
-  const spaceId = body?.spaceId?.trim();
-  const paperId = body?.paperId?.trim();
+  const spaceId = typeof body?.spaceId === "string" ? body.spaceId.trim() : "";
+  const paperId = typeof body?.paperId === "string" ? body.paperId.trim() : "";
   const kind = body?.kind;
 
   if (!spaceId || !paperId || !kind || typeof body?.value !== "boolean") {
@@ -305,70 +307,103 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, state: "observed", engagement });
   }
 
+  if (kind !== "save" && kind !== "later" && kind !== "relevant" && kind !== "not_relevant") {
+    return NextResponse.json({ error: "Unknown feedback action" }, { status: 400 });
+  }
+  const decision = kind === "relevant" || kind === "not_relevant";
+  const expected = body.withdrawal;
+  if ((expected !== undefined && (!decision || body.value || !expected ||
+      (expected.reasonCode !== null && typeof expected.reasonCode !== "string") || typeof expected.note !== "string"))
+      || (body.note != null && typeof body.note !== "string")
+      || (body.reasonCode != null && (!decision || typeof body.reasonCode !== "string" || !Object.hasOwn(FEEDBACK_REASONS, body.reasonCode)))) {
+    return NextResponse.json({ error: "Invalid decision details" }, { status: 400 });
+  }
+  const reasonCode = body.value && body.reasonCode ? body.reasonCode as FeedbackReasonCode : null;
+  const note = (body.note || "").trim().slice(0, 500);
+  if (reasonCode && FEEDBACK_REASONS[reasonCode].polarity !== (kind === "relevant" ? "positive" : "negative")) {
+    return NextResponse.json({ error: "Feedback reason does not match the decision" }, { status: 400 });
+  }
+
+  // Read back the exact state committed by this batch, including decisions
+  // made in a different tab before this request. Never return a private note.
+  const readState = DB.prepare(
+    `SELECT COALESCE(f.saved,0) AS saved, f.feedback, d.snoozed_until AS snoozedUntil,
+      COALESCE(r.status,'unread') AS readingStatus
+     FROM monitored_papers p
+     LEFT JOIN paper_feedback f ON f.space_id=p.space_id AND f.paper_id=p.id
+     LEFT JOIN paper_delivery_state d ON d.space_id=p.space_id AND d.paper_id=p.id
+     LEFT JOIN paper_reading_progress r ON r.space_id=p.space_id AND r.paper_id=p.id
+     WHERE p.space_id=? AND p.id=?`,
+  ).bind(spaceId, paperId);
+  const clearSnooze = DB.prepare(
+    "UPDATE paper_delivery_state SET snoozed_until=NULL, updated_at=CURRENT_TIMESTAMP WHERE space_id=? AND paper_id=? AND snoozed_until IS NOT NULL",
+  ).bind(spaceId, paperId);
   if (kind === "later") {
-    const snoozedUntil = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
-    await DB.prepare(
+    const snoozedUntil = body.value ? new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString() : null;
+    const write = body.value ? DB.prepare(
       `INSERT INTO paper_delivery_state (id, space_id, paper_id, snoozed_until)
        VALUES (?, ?, ?, ?)
        ON CONFLICT(space_id, paper_id) DO UPDATE SET snoozed_until = excluded.snoozed_until, updated_at = CURRENT_TIMESTAMP`,
-    ).bind(crypto.randomUUID(), spaceId, paperId, snoozedUntil).run();
-    await addResearchTrackSignal(DB, spaceId, paperId, 1);
-    await recordRecommendationFeedbackOutcome(DB, { spaceId, paperId, kind, value: true });
-    return NextResponse.json({ ok: true, state: "snoozed", snoozedUntil, effect: feedbackEffect(kind, true, null) });
-  }
-
-  const saved = kind === "save" ? Number(body.value) : 0;
-  const feedback = kind === "save" ? null : body.value ? kind : null;
-  const reasonCode = body.reasonCode && body.reasonCode in FEEDBACK_REASONS ? body.reasonCode as FeedbackReasonCode : null;
-  const note = (body.note || "").trim().slice(0, 500);
-  if (reasonCode) {
-    const polarity = FEEDBACK_REASONS[reasonCode].polarity;
-    if ((kind === "relevant" && polarity !== "positive") || (kind === "not_relevant" && polarity !== "negative")) {
-      return NextResponse.json({ error: "Feedback reason does not match the decision" }, { status: 400 });
+    ).bind(crypto.randomUUID(), spaceId, paperId, snoozedUntil) : clearSnooze;
+    const [, snapshot] = await DB.batch([write, readState]);
+    if (body.value) {
+      await addResearchTrackSignal(DB, spaceId, paperId, 1);
+      await recordRecommendationFeedbackOutcome(DB, { spaceId, paperId, kind, value: true });
     }
+    return NextResponse.json({ ok: true, state: body.value ? "snoozed" : "pending", snoozedUntil,
+      paperState: snapshot.results[0], effect: feedbackEffect(kind, body.value, null) });
   }
 
   const previousRouteEvidence = await readResearchMapEvidenceOutcome(DB, spaceId, paperId);
   let feedbackStatement: D1PreparedStatement;
   if (kind === "save") {
     feedbackStatement = DB.prepare(
-      `INSERT INTO paper_feedback (id, space_id, paper_id, saved, feedback, reason_code, note)
-       VALUES (?, ?, ?, ?, NULL, NULL, '')
-       ON CONFLICT(space_id, paper_id) DO UPDATE SET
-         saved = excluded.saved,
-         feedback = paper_feedback.feedback,
-         updated_at = CURRENT_TIMESTAMP`,
-    )
-      .bind(crypto.randomUUID(), spaceId, paperId, saved);
-  } else if (kind === "not_relevant") {
+      `INSERT INTO paper_feedback (id, space_id, paper_id, saved) VALUES (?, ?, ?, ?)
+       ON CONFLICT(space_id, paper_id) DO UPDATE SET saved = excluded.saved, updated_at = CURRENT_TIMESTAMP`,
+    ).bind(crypto.randomUUID(), spaceId, paperId, Number(body.value));
+  } else if (!body.value) {
+    // An old receipt must not undo a later decision or a separate bookmark.
     feedbackStatement = DB.prepare(
-      `INSERT INTO paper_feedback (id, space_id, paper_id, saved, feedback, reason_code, note)
-       VALUES (?, ?, ?, 0, ?, ?, ?)
-       ON CONFLICT(space_id, paper_id) DO UPDATE SET
-         saved = 0,
-         feedback = excluded.feedback,
-         reason_code = excluded.reason_code,
-         note = excluded.note,
-         updated_at = CURRENT_TIMESTAMP`,
-    )
-      .bind(crypto.randomUUID(), spaceId, paperId, feedback, reasonCode, note);
+      `UPDATE paper_feedback SET feedback=NULL, reason_code=NULL, note='', updated_at=CURRENT_TIMESTAMP
+       WHERE space_id=? AND paper_id=? AND feedback=?
+         AND (?=0 OR (reason_code IS ? AND note=?))`,
+    ).bind(spaceId, paperId, kind, Number(!!expected), expected?.reasonCode ?? null, expected?.note.trim().slice(0, 500) ?? "");
   } else {
     feedbackStatement = DB.prepare(
       `INSERT INTO paper_feedback (id, space_id, paper_id, saved, feedback, reason_code, note)
        VALUES (?, ?, ?, 0, ?, ?, ?)
        ON CONFLICT(space_id, paper_id) DO UPDATE SET
-         feedback = excluded.feedback,
-         reason_code = excluded.reason_code,
-         note = excluded.note,
-         updated_at = CURRENT_TIMESTAMP`,
-    ).bind(crypto.randomUUID(), spaceId, paperId, feedback, reasonCode, note);
+         saved = CASE WHEN excluded.feedback='not_relevant' THEN 0 ELSE paper_feedback.saved END,
+         feedback = excluded.feedback, reason_code = excluded.reason_code,
+         note = excluded.note, updated_at = CURRENT_TIMESTAMP`,
+    ).bind(crypto.randomUUID(), spaceId, paperId, kind, reasonCode, note);
+  }
+
+  // Replace only this paper's explicit signal, even when the new judgment
+  // has no reason. A stale withdrawal leaves the current decision intact.
+  const signals: D1PreparedStatement[] = [];
+  if (decision) {
+    signals.push(DB.prepare(
+      `UPDATE research_preference_signals SET active = 0, updated_at = CURRENT_TIMESTAMP
+       WHERE space_id=? AND source_type='paper_feedback' AND active=1
+         AND instr(source_id,? || ':')=1 AND instr(substr(source_id,length(?)+2),':')=0
+         AND (?=1 OR NOT EXISTS (
+           SELECT 1 FROM paper_feedback WHERE space_id=? AND paper_id=? AND feedback IS NOT NULL
+         ))`,
+    ).bind(spaceId, paperId, paperId, Number(body.value), spaceId, paperId));
+    if (reasonCode) {
+      const signal = recordPaperFeedbackSignalStatement(DB, spaceId, paperId, ownedPaper.title, reasonCode, note);
+      if (signal) signals.push(signal);
+    }
   }
 
   // D1 batches are transactional. Every evidence predicate below observes the
   // feedback row written above, so two tabs making opposite decisions cannot
   // leave the paper feedback and research map in contradictory states.
-  await DB.batch([
+  const writes = await DB.batch([
     feedbackStatement,
+    ...signals,
+    ...(body.value ? [clearSnooze] : []),
     ...(reasonCode === "duplicate_known" && body.value ? [DB.prepare(
       `INSERT INTO paper_reading_progress (id, space_id, paper_id, status, note, completed_at)
        VALUES (?, ?, ?, 'mastered', '', CURRENT_TIMESTAMP)
@@ -376,7 +411,13 @@ export async function POST(request: Request) {
         note = paper_reading_progress.note, completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP`,
     ).bind(crypto.randomUUID(), spaceId, paperId)] : []),
     ...reconcileResearchMapEvidenceStatements(DB, spaceId, paperId),
+    readState,
   ]);
+  const paperState = writes[writes.length - 1].results[0] as Record<string, unknown> | undefined;
+  if (!paperState) return NextResponse.json({ error: "Paper no longer available" }, { status: 404 });
+  if (decision && !body.value && paperState.feedback != null) {
+    return NextResponse.json({ error: "Feedback has changed", code: "feedback_changed", paperState }, { status: 409 });
+  }
   const currentRouteEvidence = await readResearchMapEvidenceOutcome(DB, spaceId, paperId);
   const routeEvidence = currentRouteEvidence ? {
     ...currentRouteEvidence,
@@ -385,21 +426,8 @@ export async function POST(request: Request) {
       || previousRouteEvidence?.formal !== currentRouteEvidence.formal,
   } : null;
 
-  if (body.value) {
-    await DB.prepare("UPDATE paper_delivery_state SET snoozed_until = NULL, updated_at = CURRENT_TIMESTAMP WHERE space_id = ? AND paper_id = ?")
-      .bind(spaceId, paperId).run();
-    if (kind === "save" || kind === "relevant" || reasonCode === "duplicate_known") {
-      await addResearchTrackSignal(DB, spaceId, paperId, kind === "relevant" ? 5 : kind === "save" ? 3 : 2);
-    }
-  }
-
-  if ((kind === "relevant" || kind === "not_relevant") && !body.value) {
-    await DB.prepare("UPDATE research_preference_signals SET active = 0, updated_at = CURRENT_TIMESTAMP WHERE space_id = ? AND source_type = 'paper_feedback' AND source_id LIKE ?")
-      .bind(spaceId, `${paperId}:%`).run();
-  } else if (body.value && reasonCode) {
-    await DB.prepare("UPDATE research_preference_signals SET active = 0, updated_at = CURRENT_TIMESTAMP WHERE space_id = ? AND source_type = 'paper_feedback' AND source_id LIKE ?")
-      .bind(spaceId, `${paperId}:%`).run();
-    await recordPaperFeedbackSignal(DB, spaceId, paperId, ownedPaper.title, reasonCode, note);
+  if (body.value && (kind === "save" || kind === "relevant" || reasonCode === "duplicate_known")) {
+    await addResearchTrackSignal(DB, spaceId, paperId, kind === "relevant" ? 5 : kind === "save" ? 3 : 2);
   }
 
   if (kind === "save" || kind === "relevant" || kind === "not_relevant") {
@@ -410,6 +438,7 @@ export async function POST(request: Request) {
   return NextResponse.json({
     ok: true,
     state: body.value ? kind === "not_relevant" ? "dismissed" : "accepted" : "pending",
+    paperState,
     effect: feedbackEffect(kind, body.value, reasonCode, routeEvidence),
     routeEvidence,
   });

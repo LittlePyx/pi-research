@@ -58,6 +58,89 @@ for (const late of [false,true]) test('slow identity allows local typing with '+
   } finally {access.resolve();entry.resolve();list.resolve()}
 });
 
+test('a returning browser cannot retry the old identity after switching workspace in the backoff',async({page})=>{
+  const first=Promise.withResolvers();
+  let checks=0,lists=0;
+  await page.addInitScript(()=>{
+    localStorage.setItem('pi-anonymous-workspace','returning-guest-browser-id');
+    localStorage.setItem('pi-active-space','first-space');
+  });
+  await page.route(identity,async route=>{
+    checks++;
+    if(checks===1)await first.promise;
+    await route.abort().catch(()=>{});
+  });
+  await page.route('**/api/spaces',route=>{lists++;return route.abort()});
+  try {
+    await page.goto('/',{waitUntil:'commit'});
+    const retry=page.getByRole('button',{name:'重新核对身份',exact:true});
+    await expect(retry).toBeVisible({timeout:7200});
+    await retry.evaluate(button=>{
+      button.click();
+      localStorage.setItem('pi-anonymous-workspace','replacement-guest-browser-id');
+    });
+    await expect(page.getByRole('heading',{name:'浏览器中的工作区已变化'})).toBeVisible({timeout:2500});
+    expect([checks,lists]).toEqual([1,0]);
+  }finally{first.resolve()}
+});
+
+for(const finish of ['manual','settled','changed'])test('stalled access keeps this draft on '+finish+' recovery',async({page})=>{
+ const held=Promise.withResolvers(),seen=[],errors=[];
+ const checking=page.getByRole('button',{name:'重新核对身份',exact:true});
+ let loads=0;
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('request',req=>{
+  const path=new URL(req.url()).pathname;
+  if(req.isNavigationRequest())loads++;
+  if(path.startsWith('/api/'))seen.push([req.method(),path,req.postData()||'']);
+ });
+ await page.route(identity,async route=>{
+  if(seen.filter(x=>x[1]==='/api/workspace-session').length===1){
+   await held.promise;
+   if(finish==='manual')return route.abort().catch(()=>{});
+  }
+  if(finish==='changed')return route.fulfill({json:{mode:'account',signedIn:true,linked:true,spaceCount:1}});
+  return route.continue();
+ });
+ try{
+  await page.goto('/',{waitUntil:'commit'});
+  await name(page).fill('本页试填空间');
+  await topic(page).fill('正在等候的研究方向');
+  await topic(page).evaluate(n=>{window.waitingTopic=n;n.setSelectionRange(2,5)});
+  await expect(checking).toBeVisible({timeout:7500});
+  await expect(page.locator('form')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'刷新页面'})).toHaveCount(0);
+  await expect(topic(page)).toBeFocused();
+  expect(seen.map(x=>x[1])).toEqual(['/api/workspace-session']);
+  const handle=await checking.elementHandle();
+  if(finish==='settled')held.resolve();
+  else if(finish==='changed'){
+   await page.evaluate(()=>localStorage.setItem('pi-anonymous-workspace','different-guest-local-identifier'));
+   await checking.click();
+   await expect(page.getByRole('heading',{name:'浏览器中的工作区已变化'})).toBeVisible();
+   await expect(page.locator('input,textarea,form')).toHaveCount(0);
+   expect(seen).toHaveLength(1);
+   return;
+  }else{
+   await checking.click();
+   await handle.evaluate(b=>b.click());
+  }
+  await expect(page.locator('#pi-create-space button[type=submit]')).toBeEnabled();
+  if(finish==='settled')await handle.evaluate(b=>b.click());
+  await expect(checking).toHaveCount(0);
+  await expect(name(page)).toHaveValue('本页试填空间');
+  await expect(topic(page)).toHaveValue('正在等候的研究方向');
+  expect(await topic(page).evaluate(n=>[window.waitingTopic===n,n.selectionStart,n.selectionEnd])).toEqual([true,2,5]);
+  expect(seen.map(x=>x.slice(0,2))).toEqual([
+   ['POST','/api/workspace-session'],...(finish==='manual'?[['POST','/api/workspace-session']]:[]),['GET','/api/spaces']
+  ]);
+  expect(JSON.stringify(seen)).not.toMatch(/本页试填空间|正在等候的研究方向/);
+  if(finish==='manual')expect(JSON.parse(seen[1][2])).toEqual(JSON.parse(seen[0][2]));
+  expect(loads).toBe(1);
+  expect(errors).toEqual([]);
+ }finally{held.resolve()}
+});
+
 async function pending(page,confirm){
   const hold=Promise.withResolvers();
   const seen=[];
@@ -143,4 +226,34 @@ for (const blocked of ['hidden cookie','local identity','exit','query','no hint'
     await expect(name(page)).toHaveCount(0);
     await expect(page.locator('form')).toHaveCount(0);
   } finally {hold.resolve()}
+});
+
+for(const reason of ["missing","locked","account"])test("a local draft rejected before hydration stays closed for "+reason,async({page})=>{
+  const module=Promise.withResolvers(),arrived=Promise.withResolvers();
+  await page.route(shell,async r=>{
+    await module.promise;
+    await r.continue().catch(()=>{});
+    arrived.resolve();
+  });
+  const guest={mode:"browser",signedIn:false,spaceCount:0,linked:false,differentWorkspace:false};
+  const user=reason==="locked"?{...guest,mode:"locked"}:reason==="account"?{...guest,mode:"account",signedIn:true}:guest;
+  const {release,seen}=await pending(page,r=>r.fulfill({json:user}));
+  const retry=page.getByRole("link",{name:"重新核对工作区",exact:true});
+  try{
+    await name(page).fill("本页未提交的名称");
+    await topic(page).fill("本页未提交的内容");
+    expect(await page.evaluate(()=>window.__piStartupClaimed)).toBeFalsy();
+    release();
+    await expect(retry).toBeVisible({timeout:3500});
+    await expect(retry).toHaveAttribute("href","/");
+    await expect(page.getByRole("alert")).toContainText("未提交");
+    await expect(page.locator("#pi-first-draft")).toBeHidden();
+    expect(await page.locator("#pi-first-draft input,#pi-first-draft textarea").evaluateAll(xs=>xs.map(x=>x.value))).toEqual(["",""]);
+    expect(seen).toEqual(["POST /api/workspace-session"]);
+  }finally{release();module.resolve()}
+  await arrived.promise;
+  await expect(page.getByRole("heading",{name:"浏览器中的工作区已变化"})).toBeVisible();
+  await expect(page.locator("input,textarea,form")).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"重新载入",exact:true})).toBeVisible();
+  expect(seen).toEqual(["POST /api/workspace-session"]);
 });

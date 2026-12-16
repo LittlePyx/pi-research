@@ -5,12 +5,14 @@ const emptyGuest={mode:"browser",signedIn:false,linked:false,differentWorkspace:
 
 // Stop the actual HTML stream twice. The access response can arrive before
 // either field, and the RSC payload can arrive much later than both fields.
-for(const scenario of ["empty","changed","locked","slow framework","late style","pending","return","return metered","return cleared"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
+for(const scenario of ["empty","changed","locked","slow framework","late style","pending","delayed fields","delayed switch","delayed rejection","return","return metered","return cleared"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
   const html=await (await page.request.get("/")).text();
   // Pause after the preview script but before the draft. An incomplete
   // welcome must not be mistaken for the fully interactive welcome.
   const returning=scenario.startsWith("return");
   const pending=scenario==="pending";
+  const delayed=scenario.startsWith("delayed ");
+  const draftCheck="0".repeat(32)+"."+"c".repeat(64);
   const first=pending ? html.indexOf('</script>',html.indexOf('id="pi-bootstrap-retry"'))+9
     : scenario==="late style" ? html.indexOf('<style data-pi-welcome')
     : html.indexOf('<main class="pi-workspace-welcome"');
@@ -25,7 +27,7 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
     try {
       if(req.url==="/"){
         visits++;
-        res.writeHead(200,{"Content-Type":"text/html;charset=utf-8"});
+        res.writeHead(200,{"Content-Type":"text/html;charset=utf-8",...(delayed?{"Server-Timing":"pi-new","Cache-Control":"private, no-store"}:{})});
         res.write(html.slice(0,first));
         await fields.promise;
         res.write(html.slice(first,end));
@@ -39,13 +41,16 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
         expect(payload.action).toBe("initialize");
         if(returning)expect(payload.legacyWorkspaceId).toBe("local-previous-browser-id");
         checks++;
-        if(pending)await tail.promise;
+        if(delayed)expect(req.headers["x-pi-local-draft"]).toBe("1");
+        if(pending||delayed)await tail.promise;
         res.writeHead(200,{"Content-Type":"application/json"});
-        res.end(JSON.stringify(returning||scenario==="locked"?{...emptyGuest,mode:"locked"}:emptyGuest));
+        res.end(JSON.stringify(returning||scenario==="locked"||scenario==="delayed rejection" ? {...emptyGuest,mode:"locked"}
+          : delayed ? {...emptyGuest,draftCheck} : emptyGuest));
         return;
       }
       if(req.url==="/api/spaces"&&req.method==="GET"){
         lists++;
+        if(delayed)expect(req.headers["x-pi-draft-check"]).toBe(draftCheck);
         res.writeHead(200,{"Content-Type":"application/json"});
         res.end(JSON.stringify({spaces:[],deletedSpaces:[],modelConfigured:false}));
         return;
@@ -136,6 +141,45 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
       return;
     }
     await expect.poll(()=>checks,{timeout:5200}).toBe(1);
+    if(delayed){
+      // The parser has the initializer, but neither the form nor the
+      // identity response. Let the normal local-only deadline elapse.
+      await page.evaluate(()=>new Promise(r=>setTimeout(r,1190)));
+      await expect(page.locator("#pi-first-draft")).toHaveCount(0);
+      if(scenario==="delayed switch")await page.evaluate(()=>localStorage.setItem("pi-anonymous-workspace","another-local-browser-id"));
+      fields.resolve();
+      const input=page.locator("#pi-first-draft input"),question=page.locator("#pi-first-draft textarea");
+      await question.waitFor({state:"attached"});
+      expect(await page.evaluate(()=>document.readyState)).toBe("loading");
+      if(scenario==="delayed switch"){
+        await page.evaluate(()=>new Promise(r=>setTimeout(r,180)));
+        await expect(question).toBeHidden();
+        expect({checks,lists,faults}).toEqual({checks:1,lists:0,faults:[]});
+        return;
+      }
+      await expect(input).toBeVisible({timeout:1600});
+      await input.fill("分段抵达");
+      await question.fill("公开样例");
+      await question.press("Enter");
+      await question.evaluate(n=>{window.firstField=n;n.setSelectionRange(1,3)});
+      await expect(page.locator("form")).toHaveCount(0);
+      expect({visits,checks,lists,faults}).toEqual({visits:1,checks:1,lists:0,faults:[]});
+      expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toMatch(/分段抵达|公开样例/);
+      tail.resolve();
+      if(scenario==="delayed rejection"){
+        await expect(question).toBeHidden();
+        await expect(page.locator("#pi-create-space")).toHaveCount(0);
+        expect({checks,lists,faults}).toEqual({checks:1,lists:0,faults:[]});
+        return;
+      }
+      await expect(page.locator("#pi-create-space button[type=submit]")).toBeEnabled();
+      await expect(page.getByRole("textbox",{name:"空间名称"})).toHaveValue("分段抵达");
+      const live=page.getByRole("textbox",{name:/研究方向/});
+      await expect(live).toHaveValue("公开样例\n");
+      expect(await live.evaluate(n=>[n===window.firstField,n===document.activeElement,n.selectionStart,n.selectionEnd])).toEqual([true,true,1,3]);
+      expect({visits,checks,lists,faults}).toEqual({visits:1,checks:1,lists:1,faults:[]});
+      return;
+    }
     await expect.poll(()=>page.evaluate(()=>performance.getEntriesByName(location.origin+"/api/workspace-session").some(r=>r.responseEnd>0))).toBe(true);
     await page.evaluate(()=>new Promise(r=>setTimeout(r,360)));
     if(scenario==="changed")await page.evaluate(()=>localStorage.setItem("pi-anonymous-workspace","replaced-in-a-different-window"));

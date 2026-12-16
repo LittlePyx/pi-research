@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {emptyBrowserSession} from './empty-browser.mjs';
 
 const bundle=/\/recovery-[\w-]+\.js(?:\?.*)?$/;
 const first=p=>p.getByRole('textbox',{name:'空间名称',exact:true});
@@ -19,7 +20,7 @@ async function prepare(context,page,changes={}) {
     const req=r.request(),{pathname}=new URL(req.url());
     if(pathname==='/api/workspace-session'&&req.method()==='POST'&&req.postDataJSON().action==='initialize'){
       checks++;
-      return r.fulfill({json:checks===1?guest:{...guest,...changes.user}});
+      return r.fulfill({json:checks===1?emptyBrowserSession(req):{...guest,...changes.user}});
     }
     if(pathname==='/api/spaces'&&req.method()==='GET'){
       lists++;
@@ -127,7 +128,7 @@ for(const stalled of [true,false])test('recover from an early disconnect during 
     const url=new URL(route.request().url());
     if(url.origin!==origin)return route.abort();
     if(url.pathname==='/')return route.continue();
-    if(url.pathname==='/api/workspace-session'){checks++;return route.fulfill({json:guest})}
+    if(url.pathname==='/api/workspace-session'){checks++;return route.fulfill({json:emptyBrowserSession(route.request())})}
     if(url.pathname==='/api/spaces'){lists++;return route.fulfill({json:empty})}
     if(url.pathname.startsWith('/api/')||route.request().method()!=='GET')return route.abort();
     if(url.pathname.includes('/rolldown-runtime-')&&++runtimes===1)return route.abort('connectionfailed');
@@ -159,7 +160,7 @@ for(const issue of ['empty','syntax','exception','persistent'])test('an unusable
     const req=r.request(),path=new URL(req.url()).pathname;
     if(path==='/api/workspace-session'&&req.method()==='POST'&&req.postDataJSON().action==='initialize'){
       seen.checks.push(seen.visits);
-      return r.fulfill({json:guest});
+      return r.fulfill({json:emptyBrowserSession(req)});
     }
     if(path==='/api/spaces'&&req.method()==='GET'){
       seen.lists.push(seen.visits);
@@ -251,7 +252,7 @@ for (const action of ['resume','retry','blocked']) test('an entry script with no
   await context.route('**/api/**',async r=>{
     const req=r.request(),path=new URL(req.url()).pathname;
     calls.push([req.method(),path]);
-    if(path==='/api/workspace-session'&&req.method()==='POST'&&req.postDataJSON().action==='initialize')return r.fulfill({json:guest});
+    if(path==='/api/workspace-session'&&req.method()==='POST'&&req.postDataJSON().action==='initialize')return r.fulfill({json:emptyBrowserSession(req)});
     if(path==='/api/spaces'&&req.method()==='GET')return r.fulfill({json:empty});
     return r.abort();
   });

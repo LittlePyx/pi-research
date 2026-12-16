@@ -2,7 +2,7 @@ import {useLayoutEffect,useRef,useState} from 'react';
 import {INLINE_FIGURE_PREFIX,localFigureThumbnailUrl,MAX_INLINE_FIGURE_URL} from '../../lib/paper-source-identity';
 import type {PaperFigureResult} from '../../lib/paper-figure';
 import type {PaperThumbnail} from '../../lib/paper-thumbnail';
-import {workspaceFetch} from '../../lib/workspace-request';
+import {requestPaperFigures} from '../../lib/paper-figure-request';
 
 type ThumbnailJob = {failedUrl?:string;retry?:true};
 type LoadedThumbnail = {thumbnail:PaperThumbnail;replaces?:string};
@@ -40,7 +40,7 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
    const {failedUrl}=job;
    const query=new URLSearchParams({spaceId,paperId,thumbnail:'1',v:'12',
     ...(failedUrl?{tier:'open'}:{}),...(job.retry||failedUrl?{retry:'1'}:{})});
-   const response=await workspaceFetch('/api/paper-figure?'+query,{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(12000)])});
+   const response=await requestPaperFigures(query,abort.signal);
    if(!response.ok)return {retryAfterMs:[408,425,429].includes(response.status)||response.status>=500?1500:undefined};
    const result=await response.json() as PaperFigureResult|null;
    for(const figure of [result?.figure,...(Array.isArray(result?.moreFigures)?result.moreFigures:[])]){

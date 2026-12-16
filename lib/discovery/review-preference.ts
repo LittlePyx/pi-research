@@ -19,24 +19,36 @@ type Plan = {
 export function preferRequestedFinding<T extends ReviewItem>(
   selected: T[], pool: T[], pinned: Set<string>, scope: string, plan: Plan, supplemental = false,
 ) {
-  if (!selected.length || selected.length >= pool.length) return selected;
+  if (!selected.length) return selected;
   const available = pool.filter(x => x.primary && x.evidenceReady && !x.isRouteOrigin && !x.qualityQueueLane &&
     !x.candidate.verificationPending && !pinned.has(x.canonicalId));
+  const choose = (specific: boolean, horizon: Horizon, terms: string[]) =>
+    specific ? reportedResultForReview(scope, terms) : requestedReviewFinding(scope, terms, plan.topicRules);
+  const assessments = [new Map<Horizon, ReturnType<typeof choose>>(), new Map<Horizon, ReturnType<typeof choose>>()];
+  const assessFor = (specific:boolean, horizon:Horizon, terms:string[]) => {
+    const map = assessments[Number(specific)];
+    if (!map.has(horizon)) map.set(horizon, choose(specific, horizon, terms));
+    return map.get(horizon);
+  };
+  const termsFor = (horizon:Horizon) => {
+    const query = plan.problemQueries?.[horizon];
+    return query ? [query] : plan.queries[horizon] || [];
+  };
+  const atLeastAsStrong = (x:T, current:T) => x.primary && current.primary &&
+    x.primary.relevanceScore >= current.primary.relevanceScore && x.primary.qualityScore >= current.primary.qualityScore &&
+    (!current.candidate.priorityVenue || x.candidate.priorityVenue);
   const selectedIds = new Set(selected.map(x => x.canonicalId));
   // Try the usual first match before considering additional results from
   // the exact same search. Both passes share all reservation and score checks.
+  let ordered = selected;
   for (const specific of [false,true]) {
-    const assessments = new Map<Horizon, ReturnType<typeof requestedReviewFinding>>();
+    if (selected.length >= pool.length || ordered !== selected) break;
     for (let i = selected.length - 1; i >= 0; i--) {
       const current = selected[i], screen = current.primary;
       if (!screen || !available.includes(current)) continue;
       const horizon = current.horizon;
-      const query = plan.problemQueries?.[horizon];
-      const terms = query ? [query] : plan.queries[horizon] || [];
-      if (!assessments.has(horizon)) {
-        assessments.set(horizon, specific ? reportedResultForReview(scope, terms) : requestedReviewFinding(scope, terms, plan.topicRules));
-      }
-      const assess = assessments.get(horizon);
+      const terms = termsFor(horizon);
+      const assess = assessFor(specific, horizon, terms);
       if (!assess || assess(current.candidate) !== "indirect") continue;
       // With no recorded search text a branch key identifies a provider, not
       // a topic. For duplicate supplemental slots only, keep one copy of the
@@ -52,15 +64,38 @@ export function preferRequestedFinding<T extends ReviewItem>(
         (x.directionKey === current.directionKey || (duplicate && sourceOnly(x) && complete(current) && complete(x))) &&
         assess(x.candidate) === "requested");
       if (!specific && matches.some(x => selectedIds.has(x.canonicalId))) continue;
-      const best = matches.filter(x => !selectedIds.has(x.canonicalId) && x.primary && x.primary.relevanceScore >= screen.relevanceScore &&
-        x.primary.qualityScore >= screen.qualityScore && (!current.candidate.priorityVenue || x.candidate.priorityVenue))
+      const best = matches.filter(x => !selectedIds.has(x.canonicalId) && atLeastAsStrong(x, current))
         .sort((a,b) => b.score - a.score || a.canonicalId.localeCompare(b.canonicalId))[0];
       if (best) {
-        const next = selected.slice();
-        next[i] = best;
-        return next;
+        ordered = selected.slice();
+        ordered[i] = best;
+        break;
       }
     }
   }
-  return selected;
+  // The first audit may run alone. Swap at most one pair within this batch,
+  // keeping every other direction and all reserved positions where they were.
+  if ((plan.topicRules?.length ?? 0) > 1) return ordered;
+  const findings = ordered.map(item => {
+    const terms = termsFor(item.horizon);
+    if (terms.length !== 1) return [];
+    return [false,true].map(specific => assessFor(specific, item.horizon, terms)?.(item.candidate));
+  });
+  const j = findings.findIndex(labels => labels.includes("requested"));
+  if (j < 1 || findings[j].includes("indirect")) return ordered;
+  const later = ordered[j];
+  if (!available.includes(later) || !/^(?:branch|topic):.+/u.test(later.directionKey)) return ordered;
+  for (let i = 0; i < j; i++) {
+    const earlier = ordered[i];
+    if (earlier.horizon !== later.horizon || earlier.directionKey !== later.directionKey ||
+        earlier.isCurrentDiscovery !== later.isCurrentDiscovery || !available.includes(earlier) ||
+        !atLeastAsStrong(later, earlier)) continue;
+    // Both judgments must come from the same test of the same question.
+    if (!findings[i].some((label, k) => label === "indirect" && findings[j][k] === "requested")) continue;
+    const next = ordered.slice();
+    next[i] = later;
+    next[j] = earlier;
+    return next;
+  }
+  return ordered;
 }

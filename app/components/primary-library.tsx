@@ -40,6 +40,8 @@ type LibraryPaper = {
   verificationPhase?: "not_required" | "awaiting_audit" | "awaiting_correction" | "awaiting_recheck" | "verified" | "revised" | "withheld";
   readingStatus: ReadingStatus;
   saved: boolean;
+  feedback?: string | null;
+  snoozedUntil?: string | null;
   readingNote: string;
   whyReadZh: string;
   whyReadEn: string;
@@ -100,6 +102,7 @@ type PrimaryLibraryProps<Paper extends LibraryPaper> = {
   onLater: (paper: Paper) => void;
   onNotRelevant: (paper: Paper) => void;
   onReturnInbox: (paper: Paper) => void;
+  onCancelSnooze: (paper: Paper) => void;
   onShare?: (paper: Paper) => void;
   onLoadMore: () => void;
 };
@@ -229,6 +232,7 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
       {props.papers.map((paper) => {
         const managementId = `library-management-${props.spaceId}-${paper.id}`;
         const managing = openManagement === managementId;
+        const snoozed = paper.userState === "snoozed" || Date.parse(paper.snoozedUntil || "") > Date.now();
         const savedThumbnail = paper.thumbnail || (props.demo ? artwork?.curatedPaperThumbnail(paper) : undefined);
         const foundThumbnail = thumbnails?.get(paper.id);
         const thumbnail = !savedThumbnail || foundThumbnail?.replaces === savedThumbnail.url
@@ -270,11 +274,18 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
             <button type="button" onClick={() => {rememberReading(paper.id);props.onExploreGraph(paper);}}>{locale === "zh" ? "在图谱中探索" : "Explore in graph"}</button>
             <button type="button" onClick={() => {rememberReading(paper.id);props.onExploreGraph(paper,'similarity');}}>{locale === "zh" ? "找相似论文" : "Find similar papers"}</button>
             <select disabled={props.readingSaving} value={paper.readingStatus || "unread"} onChange={(event) => props.onReadingStatus(paper, event.target.value as ReadingStatus)} aria-label={locale === "zh" ? "阅读状态" : "Reading status"}>{(["unread", "queued", "reading", "read", "mastered", "cited"] as ReadingStatus[]).map((status) => <option value={status} key={status}>{readingStatusLabel(status, locale)}</option>)}</select>
-            {!["accepted", "dismissed"].includes(paper.userState) ? <>
+            {!["accepted", "dismissed"].includes(paper.userState) && <>
               <button type="button" onClick={() => props.onRelevant(paper)}>✓ {labels.relevant}</button>
-              <button type="button" onClick={() => props.onLater(paper)}>◷ {labels.readLater}</button>
+              {!snoozed&&<button type="button" onClick={() => props.onLater(paper)}>◷ {labels.readLater}</button>}
               <button type="button" onClick={() => props.onNotRelevant(paper)}>× {labels.notRelevant}</button>
-            </> : <button type="button" onClick={() => props.onReturnInbox(paper)}>↶ {labels.returnPending}</button>}
+            </>}
+            {snoozed ? (
+              <button type="button" onClick={() => props.onCancelSnooze(paper)}>↶ {zh?"取消推迟":"Cancel snooze"}</button>
+            ) : (paper.feedback || paper.saved) && (
+              <button type="button" onClick={() => props.onReturnInbox(paper)}>↶ {
+                paper.feedback ? (zh?"撤回判断":"Withdraw feedback") : (zh?"取消收藏":"Remove bookmark")
+              }</button>
+            )}
             {props.onShare&&<button type="button" onClick={() => props.onShare?.(paper)}>{labels.sharePaper}</button>}
             <div className="pi-library-context">
               <p className="v2-library-paper-why">

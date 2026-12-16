@@ -1,3 +1,6 @@
+import {splitsNumber} from "./discovery/evidence-numbers.ts";
+import {missingScalingResult} from "./discovery/scaling-evidence.ts";
+import {missingQuantumResult} from "./discovery/quantum-evidence.ts";
 import {driftClaimConflict} from "./discovery/observed-drift.ts";
 import {eclipseClaimConflict} from "./discovery/secondary-eclipse.ts";
 import {expansionMeasurementConflict,collectionConflict} from "./discovery/expansion-measurement.ts";
@@ -189,6 +192,7 @@ export function sanitizeEvidenceVerificationDraft(
     const quoteVerified = (numberedEvidence
       ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
       : !evidenceId && normalizedQuote.length >= 8 && contexts.length > 0)
+      && !documents.some(text=>splitsNumber(text.toLowerCase(),normalizedQuote))
       && !referenceOnly(evidenceQuote || rawIdEvidence)
       && supportedMeasurements(claimExcerpt,[passage]) && !contexts.some(text => reversesFinding(claimExcerpt,[text]))
       && !documents.some(text=>ambiguousErrorQuote(text,evidenceQuote))
@@ -228,6 +232,19 @@ export function sanitizeEvidenceVerificationDraft(
       grounded: quoteVerified && verdict !== "unsupported",
     }];
   });
+  // A compound experimental claim may require two neighbouring citations.
+  // Each checked quote still has to supply one of the facts itself. A valid
+  // citation elsewhere in the field cannot rescue an unrelated excerpt.
+  const resultCitations = (field:string) => (quotesByField.get(field) || []).map(p=>({row:p.text,quote:p.quote}));
+  for (const check of claimChecks) {
+    if (check.grounded && (missingQuantumResult(check.claimExcerpt,resultCitations(check.field),
+        abstractText,true,evidenceTexts,check.evidenceQuote) ||
+        missingScalingResult(check.claimExcerpt,resultCitations(check.field),evidenceTexts,true,check.evidenceQuote))) {
+      check.grounded=false;
+      check.verdict="unsupported";
+      check.evidenceQuote="";
+    }
+  }
   const reason = cleanText(draft.reason, 900);
   const coverageScore = boundedScore(draft.coverageScore);
   const minimumCoverageScore = Math.max(0, Math.min(100, Math.round(options.minimumCoverageScore ?? 90)));
@@ -266,6 +283,9 @@ export function sanitizeEvidenceVerificationDraft(
   const misattributed = options.factDraft ? factFields.filter(field =>
     requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
       physicalConflict(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []) ||
+      missingScalingResult(options.factDraft?.[`${field}${lang}`] || "",resultCitations(field),evidenceTexts,true) ||
+      missingQuantumResult(options.factDraft?.[`${field}${lang}`] || "",
+        resultCitations(field),abstractText,true,evidenceTexts) ||
       expansionMeasurementConflict(options.factDraft?.[`${field}${lang}`] || "", quotesByField.get(field) || [], abstractText))
   ) : [];
   const confusedMethods = options.factDraft ? factFields.filter(field =>

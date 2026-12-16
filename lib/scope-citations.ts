@@ -1,16 +1,16 @@
 import { evidenceCriteria, prepareScopeEvidence } from "./recommendation-scope.ts";
 import { problemSignature } from "./problem-evidence.ts";
 import {replayQuestion, supportsSavedScope, type ReviewSource} from "./current-problem-evidence.ts";
-import { arxivPublicationUrl } from "./publication-versions.ts";
+import { arxivPublicationUrl, normalizePublicationDoi, preprintDoi } from "./publication-versions.ts";
 import { journalSection, scopeSourceUrl } from "./discovery/scope-passages.ts";
 
-export type ReadingCriterion = { label:string; forQuestion?:true; citations:{quote:string;context?:string;sourceUrl?:string}[] };
+export type ReadingCriterion = { label:string; forQuestion?:true; citations:{quote:string;context?:string;sourceUrl?:string;recordDoi?:string}[] };
 
 // Project only verified excerpts for the current paper. Never return model
 // reports, internal instructions, third-party links or claims as quotations.
 export function readingCriteria(paper:{
   verificationStatus:string; verificationJson:string; abstractText:string;
-  doi:string|null; url:string; preprintUrl?:string|null;
+  doi:string|null; url:string; preprintUrl?:string|null; source?:string; canonicalId?:string;
 },abstractPreprintUrl?:string):ReadingCriterion[] {
   if (!["verified","revised"].includes(paper.verificationStatus)) return [];
   try { return projectReadingCriteria(paper,JSON.parse(paper.verificationJson)?.scopeEvidence,abstractPreprintUrl); }
@@ -19,10 +19,23 @@ export function readingCriteria(paper:{
 
 type CheckedScope = ReturnType<ReturnType<typeof prepareScopeEvidence>["check"]>;
 
+// A registry landing page is a way to check the paper, not proof that
+// its HTML contains the stored abstract. Never infer it from model output
+// or use it as a substitute for an unresolved manuscript attribution.
+function abstractRecord(paper:ReviewSource & {source?:string}) {
+  if (paper.preprintUrl || !["crossref","openalex","semantic_scholar","europe_pmc"].includes(paper.source||"")) return;
+  const doi=normalizePublicationDoi(paper.doi);
+  if (!doi || preprintDoi(doi) || doi.length>255 || !/^10\.\d{4,9}\/[-a-z0-9._;()/]+$/.test(doi) ||
+      /\/\.{1,2}(?:\/|$)/.test(doi) || paper.canonicalId?.toLowerCase()!=="doi:"+doi ||
+      paper.url.toLowerCase()!=="https://doi.org/"+doi) return;
+  return doi;
+}
+
 // Use the validated check directly. A round trip through JSON would repeat
 // the same work on every previously recommended paper in the library.
 function projectReadingCriteria(paper:ReviewSource,audit:CheckedScope,abstractPreprintUrl?:string):ReadingCriterion[] {
   const source=abstractPreprintUrl&&abstractPreprintUrl===arxivPublicationUrl(paper.preprintUrl)?abstractPreprintUrl:undefined;
+  const recordDoi=abstractPreprintUrl?undefined:abstractRecord(paper);
   const abstract=paper.abstractText.replace(/\s+/gu," ").trim();
   const preprint=scopeSourceUrl(paper.url,paper.doi,paper.preprintUrl);
   try {
@@ -45,12 +58,16 @@ function projectReadingCriteria(paper:ReviewSource,audit:CheckedScope,abstractPr
           else if (!c.sourceDoi && preprint &&
             c.sourceUrl.startsWith(preprint+"#") && /^[a-z0-9][a-z0-9_.:-]{0,90}$/i.test(c.sourceUrl.slice(preprint.length+1)))
             citations.push({...citation,sourceUrl:c.sourceUrl});
-        } else if (abstract.includes(quote)) citations.push(source?{...citation,sourceUrl:source}:citation);
+        } else if (abstract.includes(quote)) {
+          if (source) citations.push({...citation,sourceUrl:source});
+          else if (recordDoi && !c.sourceDoi) citations.push({...citation,recordDoi});
+          else citations.push(citation);
+        }
       }
       // The same words may appear in the abstract and the paper or
       // in different sections with different surrounding qualifications.
       const distinct=citations.filter((c,i)=>citations.findIndex(other=>
-        other.sourceUrl===c.sourceUrl && other.quote===c.quote && other.context===c.context)===i);
+        other.sourceUrl===c.sourceUrl && other.recordDoi===c.recordDoi && other.quote===c.quote && other.context===c.context)===i);
       if (distinct.length) results.push({label,citations:distinct});
     }
     return results;
@@ -58,6 +75,7 @@ function projectReadingCriteria(paper:ReviewSource,audit:CheckedScope,abstractPr
 }
 type QuestionPaper=ReviewSource;
 type OwnedPaper=QuestionPaper&{
+  source?:string;
   previouslyLinked?:number; problemId?:string|null;problemTrackId?:string|null;problemQuestion?:string|null;
 };
 

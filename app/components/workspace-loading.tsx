@@ -6,6 +6,7 @@ type LoadingProps = {
   failed?: boolean | "changed";
   opening?: boolean;
   retryLocal?: () => void;
+  retrySession?: () => void;
 };
 
 export function WorkspaceLoading({children,...props}: LoadingProps & {children?: React.ReactNode}) {
@@ -17,7 +18,7 @@ export function WorkspaceLoading({children,...props}: LoadingProps & {children?:
   </main>;
 }
 
-export function WorkspaceLoadingHeading({locale, failed: workspaceLoadFailed = false, opening = false, intro, preview, retryLocal}: LoadingProps & {
+export function WorkspaceLoadingHeading({locale, failed: workspaceLoadFailed = false, opening = false, intro, preview, retryLocal, retrySession}: LoadingProps & {
   intro?:React.ReactNode;
   preview?:React.ReactElement;
 }) {
@@ -27,7 +28,7 @@ export function WorkspaceLoadingHeading({locale, failed: workspaceLoadFailed = f
     <div role={intro ? undefined : workspaceLoadFailed?"alert":"status"}>
       {intro ?? <>
         <h1>{changed?(zh?"浏览器中的工作区已变化":"Your browser workspace changed"):workspaceLoadFailed?(zh?"研究空间暂时未能载入":"Workspace could not be loaded"):opening?(zh?"正在打开研究空间":"Opening your research space"):(zh?"正在读取你的工作区":"Loading your workspace")}</h1>
-        <p>{changed?(zh?"已关闭原来的表单。请重新载入，核对当前工作区。":"The previous form is closed. Reload to check your current workspace."):workspaceLoadFailed?(zh?"请检查网络连接后重试。当前链接会保留。":"Check your connection and try again. You’ll keep your current link."):opening?(zh?"空间已确认，正在载入阅读和研究工具。":"Workspace confirmed. Loading reading and research tools."):(zh?"先核对访问身份与已有空间。":"Checking workspace access and saved spaces.")}</p>
+        <p>{changed?(zh?"已停止载入原工作区。请重新载入，核对当前工作区。":"Loading stopped. Reload to check your current workspace."):workspaceLoadFailed?(zh?"请检查网络连接后重试。当前链接会保留。":"Check your connection and try again. You’ll keep your current link."):opening?(zh?"空间已确认，正在载入阅读和研究工具。":"Workspace confirmed. Loading reading and research tools."):(zh?"先核对访问身份与已有空间。":"Checking workspace access and saved spaces.")}</p>
       </>}
     </div>
     {workspaceLoadFailed
@@ -44,7 +45,7 @@ export function WorkspaceLoadingHeading({locale, failed: workspaceLoadFailed = f
           {!intro&&<p>{zh?"在新标签页打开，工作区会继续载入。":"Opens in a new tab while your workspace loads."}</p>}
         </div>}
         {!intro && <>
-        <div className="pi-workspace-slow">
+        <div className="pi-workspace-slow" hidden={!!retrySession}>
           <p>{zh?"载入时间较长。可以继续等候，或刷新当前链接。":"Taking longer than usual. You can wait or reload this link."}</p>
           <button id="pi-bootstrap-retry" type="button" className="pi-workspace-reload"
             ref={button=>{if(button)button.dataset.ready="true"}} onClick={()=>window.location.reload()}>
@@ -52,6 +53,12 @@ export function WorkspaceLoadingHeading({locale, failed: workspaceLoadFailed = f
           </button>
           <script dangerouslySetInnerHTML={{__html:__PI_WORKSPACE_BOOTSTRAP__}}/>
         </div>
+        {retrySession&&<div className="pi-workspace-slow" style={{animation:"none"}}>
+          <p role="status">{zh?"身份核对较慢。可以继续等候，或在本页重试。":"Checking access is taking longer than usual. You can wait or retry here."}</p>
+          <button type="button" id="pi-session-retry" className="pi-workspace-reload" onClick={retrySession}>
+            {zh?"重新核对身份":"Retry access check"}
+          </button>
+        </div>}
         <noscript>请在浏览器中启用 JavaScript，然后刷新页面。 Enable JavaScript and reload this page.</noscript>
         </>}
       </>}

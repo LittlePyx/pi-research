@@ -214,3 +214,22 @@ test("the real checkpoint keeps the same budget and restores a matching short re
   const pinned = await pick({frozenQueryPlan:{queries:{days:[query]}},verificationIds:["long"]});
   assert.deepEqual(pinned.prepared, ["long"]);
 });
+
+test("the evidence checkpoint brings a reported result forward in a full queue without changing membership",async()=>{
+  const goal = "Find a convergence guarantee for distributed consensus on delayed switching networks.";
+  const query = "distributed consensus convergence delayed switching networks";
+  const rows = [candidate("comparison",{title:"Consensus in fixed graphs",
+    abstractText:"We study agreement under fixed delays and present a sequence of illustrative examples. ".repeat(18)}),
+    candidate("guarantee",{title:"Distributed consensus over delayed switching networks",abstractText:
+      "We analyze a decentralised protocol with explicit communication delays. We establish a convergence guarantee for distributed consensus on delayed switching networks."})];
+  const selected=rows.map(c=>c.canonicalId);
+  const pick=flags=>replay({rows,goal,flags,selected});
+  assert.deepEqual((await pick({})).work.deepIds,selected);
+  const frozenQueryPlan={queries:{days:[query]}};
+  const ordered=await pick({frozenQueryPlan});
+  assert.deepEqual(ordered.work.deepIds,["guarantee","comparison"]);
+  assert.deepEqual(ordered.prepared,ordered.work.deepIds);
+  assert.deepEqual(ordered.work.evidenceExcludedIds,[]);
+  assert.equal(ordered.events.length,0);
+  assert.deepEqual((await pick({frozenQueryPlan,verificationIds:["comparison"]})).work.deepIds,selected);
+});

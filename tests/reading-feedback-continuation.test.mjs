@@ -21,7 +21,7 @@ function harness(){
   fetch:(_url,options)=>options?new Promise(r=>{resolve=r}):Promise.resolve(Response.json({})),
  };
  const save=new Function(...Object.keys(scope),compiled+'\nreturn saveFeedback;')(...Object.values(scope));
- return {state,space,save,paper,async finish(status=200){resolve(Response.json({ok:status===200},{status}));await new Promise(r=>setImmediate(r));assert.equal(ref.current,false)}};
+ return {state,space,save,paper,async finish(status=200,result={}){resolve(Response.json({ok:status===200,...result},{status}));await new Promise(r=>setImmediate(r));assert.equal(ref.current,false)}};
 }
 
 for(const kind of ['not_relevant','later'])test(`Persisted ${kind} updates reading continuation only after successful feedback`,async()=>{
@@ -52,6 +52,24 @@ test('Withdrawn exclusion restores unread eligibility; positive feedback keeps u
  assert.equal(nextReadingPaperId(['first','second'],[],[],[positive.state.receipt.paper.id]),'second');
 });
 
+test('the feedback response preserves concurrent bookmarks, conflicting judgments and snoozes',async()=>{
+ for(const feedback of [null,'relevant']){
+  const h=harness();h.state.selected=h.paper;
+  h.save({...h.paper,feedback:'not_relevant'},'not_relevant',undefined,'',false);
+  await h.finish(feedback?409:200,{code:feedback?'feedback_changed':undefined,
+    paperState:{saved:1,readingStatus:'unread',feedback,snoozedUntil:null}});
+  assert.equal(h.state.saved['a:first'],true);
+  assert.equal(h.state.selected.feedback,feedback);assert.equal(h.state.selected.userState,'accepted');
+  assert.equal(h.state.monitor.historyPapers[0].saved,true);assert.equal(h.state.receipt,null);
+ }
+ const h=harness();const until=new Date(Date.now()+86400000).toISOString();
+ h.save(h.paper,'save',undefined,'',false);
+ await h.finish(200,{paperState:{saved:0,feedback:null,readingStatus:'unread',snoozedUntil:until}});
+ assert.equal(h.state.monitor.historyPapers[0].snoozedUntil,until);
+ assert.equal(h.state.monitor.historyPapers[0].userState,'snoozed');
+ const a=harness();a.save(a.paper,'relevant','topic_fit',' My note ');await a.finish();
+ assert.deepEqual(a.state.receipt.withdrawal,{reasonCode:'topic_fit',note:'My note'});
+});
 test('Reading refresh identity tracks which papers leave the queue, not only a count',()=>{
  const declaration=app.match(/ {2}const readingQueueKey = ([^\n]+);/)[1];
  const key=ids=>new Function('excludedReadingIds',`return ${declaration}`)(ids);

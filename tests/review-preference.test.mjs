@@ -211,3 +211,40 @@ test("a shorthand in an empirical result is not itself a guarantee",()=>{
   const ambiguous=make("ambiguous",{...study.candidate,abstractText:intro+" The MFG method has a stability guarantee under these assumptions."});
   assert.equal(choose(ambiguous),"ambiguous");
 });
+
+test("only a clear detour may trade places with a later reported result in the same review batch",()=>{
+  const same={directionKey:"topic:distributed+consensus"};
+  const prior={...adjacent,...same}, next={...result,...same};
+  const other={...adjacent,directionKey:"topic:other",canonicalId:"other"};
+  const run=(rows,ids=[],search=plan,extra=[])=>{
+    const before=rows.slice();
+    const out=preferRequestedFinding(rows,[...rows,...extra],new Set(ids),scope,search);
+    assert.deepEqual(rows,before);
+    assert.deepEqual(out.map(x=>x.canonicalId).sort(),rows.map(x=>x.canonicalId).sort());
+    return out;
+  };
+  assert.deepEqual(run([prior,other,next]),[next,other,prior]);
+  assert.deepEqual(run([next,prior]),[next,prior]);
+  for(const id of [prior.canonicalId,next.canonicalId])assert.deepEqual(run([prior,next],[id]),[prior,next]);
+  for(const change of [{horizon:"years"},{isCurrentDiscovery:false},{directionKey:"topic:other"},
+    {isRouteOrigin:true},{qualityQueueLane:"learning"},{evidenceReady:false},{primary:undefined},
+    {primary:{relevanceScore:80,qualityScore:95}},{primary:{relevanceScore:95,qualityScore:75}},
+    {candidate:{...next.candidate,verificationPending:true}}]){
+    const candidate={...next,...change};
+    assert.deepEqual(run([prior,candidate]),[prior,candidate]);
+  }
+  for(const change of [{isRouteOrigin:true},{qualityQueueLane:"gap"},{evidenceReady:false},{primary:undefined},
+    {candidate:{...prior.candidate,priorityVenue:true}},{candidate:{...prior.candidate,verificationPending:true}},
+    {candidate:{...prior.candidate,abstractText:intro+" A theorem on delayed consensus is given."}}]){
+    const candidate={...prior,...change};
+    assert.deepEqual(run([candidate,next]),[candidate,next]);
+  }
+  for(const directionKey of ["","channel:general","route:corpus"]){
+    const list=[prior,next].map(row=>({...row,directionKey}));
+    assert.deepEqual(run(list),list);
+  }
+  assert.deepEqual(run([prior,next],[],{queries:{days:[query,"other"]}}),[prior,next]);
+  const latter={...next,canonicalId:"later"},second={...prior,canonicalId:"second"};
+  assert.deepEqual(run([prior,second,next,latter]),[next,second,prior,latter]);
+  assert.deepEqual(run([prior,second,next],[],plan,[latter]),[next,second,prior]);
+});

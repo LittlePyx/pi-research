@@ -12,7 +12,7 @@ import type {LivePaper} from '../../lib/live-recommendations';
 import type {TaskBriefView} from '../../lib/task-brief';
 import {emptyReviewSummary} from '../../lib/discovery/review-summary';
 import {prepareBriefEvidence,TaskBriefEvidence} from './brief-evidence-panel';
-import {publishedBriefReading,taskBriefReading} from '../../lib/task-brief-presentation.mjs';
+import {publishedBriefReading,publishedPaperStatus,taskBriefReading} from '../../lib/task-brief-presentation.mjs';
 import {ProblemDiscovery} from './problem-discovery';
 import {ResearchBulletin} from './research-bulletin';
 import {usePaperArtwork} from './use-paper-artwork';
@@ -173,6 +173,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
      document.removeEventListener('visibilitychange', markVisible);
    };
  }, [visibleJobId]);
+ const paperStatus=(id:string)=>published&&!liveIssue&&!demo?publishedPaperStatus(currentBrief,id,locale):'';
  const editionReadings=liveIssue?livePapers:publishedBriefReading(currentBrief);
  const homeReadings=published?editionReadings:(usingTaskReadings?taskReadings!:(goal?queued:fallbackPapers)).filter((p,i,a)=>p.id!==resume?.id&&!excludedReadingIds.includes(p.id)&&a.findIndex(x=>x.id===p.id)===i);
  const digestPapers=homeReadings.slice(0,3);
@@ -297,7 +298,9 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
         const date=meta?.publishedAt?.slice(0,10);
         const ageLabel=published&&editionDay&&date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<=editionDay
           ? recentInEdition(date,editionDay)?(zh?'近两周新作':'Past two weeks'):(zh?'往期相关研究':'Earlier research') : undefined;
-        return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:liveIssue?(zh?'本轮已核验':'Verified this scan'):sample?.[zh?2:3]||(zh?editorial?.role:undefined)||ageLabel||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
+        const status=paperStatus(p.id);
+        const role=[status,sample?.[zh?2:3]||(zh?editorial?.role:undefined)||ageLabel].filter(Boolean).join(' · ');
+        return {id:p.id,title:p.title,headline:sample?.[zh?0:1]||(zh?editorial?.headline:undefined),role:liveIssue?(zh?'本轮已核验':'Verified this scan'):role||(index===0&&(topic||fieldEdition)?(zh?'建议先读':'Start here'):undefined),
           authors:meta?.authors,team:zh?editorial?.team:undefined,venue:meta?.venue,publishedAt:date||editorial?.date,
           source:meta?.doi && meta.url === 'https://doi.org/'+meta.doi ? meta.url : editorialFullText(meta?.doi,meta?.url) || (meta?.url&&/^https?:\/\//i.test(meta.url)?meta.url:undefined),
           finding:zh?p.contributionZh:p.contributionEn,reason:zh?p.whyZh:p.whyEn,focus:zh?p.focusZh:p.focusEn,limit:zh?p.checkZh:p.checkEn,
@@ -335,7 +338,7 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       <header><h2 id="today-issue-reading-title">{zh?'本期其他入选':'More in this edition'}</h2><span>{zh?`${moreReadings.length} 篇`:`${moreReadings.length} papers`}</span></header>
       <ul>{moreReadings.map(p=>{
         const meta=metadataFor(p.id);
-        const byline=[meta?.venue,meta?.publishedAt?.slice(0,4)].filter(Boolean).join(' · ');
+        const byline=[paperStatus(p.id),meta?.venue,meta?.publishedAt?.slice(0,4)].filter(Boolean).join(' · ');
         const reason=zh?(p.whyZh||p.contributionZh):(p.whyEn||p.contributionEn);
         return <li key={p.id} className="pi-recommendation-row">
           <div>

@@ -159,6 +159,46 @@ async function showCriteria(page,criteria,en=false) {
 }
 const first={quote:'size estimate',context:'We give a size estimate for finite graphs.',sourceUrl:'https://arxiv.org/abs/2404.12345'};
 const second={quote:'two passes',context:'We use two passes over the stream.',sourceUrl:'https://arxiv.org/html/2404.12345#S2'};
+for(const en of [false,true])test('matching abstract citations share the DOI record without a full text label '+en,async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:740});
+ const paper={quote:first.quote,context:first.context,recordDoi:'10.1234/work'};
+ const evidence=[paper,{quote:'a second estimate',recordDoi:'10.1234/work'}];
+ const proof=await showCriteria(page,[{label:'Methods',citations:evidence},{label:'Limits',forQuestion:true,citations:evidence}],en);
+ await expect(proof.locator('dt')).toHaveCount(2);
+ await expect(proof.locator('q')).toHaveCount(2);
+ const evidencePanel=page.locator('section[aria-labelledby="pi-paper-citation-title"]');
+ await expect(evidencePanel).not.toContainText(/暂无可定位|No located source excerpt/);
+ await expect(evidencePanel).toContainText(en?'Source passages are grouped by selection criterion.':'下方按推荐条件列出原句。');
+ const links=proof.getByRole('link',{name:en?/Abstract · DOI/:/摘要 · DOI/});
+ await expect(links).toHaveCount(2);
+ for(const link of await links.all()){
+  await expect(link).toHaveAttribute('href','https://doi.org/10.1234/work');
+  await expect(link).toHaveAttribute('rel','noreferrer');
+  await link.click({trial:true});
+  const size=await link.boundingBox();
+  expect(size.height).toBeGreaterThanOrEqual(isMobile?44:24);
+  expect(size.width).toBeGreaterThanOrEqual(44);
+  expect(await link.evaluate(a=>{
+    const r=a.getBoundingClientRect(),q=a.parentElement.querySelector('q');
+    return !!q&&document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)?.closest('a')===a&&
+      ![...q.getClientRects()].some(s=>s.top<r.bottom-1&&s.bottom>r.top+1&&s.left<r.right&&s.right>r.left);
+  })).toBe(true);
+ }
+ await expect(proof).not.toContainText(/预印本|正文|Preprint|PMC/);
+ expect(await proof.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('an uncertain abstract and a confirmed publication record cannot be grouped',async({page})=>{
+ const quote=first.quote;
+ const proof=await showCriteria(page,[
+  {label:'Methods',citations:[{quote,recordDoi:'10.1234/work'}]},
+  {label:'Limits',forQuestion:true,citations:[{quote}]}
+ ]);
+ await expect(proof.locator('q')).toHaveCount(2);
+ await expect(proof.locator('a')).toHaveCount(1);
+ await expect(proof.locator('[data-question-evidence] a')).toHaveCount(0);
+});
+
 test('shared source evidence keeps both criteria, each original text and each link',async({page,isMobile})=>{
  if(isMobile)await page.setViewportSize({width:320,height:640});
  const proof=await showCriteria(page,[
@@ -173,6 +213,12 @@ test('shared source evidence keeps both criteria, each original text and each li
  await expect(group.locator('mark')).toHaveText([first.quote,second.quote]);
  const links=group.locator('dd a');
  await expect(links).toHaveCount(2);
+ if(isMobile){
+  for(const el of [proof.locator('summary'),links.first(),links.last()]){
+   await el.click({trial:true});
+   expect((await el.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  }
+ }
  await expect(links.first()).toHaveAttribute('href',first.sourceUrl);
  await expect(links.last()).toHaveAttribute('href',second.sourceUrl);
  await links.last().click({trial:true});

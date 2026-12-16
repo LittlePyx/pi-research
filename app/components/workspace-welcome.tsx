@@ -7,7 +7,7 @@ import {WorkspaceAccess} from './workspace-access';
 import {SpaceManagementList,type ManagedSpace} from './space-management-list';
 
 type Space={id:string;name:string;memberName:string;description:string;accent:string};
-export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,accessCheck,emptyGuest,retryList,retryAccess,retryLocal,onOwnerLost,onCreating,onCreated,deletedSpaces=[],onRestored,demo=false,returnHash=''}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;waiting?:'loading'|'failed';checkOwner?:()=>boolean;accessCheck?:'pending'|'failed'|'changed';emptyGuest?:boolean;retryList?:()=>void;retryAccess?:()=>void;retryLocal?:boolean;onOwnerLost?:()=>void;onCreating?:()=>void;onCreated:(space:Space,seeded?:boolean)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean;returnHash?:string}){
+export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,accessCheck,emptyGuest,retryList,retrySession,retryAccess,retryLocal,onOwnerLost,onCreating,onCreated,deletedSpaces=[],onRestored,demo=false,returnHash=''}:{locale:'zh'|'en';onLocale:(locale:'zh'|'en')=>void;session:WorkspaceSession|null;waiting?:'loading'|'failed';checkOwner?:()=>boolean;accessCheck?:'pending'|'failed'|'changed';emptyGuest?:boolean;retryList?:()=>void;retrySession?:()=>void;retryAccess?:()=>void;retryLocal?:boolean;onOwnerLost?:()=>void;onCreating?:()=>void;onCreated:(space:Space,seeded?:boolean)=>void;deletedSpaces?:ManagedSpace[];onRestored?:(space:ManagedSpace)=>void;demo?:boolean;returnHash?:string}){
  const zh=locale==='zh';
  const nameField=useRef<HTMLInputElement>(null), descriptionField=useRef<HTMLTextAreaElement>(null);
  const [hasName,setHasName]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -64,7 +64,11 @@ export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,acc
    </div></>}
   </header>
   <div className="pi-welcome-layout">
-   <WorkspaceLoadingHeading locale={locale} failed={waiting==="failed"} retryLocal={retryLocal ? retryAccess : undefined}
+   {waiting==="loading"&&<div id="pi-first-changed" role="alert" hidden suppressHydrationWarning>
+    <p>未能确认当前工作区。本页填写的内容已清除，未提交。</p>
+    <a href="/">重新核对工作区</a>
+   </div>}
+   <WorkspaceLoadingHeading locale={locale} failed={waiting==="failed"} retryLocal={retryLocal ? retryAccess : undefined} retrySession={waiting==='loading'?retrySession:undefined}
      preview={waiting==="loading"||showPreview ? previewLink : undefined}
      intro={waiting ? undefined : <><h1>{demo?(zh?'恢复演示空间':'Restore a demo space'):locked||returnHash?(zh?'回到你的研究':'Return to your research'):(zh?'开始你的研究':'Start your research')}</h1><p>{demo?(zh?'选择一个空间，继续体验。刷新后演示会重置。':'Choose a space to continue. The demo resets on reload.'):locked||returnHash?(zh?'用原账号恢复工作区后，可以继续打开这个链接。':'Recover your workspace with the original account to open this link.'):(zh?'从问题出发，找论文、查原文、记下判断。':'Find papers for your question, check the evidence and save your notes.')}</p></>}/>
    {/* The static bootstrap can reveal just these unbound fields. There is no

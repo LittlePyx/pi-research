@@ -1,7 +1,8 @@
 import {test,expect} from '@playwright/test';
+import {emptyBrowserSession} from './empty-browser.mjs';
 
 const entry=/\/index-[\w-]+\.js(?:\?.*)?$/;
-const guest={mode:'browser',signedIn:false,spaceCount:0,linked:false,differentWorkspace:false};
+
 const title=p=>p.getByRole('textbox',{name:'空间名称',exact:true});
 const subject=p=>p.getByRole('textbox',{name:/研究方向/});
 const retry=p=>p.getByRole('heading',{name:'工作区未能载入'});
@@ -18,7 +19,7 @@ async function firstFailure(page,scenario,beforeResume){
     const req=r.request(),path=new URL(req.url()).pathname;
     if(path==='/api/workspace-session'&&req.method()==='POST'&&req.postDataJSON().action==='initialize'){
       observed.checks++;
-      return r.fulfill({json:guest});
+      return r.fulfill({json:emptyBrowserSession(req)});
     }
     if(path==='/api/spaces'&&req.method()==='GET'){
       observed.lists++;

@@ -1,4 +1,5 @@
 import {test, expect} from "@playwright/test";
+import {emptyBrowserSession} from './empty-browser.mjs';
 
 const runtime = /\/rolldown-runtime-[\w-]+\.js$/;
 const framework = /\/framework-[\w-]+\.js$/;
@@ -40,7 +41,7 @@ async function hold(page, {failure=false, session=fresh, second=false, target="/
     events.push([r.method(),path]);
     if (path==="/api/workspace-session" && r.method()==="POST" && r.postDataJSON().action==="initialize") {
       state.checks++;
-      return route.fulfill({json:session});
+      return route.fulfill({json:session===fresh?emptyBrowserSession(r):session});
     }
     if (path==="/api/spaces" && r.method()==="GET") {
       state.lists++;

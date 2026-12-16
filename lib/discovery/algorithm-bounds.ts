@@ -49,6 +49,26 @@ function passBound(s:string, document:string) {
     passResult.test(document) && !space.test(document);
 }
 
+// This is only a review-order distinction. A pass bound says nothing
+// about an additional space result or a pass-space tradeoff. Protect
+// either, including explicit limits expressed in bits or words.
+export function reportsPassesOnly(title:string, abstract:string) {
+  const heading=clean(title),text=clean(abstract);
+  if(!/\b(?:pass complexity|multi-pass)\b/iu.test(heading)||!maximum.test(text)||
+     tradeOff.test(heading+" "+text)||either.test(text)||space.test(text)||spaceResult.test(text))return false;
+  const resource=/\b(?:bits?|bytes?|words?|space|memory|storage)\b|空间|内存/iu;
+  if(resource.test(heading))return false;
+  const rows=text.split(/(?<=[.!?])\s+/u);
+  // The initial definition of semi-streaming can state an upper
+  // budget. Never discard a resource constraint in a result.
+  if(rows.some((s,i)=>resource.test(s)&&!(i===0&&/^A semi-streaming algorithm\b/iu.test(s)&&
+       /\busing \$?O\([^.;]{1,55}\)\$? space\.$/u.test(s)&&
+       !/\b(?:bound\w*|lower|requires?|prove\w*|show\w*|bits?|words?|storage|memory|optimal\w*)\b|[ΩΘ]/iu.test(s))))return false;
+  return rows.some(s=>passResult.test(s)&&maximum.test(s)&&
+    /\bwe (?:prove|establish|show|demonstrate)\b/iu.test(s)&&!mentionsPrior.test(s)&&!notClaimed.test(s)&&
+    !/\b(?:conditional|might|may|could|would|conjectur\w*|assum\w*|never|if|not(?! only))\b/iu.test(s));
+}
+
 export function boundConflict(document:string, claim:string, citations:string[]) {
   if (!citations.length || !claim || !/matchings?|bounds?|limits?|匹配|[上下][界限]/iu.test(claim)) return false;
   const target = clean(claim);

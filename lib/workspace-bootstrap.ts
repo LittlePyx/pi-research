@@ -39,7 +39,7 @@ export const workspaceBootstrap = `(() => {
   // touch still ends on its original node, possibly outside the document.
   addEventListener('touchstart', start => {
     const node = start.target;
-    const retry = node?.closest?.('#pi-bootstrap-retry, .pi-welcome-card .pi-list-delayed button');
+    const retry = node?.closest?.('#pi-bootstrap-retry, #pi-session-retry, .pi-welcome-card .pi-list-delayed button');
     if (!retry || start.touches.length !== 1) return;
     const cleanup = new AbortController();
     const options = {once:true, signal:cleanup.signal};
@@ -179,7 +179,8 @@ export const workspaceBootstrap = `(() => {
       };
       const canResume = () => {
         if (stopped) return false;
-        if (window.__piLeaving() || !button.isConnected || button.dataset.ready) stop();
+        if (window.__piLeaving() || !button.isConnected || button.dataset.ready ||
+            document.getElementById('pi-first-changed')?.hidden === false) stop();
         else if (editing()) { stop(); manual(); }
         else return !document.hidden && navigator.onLine;
         return false;

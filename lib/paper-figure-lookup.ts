@@ -24,6 +24,9 @@ export function paperFigureIdentity(paper:{doi:string|null;url:string;canonicalI
  return {doi,knownPreprint,editorial};
 }
 
+// A complete miss is useful across the list-to-detail transition only.
+// Keep failures with explicit recovery deadlines on their existing path.
+const recentMissMs=20_000;
 const figures=new Map<string,{until:number;result:PaperFigureResult;gallery:boolean;retried:boolean}>();
 const activeLookups=requestLocal(()=>new Map<string,{result:Promise<PaperFigureResult>;gallery:boolean}>());
 export const unavailableFigure:PaperFigureResult={status:'unavailable',figure:null};
@@ -335,6 +338,7 @@ async function durableFigureLookup(db:FigureDatabase,key:string,retry:boolean,lo
     const result=JSON.parse(stored.result_json) as PaperFigureResult;
     if(result.figure||result.pdf&&Array.isArray(result.alternatePdfs))return result;
     const remaining=stored.expires_at-Date.now();
+    if(result.status==='unavailable'&&!result.pdf&&!result.retryAfterMs&&remaining>0&&remaining<=recentMissMs)return result;
     if(!result.pdf&&result.retryAfterMs&&remaining>0&&remaining<=result.retryAfterMs)
      return {...result,retryAfterMs:remaining};
     if(result.pdf)previousPdf=result;
@@ -345,13 +349,16 @@ async function durableFigureLookup(db:FigureDatabase,key:string,retry:boolean,lo
  const result=previousPdf&&!fresh.figure&&!fresh.pdf?previousPdf:fresh;
  if(result.pdf&&!result.alternatePdfs)result.alternatePdfs=[];
  const json=JSON.stringify(result);
+ const temporary=!result.figure&&!result.pdf;
+ const ttl=temporary&&result.retryAfterMs ? result.retryAfterMs :
+  temporary&&result.status==='unavailable' ? recentMissMs : 7*24*3600_000;
  if(json.length<=48_000){
   try{
    await db.prepare(`INSERT INTO paper_figure_resolutions (lookup_key,result_json,expires_at) VALUES (?,?,?)
     ON CONFLICT(lookup_key) DO UPDATE SET result_json=excluded.result_json,expires_at=excluded.expires_at
     WHERE ? OR expires_at<=? OR (json_extract(result_json,'$.figure.url') IS NULL AND
       (json_extract(result_json,'$.pdf.url') IS NULL OR json_extract(excluded.result_json,'$.pdf.url') IS NOT NULL))`)
-    .bind(lookupKey,json,Date.now()+(!result.figure&&!result.pdf&&result.retryAfterMs?result.retryAfterMs:7*24*3600_000),result.figure?1:0,Date.now()).run();
+    .bind(lookupKey,json,Date.now()+ttl,result.figure?1:0,Date.now()).run();
   }catch{ /* Figure lookup does not depend on recording the outcome. */ }
  }
  return result;
@@ -366,7 +373,10 @@ export function lookupFigures(db:FigureDatabase,doi:string|null,knownPreprint:Fi
  if(pending){pending.gallery||=gallery;return pending.result}
  const canRetry=retry&&!cached?.retried;
  // Give the gallery and a deliberate retry one chance each during a short failure cooldown.
- const retryable=cached&&(cached.result.status==='unavailable'||cached.result.status==='source_only'&&!cached.result.pdf);
+  const retryable=cached && (
+  cached.result.status==='unavailable' && Boolean(cached.result.retryAfterMs) ||
+  cached.result.status==='source_only' && !cached.result.pdf
+ );
  if(cached&&!canRetry&&(!retryable||!gallery||cached.gallery))return cached.result;
  const lookup={gallery,result:durableFigureLookup(db,key,retry||Boolean(gallery&&retryable&&!cached?.gallery),()=>findFigures(db,doi,knownPreprint,title,authors,paperUrl,open))};
  lookup.result=lookup.result.then(result=>{
@@ -374,7 +384,7 @@ export function lookupFigures(db:FigureDatabase,doi:string|null,knownPreprint:Fi
   const recent=figures.get(key);
   if(recent&&recent!==entry&&recent.until>Date.now()&&!result.figure&&(recent.result.figure||!result.pdf&&recent.result.pdf))return recent.result;
   if(figures.size>=128)figures.delete(figures.keys().next().value!);
-  const ttl=result.retryAfterMs||(result.figure||result.pdf||result.status==='no_figure'?3_600_000:20_000);
+  const ttl=result.retryAfterMs||(result.figure||result.pdf||result.status==='no_figure'?3_600_000:recentMissMs);
   figures.set(key,{result,gallery:lookup.gallery||Boolean(cached?.gallery),retried:retry||Boolean(cached?.retried),until:Date.now()+ttl});
   return result;
  }).finally(()=>inFlight.delete(key));

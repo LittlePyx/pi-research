@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import {MAX_FIGURE_PDF_PAGES,hasThirdPartyFigureCredit,type PaperFigure,type PaperFigurePdf} from './paper-figure';
+import {MAX_FIGURE_PDF_PAGES,figurePdfRevision,hasThirdPartyFigureCredit,type PaperFigure,type PaperFigurePdf} from './paper-figure';
 import {workspaceFetch} from './workspace-request';
 import {PDF_CROP_BYTES,PDF_THUMBNAIL_BYTES} from './paper-thumbnail';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -143,6 +143,10 @@ function boundedCropPng(original:HTMLCanvasElement) {
   }
 }
 
+export class FigurePdfChanged extends Error {
+  constructor(readonly pdf?:PaperFigurePdf){super('PDF catalogue changed')}
+}
+
 export class FigurePdfRetry extends Error {
   readonly retryAfterMs:number;
   constructor(response:Response){
@@ -153,19 +157,30 @@ export class FigurePdfRetry extends Error {
   }
 }
 
-export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:AbortSignal,onPage?:(label:string,page:number)=>void,onRead?:()=>void):Promise<PaperFigure|null>{
+export async function cropPaperPdf(endpoint:string,source:PaperFigurePdf,signal:AbortSignal,onPage?:(label:string,page:number)=>void,onRead?:()=>void,refresh=false):Promise<PaperFigure|null>{
   signal.throwIfAborted();
-  const cacheKey=JSON.stringify([endpoint,source.url,source.sourceUrl,source.credit,source.version,source.license,source.figures]);
-  const cached=recoveredFigures.get(cacheKey);
+  // Keep a relative path so this GET still participates in the current
+  // workspace check. Always select the edition, including the first one.
+  const request=new URL(endpoint,location.origin);
+  request.searchParams.set('pdfSource',source.url);
+  request.searchParams.set('pdfRevision',await figurePdfRevision(source));
+  const cacheKey=request.pathname+request.search;
+  signal.throwIfAborted();
+  const cached=!refresh&&recoveredFigures.get(cacheKey);
   if(cached)return cached;
   const persistent=await openFigureCache(cacheKey).catch(()=>null);
-  if(persistent){
+  if(persistent&&!refresh){
     const response=await persistent.cache.match(persistent.url).catch(()=>undefined);
     const saved=await response?.json().catch(()=>null) as PaperFigure|undefined;
     signal.throwIfAborted();
     if(saved?.method==='pdf_crop'&&saved.url?.startsWith('data:image/png;base64,')&&saved.url.length<=1_000_000)return saved;
   }
-  const response=await workspaceFetch(endpoint,{signal});
+  const response=await workspaceFetch(cacheKey,{signal,cache:refresh?'reload':'default'});
+  if(response.status===404){
+    const info=await response.json().catch(()=>null) as {code?:string;pdf?:PaperFigurePdf}|null;
+    if(info?.code==='source_changed'&&info.pdf)throw new FigurePdfChanged(info.pdf);
+    return null;
+  }
   if(response.status===408||response.status===425||response.status===429||response.status>=500)throw new FigurePdfRetry(response);
   if(!response.ok||!response.headers.get('content-type')?.startsWith('application/pdf'))return null;
   const data=await response.arrayBuffer();
@@ -313,6 +328,7 @@ export async function persistPaperPdfCrop(endpoint:string,source:PaperFigurePdf,
   url.searchParams.set('label',figure.label);
   url.searchParams.set('page',page);
   url.searchParams.set('pdfSource',source.url);
+  url.searchParams.set('pdfRevision',await figurePdfRevision(source));
   url.searchParams.set('thumbBytes',String(thumbnail.size));
   const body=new Blob([thumbnail,original],{type:'application/octet-stream'});
   const headers={'Content-Type':'application/octet-stream','X-Figure-Caption':encodeURIComponent(Array.from(figure.caption||'').slice(0,450).join(''))};
@@ -320,6 +336,10 @@ export async function persistPaperPdfCrop(endpoint:string,source:PaperFigurePdf,
     signal.throwIfAborted();
     const response=await workspaceFetch(url,{method:'POST',signal,headers,body}).catch(()=>null);
     if(response?.status===204)return true;
+    if(response?.status===409){
+      const info=await response.json().catch(()=>null) as {code?:string}|null;
+      if(info?.code==='source_changed')throw new FigurePdfChanged();
+    }
     if(response&&response.status<500&&![408,425,429].includes(response.status))break;
     if(!attempt)await new Promise(resolve=>setTimeout(resolve,800));
   }

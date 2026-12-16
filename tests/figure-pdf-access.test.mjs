@@ -28,14 +28,53 @@ function fixture(t,fetch) {
    run:async()=>({meta:stmt.run(...args)}),
  }}}}};
  const ctx={module:{exports:{}},exports:{},URL,URLSearchParams,Response,TextDecoder,TextEncoder,AbortSignal,crypto,Uint8Array,setTimeout,clearTimeout,fetch,db,
-   verified:{pdf:{url:journal},alternatePdfs:[{url:alternate}]}};
+   verified:{pdf:{url:journal,version:'published',credit:'Journal owner',figures:[]},alternatePdfs:[{url:alternate}]}};
  vm.runInNewContext(code.outputFiles[0].text,ctx);
- const get=(source,spaceId='s')=>ctx.module.exports.GET(new Request('https://site/api/paper-figure?'+new URLSearchParams({
-   spaceId,paperId:'p',pdf:'1',...(source?{pdfSource:source}:{})
+ const get=(source,spaceId='s',revision)=>ctx.module.exports.GET(new Request('https://site/api/paper-figure?'+new URLSearchParams({
+   spaceId,paperId:'p',pdf:'1',...(source?{pdfSource:source}:{}),...(revision?{pdfRevision:revision}:{})
  })));
  return {get,sqlite};
 }
 const pdf=()=>new Response('%PDF-1.7 fixture',{headers:{'Content-Type':'application/pdf'}});
+
+test('a changed PDF edition is refused even when its URL stays identical',async t=>{
+ const calls=[];
+ const {get}=fixture(t,async url=>{calls.push(url);return pdf()});
+ const stale='f'.repeat(64);
+ const changed=await get(journal,'s',stale);
+ assert.equal(changed.status,404);
+ assert.match(changed.headers.get('cache-control'),/private, no-store/);
+ const {code,pdf:current}=await changed.json();
+ assert.equal(code,'source_changed');
+ assert.equal(current.credit,'Journal owner');
+ assert.equal(current.url,journal);
+ assert.deepEqual(calls,[]);
+ const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([
+  current.url,current.sourceUrl,current.version,current.credit,current.license,current.figures.map(f=>[f.label,f.caption])
+ ])));
+ const actual=Buffer.from(hash).toString('hex');
+ assert.equal((await get(journal,'s',actual)).status,200);
+ assert.deepEqual(calls,[journal]);
+});
+
+test('an expired PDF identity never downloads or labels the replacement silently',async t=>{
+ const calls=[];
+ const {get}=fixture(t,async url=>{calls.push(url);return pdf()});
+ const wrong='https://arxiv.org/pdf/1706.02501';
+ const missing=await get(wrong);
+ assert.equal(missing.status,404);
+ assert.match(missing.headers.get('cache-control'),/private, no-store/);
+ const data=await missing.json();
+ assert.equal(data.code,'source_changed');
+ assert.equal(data.pdf.url,journal);
+ assert.ok(!JSON.stringify(data).includes(wrong));
+ const other=await get(wrong,'other');
+ assert.equal(other.status,404);
+ assert.ok(!(await other.text()).includes(journal));
+ assert.deepEqual(calls,[]);
+ assert.equal((await get(data.pdf.url)).status,200);
+ assert.deepEqual(calls,[journal]);
+});
 
 test('a busy publisher cannot block the separately verified arXiv copy or trigger early retries',async t=>{
  const calls=[];

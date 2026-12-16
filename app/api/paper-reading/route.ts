@@ -66,7 +66,7 @@ async function readingResponse(db: ReturnType<typeof getDatabase>, spaceId: stri
     .catch(()=>undefined);
   if(registered&&!abstractPreprintUrl)recovery=null;
   const readingSummary = selectReadingExcerpt(paper, abstractPreprintUrl || (registered?"":recoveredUrl), claims.results);
-  const criteria=await readingSelectionCriteria(paper,abstractPreprintUrl);
+  const criteria=await readingSelectionCriteria(registered&&!abstractPreprintUrl?{...paper,source:undefined}:paper,abstractPreprintUrl);
   const gap=readingGap(paper);
   const {impactZh,impactEn,decisionZh,decisionEn}=paper;
   const guidance=criteria.some(c=>c.forQuestion) && (impactZh||impactEn||decisionZh||decisionEn)

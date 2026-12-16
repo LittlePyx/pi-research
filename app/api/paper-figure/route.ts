@@ -2,7 +2,7 @@ import {publisherPdfHost} from '../../../lib/registered-publication-pdf';
 import {archivePdfHost} from '../../../lib/alternate-figure-sources';
 import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
 import {ExternalSourceCooldownError,fetchExternalSource,retryAfterMilliseconds} from '../../../lib/external-source-throttle';
-import {MAX_FIGURE_PDF_PAGES,pdfFigureLabel,hasThirdPartyFigureCredit,figureArxivId,selectPaperFigures} from '../../../lib/paper-figure';
+import {MAX_FIGURE_PDF_PAGES,figurePdfRevision,pdfFigureLabel,hasThirdPartyFigureCredit,figureArxivId,selectPaperFigures} from '../../../lib/paper-figure';
 import {guideOriginals} from '../../../lib/route-guide-figures';
 import {lookupFigures,paperFigureIdentity,readCachedPaperFigureCatalog} from '../../../lib/paper-figure-lookup';
 import {PDF_CROP_BYTES,PDF_THUMBNAIL_BYTES,pdfCropKey,readPaperThumbnailMetadata,savedPaperCover} from '../../../lib/paper-thumbnail';
@@ -109,7 +109,14 @@ export async function GET(request:Request) {
  if(pdfRequest){
   const requested=params.get('pdfSource');
   const pdf=requested?[result.pdf,...result.alternatePdfs||[]].find(item=>item?.url===requested):result.pdf;
-  if(!pdf)return Response.json({error:'No verified reusable PDF'},{status:404});
+  if(!pdf||params.has('pdfRevision')&&params.get('pdfRevision')!==await figurePdfRevision(pdf)){
+   // Never serve a different edition under the requested label. Offer
+   // the current verified catalogue entry for a separate, explicit GET.
+   const replacement=pdf||result.pdf;
+   if(requested&&replacement)return Response.json({code:'source_changed',pdf:replacement},
+    {status:404,headers:{'Cache-Control':'private, no-store'}});
+   return pdfError(404,'unverified_source');
+  }
   try{return await serveFigurePdf(db,pdf.url)}catch(error){
    if(error instanceof ExternalSourceCooldownError)return pdfError(429,'source_busy',error.retryAfterSeconds);
    return pdfError(502,'download_failed',2);
@@ -173,12 +180,14 @@ export async function POST(request:Request) {
  const {doi,knownPreprint}=paperFigureIdentity(paper);
  const result=await lookupFigures(db,doi,knownPreprint,paper.title,paper.authors,paper.url,params.has('gallery'),false,params.get('tier')==='open');
  const pdf=[result.pdf,...result.alternatePdfs||[]].find(item=>item?.url===params.get('pdfSource'));
+ if(!pdf||params.has('pdfRevision')&&params.get('pdfRevision')!==await figurePdfRevision(pdf))
+  return Response.json({code:'source_changed'},{status:409,headers:{'Cache-Control':'private, no-store'}});
  let extracted='';
  try{extracted=decodeURIComponent(request.headers.get('X-Figure-Caption')||'').trim().slice(0,800)}catch{return new Response(null,{status:400})}
  if(hasThirdPartyFigureCredit(extracted))return new Response(null,{status:409});
  const catalogCaption=pdf?.figures.find(item=>item.label===label)?.caption;
  const caption=catalogCaption||(!pdf?.figures.length?extracted:'');
- if(!pdf||pdf.url!==params.get('pdfSource')||!caption&&(pdf.figures.length||label!=='1'))return new Response(null,{status:409});
+ if(!caption&&(pdf.figures.length||label!=='1'))return new Response(null,{status:409});
  const metadata=JSON.stringify({label,caption:caption||'',credit:pdf.credit,version:pdf.version,method:'pdf_crop',license:pdf.license,
   sourceUrl:(pdf.sourceUrl||pdf.url)+'#page='+page});
  const insert=(key:string,image:Uint8Array)=>db.prepare(`INSERT INTO paper_thumbnails(paper_key,state,metadata_json,image) VALUES(?,'ready',?,?)

@@ -1,3 +1,5 @@
+import { reportsPassesOnly } from "./algorithm-bounds.ts";
+import { reviewableAbstract } from "./abstract-audit.ts";
 import { requestsUniformEstimate, statedEstimator } from "./robust-estimator.ts";
 import { answersBoundRequest } from "./bound-answers.ts";
 import { boundEvidenceRequest, requiredScopeClauses } from "./scope-language.ts";
@@ -36,6 +38,10 @@ const indirect=/\b(?:prior|previous|earlier|cited|cites?|known|conjectur\w*|purp
 export function screeningResult(scope:string,queries:string[]){
   const focus=queries.length===1&&topic(scope,queries[0]);
   if(!focus)return;
+  return locateStatement(scope,focus);
+}
+
+function locateStatement(scope:string,focus:Topic) {
   const target=boundEvidenceRequest(requiredScopeClauses(scope),scope).focus;
   return (abstract:string)=>{
     const rows=abstract.split(/(?<=[.!?])\s+(?=[A-Z])/u).map(s=>s.trim()).filter(s=>s.length>=8);
@@ -45,5 +51,32 @@ export function screeningResult(scope:string,queries:string[]){
     const context=rows.filter(s=>!indirect.test(s)&&/\bwe (?:study|consider|analy[sz]e|investigate|initiate)\b/iu.test(s));
     return rows.find(row=>row.length<=260&&authored.test(row)&&!indirect.test(row)&&
       answersBoundRequest(abstract,target,row,row,context));
+  };
+}
+
+// Re-check the same citable sentence when the shortlist competes for
+// deep review. A missing term alone never makes a selected paper expendable.
+export function explicitReviewContrast(scope:string,query:string) {
+  if (!/\b(?:matching|posteriori)\b|最大匹配|后验/iu.test(scope))return;
+  const focus=topic(scope,query);
+  if(!focus)return;
+  const locate=locateStatement(scope,focus);
+  return ({title,abstractText}:{title:string;abstractText:string})=>{
+    if(!reviewableAbstract(abstractText)||/[?？]/u.test(title))return;
+    const text=title+" "+abstractText;
+    if(locate(abstractText))return "requested";
+    if(focus==="matching"){
+      if(reportsPassesOnly(title,abstractText))return "indirect";
+      // An explicit cut objective without a matching problem is a
+      // different target even if it has a strong streaming lower bound.
+      const cut=/\b(?:max(?:imum)?[- ](?:di)?cut|maximum directed cut)\b/iu;
+      if(cut.test(title)&&cut.test(abstractText)&&/\bstream(?:ing|s)?\b/iu.test(text)&&
+          !/\bmatch(?:ing|ings|ed|es)?\b|匹配/iu.test(text))return "indirect";
+    } else if (/\bconvection[- ]diffusion\b/iu.test(text)&&
+        /\b(?:numerical experiments?|numerical simulations?|benchmarks?)\b/iu.test(abstractText)&&
+        /\b(?:accuracy|errors?|improv\w*|performance)\b/iu.test(abstractText)&&
+        !/\b(?:posteriori|estimat\w*|bounds?|uniform\w*|robust\w*|independent|reliab\w*|guarantee\w*|[Pp][eé]clet|viscosity|theorems?|proofs?)\b|后验|估计|鲁棒/iu.test(text)){
+      return "indirect";
+    }
   };
 }

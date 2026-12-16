@@ -21,10 +21,10 @@ function fixture(t) {
   });
   const decode=value=>{decoded.push(value);return value};
   const list=grace=>read.readWorkspaceList(decode,controller.signal,fn=>shown.push(fn),grace);
-  const init=()=>read.readWorkspaceInitialization('same-visitor',decode,controller.signal);
+  const init=slow=>read.readWorkspaceInitialization('same-visitor',decode,controller.signal,false,undefined,slow);
   const other=()=>read.readSavedJson('/api/monitor',decode,controller.signal,true);
   const tick=async ms=>{t.mock.timers.tick(ms);await settle()};
-  return {nav,...env,pending,shown,controller,decoded,list,init,other,tick};
+  return {read,decode,nav,...env,pending,shown,controller,decoded,list,init,other,tick};
 }
 for(const kind of ['list','init']) test('only the first unanswered '+kind+' on a responsive foreground page retries sooner',async t=>{
   const h=fixture(t),result=h[kind](),first=h.pending[0];
@@ -50,8 +50,8 @@ for(const kind of ['list','init']) test('only the first unanswered '+kind+' on a
   assert.equal(h.pending.length,2);
 });
 
-test('manual retry is single use and shares the automatic budget',async t=>{
-  const h=fixture(t),result=h.list();
+for(const kind of ['init','list'])test(kind+' manual retry is single use and shares the automatic budget',async t=>{
+  const h=fixture(t),result=kind==='init'?h.init(fn=>h.shown.push(fn)):h.list();
   await h.tick(3999);
   assert.equal(h.shown.length,0);
   await h.tick(1);
@@ -71,8 +71,8 @@ test('manual retry is single use and shares the automatic budget',async t=>{
   assert.equal(h.pending.length,2);
 });
 
-test('a received header withdraws the shortcut even if the body is still arriving',async t=>{
-  const h=fixture(t),body=Promise.withResolvers(),result=h.list();
+for(const kind of ['init','list'])test(kind+' headers withdraw the shortcut even if the body is still arriving',async t=>{
+  const h=fixture(t),body=Promise.withResolvers(),result=kind==='init'?h.init(fn=>h.shown.push(fn)):h.list();
   await h.tick(4000);
   h.pending[0].resolve({ok:true,json:()=>body.promise});
   await settle();
@@ -139,6 +139,73 @@ function firstVisit(t,h,spent,adopt=true) {
   t.after(()=>{if(original)Object.defineProperty(globalThis,"window",original);else delete globalThis.window});
   return side;
 }
+
+test('a retry or delayed response cannot reuse another browser identity',async t=>{
+  const h=fixture(t);
+  let current=true;
+  const guard=()=>current;
+  const init=()=>h.read.readWorkspaceInitialization('same-visitor',h.decode,h.controller.signal,false,undefined,undefined,guard);
+  const retry=assert.rejects(init(),h.read.WorkspaceDraftChanged);
+  h.pending[0].resolve({ok:false,status:503});
+  await settle();
+  current=false;
+  await h.tick(500);
+  assert.equal(h.pending.length,1,'never send an outdated browser ID');
+  await retry;
+  current=true;
+  const late=assert.rejects(init(),h.read.WorkspaceDraftChanged);
+  current=false;
+  h.pending[1].resolve(ok('stale'));
+  await late;
+  assert.deepEqual(h.decoded,[]);
+});
+
+for(const age of [2400,4800])test('the manual retry accounts for '+age+'ms already spent on the adopted request',async t=>{
+  const h=fixture(t),initial=firstVisit(t,h,age);
+  const result=h.init(fn=>h.shown.push(fn));
+  assert.deepEqual(h.shown,[]);
+  if(age<4000){
+    await h.tick(3999-age);
+    assert.deepEqual(h.shown,[]);
+  }
+  await h.tick(age<4000?1:0);
+  assert.equal(typeof h.shown[0],'function');
+  h.shown[0]();h.shown[0]();
+  await settle();
+  assert.equal(initial.signal.aborted,true);
+  await h.tick(499);
+  assert.equal(h.pending.length,0);
+  await h.tick(1);
+  assert.equal(h.pending.length,1);
+  initial.resolve(ok('discard'));
+  h.pending[0].resolve(ok('current'));
+  assert.equal(await result,'current');
+  assert.deepEqual(h.decoded,['current']);
+  assert.deepEqual(h.shown.slice(1),[undefined]);
+});
+
+test('a new request gets its own four seconds even after a rejected handoff',async t=>{
+  const h=fixture(t);
+  firstVisit(t,h,9300,false);
+  const result=h.init(fn=>h.shown.push(fn));
+  await h.tick(3999);
+  assert.deepEqual(h.shown,[]);
+  await h.tick(1);
+  assert.equal(typeof h.shown[0],'function');
+  h.pending[0].resolve(ok('current'));
+  assert.equal(await result,'current');
+});
+
+test('late hydration never flashes a manual retry for headers already available',async t=>{
+  const h=fixture(t),initial=firstVisit(t,h,4900),body=Promise.withResolvers();
+  initial.resolve({ok:true,json:()=>body.promise});
+  const result=h.init(fn=>h.shown.push(fn));
+  await settle();
+  await h.tick(5000);
+  assert.deepEqual(h.shown,[]);
+  body.resolve('current');
+  assert.equal(await result,'current');
+});
 
 test('hydration counts time spent waiting for the very same first response only once',async t=>{
   const h=fixture(t),initial=firstVisit(t,h,4800),result=h.init();

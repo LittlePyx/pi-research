@@ -1,5 +1,5 @@
 import { requiredScopeClauses } from "./scope-language.ts";
-import { compactResultScope as compact, onlyResultTerms as only } from "./explicit-results.ts";
+import { explicitReviewContrast, compactResultScope as compact, onlyResultTerms as only } from "./explicit-results.ts";
 
 // A second preference is limited to a direct contrast within one search.
 // These labels allocate review time only. They never create evidence,
@@ -91,9 +91,9 @@ function stabilityReport(title: string, body: string, rows: string[]) {
 
 export function reportedResultForReview(scope: string, queries: string[]) {
   if (!scope.trim() || scope.length > 460 || queries.length !== 1 || queries[0].length > 160) return;
-  if (!dwell.test(scope) && !forest.test(scope)) return;
-  const topic = contrast(scope,queries[0]);
-  if (!topic) return;
+  const topic = dwell.test(scope) || forest.test(scope) ? contrast(scope,queries[0]) : undefined;
+  const explicit = !topic && explicitReviewContrast(scope,queries[0]);
+  if (!topic && !explicit) return;
   const assess = topic === "distance" ? distanceReport : stabilityReport;
   return (paper: {title:string; abstractText:string}) => {
     const title = paper.title.replace(/[$]/gu,"");
@@ -101,6 +101,7 @@ export function reportedResultForReview(scope: string, queries: string[]) {
     if (!title.trim() || !body.trim() || /\b(?:erratum|correction|retract\w*|withdraw\w*|review|comment on|survey of)\b/iu.test(title) ||
         disownsResult.test(body) ||
         /\b(?:withdraw\w*|retract\w*|incorrect|unsupported|invalid(?:ated)?|ruled out|we (?:do not|cannot)|do(?:es)? not (?:hold|apply|prove|imply|establish)|not (?:a |our )?(?:measurement|sufficient|valid|established|confirmed|supported|reliable|substantiated|statistically significant))\b/iu.test(body)) return;
+    if (explicit) return explicit(paper);
     const rows = body.split(/(?<=[.!?])\s+(?=[A-Z])/u).map(s=>s.trim()).filter(Boolean);
     return assess(title,body,rows);
   };

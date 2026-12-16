@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {emptyBrowserSession} from './empty-browser.mjs';
 
 const identity='empty-guest-browser-after-refresh';
 const guest={mode:'browser',signedIn:false,linked:false,spaceCount:0,differentWorkspace:false};
@@ -13,7 +14,7 @@ test('refresh before creating a first space allows local typing only after ident
   await page.route('**/api/workspace-session',async r=>{
     checks.push(r.request().postDataJSON());
     if (checks.length===2) await access.promise;
-    await r.fulfill({json:guest});
+    await r.fulfill({json:emptyBrowserSession(r.request())});
   });
   await page.route('**/api/spaces',async r=>{
     if (r.request().method()!=='GET') {
@@ -71,7 +72,7 @@ for (const step of ['identity','typing','submit','new space']) test('an empty br
   await page.route('**/api/workspace-session',async r=>{
     checks++;
     await access.promise;
-    await r.fulfill({json:guest});
+    await r.fulfill({json:emptyBrowserSession(r.request())});
   });
   await page.route('**/api/spaces',async r=>{
     if(r.request().method()!=='GET'){writes++;return r.abort();}

@@ -2547,7 +2547,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const [savingPreferences, setSavingPreferences] = useState(false);
   const feedbackSaving = useRef(false);
   const [feedbackBusy, setFeedbackBusy] = useState(false);
-  const [feedbackReceipt, setFeedbackReceipt] = useState<{spaceId:string;title:string;effect:string;paper:MonitorPaper;kind:"save"|"relevant"|"not_relevant";error?:string} | null>(null);
+  const [feedbackReceipt, setFeedbackReceipt] = useState<{spaceId:string;title:string;effect:string;paper:MonitorPaper;kind:"save"|"relevant"|"not_relevant";withdrawal?:{reasonCode:string|null;note:string};error?:string} | null>(null);
   const [feedbackPrompt, setFeedbackPrompt] = useState<{ paper: MonitorPaper; kind: "relevant" | "not_relevant" } | null>(null);
   const [feedbackNote, setFeedbackNote] = useState("");
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>("all");
@@ -4492,12 +4492,11 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     navigate(target);
   };
 
-  const saveFeedback = (paper: MonitorPaper, kind: "save" | "relevant" | "not_relevant" | "later", reasonCode?: string, note = "", forcedValue?: boolean) => {
+  const saveFeedback = (paper: MonitorPaper, kind: "save" | "relevant" | "not_relevant" | "later", reasonCode?: string, note = "", forcedValue?: boolean, withdrawal?: {reasonCode:string|null;note:string}) => {
     const spaceId = activeSpace.id;
     const key = spaceId + ":" + paper.id;
     const currentSaved = saved[key] ?? paper.saved;
     const value = forcedValue ?? (kind === "save" ? !currentSaved : true);
-    const nextState=kind==='later'&&value?'snoozed':paperUserStateView({...paper,readingStatus:reasonCode==='duplicate_known'?'mastered':paper.readingStatus,saved:kind==='not_relevant'&&value?false:kind==='save'?value:currentSaved,feedback:kind==='relevant'||kind==='not_relevant'?(value?kind:null):paper.feedback,snoozedUntil:null});
     if (feedbackSaving.current) return;
     feedbackSaving.current = true;
     setFeedbackBusy(true);
@@ -4507,27 +4506,44 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         const response = await fetch("/api/feedback", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ spaceId, paperId: paper.id, kind, value, reasonCode, note }),
+          body: JSON.stringify({ spaceId, paperId: paper.id, kind, value, reasonCode, note, withdrawal }),
         });
-        const result = await response.json().catch(() => ({})) as {
+        const result = await response.json() as {
+          ok?: boolean;
+          code?: string;
+          paperState?: Pick<MonitorPaper, "readingStatus" | "feedback" | "snoozedUntil"> & { saved: number | boolean };
           effect?: { zh?: string; en?: string };
           routeEvidence?: FeedbackRouteEvidence | null;
         };
-        if (!response.ok) throw new Error("feedback save failed");
+        const conflict = response.status === 409 && result.code === "feedback_changed" && !!result.paperState;
+        if (!conflict && (!response.ok || result.ok !== true)) throw new Error("feedback save failed");
         if (paperNetworkSpaceRef.current !== spaceId) return;
         setLibraryRevision(n=>n+1);
-        if (kind === "save") setSaved((current) => ({ ...current, [key]: value }));
-        if (kind === "not_relevant" && value) setSaved((current) => ({ ...current, [key]: false }));
-        const updatePaper = (item: MonitorPaper): MonitorPaper => item.id !== paper.id ? item : {
-            ...item,
-            userState: nextState,
-            readingStatus: reasonCode === "duplicate_known" ? "mastered" : item.readingStatus,
-            saved: kind === "not_relevant" && value ? false : kind === "save" ? value : item.saved,
-            feedback: kind === "relevant" || kind === "not_relevant" ? (value ? kind : null) : item.feedback,
-            snoozedUntil: kind === "later" && value ? new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString() : null,
+        // Older tabs can receive a different current decision when they withdraw.
+        const confirmed = result.paperState;
+        const bookmark = confirmed ? !!confirmed.saved
+          : kind === "not_relevant" && value ? false : kind === "save" ? value : currentSaved;
+        if (confirmed || kind === "save" || (kind === "not_relevant" && value)) {
+          setSaved(current => ({ ...current, [key]: bookmark }));
+        }
+        const updatePaper = (item: MonitorPaper): MonitorPaper => {
+          if (item.id !== paper.id) return item;
+          const updated = {
+            ...item, saved: bookmark,
+            readingStatus: reasonCode === "duplicate_known" && value ? "mastered" as const : item.readingStatus,
+            feedback: confirmed ? confirmed.feedback : kind === "relevant" || kind === "not_relevant" ? (value ? kind : null) : item.feedback,
+            snoozedUntil: confirmed ? confirmed.snoozedUntil : kind === "later" && value
+              ? new Date(Date.now() + 3 * 86_400_000).toISOString() : kind === "later" || value ? null : item.snoozedUntil,
           };
-        const taskUpdate=updatePaper(paper);
-        taskBriefState.patchPaper(paper.id,{feedback:taskUpdate.feedback,saved:taskUpdate.saved,readingStatus:taskUpdate.readingStatus,snoozed:nextState==='snoozed'});
+          return { ...updated, userState: paperUserStateView(updated) };
+        };
+        const taskUpdate = updatePaper(paper);
+        const nextState = taskUpdate.userState;
+        taskBriefState.patchPaper(paper.id,{
+          feedback:taskUpdate.feedback, saved:taskUpdate.saved,
+          ...(value && reasonCode === "duplicate_known" ? {readingStatus:taskUpdate.readingStatus} : {}),
+          snoozed:!!taskUpdate.snoozedUntil && Date.parse(taskUpdate.snoozedUntil)>Date.now(),
+        });
         setSelectedMonitorPaper(current => current ? updatePaper(current) : current);
         setMonitor((current) => {
           if (!current) return current;
@@ -4540,10 +4556,14 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
           };
         });
         setFeedbackPrompt(null); setFeedbackNote("");
-        setToast(feedbackEffectCopy(kind, value, reasonCode, locale));
-        const authoritativeEffect = locale === "zh" ? result.effect?.zh : result.effect?.en;
-        if (authoritativeEffect) setToast(authoritativeEffect);
-        setFeedbackReceipt(value && kind !== "later" ? {spaceId,title:paper.title,paper:{...paper,saved:kind === "not_relevant" ? false : kind === "save" ? value : paper.saved,feedback:kind === "relevant" || kind === "not_relevant" ? kind : paper.feedback},kind,effect:authoritativeEffect || feedbackEffectCopy(kind,value,reasonCode,locale)} : null);
+        const message = conflict
+          ? (locale === "zh" ? "这篇论文的判断已更新，已保留最新判断。" : "The feedback changed. Your newer decision is still saved.")
+          : (locale === "zh" ? result.effect?.zh : result.effect?.en) || feedbackEffectCopy(kind, value, reasonCode, locale);
+        setToast(message);
+        setFeedbackReceipt(value && kind !== "later" ? {
+          spaceId, title:paper.title, paper:taskUpdate, kind, effect:message,
+          withdrawal:kind === "save" ? undefined : {reasonCode:reasonCode || null, note:note.trim().slice(0,500)},
+        } : null);
         if (result.routeEvidence?.changed) {
           const refreshedMap = await readResearchMapState(spaceId).catch(() => null);
           if (refreshedMap && paperNetworkSpaceRef.current === spaceId) {
@@ -4609,7 +4629,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   };
 
   const returnPaperToInbox = (paper: MonitorPaper) => {
-    const kind = paper.userState === "dismissed" ? "not_relevant" : paper.feedback === "relevant" ? "relevant" : "save";
+    const kind = paper.feedback === "not_relevant" || paper.feedback === "relevant" ? paper.feedback : "save";
+    if (kind === "save" && !paper.saved) return;
     saveFeedback(paper, kind, undefined, "", false);
   };
 
@@ -5702,6 +5723,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const preprintDateOnly = dateDescribesPreprint(selectedMonitorPaper);
   const journalLabel = !preprintDateOnly && !/\b(?:proceedings|workshop|conference|symposium|congress)\b/iu.test(selectedMonitorPaper?.venue||"");
   const repositoryDoi = primaryTechRxivDoi(selectedMonitorPaper);
+  const selectedSnoozed = Date.parse(selectedMonitorPaper?.snoozedUntil || "") > Date.now();
   const paperSourceUrl = repositoryDoi ? "https://doi.org/" + repositoryDoi
     : selectedMonitorPaper?.journalDoi ? "https://doi.org/" + selectedMonitorPaper.journalDoi
     : originalFullText ? originalFullText
@@ -6831,6 +6853,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
             onLater={(paper) => saveFeedback(paper, "later")}
             onNotRelevant={(paper) => requestPaperDecision(paper, "not_relevant")}
             onReturnInbox={returnPaperToInbox}
+            onCancelSnooze={paper=>saveFeedback(paper,"later",undefined,"",false)}
             onShare={demo ? undefined : sharePaperSnapshot}
             onLoadMore={() => setLibraryVisibleCount((count) => count + 60)}
           />
@@ -6898,7 +6921,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
               const focus = step.guidanceStatus === "grounded" && step.resources.some(resource => learningResourcePaperId(resource) === selectedMonitorPaper.id) ? (locale === "zh" ? step.readFocusZh : step.readFocusEn) : "";
               return <aside className="pi-paper-study-context"><span>{activeLearningState.path.target} / <MathText inline>{locale === "zh" ? step.titleZh : step.titleEn}</MathText></span>{focus && <p><strong>{locale === "zh" ? "本次阅读重点：" : "Reading focus: "}</strong><MathText inline>{focus}</MathText></p>}<button type="button" onClick={() => navigate("learn")}>{locale === "zh" ? "返回学习阶段" : "Return to stage"} →</button></aside>;
             })()}
-            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions">{paperSourceUrl ? <a className="v2-original-link" href={paperSourceUrl} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{repositoryDoi ? (locale === "zh" ? "预印本 · DOI" : "Preprint · DOI") : selectedMonitorPaper.journalDoi ? (journalLabel ? (locale === "zh" ? "期刊原文 · DOI" : "Journal · DOI") : (locale === "zh" ? "正式版 · DOI" : "Published · DOI")) : t.openOriginal}</a> : <span className="pi-no-source">{locale==="zh" ? "暂无原文链接" : "Source link unavailable"}</span>}{selectedMonitorPaper.preprintUrl && selectedMonitorPaper.preprintUrl !== paperSourceUrl && <a className="pi-preprint-link" href={selectedMonitorPaper.preprintUrl} target="_blank" rel="noreferrer" aria-label={preprintLabel === "arXiv" ? (locale === "zh" ? "arXiv 预印本" : "arXiv preprint") : preprintLabel}>{preprintLabel}</a>}<button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions" key={selectedMonitorPaper.id} {...paperActions.details}><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div className="pi-action-list">{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => { paperActions.close(true); returnPaperToInbox(selectedMonitorPaper); }}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "relevant"); }}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => { paperActions.close(true); saveFeedback(selectedMonitorPaper, "later"); }}>◷ {t.readLater}</button><button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "not_relevant"); }}>× {t.notRelevant}</button>{!demo&&<button type="button" onClick={() => { paperActions.close(true); sharePaperSnapshot(selectedMonitorPaper); }}>{t.sharePaper}</button>}</div></details></div></div>
+            <div className="pi-paper-toolbar"><PaperPanelNavigation locale={locale} value={paperPanel} onChange={changePaperPanel}/><div className="v2-paper-primary-actions">{paperSourceUrl ? <a className="v2-original-link" href={paperSourceUrl} target="_blank" rel="noreferrer" onClick={() => recordPaperEngagement(selectedMonitorPaper, "original_click", { context: "paper_detail" })}>{repositoryDoi ? (locale === "zh" ? "预印本 · DOI" : "Preprint · DOI") : selectedMonitorPaper.journalDoi ? (journalLabel ? (locale === "zh" ? "期刊原文 · DOI" : "Journal · DOI") : (locale === "zh" ? "正式版 · DOI" : "Published · DOI")) : t.openOriginal}</a> : <span className="pi-no-source">{locale==="zh" ? "暂无原文链接" : "Source link unavailable"}</span>}{selectedMonitorPaper.preprintUrl && selectedMonitorPaper.preprintUrl !== paperSourceUrl && <a className="pi-preprint-link" href={selectedMonitorPaper.preprintUrl} target="_blank" rel="noreferrer" aria-label={preprintLabel === "arXiv" ? (locale === "zh" ? "arXiv 预印本" : "arXiv preprint") : preprintLabel}>{preprintLabel}</a>}<button type="button" className="pi-paper-bookmark" aria-label={t.save} aria-pressed={Boolean(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved)} title={(saved[activeSpace.id + ":" + selectedMonitorPaper.id] ?? selectedMonitorPaper.saved) ? (locale === "zh" ? "取消收藏" : "Remove bookmark") : t.save} disabled={feedbackBusy} onClick={() => saveFeedback(selectedMonitorPaper, "save")}><InterfaceIcon name="bookmark" /></button><details className="v2-paper-more-actions" key={selectedMonitorPaper.id} {...paperActions.details}><summary aria-label={locale === "zh" ? "更多操作" : "More actions"} title={locale === "zh" ? "更多操作" : "More actions"}><InterfaceIcon name="more" /></summary><div className="pi-action-list">{selectedMonitorPaper.feedback && <button disabled={feedbackBusy} type="button" onClick={() => { paperActions.close(true); returnPaperToInbox(selectedMonitorPaper); }}>{locale === "zh" ? "撤回相关性判断" : "Withdraw relevance feedback"}</button>}<button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "relevant"); }}>{locale === "zh" ? "标记与我相关" : "Mark relevant to me"}</button><button type="button" onClick={() => { paperActions.close(true); saveFeedback(selectedMonitorPaper, "later", undefined, "", !selectedSnoozed); }}>◷ {selectedSnoozed ? (locale==="zh"?"取消推迟":"Cancel snooze") : t.readLater}</button><button type="button" onClick={() => { paperActions.close(true); requestPaperDecision(selectedMonitorPaper, "not_relevant"); }}>× {t.notRelevant}</button>{!demo&&<button type="button" onClick={() => { paperActions.close(true); sharePaperSnapshot(selectedMonitorPaper); }}>{t.sharePaper}</button>}</div></details></div></div>
             <div className="v2-paper-detail-grid">
               <div className="pi-paper-panel" hidden={paperPanel!=="reading"}>
                 {overviewParagraph && <section className="pi-paper-overview" aria-labelledby="pi-paper-overview-title">
@@ -7127,7 +7150,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       )}
 
       {mobileNav && <button className="v2-mobile-backdrop" type="button" aria-label={t.close} onClick={() => setMobileNav(false)} />}
-      {feedbackReceipt?.spaceId === activeSpace.id && <aside className="pi-feedback-receipt" role="status"><button className="pi-receipt-close" aria-label={locale === "zh" ? "关闭反馈回执" : "Close feedback receipt"} onClick={() => setFeedbackReceipt(null)}>×</button><strong>{locale === "zh" ? "反馈已记录" : "Feedback saved"}</strong><p><MathText>{feedbackReceipt.title}</MathText></p><small>{feedbackReceipt.effect}</small>{feedbackReceipt.error && <p role="alert">{feedbackReceipt.error}</p>}<div className="pi-receipt-actions">{nextReadingId && nextReadingId !== feedbackReceipt.paper.id && <button type="button" onClick={() => {setFeedbackReceipt(null);void openRoutePaper(nextReadingId,"today");}}>{locale === "zh" ? "继续下一篇推荐" : "Next recommended paper"} →</button>}<button disabled={feedbackBusy} onClick={() => saveFeedback(feedbackReceipt.paper, feedbackReceipt.kind, undefined, "", false)}>{feedbackBusy ? (locale === "zh" ? "保存中…" : "Saving…") : (locale === "zh" ? (feedbackReceipt.kind === "save" ? "撤销收藏" : "撤回判断") : "Withdraw feedback")}</button><button onClick={() => void openRecommendationMemory()}>{locale === "zh" ? "查看研究偏向" : "View research interests"} →</button></div></aside>}
+      {feedbackReceipt?.spaceId === activeSpace.id && <aside className="pi-feedback-receipt" role="status"><button className="pi-receipt-close" aria-label={locale === "zh" ? "关闭反馈回执" : "Close feedback receipt"} onClick={() => setFeedbackReceipt(null)}>×</button><strong>{locale === "zh" ? "反馈已记录" : "Feedback saved"}</strong><p><MathText>{feedbackReceipt.title}</MathText></p><small>{feedbackReceipt.effect}</small>{feedbackReceipt.error && <p role="alert">{feedbackReceipt.error}</p>}<div className="pi-receipt-actions">{nextReadingId && nextReadingId !== feedbackReceipt.paper.id && <button type="button" onClick={() => {setFeedbackReceipt(null);void openRoutePaper(nextReadingId,"today");}}>{locale === "zh" ? "继续下一篇推荐" : "Next recommended paper"} →</button>}<button disabled={feedbackBusy} onClick={() => saveFeedback(feedbackReceipt.paper, feedbackReceipt.kind, undefined, "", false, feedbackReceipt.withdrawal)}>{feedbackBusy ? (locale === "zh" ? "保存中…" : "Saving…") : (locale === "zh" ? (feedbackReceipt.kind === "save" ? "撤销收藏" : "撤回判断") : "Withdraw feedback")}</button><button onClick={() => void openRecommendationMemory()}>{locale === "zh" ? "查看研究偏向" : "View research interests"} →</button></div></aside>}
       {toast && !feedbackReceipt && <aside className="v2-toast" data-tone={typeof toast === "string" ? "info" : toast.tone}>
         {typeof toast !== "string" && <InterfaceIcon name={toast.tone === "error" ? "warning" : "check"} />}
         <span role={typeof toast !== "string" && toast.tone === "error" ? "alert" : "status"}>{typeof toast === "string" ? toast : toast.message}</span>

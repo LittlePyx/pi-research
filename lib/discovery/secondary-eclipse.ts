@@ -24,6 +24,22 @@ const unrelated=/\b(?:uncertainty|noise|precision|scatter|error|sensitivity|dura
 const own=/\b(?:we (?:also )?(?:find|found|detect(?:ed)?|report(?:ed)?|measure[ds]?|determine[d]?|derive[d]?|obtain(?:ed)?|place[d]?|set)|our (?:measurements?|observations?|data)|measurements? of .{1,50} yield)\b|(?:我们|本文|本研究).{0,32}(?:测得|得到|获得|给出)/iu;
 const quantity=/\b(?:eclipse depth|(?:a|the) depth (?:of|for)|depth of (?:the )?secondary eclipse)\b|次食深度|次食食深/iu;
 const amplitude=/(?:^|[\s=(<≤]|为)\d+(?:\.\d+)?(?:\s*(?:±|\+\/?-)\s*\d+(?:\.\d+)?)?\s*(?:%|ppm\b|percent\b|per cent\b|parts? per million\b)/iu;
+// Words naming an instrument, an eclipse and a band do not establish that
+// a study actually used that combination. This check also applies when
+// those words have been split from the measured depth by a reviewer.
+const observationLead=/^(?:we (?:present|report|obtained|collected|performed|observed|used)\b|我们(?:使用|用|报告|观测|获得|进行了))/iu;
+const ambiguousSetup=/\b(?:propos\w*|reviews?|discuss\w*|models?|rejected|discarded|contaminated|ideali[sz]ed|unrelated|no|need for|lack of)\b|提议|提案|综述|模型|无关|舍弃|缺少|缺乏/iu;
+const mixedSource=/\b(?:kepler|cheops|space[- ]borne|optical|primary transit|reference star|(?:different|second|other) (?:star|planet)|its companion)\b|光学波段|可见光|参照星|参考星|另一[颗个]/iu;
+const censored=/(?:[<>≤≥≲≳]|\\(?:lt|gt|[lg]eq?)(?![a-z]))\s*\d|\b(?:lower[- ](?:limit|bound)|less than|greater than|more than|at most|at least|below|above|maximum possible)\b|下限|下界|至多|至少|小于|大于|低于|高于|不超过|不足|不高于|不低于/iu;
+const ruledOut=/\b(?:no (?:evidence|support|sign)|inconsistent with|exclude[ds]?|rule[ds]? out|reject(?:ed|s)?)\b|没有证据|不支持|排除|否定/iu;
+const weakDetection=/\b(?:the |its |our )?(?:detection )?significance (?:falls|drops|is|was) below (?:the |our )?(?:threshold|detection limit)\b|显著性低于(?:检出|检测)?阈值/iu;
+const disputed=/\b(?:signal|depth|detection|measurement|results?|detected eclipse)\b(?!(?:\s+\w+){0,2}\s+(?:offset|time|timing|eccentricity|phase)\b)[^.!?。]{0,72}\b(?:not significant|false (?:alarm|positive)|disappear\w*|consistent with zero|instrumental (?:effect|origin)|caused by|retracted|in fact a primary transit)\b|\b(?:rule[ds]? out|disprove[ds]?|reject(?:ed|s)?) (?:this|the|our) (?:signal|detection|measurement|result|depth)\b|(?:信号|次食|测量|结果|检出|探测|深度).{0,20}(?:与零相容|不显著|假阳性|误报|伪信号|消失)/iu;
+const absentData=/\bwe (?:have|obtained|collected) no (?:data|measurements|observations)\b|未获得观测数据/iu;
+function observedSetup(source:string,context:string) {
+  return observationLead.test(source) && observationLead.test(context) &&
+    secondary.test(source) && target(source) && method.test(source) &&
+    ![speculative,wrongSource,mixedSource,ambiguousSetup,unrelated].some(re=>re.test(context));
+}
 function result(s:string) {
   // A non-detection may still establish an explicitly reported upper
   // limit. Keep every other qualification, including simulated data.
@@ -31,18 +47,31 @@ function result(s:string) {
     .replace(/\bwe did not detect (?:its|the) secondary eclipse,? but (?=(?:set|place|report) (?:an? )?upper limit)/iu,"we ")
     .replace(/未检出(?=.{0,14}次食,但给出次食深度上限)/u,"");
   const where=quantity.exec(s);
-  if (!where || !own.test(s)) return false;
+  if (!where || !own.test(s) || ruledOut.test(s) || (!upper.test(s) && censored.test(s))) return false;
   // A number before the depth must itself be the reported limit or
   // depth. Do not borrow a percentage from an unrelated signal.
   const before=s.slice(0,where.index),after=s.slice(where.index);
   const bound=/(?:%|ppm|percent|per cent) (?:upper (?:limit|bound) )?(?:on (?:the |a )?(?:secondary )?)?$/iu;
   return (amplitude.test(after) || amplitude.test(before) && bound.test(before)) &&
-    ![speculative,unrelated,wrongSource].some(re=>re.test(s));
+    ![speculative,unrelated,wrongSource,mixedSource,ambiguousSetup].some(re=>re.test(s));
 }
 const method=/\b(?:from the ground|photometr\w*|observations?|measurements?|data|light curves?)\b|测光|光变曲线|光度|观测/iu;
-export function secondaryDepthEvidence(scope:string,abstract:string,[main,...support]:Passage[]) {
+export function secondaryDepthEvidence(scope:string,abstract:string,[main,...support]:Passage[]):boolean {
   const quote=fold(main.quote),row=fold(main.row),article=fold(abstract);
-  if (!result(quote)||!result(row)||retracted.test(row)||retracted.test(article)||simulationSource.test(article)) return false;
+  if (!result(quote) || !result(row) || retracted.test(row) ||
+      [retracted,disputed,weakDetection,absentData,simulationSource].some(re=>re.test(article))) return false;
+  // The same two sentences may be submitted as one excerpt. Keep
+  // sentence boundaries: a cited proposal cannot supply the apparatus
+  // for a value in the next sentence. Do not cut off the context of
+  // an incomplete quote or join statements across source units.
+  const pieces=quote.split(/(?<=[。！？])\s*|(?<=[.!?])\s+/u);
+  if (pieces.length>1) {
+    if (main.body || pieces.length!==2 || quote!==row || !article.includes(quote)) return false;
+    const [setup,depth]=pieces;
+    return secondaryDepthEvidence(scope,abstract,[
+      {quote:depth,row:depth,body:false},{quote:setup,row:setup,body:false},
+    ]);
+  }
   const allowLimit=upper.test(scope)||/\blimits?\b/iu.test(scope);
   const either=/\bor (?:an? |the )?(?:observational |empirical )?(?:upper[- ])?(?:limits?|bounds?)\b|\bor (?:measured |a )?(?:depths?|measurements?|detections?)\b|或(?:者)?(?:给出|观测)?(?:上限|上界)|(?:上限|上界)或(?:者)?(?:实测|测量|检出|次食深度)/iu.test(scope);
   if (upper.test(quote) ? !allowLimit : allowLimit&&!either) return false;
@@ -57,8 +86,7 @@ export function secondaryDepthEvidence(scope:string,abstract:string,[main,...sup
     const source=fold(c.quote),context=fold(c.row),at=article.indexOf(source);
     return at>=0 && at===article.lastIndexOf(source) && at+source.length<=end &&
       /^[\s.。]*$/u.test(article.slice(at+source.length,end)) &&
-      secondary.test(source) && target(source) && method.test(source) &&
-      !speculative.test(context) && !wrongSource.test(context);
+      observedSetup(source,context);
   });
 }
 
@@ -72,6 +100,21 @@ function detects(part:string) {
   });
 }
 
+// When an audit lists the two source sentences in reading order, preserve
+// both verbatim but lead with the measured result. Do this only for an
+// unambiguous adjacent pair that passes the full result-first check.
+export function setupPrecedesDepth(scope:string,abstract:string,passages:Passage[]) {
+  if (passages.length!==2) return false;
+  const [setup,measurement]=passages;
+  if (passages.some(p=>p.body || fold(p.row)!==fold(p.quote) ||
+      !/[.。]$/u.test(p.quote) || /[.。]\s+\S/u.test(p.quote))) return false;
+  const source=fold(setup.quote);
+  if (depth.test(source) || upper.test(source) || amplitude.test(source) ||
+      !observationLead.test(source)) return false;
+  return !secondaryDepthEvidence(scope,abstract,[measurement]) &&
+    secondaryDepthEvidence(scope,abstract,[measurement,setup]);
+}
+
 // Check the wording actually shown to a reader, including both translations.
 // A depth and a limit with identical digits do not mean the same thing.
 export function eclipseClaimConflict(claim:string,citations:string[]) {
@@ -80,8 +123,11 @@ export function eclipseClaimConflict(claim:string,citations:string[]) {
   if (/\b(?:detected|detect|detection of) (?:an? |the |its )?secondary[- ]eclipse\b|(?:探测到|检出)了?(?:该行星的)?次食/iu.test(s) &&
       !/\b(?:no|not|non[- ]detection|could|may|might|would)\b|没有|未检出|未能/iu.test(s) &&
       !citations.some(detects)) return true;
-  if (!depth.test(s)) return false;
-  if (!amplitude.test(s) || !/\b(?:reports?|report(?:ed|ing)|measur\w*|dete\w*|limits?|bounds?|obtain\w*)\b|\bdepth (?:of|is|was)\b|测[量得]|给出|报告|上限|检出|深度[为是]/iu.test(s)) return false;
+  if (!depth.test(s) || !amplitude.test(s)) return false;
+  // An unchanged number is not enough. Ruling out a depth or putting
+  // an inequality around it no longer states the measured value.
+  if (ruledOut.test(s) || (!upper.test(s) && censored.test(s))) return true;
+  if (!/\b(?:reports?|report(?:ed|ing)|measur\w*|dete\w*|limits?|bounds?|obtain\w*)\b|\bdepth (?:of|is|was)\b|测[量得]|给出|报告|上限|检出|深度[为是]/iu.test(s)) return false;
   return !citations.some(part=>{
     const evidence=fold(part);
     return result(evidence) && upper.test(s)===upper.test(evidence);

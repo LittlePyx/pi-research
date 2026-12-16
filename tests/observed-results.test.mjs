@@ -46,6 +46,85 @@ test("a depth in the next sentence needs its adjacent observational context in t
   assert.ok(!matches(planet,article,depth,"A different observation."));
   assert.ok(!matches(planet,site+" We now discuss a different star. "+depth,depth,site));
 });
+test("a setup quoted before the result needs the same two complete adjacent sentences",()=>{
+  const article=site+" "+depth;
+  const units=sources(article);
+  const [a,b]=[site,depth].map(quote=>({evidenceId:units[0].id,quote}));
+  for(const q of [planet,"找系外行星次食深度的实测值。要求地面近红外观测。"]) {
+    const audit=(first,second)=>evidenceCriteria(q,true).map((_,i)=>({
+      criterion:i+1,verdict:"supported",...first,additionalEvidence:[second],
+    }));
+    const direct=checkScopeEvidence(q,audit(b,a),units,"",true);
+    assert.equal(direct.passed,true);
+    assert.equal(direct.checks[0].quote,depth);
+    const reversed=audit(a,b);
+    assert.deepEqual(checkScopeEvidence(q,reversed,units,"",true),direct);
+    assert.equal(reversed[0].quote,site);
+  }
+  const other="We observed a different star.";
+  assert.ok(!matches(planet,site+" "+other+" "+depth,site,depth));
+  assert.ok(!matches(planet,article+" "+article,site,depth));
+  assert.ok(!matches(planet,article,site,depth.slice(0,-1)));
+  assert.ok(!matches(planet,article,site.slice(3),depth));
+  assert.ok(!matches(planet,article+" "+other,site,depth,other));
+  assert.ok(!matches(planet,article+" This detection remains tentative.",site,depth));
+  const limitDepth=depth.replace("detect its thermal emission with an eclipse depth of","place an upper limit on its eclipse depth of");
+  assert.ok(!matches(planet,site+" "+limitDepth,site,limitDepth));
+  for(const bad of ["We simulated","We propose","Earlier work reports"])
+    assert.ok(!matches(planet,article.replace("We present",bad),site.replace("We present",bad),depth));
+});
+test("a proposal, review or unrelated measurement cannot provide an observed band",()=>{
+  const sites = [
+    site.replace("present","propose"),site.replace("present","review"),
+    site.replace("We present","A survey presents"),site.replace("present","seek"),
+    site.replace("present","present a proposal for"),site.replace("present","report no"),
+    site.replace("present","present a model of"),site.replace("present","present discarded"),
+    site.replace("ground-based K-band","ground-based optical and space-borne K-band"),
+    site.replace("ground-based K-band","ground-based K-band and CHEOPS"),
+    site.replace("K-band","K-band records of a primary transit and optical"),
+  ];
+  for(const line of sites) for(const q of [planet,"找系外行星次食深度的实测值。要求地面近红外观测。"]){
+    const text=line+" "+depth;
+    assert.ok(!matches(q,text,depth,line),line);
+    assert.ok(!matches(q,text,line,depth),line);
+    assert.ok(!matches(q,text),line);
+  }
+  const denied="We have no data. "+site+" "+depth;
+  assert.ok(!matches(planet,denied,depth,site));
+});
+test("a censored value, comparison object or subsequent reversal is not a measured depth",()=>{
+  for(const s of [
+    "We find its eclipse depth ≤ 350 ppm.","We find its eclipse depth below 350 ppm.",
+    "We place a lower limit on its eclipse depth of 350 ppm.",
+    "We detect its signal with an eclipse depth of 350 ppm using Kepler.",
+    "We measure its eclipse depth in a reference star at 350 ppm.",
+    "We measure its eclipse depth at 350 ppm in the optical band.",
+    "We rule out its eclipse depth of 350 ppm, which we reported earlier.",
+    "We find no evidence for its eclipse depth of 350 ppm.",
+    "We find its eclipse depth of 350 ppm is excluded.",
+  ]) {
+    assert.ok(!matches(planet,site+" "+s,s,site),s);
+    assert.ok(!matches(planet,site+" "+s,site,s),s);
+    assert.ok(!matches(planet,site+" "+s),s);
+  }
+  for(const end of [
+    "This detection is not significant.","The detection is a false positive.",
+    "The signal disappears with better reduction.","This detection is consistent with zero.",
+    "The inferred depth is an instrumental effect.","We rule out this measurement.",
+    "These results have been retracted.","该次食信号与零相容。",
+    "The significance drops below the threshold.",
+  ]) {
+    const text=[site,depth,end].join(" ");
+    assert.ok(!matches(planet,text,depth,site),end);
+    assert.ok(!matches(planet,text,site,depth),end);
+    assert.ok(!matches(planet,measured+" "+end,measured),end);
+  }
+  const separate="We also set an upper limit of 2% on the orbital modulation.";
+  assert.ok(matches(planet,site+" "+depth+" "+separate,depth,site));
+  assert.ok(matches(planet,site+" "+depth));
+  assert.ok(matches(planet,site+" "+depth+" The eclipse timing offset is consistent with zero.",depth,site));
+  assert.ok(matches(planet,measured+" The upper limit on the eccentricity is 0.009.",measured));
+});
 test("tie the band, instrument and depth to the same measurement across question clauses",()=>{
   for(const q of [planet,"找系外行星次食深度的实测值。要求地面近红外观测。"]) {
     assert.ok(matches(q,measured));
@@ -70,6 +149,30 @@ test("a limit and a measurement can have identical digits",()=>{
   assert.ok(!published(measured,measured,result,value.replace("320","230")));
 });
 
+test("both card translations retain the status of the cited depth, including inequalities",()=>{
+  const en="We measured the secondary eclipse depth at 320 ppm.";
+  const zh="我们测得次食深度为 320 ppm。";
+  for(const changed of [
+    "We measured the secondary eclipse depth below 320 ppm.",
+    "We measured the secondary eclipse depth ≤ 320 ppm.",
+    "We ruled out a secondary eclipse depth of 320 ppm.",
+    "We set a lower limit on the secondary eclipse depth of 320 ppm.",
+    "The secondary eclipse depth is at most 320 ppm.",
+  ]) {
+    assert.equal(published(measured,measured,changed,zh,zh),false,changed);
+    assert.equal(published(measured,measured,changed,zh,changed),false,changed);
+  }
+  for(const changed of [
+    "我们给出次食深度下限为 320 ppm。","我们测得次食深度不超过 320 ppm。",
+    "我们测得次食深度 ≤ 320 ppm。","该次食深度不足 320 ppm。",
+    "我们排除了次食深度为 320 ppm 的情形。","次食深度至多为 320 ppm。",
+  ]) {
+    assert.equal(published(measured,measured,en,changed),false,changed);
+    assert.equal(published(measured,measured,en,changed,changed),false,changed);
+  }
+  assert.ok(published(measured,measured,en,zh));
+  assert.ok(published(limit,limit,"We set an upper limit of 320 ppm on the secondary eclipse depth.","次食深度上限为 320 ppm。"));
+});
 test("parts per million convert exactly including an explicit error bar",()=>{
   const value="我们测得次食深度为 0.032%。";
   const result="We measured the secondary eclipse depth at 320 ppm.";
