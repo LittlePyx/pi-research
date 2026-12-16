@@ -1,8 +1,11 @@
 /// <reference types="vite/client" />
+import {entryDocument} from "../lib/entry-document";
 import { WorkspaceExitBoundary } from './components/workspace-exit-boundary';
 import type { Metadata } from "next";
 import { Geist } from "next/font/google";
 import baseStyle from "./base.css?inline";
+
+declare const __PI_FIRST_VISIT_SCRIPT__: string;
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -38,8 +41,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-CN">
-      <head><style data-pi-base="" dangerouslySetInnerHTML={{__html:baseStyle}}/></head>
+    <html lang="zh-CN" data-pi-rsc={process.env.__VINEXT_RSC_COMPATIBILITY_ID}>
+      <head>
+        {entryDocument().startInHead && <script dangerouslySetInnerHTML={{__html:__PI_FIRST_VISIT_SCRIPT__}}/>}
+        <style data-pi-base="" dangerouslySetInnerHTML={{__html:baseStyle}}/>
+      </head>
       <body
         className={`${geistSans.variable} antialiased`}
       >

@@ -35,7 +35,7 @@ function projectReadingCriteria(paper:ReviewSource,audit:CheckedScope,abstractPr
       const citations:ReadingCriterion["citations"]=[];
       for (const c of [check,...(check.additionalEvidence||[])].slice(0,5)) {
         const quote=c?.quote;
-        if (typeof quote!=="string" || quote.trim().length<8 || quote.length>260 || citations.some(v=>v.quote===quote)) continue;
+        if (typeof quote!=="string" || quote.trim().length<8 || quote.length>260) continue;
         const context=typeof c.context==="string" && c.context.length<=320 && c.context.includes(quote) &&
           (c.sourceUrl || abstract.includes(c.context))?c.context:undefined;
         const citation=context?{quote,context}:{quote};
@@ -47,7 +47,11 @@ function projectReadingCriteria(paper:ReviewSource,audit:CheckedScope,abstractPr
             citations.push({...citation,sourceUrl:c.sourceUrl});
         } else if (abstract.includes(quote)) citations.push(source?{...citation,sourceUrl:source}:citation);
       }
-      if (citations.length) results.push({label,citations});
+      // The same words may appear in the abstract and the paper or
+      // in different sections with different surrounding qualifications.
+      const distinct=citations.filter((c,i)=>citations.findIndex(other=>
+        other.sourceUrl===c.sourceUrl && other.quote===c.quote && other.context===c.context)===i);
+      if (distinct.length) results.push({label,citations:distinct});
     }
     return results;
   } catch { return []; }

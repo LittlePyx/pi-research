@@ -7,6 +7,8 @@ import {failedBootResource} from "./workspace-bootstrap.ts";
  */
 export const firstVisitScript = `(async () => {
   try {
+    // Only the plain root document can make a first-visit request.
+    if (location.pathname !== "/" || location.search || location.hash || window !== window.top) return;
     // Normally wait for the small runtime so a broken entry can recover
     // before allocating a visitor. A single late request need not block
     // access checks once every other startup module has arrived.
@@ -113,7 +115,8 @@ export const firstVisitScript = `(async () => {
     if (!waitingForRuntime && !await (probe || usable())) return;
     // If a different entry chunk is already known missing, let the guarded
     // reload run before creating any visitor ID or starting a session.
-    if (window.__piBootFailed || performance.getEntriesByType('resource').some(${failedBootResource})) return;
+    const broken = () => window.__piBootFailed || performance.getEntriesByType('resource').some(${failedBootResource});
+    if (broken()) return;
     const key = 'pi-anonymous-workspace';
     const stored = name => localStorage.getItem(name);
     // Only resume an intact browser/space pair. It may start the usual
@@ -123,17 +126,33 @@ export const firstVisitScript = `(async () => {
     const returning = !!(previous || space);
     if (returning && (waitingForRuntime || !/^[a-zA-Z0-9-]{20,64}$/.test(previous || '') ||
         !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(space || ''))) return;
-    // On a narrow link even the small runtime can finish before the
-    // document. Don't compete with it to check a returning visitor.
-    if (returning) {
-      const link = navigator.connection;
-      const nav = navigation();
-      if (link?.saveData || /^(?:slow-)?[23]g$/.test(link?.effectiveType || '') ||
-          (link?.downlink > 0 && link.downlink < 3.5) ||
-          nav?.responseEnd === 0 || document.readyState === 'loading') return;
-    }
     const unchanged = () => stored('pi-active-space') === space && !stored('pi-workspace-exit') &&
       !/(?:^|;\\s*)pi_workspace_(?:view|signed_out)=/.test(document.cookie);
+    // When parsing finishes after a usable runtime, recheck once then.
+    // Never contend with a streaming document or use an earlier identity.
+    if (returning) {
+      const limited = () => {
+        const link = navigator.connection;
+        return link?.saveData || /^(?:slow-)?[23]g$/.test(link?.effectiveType || '') ||
+          (link?.downlink > 0 && link.downlink < 3.5);
+      };
+      if (limited()) return;
+      if (document.readyState === 'loading') {
+        if (!unchanged() || document.hidden || location.hash || location.search || document.prerendering) return;
+        const parsed = await new Promise(resolve => {
+          const done = e => {
+            document.removeEventListener('readystatechange', done);
+            removeEventListener('pagehide', done);
+            resolve(e.type === 'readystatechange');
+          };
+          document.addEventListener('readystatechange', done);
+          addEventListener('pagehide', done);
+        });
+        if (!parsed || document.readyState === 'loading' || limited() || stored(key) !== previous ||
+            broken()) return;
+      }
+      if (navigation()?.responseEnd === 0) return;
+    }
     if (window !== window.top || location.pathname !== '/' || location.search || location.hash ||
         document.hidden || document.prerendering || !navigator.onLine || !unchanged() || window.__piStartupClaimed ||
         !navigator.cookieEnabled || !crypto.randomUUID || window.__piFirstVisit) return;

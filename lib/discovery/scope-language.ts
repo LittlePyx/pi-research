@@ -28,6 +28,23 @@ const qualifier=/^(?:(?:并且|同时|但是|但|并|请|且|再|先|也)|(?:and
 // to a single direction, never a threshold, waiver or mixed instruction.
 const boundOnly=/^(不要|排除|不考虑|不纳入|不接受)?(?:只|仅仅?)(?:(?:给出|给|证明|得到|提供|推导|报告|讨论|涉及|包含|有)了?)?\s*([上下])界(?:或(?:只|仅)?(?:讨论|研究)(?:其[它他])(?:图)?问题)?(?:的(?:论文|工作|文章|研究)?)?(不算(?:数|在内)?|不纳入|不考虑|不接受)?[.]?$/u;
 const englishOnly=/^(?:(?:an? )?(upper|lower)[- ]bounds? alone|(?:(?:papers?|studies|articles) (?:that |which )?)?only (?:(?:giv(?:e|ing)|report(?:ing)?|prov(?:e|ing)|provid(?:e|ing)|establish(?:ing)?) )?(?:an? )?(upper|lower)[- ]bounds?) (?:(?:do|does) not count|(?:is|are) (?:not (?:sufficient|enough)|insufficient))[.]?$/iu;
+// An exclusion can list other objects alongside the unwanted bound.
+// Accept a closed list of neighbouring topics, not arbitrary text after
+// "or": an alternative request, waiver or numeric cutoff must stay visible.
+const otherObject=/^(?:(?:results?|bounds?) (?:on|for) )?(?:(?:an? |the )?(?:other|unrelated|different|another) (?:graph |channel |matching )?(?:problems?|models?|channels?|resources?|settings?)|(?:adversarial|erasure|substitution|insertion|nonbinary) (?:codes?|channels?))$/iu;
+const qualifiedSide=/^(?:an? )?(upper|lower)[- ]bounds?( alone| by (?:itself|themselves))?(?: or |, )(.*?)( alone| by (?:itself|themselves))?$/iu;
+const nearOnly=/ (?:do(?:es)? not (?:count|suffice|answer the question)|(?:is|are) (?:not (?:sufficient|enough)|insufficient|(?:only |merely )?(?:adjacent|related(?: work)?)))[.]?$/iu;
+const otherObjectZh=/^(?:只|仅)?(?:(?:讨论|研究|涉及|针对|考虑)了?)?(?:其[他它]|别的|不同的?|无关的?)(?:图|匹配)?(?:问题|信道|模型|任务|场景)$|^(?:对抗|擦除|插入|替换|非二元)(?:删除)?(?:码|信道)$/u;
+function neighbouringBound(text:string){
+  if(text.length>210)return;
+  const zh=/^(?:只|仅仅?)(?:(?:给出|提供|证明|有)了?)?([上下])界(?:或(?:者)?|、)(.+?)(?:的(?:论文|工作)?)?(?:不算(?:数|在内)?|不纳入|不考虑|不接受|不够|只算相关)[.]?$/u.exec(text);
+  if(zh&&zh[2].split(/、|或(?:者)?/u).every(s=>otherObjectZh.test(s)))return zh[1]==="上"?"upper":"lower";
+  const tail=nearOnly.exec(text);
+  if(!tail)return;
+  const list=qualifiedSide.exec(text.slice(0,tail.index));
+  if(list&&(list[2]||list[4])&&list[3].split(/, (?:or )?| or /iu).every(s=>otherObject.test(s)))
+    return list[1].toLowerCase()==="upper"?"upper":"lower";
+}
 export function excludedBoundOnly(text:string) {
   const action=text.trim().replace(qualifier,"").trimStart();
   const zh=boundOnly.exec(action);
@@ -88,4 +105,19 @@ export function positiveResearchScope(scope:string) {
   // instruction even when a user listed exclusions before the main goal.
   return parts(scope).filter(c=>c.kind==="topic" || c.kind==="required")
     .map(c=>c.text.split(inlineExclusion)[0].trim()).filter(Boolean).join(" ");
+}
+
+// Discovery keeps its existing admission rules. During verification a
+// compound exclusion still needs its own direct, correctly directed result.
+export function boundEvidenceRequest(clauses:string[], scope:string) {
+  let mixed=false;
+  const excluded=clauses.map(text=>{
+    const side=excludedBoundOnly(text);
+    if(side)return side;
+    const other=neighbouringBound(text.trim().replace(qualifier,"").trimStart());
+    if(other)mixed=true;
+    return other;
+  });
+  const focus=mixed ? clauses.filter((_,i)=>!excluded[i]).map(positiveResearchScope).filter(Boolean).join(" ") : positiveResearchScope(scope);
+  return {focus,excluded};
 }

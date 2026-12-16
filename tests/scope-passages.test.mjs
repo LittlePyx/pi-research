@@ -288,3 +288,17 @@ test('explicit shared channel, rate and theorem outrank generic delivery discuss
   assert.deepEqual(source.units.map(u=>u.sourceUrl.split('#')[1]).sort(),['p2','p3','t1']);
   assert.deepEqual(parseScopeSources([source])[0].units,source.units);
 });
+test('the same quoted words in different sections do not erase the original links or qualifications',()=>{
+ const quote='a randomized block Krylov iteration';
+ const source=s=>({quote,evidenceId:'body:1',sourceUrl:documentUrl+'#'+s});
+ const left={...source('S1'),context:'Here we use '+quote+' with one block.'};
+ const right={...source('S2'),evidenceId:'body:2',context:'For comparison we use '+quote+' with two blocks.'};
+ const unchecked={...source('S3'),sourceUrl:'https://invalid.example/#S3'};
+ const audit={passed:true,criteria:['核对原文'],checks:[{criterion:1,quote,evidenceId:'a:1',
+   additionalEvidence:[left,right,{...left},unchecked]}]};
+ const record={...item,verificationStatus:'verified',verificationJson:JSON.stringify({scopeEvidence:audit})};
+ const [row]=readingCriteria(record);
+ assert.deepEqual(row.citations.map(c=>c.sourceUrl),[undefined,documentUrl+'#S1',documentUrl+'#S2']);
+ assert.deepEqual(row.citations.map(c=>c.context),[undefined,left.context,right.context]);
+ assert.deepEqual(readingCriteria({...record,verificationStatus:'degraded'}),[]);
+});

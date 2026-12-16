@@ -5,10 +5,11 @@ const emptyGuest={mode:"browser",signedIn:false,linked:false,differentWorkspace:
 
 // Stop the actual HTML stream twice. The access response can arrive before
 // either field, and the RSC payload can arrive much later than both fields.
-for(const scenario of ["empty","changed","locked","slow framework","late style","pending"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
+for(const scenario of ["empty","changed","locked","slow framework","late style","pending","return","return metered","return cleared"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
   const html=await (await page.request.get("/")).text();
   // Pause after the preview script but before the draft. An incomplete
   // welcome must not be mistaken for the fully interactive welcome.
+  const returning=scenario.startsWith("return");
   const pending=scenario==="pending";
   const first=pending ? html.indexOf('</script>',html.indexOf('id="pi-bootstrap-retry"'))+9
     : scenario==="late style" ? html.indexOf('<style data-pi-welcome')
@@ -16,7 +17,7 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
   const end=html.indexOf("</main>",first)+7;
   expect(first).toBeGreaterThan(html.indexOf("pi-anonymous-workspace"));
   expect(end).toBeGreaterThan(first);
-  const fields=Promise.withResolvers(),tail=Promise.withResolvers();
+  const fields=Promise.withResolvers(),tail=Promise.withResolvers(),entry=Promise.withResolvers();
   const slower=scenario==="slow framework";
   let visits=0,checks=0,lists=0,framework=0,modules=0;
   const faults=[];
@@ -36,10 +37,11 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
         const body=[];for await(const part of req)body.push(part);
         const payload=JSON.parse(Buffer.concat(body).toString());
         expect(payload.action).toBe("initialize");
+        if(returning)expect(payload.legacyWorkspaceId).toBe("local-previous-browser-id");
         checks++;
         if(pending)await tail.promise;
         res.writeHead(200,{"Content-Type":"application/json"});
-        res.end(JSON.stringify(scenario==="locked"?{...emptyGuest,mode:"locked"}:emptyGuest));
+        res.end(JSON.stringify(returning||scenario==="locked"?{...emptyGuest,mode:"locked"}:emptyGuest));
         return;
       }
       if(req.url==="/api/spaces"&&req.method==="GET"){
@@ -54,6 +56,7 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
       expect(url.pathname).not.toMatch(/^\/api\//);
       // Pause both the end of the document and another module. WebKit
       // can defer the runtime's load event until the document finishes.
+      if(returning&&url.pathname.includes("/index-"))await entry.promise;
       if(slower&&url.pathname.includes("/framework-")){framework++;await tail.promise}
       if(slower&&url.pathname.includes("/rolldown-runtime-")){
         modules++;
@@ -71,7 +74,49 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
   await new Promise(r=>server.listen(0,"127.0.0.1",r));
   const origin="http://127.0.0.1:"+server.address().port;
   try {
+    if(returning)await page.addInitScript(metered=>{
+      localStorage.setItem("pi-anonymous-workspace","local-previous-browser-id");
+      localStorage.setItem("pi-active-space","11111111-2222-4333-8444-555555555555");
+      Object.defineProperty(navigator,"connection",{value:{saveData:metered,effectiveType:"4g",downlink:10}});
+      window.accessAttempts=0;
+      const request=window.fetch;
+      window.fetch=function(input,...options){
+        const url=new URL(input instanceof Request?input.url:input,location.href);
+        if(url.pathname==="/api/workspace-session")window.accessAttempts++;
+        return request.call(this,input,...options);
+      };
+    },scenario==="return metered");
     await page.goto(origin,{waitUntil:"commit"});
+    if(returning){
+      // The runtime has arrived, but both the rest of the document and
+      // the main application are still pending. No early directory.
+      await expect.poll(()=>page.evaluate(()=>performance.getEntriesByType("resource").some(
+        r=>r.name.includes("/rolldown-runtime-")&&r.decodedBodySize>0))).toBe(true);
+      fields.resolve();
+      await page.locator("#pi-first-draft textarea").waitFor({state:"attached"});
+      expect(await page.evaluate(()=>document.readyState)).toBe("loading");
+      expect(checks).toBe(0);
+      if(scenario==="return cleared")await page.evaluate(()=>localStorage.removeItem("pi-active-space"));
+      tail.resolve();
+      await expect.poll(()=>page.evaluate(()=>document.readyState)).toBe("interactive");
+      if(scenario==="return"){
+        await expect.poll(()=>checks).toBe(1);
+        await expect.poll(()=>page.evaluate(()=>performance.getEntriesByName(location.origin+"/api/workspace-session").some(r=>r.responseEnd>0))).toBe(true);
+      } else {
+        // WebKit can suspend frames while a parser-inserted module is
+        // deliberately held. Stay past the runtime grace period instead.
+        await page.evaluate(()=>new Promise(r=>setTimeout(r,360)));
+        expect(checks).toBe(0);
+      }
+      expect(await page.evaluate(()=>({
+        attempts:window.accessAttempts,
+        state:document.readyState,
+        claimed:!!window.__piStartupClaimed,
+      }))).toEqual({attempts:scenario==="return"?1:0,state:"interactive",claimed:false});
+      await expect(page.getByRole("textbox")).toHaveCount(0);
+      expect({visits,lists,faults}).toEqual({visits:1,lists:0,faults:[]});
+      return;
+    }
     if(pending){
       await expect(page.locator(".pi-welcome-heading h1")).toBeVisible();
       const link=page.locator('.pi-welcome-links a[href="/demo/brief"]');
@@ -122,7 +167,7 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
     expect(await live.evaluate(n=>[n===window.firstField,n===document.activeElement,n.selectionStart,n.selectionEnd])).toEqual([true,true,1,3]);
     expect({visits,checks,lists,faults}).toEqual({visits:1,checks:1,lists:1,faults:[]});
   } finally {
-    fields.resolve();tail.resolve();
+    fields.resolve();tail.resolve();entry.resolve();
     server.closeAllConnections();server.close();
   }
 });

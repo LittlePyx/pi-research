@@ -143,6 +143,43 @@ test("an existing identity never gets an empty draft from the delayed runtime pa
   expect(state.lists).toBe(0);
 });
 
+test("a disconnected runtime is detected even when another deferred script holds its error event",async({page})=>{
+  const barrier=Promise.withResolvers();
+  let docs=0, blocked=0, scripts=0;
+  const checks=[],lists=[];
+  await page.route(url=>url.pathname==="/",async route=>{
+    if(!route.request().isNavigationRequest() || ++docs!==1)return route.continue();
+    const response=await route.fetch(), html=await response.text();
+    await route.fulfill({response,body:html.replace("<head>",'<head><script defer src="/ordering.js"></script>')});
+  });
+  await page.route("**/ordering.js",async route=>{
+    blocked++;
+    await barrier.promise;
+    await route.fulfill({contentType:"text/javascript",body:"/* released */"}).catch(()=>{});
+  });
+  await page.route(runtime,route=>++scripts===1?route.abort("connectionfailed"):route.continue());
+  page.on("request",req=>{
+    const path=new URL(req.url()).pathname;
+    if(path==="/api/workspace-session")checks.push(docs);
+    if(path==="/api/spaces")lists.push(docs);
+  });
+  try{
+    await page.goto("/",{waitUntil:"commit"});
+    await expect.poll(()=>blocked).toBe(1);
+    // Do not unblock script execution to get the error event. A retry
+    // needs a real failure signal from this request, never a timeout.
+    await expect.poll(()=>docs,{timeout:10000}).toBe(2);
+    await expect(input(page)).toBeVisible();
+    await input(page).fill("恢复后输入");
+    await expect(page.locator('#pi-create-space button[type="submit"]')).toBeEnabled();
+    await expect(input(page)).toHaveValue("恢复后输入");
+    expect(scripts).toBe(2);
+    expect(docs).toBe(2);
+    expect(checks).toEqual([2]);
+    expect(lists).toEqual([2]);
+  }finally{barrier.resolve()}
+});
+
 test("a failed runtime during the last companion's disconnect grace creates no visitor",async({page})=>{
   const start=new Date("2026-02-12T12:00:00Z");
   await page.clock.install({time:start});
@@ -205,41 +242,4 @@ test("the delayed runtime path still leaves recovery links alone",async({page})=
   await page.waitForLoadState("load");
   await expect(input(page)).toHaveCount(0);
   expect(state.lists).toBe(0);
-});
-
-test("a disconnected runtime is detected even when another deferred script holds its error event",async({page})=>{
-  const barrier=Promise.withResolvers();
-  let docs=0, blocked=0, scripts=0;
-  const checks=[],lists=[];
-  await page.route(url=>url.pathname==="/",async route=>{
-    if(!route.request().isNavigationRequest() || ++docs!==1)return route.continue();
-    const response=await route.fetch(), html=await response.text();
-    await route.fulfill({response,body:html.replace("<head>",'<head><script defer src="/ordering.js"></script>')});
-  });
-  await page.route("**/ordering.js",async route=>{
-    blocked++;
-    await barrier.promise;
-    await route.fulfill({contentType:"text/javascript",body:"/* released */"}).catch(()=>{});
-  });
-  await page.route(runtime,route=>++scripts===1?route.abort("connectionfailed"):route.continue());
-  page.on("request",req=>{
-    const path=new URL(req.url()).pathname;
-    if(path==="/api/workspace-session")checks.push(docs);
-    if(path==="/api/spaces")lists.push(docs);
-  });
-  try{
-    await page.goto("/",{waitUntil:"commit"});
-    await expect.poll(()=>blocked).toBe(1);
-    // Do not unblock script execution to get the error event. A retry
-    // needs a real failure signal from this request, never a timeout.
-    await expect.poll(()=>docs,{timeout:10000}).toBe(2);
-    await expect(input(page)).toBeVisible();
-    await input(page).fill("恢复后输入");
-    await expect(page.locator('#pi-create-space button[type="submit"]')).toBeEnabled();
-    await expect(input(page)).toHaveValue("恢复后输入");
-    expect(scripts).toBe(2);
-    expect(docs).toBe(2);
-    expect(checks).toEqual([2]);
-    expect(lists).toEqual([2]);
-  }finally{barrier.resolve()}
 });

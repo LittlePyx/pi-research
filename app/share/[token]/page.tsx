@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { getDatabase } from "../../../db/repository";
@@ -107,7 +106,7 @@ export default async function SharePage({ params }: SharePageProps) {
   return <main className="share-page" lang={zh ? "zh-CN" : "en"}>
     <div className="share-shell">
       <header className="share-header">
-        <Link className="share-brand" href="/"><img src="/pi-research-mark.png" width="29" height="25" alt="" /> Pi Research</Link>
+        <a className="share-brand" href="/"><img src="/pi-research-mark.png" width="29" height="25" alt="" /> Pi Research</a>
         <ShareActions locale={locale} />
       </header>
       <section className="share-intro">
@@ -125,7 +124,7 @@ export default async function SharePage({ params }: SharePageProps) {
       </div>
       <footer className="share-page-footer">
         <img src="/pi-lab-logo.png" width="88" height="28" alt="P&I Lab" />
-        <Link href="/">{zh ? "打开研究工作区" : "Open research workspace"}</Link>
+        <a href="/">{zh ? "打开研究工作区" : "Open research workspace"}</a>
       </footer>
     </div>
   </main>;

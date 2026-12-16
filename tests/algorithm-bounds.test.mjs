@@ -33,7 +33,15 @@ test('a comparison of upper and lower bounds alone is not a graph matching resul
 });
 
 test('priority can change without changing eligibility, direction, or missing abstract positions',()=>{
-  assert.equal(firstArrivalPriority(target,query,'selection')(off).direct,true);
+  // In an explicit matching lane even selection must not treat
+  // “matching upper bound” for norm estimation as a graph result.
+  const select=firstArrivalPriority(target,query,'selection');
+  assert.equal(select(off).direct,false);
+  assert.equal(select(off).statedResult,undefined);
+  assert.equal(select(on).direct,true);
+  const mixed=firstArrivalPriority(target,[...query,'streaming linear sketch approximation'],'selection');
+  assert.equal(mixed(off).direct,true);
+  assert.equal(mixed(off).statedResult,undefined);
   assert.equal(firstArrivalPriority(target,query)(off).direct,false);
   assert.equal(firstArrivalPriority(target,query)(on).direct,true);
   const gap={...off,id:'pending',abstractText:''};

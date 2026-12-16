@@ -1,4 +1,3 @@
-import Link from "next/link";
 import "../workspace-access.css";
 import {cookies} from "next/headers";
 export const dynamic="force-dynamic";
@@ -15,7 +14,7 @@ export default async function SignedOut({searchParams}:{searchParams:Promise<{la
           <button className={action==="signin"?"pi-access-primary":undefined} type="submit">{action==="signin"?(en?"Sign in with ChatGPT":"登录 ChatGPT"):(en?"Start a new browser workspace":"开始新浏览器工作区")}</button>
         </form>)}</div>
         <a href={en?"/privacy?lang=en":"/privacy"}>{en?"Data & privacy":"数据与隐私"}</a>
-      </>:<Link href="/" prefetch={false}>{en?"Open workspace":"进入工作区"}</Link>}
+      </>:<a href="/">{en?"Open workspace":"进入工作区"}</a>}
     </section>
   </main>;
 }

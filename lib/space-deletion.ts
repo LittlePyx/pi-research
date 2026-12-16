@@ -1,9 +1,12 @@
-import {accountCookie,anonymousWorkspaceId,platformUser} from './workspace-identity';
-const ready=new WeakSet<D1Database>();
+import {accountCookie,anonymousWorkspaceId,platformUser} from './workspace-identity.ts';
+// A legacy binding still rechecks the schema on every request. In that
+// case only the choice to check it first is remembered, never a decision.
+const availability=new WeakMap<D1Database,boolean>();
 export async function spaceDeletionAvailable(db:D1Database){
- if(ready.has(db))return true;
+ if(availability.get(db))return true;
  const found=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='research_space_deletions'").first();
- if(found)ready.add(db);return Boolean(found);
+ availability.set(db,Boolean(found));
+ return Boolean(found);
 }
 /** The same owner boundary applies to HTTP and internally dispatched scheduler requests. */
 export async function deletedSpaceRequest(request:Request,db:D1Database){
@@ -16,7 +19,24 @@ export async function deletedSpaceRequest(request:Request,db:D1Database){
   const body=await request.clone().json().catch(()=>null) as {spaceId?:unknown}|null;
   if(typeof body?.spaceId==='string')ids.add(body.spaceId.trim());
  }
- if(!ids.size||!await spaceDeletionAvailable(db))return false;
- for(const spaceId of ids)if(await db.prepare('SELECT s.id FROM research_spaces s JOIN research_space_deletions d ON d.space_id=s.id WHERE s.id=? AND s.owner_user_id=?').bind(spaceId,'anonymous:'+id).first())return true;
+ if(!ids.size)return false;
+ // On a single read the owner-scoped lookup itself proves that the table
+ // exists. Keep the original availability check for writes and mixed IDs.
+ const firstRead=request.method==='GET'&&ids.size===1&&!availability.has(db);
+ if(!firstRead&&!await spaceDeletionAvailable(db))return false;
+ for(const spaceId of ids){
+  try{
+   const row=await db.prepare('SELECT s.id FROM research_spaces s JOIN research_space_deletions d ON d.space_id=s.id WHERE s.id=? AND s.owner_user_id=?').bind(spaceId,'anonymous:'+id).first();
+   availability.set(db,true);
+   if(row)return true;
+  }catch(error){
+   // Confirm a legacy installation independently. Never convert a failed
+   // read, a missing unrelated table, or a vanished known table into access.
+   if(firstRead && error instanceof Error &&
+      /\bno such table: (?:main\.)?(?:research_space_deletions|research_spaces)\b/i.test(error.message) &&
+      !await spaceDeletionAvailable(db))return false;
+   throw error;
+  }
+ }
  return false;
 }

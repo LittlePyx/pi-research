@@ -1,8 +1,9 @@
 // A rollout can briefly serve HTML and its static requests from different
-// builds. Only retry the same public script. Entries that import the
-// deployment ID can change on every release, even a server-only update.
-// Let those recover from two consecutive misses, then keep the real 404.
-const entryFile = /^\/_next\/static\/chunks\/(index|rolldown-runtime|recovery|route-primitives|framework|workspace-shell)-[A-Za-z0-9_-]{8}\.js$/;
+// builds. Retry only a known public startup script at its original path.
+// A returning visitor also needs the first workspace modules. Give those
+// a single retry before invoking full-page recovery. Keep the two-retry
+// limit for the three initial bundles involved in older deployments.
+const entryFile = /^\/_next\/static\/chunks\/(index|rolldown-runtime|recovery|route-primitives|framework|workspace-shell|workspace-text|today-figures|research-map|research-entry|research-app|publication-versions)-[A-Za-z0-9_-]{8}\.js$/;
 
 const releaseEntries = new Set(["index","recovery","workspace-shell"]);
 

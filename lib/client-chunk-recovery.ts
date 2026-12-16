@@ -7,17 +7,19 @@ declare global {
 
 const failedPreloads = new Set<string>();
 
+function rememberFailure(event: Event, paths: Set<string>) {
+  const link = event.target;
+  if (!(link instanceof HTMLLinkElement) || link.rel !== "modulepreload" || paths.size >= 8) return;
+  const path = link.getAttribute("href");
+  if (path && /^\/_next\/static\/chunks\/[\w.~-]+\.js$/.test(path)) paths.add(path);
+}
+
 /** Track the local split bundles only. Never retry a user or document URL. */
 export function watchChunkPreloads() {
-  const remember = (event: Event) => {
-    const link = event.target;
-    if (!(link instanceof HTMLLinkElement) || link.rel !== "modulepreload" || failedPreloads.size >= 8) return;
-    const path = link.getAttribute("href");
-    if (path && /^\/_next\/static\/chunks\/[\w.~-]+\.js$/.test(path)) failedPreloads.add(path);
-  };
-  window.addEventListener("error", remember, true);
+  const remember = (event: Event) => rememberFailure(event, failedPreloads);
+  window.addEventListener("error", remember, {capture:true});
   return () => {
-    window.removeEventListener("error", remember, true);
+    window.removeEventListener("error", remember, {capture:true});
     failedPreloads.clear();
   };
 }
@@ -64,27 +66,47 @@ export function reloadForMissingChunk(error: unknown) {
     // Without a per-tab guard, keep recovery under the user's control.
     return;
   }
-  if (/importing a module script failed/i.test(message)) reloadWorkspacePage();
+  if (/importing a module script failed/i.test(message)) recoverWorkspacePage(true);
   else window.location.reload();
 }
 
 let refreshing = false;
 
 export function reloadWorkspacePage() {
+  recoverWorkspacePage(false);
+}
+
+function recoverWorkspacePage(automatic: boolean) {
   if (refreshing) return;
-  if (!failedPreloads.size) {
-    window.location.reload();
+  const href = window.location.href;
+  const active = () => window.location.href === href && !window.__piLeaving?.() &&
+    (!automatic || (!window.document.hidden && window.navigator.onLine));
+  const paths = new Set(failedPreloads);
+  const refresh = async (path: string) => fetch(path, {
+    method: "HEAD", cache: "reload", mode: "same-origin", redirect: "error",
+    referrerPolicy: "no-referrer", signal: AbortSignal.timeout(1200),
+  });
+  const reload = async () => {
+    try {
+      if (!active()) return;
+      if (paths.size) await Promise.allSettled([...paths].map(refresh));
+      if (active()) window.location.reload();
+    } finally {
+      refreshing = false;
+    }
+  };
+  refreshing = true;
+  if (!automatic) {
+    void reload();
     return;
   }
-  // WebKit can reuse a failed modulepreload even across reloads. Revalidate
-  // just those static paths, including when the user retries after going online.
-  const href = window.location.href;
-  const refresh = async (path: string) => fetch(path, {
-    method: "HEAD", cache: "reload", mode: "same-origin", redirect: "error", signal: AbortSignal.timeout(1200),
-  });
-  refreshing = true;
-  void Promise.allSettled([...failedPreloads].map(refresh)).then(() => {
-    refreshing = false;
-    if (window.location.href === href && !window.__piLeaving?.()) window.location.reload();
-  });
+  // WebKit can reject the import before dispatching the individual preload
+  // errors. Those failed modules can survive a reload. Keep listening briefly
+  // even if the error boundary unmounts the workspace in the meantime.
+  const collect = (event: Event) => rememberFailure(event, paths);
+  window.addEventListener("error", collect, {capture:true});
+  setTimeout(() => {
+    window.removeEventListener("error", collect, {capture:true});
+    void reload();
+  }, 90);
 }

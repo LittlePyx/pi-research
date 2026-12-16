@@ -22,7 +22,26 @@ function SelectionGap({gap,locale}:{gap?:ReadingGap;locale:"zh"|"en"}) {
 }
 const showsStoredAbstract = (summary?: ReadingSummary | null) => !summary || (summary.kind === "source-excerpt" && summary.expandAbstract === true);
 
-// Keep each criterion and source separate. When two phrases point into the
+// Two independent checks can point to the exact same passages. Keep both
+// labels, including their roles. A changed source, selected phrase, surrounding
+// text, or order makes a different set. Do not pool partially overlapping sets.
+function citationGroups(criteria:ReadingCriterion[]) {
+  const groups:{question?:string; space?:string; citations:ReadingCriterion["citations"]}[]=[];
+  for (const {label,forQuestion,citations} of criteria) {
+    const role=forQuestion?"question":"space";
+    const same=citations.length && groups.find(group=>
+      !group[role] && group.citations.length===citations.length &&
+      citations.every(({quote,context,sourceUrl},i)=>{
+        const ref=group.citations[i];
+        return sourceUrl && sourceUrl===ref.sourceUrl && quote===ref.quote && context===ref.context;
+      }));
+    if (same) same[role]=label;
+    else groups.push({[role]:label,citations});
+  }
+  return groups;
+}
+
+// Keep each source separate. When two phrases point into the
 // same sentence, show it once with both locations. Never split math markup.
 function citationPassages(citations:ReadingCriterion["citations"]) {
   const rows:{sourceUrl?:string;text:string;quotes:string[]}[]=[];
@@ -96,8 +115,9 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
     </dl>}
     {criteria.length>0&&<details className="pi-scope-citations">
       <summary>{zh?"核对推荐条件":"Check selection criteria"}</summary>
-      <dl>{criteria.map(({label,citations,forQuestion},i)=><div key={i} data-question-evidence={forQuestion||undefined}>
-        <dt>{forQuestion&&(zh?"研究问题 · ":"Research question · ")}<MathText inline>{label}</MathText></dt>
+      <dl>{citationGroups(criteria).map(({question,space,citations},i)=><div key={i} data-question-evidence={question?true:undefined}>
+        {question&&<dt>{zh?"研究问题 · ":"Research question · "}<MathText inline>{question}</MathText></dt>}
+        {space&&<dt data-space-evidence="true">{question&&(zh?"研究方向 · ":"Research scope · ")}<MathText inline>{space}</MathText></dt>}
         {citationPassages(citations).map(({quotes,sourceUrl,text},j)=><dd key={j}>
           {sourceUrl?<a href={sourceUrl} target="_blank" rel="noreferrer">{journal(sourceUrl)?
             (zh?"期刊正文 · PMC":"Journal · PMC"):sourceUrl.startsWith("https://arxiv.org/abs/")?

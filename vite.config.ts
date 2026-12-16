@@ -47,7 +47,7 @@ async function inlineStartup(name:string, source:string) {
   return JSON.stringify(code);
 }
 
-export default defineConfig(async () => {
+export default defineConfig(async ({command}) => {
   // Keep Wrangler and Miniflare state project-local. These are non-secret tool
   // settings; application environment belongs in ignored `.env*` files.
   process.env.WRANGLER_WRITE_LOGS ??= "false";
@@ -78,6 +78,13 @@ export default defineConfig(async () => {
     },
     environments: {
       client: {
+        // Read the RSC compatibility token of the document being opened.
+        // Keep vinext's per-build server identity and its mismatch checks.
+        // An absent token must never become a wildcard for another build.
+        define: command === "build" ? {
+          "process.env.__VINEXT_RSC_COMPATIBILITY_ID":
+            '(document.documentElement.getAttribute("data-pi-rsc") || "missing-pi-document-version")',
+        } : undefined,
         build: {
           rolldownOptions: {
             output: {

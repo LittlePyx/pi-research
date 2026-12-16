@@ -1,3 +1,4 @@
+import {entryDocument} from "../lib/entry-document";
 import {startEntryRead, withEntryTime} from "../lib/entry-timing";
 import { retryMissingEntry } from "../lib/missing-entry";
 import { runInWorkerScope } from "../lib/worker-scope";
@@ -996,6 +997,9 @@ const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const entryStart = startEntryRead(request,url);
+    if (request.method==="GET" && url.pathname==="/" && !url.search && !request.headers.has("rsc")) {
+      entryDocument().startInHead = true;
+    }
 
     if (url.pathname === "/api/internal/scheduler" && request.method === "POST") {
       if (!env.MONITOR_SCHEDULER_SECRET && !env.MONITOR_INDEPENDENT_SCHEDULER_SECRET) return Response.json({ error: "scheduler_not_configured" }, { status: 503 });

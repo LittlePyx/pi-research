@@ -1,3 +1,4 @@
+import { screeningResult } from "./explicit-results.ts";
 import { comparesBoundsOnly, graphMatching, namesMatchingProblem } from "./algorithm-bounds.ts";
 import { deniedRequestedFinding } from "./null-finding.ts";
 import { describesWorkOfOthers, measurementCapability, ownMeasurement, requestsMeasurement } from "./measurement-results.ts";
@@ -148,8 +149,9 @@ function unreportedMeasurement(scope:string) {
 
 // Use the paper's own completed findings for priority. These scores schedule review only.
 export function firstArrivalPriority(scope: string, queries: string[], purpose: "selection" | "review" = "review") {
+  const locate = purpose === "selection" ? screeningResult(scope,queries) : undefined;
   const positiveScope = positiveResearchScope(scope);
-  const matching = purpose === "review" && graphMatching(positiveScope) &&
+  const matching = (purpose === "review" || !!locate) && graphMatching(positiveScope) &&
     queries.length > 0 && queries.every(graphMatching);
   const observations = purpose === "review" && requestsMeasurement(positiveScope);
   const unreported = observations ? unreportedMeasurement(positiveScope) : undefined;
@@ -173,8 +175,10 @@ export function firstArrivalPriority(scope: string, queries: string[], purpose: 
       !/\b(?:future|could|can be used|aim to|plan to|potential to|candidates? for|needed to|did not measure|did not use|did not observe|were not measured)\b/i.test(sentence) &&
       /\b(?:measur(?:e|ed)|quantif(?:y|ied)|estim(?:ate|ated)|determin(?:e|ed)|confirm(?:ed)?|prov(?:e|ed)|demonstrat(?:e|ed)|establish(?:ed)?|deriv(?:e|ed)|observ(?:e|ed)|obtain(?:ed)?|show(?:ed)?|found|find|yield(?:ed)?|achiev(?:e|ed)|reveal(?:ed)?|detect(?:ed)?|report(?:ed)?|reduc(?:e|ed)|increas(?:e|ed)|decreas(?:e|ed))\b|\d\s*(?:±|%|\^\s*[+-])|(?:测得|证实|证明|验证了|观察到|结果表明)/i.test(sentence)
     );
+    const misleading = matching && comparesBoundsOnly(article);
     const findings = concrete.join(" ");
     const overall = coverage(article);
+    const statedResult = locate && overall >= 0.5 && reviewableAbstract(candidate.abstractText) ? locate(candidate.abstractText) : undefined;
     let support = coverage(findings);
     const scores = concrete.map(coverage);
     if (overall === 1 && topics.length && concrete.length && /\([A-Z]{3,8}\)/.test(candidate.abstractText)) {
@@ -193,11 +197,13 @@ export function firstArrivalPriority(scope: string, queries: string[], purpose: 
     });
     return {
       direct: concrete.length > 0 && overall >= 0.5 && support >= 0.55 &&
-        !(matching && comparesBoundsOnly(article)) &&
+        !misleading &&
         (!abbreviations.length || abbreviations.some(term => usedAcronyms.has(term.toLowerCase()))),
       ...(observations ? {reported} : {}),
       score: 4 * support + 2 * bestStatement + specificity + overall,
       evidence: best?.sentence || "",
+      ...(statedResult ? {statedResult} : {}),
+      ...(locate && misleading ? {comparisonOnly:true} : {}),
     };
   };
 }

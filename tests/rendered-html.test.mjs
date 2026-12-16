@@ -33,9 +33,18 @@ test("server-renders a neutral Pi Research loading state before resolving worksp
   const base = html.match(/<style data-pi-base=""[^>]*>([\s\S]+?)<\/style>/)?.[1] || "";
   const welcome = html.match(/<style data-pi-welcome=""[^>]*>([\s\S]+?)<\/style>/)?.[1] || "";
   for (const selector of [".sr-only", ".antialiased", "dialog:modal", "--paper:"]) assert.ok(base.includes(selector), selector);
-  for (const selector of [".pi-welcome-card", ".pi-managed-spaces", ".pi-workspace-slow", ".pi-wait-sample"]) assert.ok(welcome.includes(selector), selector);
+  const later = html.match(/<style data-pi-management=""[^>]*>([\s\S]+?)<\/style>/)?.[1] || "";
+  for (const selector of [".pi-managed-spaces",".pi-access-status",".pi-access-confirm h4"]) {
+    assert.ok(later.includes(selector),selector);
+    assert.ok(!welcome.includes(selector),selector);
+  }
+  const draft=html.indexOf('id="pi-first-draft"');
+  const end=html.indexOf("</textarea>",draft);
+  assert.ok(html.indexOf("<style data-pi-welcome") < draft && draft > 0);
+  assert.ok(end > draft && end < html.indexOf("<style data-pi-management"));
+  for (const selector of [".pi-welcome-card", ".pi-workspace-slow", ".pi-wait-sample"]) assert.ok(welcome.includes(selector), selector);
   assert.doesNotMatch(html, /<link\b[^>]*rel="stylesheet"/i);
-  assert.ok(base.length + welcome.length < 21_000, "keep the initial styles small");
+  assert.ok(base.length + welcome.length + later.length < 21_000, "keep the initial styles small");
   assert.match(html, /<title>Pi Research — Your AI Research Agent<\/title>/i);
   assert.match(html, /Pi Research/);
   assert.match(html, /正在读取你的工作区/);

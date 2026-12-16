@@ -17,6 +17,44 @@ const memory=/\b(?:space|memory)\b|空间|内存/iu;
 
 // Direct claims about these resources must identify both the problem and
 // the quantity being bounded, even if no opposite result is mentioned.
+
+const onePass=/\b(?:one|1|single)[- ]pass\b|单遍|一遍|单轮/iu;
+const twoPass=/\b(?:two|2)[- ]pass(?:es)?\b|两遍|两轮|二遍/iu;
+const unboundedDeletes=/\b(?:arbitrary|unbounded|unrestricted|unlimited)(?: edge)? deletions?\b|(?:无限(?:次)?|任意(?:次)?|无界)删除|删除(?:数|次数)不受限/iu;
+const boundedDeletes=/\b(?:bounded|limited)[- ](?:edge[- ])?deletions?\b|有界删除|删除次数受限/iu;
+const insertions=/\b(?:no (?:edge )?deletions?(?: are allowed)?|without (?:edge )?deletions?|do not allow (?:any )?deletions?|only (?:edge )?insertions?(?: are allowed)?|insert(?:ions?)?[- ]only)\b|(?:只|仅)(?:有|能|允许|考虑)?插入|不(?:可|能|允许|得)删(?:除)?(?:边)?|无删除|删除次数(?:必须)?为(?:零|0)/iu;
+
+// A ban on deletions constrains the stream. It does not negate the
+// requested direction. Keep the cited text unchanged.
+export function boundQuestion(focus:string) {
+  if (!graphMatching(focus) || !memory.test(focus)) return focus;
+  return focus.replace(insertions," insertion-only ");
+}
+const weightedGraph=/(?<!un)\bweight(?:ed)? (?:graphs?|matchings?|edges?)\b|(?<!无)加权(?:图|匹配)|最大权(?:重)?匹配/iu;
+const bipartite=/\bbipartite\b|二分图/iu;
+const exact=/\bexact (?:maximum )?matching\b|精确(?:最大)?匹配/iu;
+const deterministic=/\bdeterministic\b|确定性算法/iu;
+const randomized=/\brandomi[sz]ed\b|随机(?:化)?算法/iu;
+const ratio=/(?:\b(?:approximation[- ])?(?:factor|ratio)(?: (?:of|is))?|近似(?:因子|比)(?:为|是)?)\s*([0-9]+(?:[.][0-9]+)?)|([0-9]+(?:[.][0-9]+)?)(?:[- ]approximation\b|[- ]?近似)/iu;
+const streamSetup=/\bwe (?:initiate the study of|study|consider|investigate) (?:the )?.{0,80}\bmatchings?\b.{0,60}\bstreams?\b/iu;
+
+export function matchingRegime(scope:string, result:string, extra:string[]) {
+  if (!graphMatching(scope) || !memory.test(scope)) return true;
+  const target=clean(scope), claim=clean(result);
+  // Keep restrictions on the result itself. A named stream model can
+  // also be established by citing the study's explicit definition.
+  if ([insertions,unboundedDeletes,weightedGraph,bipartite,onePass,twoPass,exact,deterministic,randomized]
+      .some(rule=>rule.test(target)&&!rule.test(claim))) return false;
+  if (boundedDeletes.test(target) && !boundedDeletes.test(claim) &&
+      !extra.some(s=>streamSetup.test(s) && boundedDeletes.test(s) && !premise.test(s))) return false;
+  const required=ratio.exec(target);
+  if (required) {
+    const shown=ratio.exec(claim);
+    if (!shown || (shown[1]||shown[2])!==(required[1]||required[2])) return false;
+  }
+  return true;
+}
+
 const searchHistory=/\b(?:history|survey|literature review|comparison|comparing|previous|existing|prior|cited|earlier|known)\b|历史|综述|对比|比较|引用|已有|前人/iu;
 const authorRequest=/(?:本文|本研究|作者)(?:自己|自行|独立|直接)?(?:证明|推导|给出|得到|建立)|\b(?:authors?|papers?|studies) (?:that |which )?(?:prove|establish|derive)s?\b/iu;
 export function requestsBoundResult(target:string) {
@@ -36,6 +74,20 @@ function matchingResource(target:string,row:string) {
   return propositions(row).some(p=>p.split(/\band\b|并(?:且)?|同时/iu).some(part=>
     namesMatchingProblem(target,part) && (space.test(part)||spaceResult.test(part))));
 }
+
+
+// Keep both ends of a capacity bound. An authorial lead-in may be
+// omitted, never a parameter range or a restriction on the bound.
+// Contiguous quotes from the same sentence have already been joined.
+function completeCapacityBound(row:string,quote:string) {
+  const start=row.indexOf(quote);
+  if(start<0)return false;
+  const lead=row.slice(0,start).trim();
+  const tail=row.slice(start+quote.length).trim();
+  return (!lead || /^(?:in this (?:paper|work|study)|furthermore|in particular|moreover|finally),?$|^(?:此外|进一步|在本文中)，?$/iu.test(lead)) &&
+    (!tail || /^[.。!?！？]$/u.test(tail) || comparisonTail.test(tail));
+}
+
 
 function capacitySubject(document:string,row:string,support:string[]) {
   if (differentChannel.test(row)) return false;
@@ -57,7 +109,12 @@ function capacitySubject(document:string,row:string,support:string[]) {
 
 type Side = "upper" | "lower";
 const streaming=/\b(?:streams?|streaming)\b|流式|数据流/iu;
-const tightSpace=/\bspace complexity\b[^.;]{0,144}(?:Θ|\\Theta)\s*[({]/iu;
+// A Theta expression has to denote the complexity itself. In particular,
+// a graph with Theta(n) edges is not a matching lower bound.
+const tightSpace=/\bspace complexity\b(?:\s+(?:of|for)\s+[^;:.!?]{1,144}?)?[,]?\s+(?:(?:is|equals|becomes)|(?:\w+\s+)?changes to)\s+[\x24\s]*(?:\\tilde\s*\{?)?(?:Θ|\\Theta)\}?\s*[({][^;.!?]{1,96}[)}]/iu;
+const algorithmClass=/\b(?:(?:all|every|any) (?:[a-z-]+ ){0,3}algorithms?|(?:deterministic|randomi[sz]ed|streaming) algorithms)\b/iu;
+const approximatesMaximum=/\b(?:approximating|approximates?|approximations? (?:to|of|for)) (?:the |a )?maximum(?:[- ](?:cardinality|weight(?:ed)?|bipartite|graph)){0,3}[- ]matchings?\b|\b(?:approximate|approximating) (?:a )?maximum[- ]matchings?\b|(?:近似最大|最大.*近似)匹配/iu;
+const changedTask=/\b(?:[a-z-]*heuristics?|offline|non[- ]?streaming|parallel algorithms?|without streaming|verifiers?|verify|checks? claims?|how to|impossibility of|a claim by|contrast|compare|comparison|experiments?|examples?|unlike|our|these|selected|specific|a pair of|some|such|(?:two|three) (?:[a-z-]+ )?algorithms?|(?:assum|suppos)\w*|shortest paths?|connectivity)\b/iu;
 const quantifiedSpace=/\b(?:requires?|needs?)\s+\$[^$]{1,120}(?:Ω|\\Omega)[^$]{0,100}\$\s+(?:bits? of )?(?:space|memory)\b/iu;
 const approximation=/\bapproximat\w*\b|近似/iu;
 const conditional=/\b(?:if|given|provided|when|for (?:every|all|any))\b/iu;
@@ -69,10 +126,10 @@ const bits=/\bbits?\b[^.;]{0,84}\bindependently deleted\b[^.;]{0,82}\bunchanged\
 function resourceProof(target:string, row:string, quote:string, support:string[]) {
   if (!space.test(target) || !maximum.test(target) || !approximation.test(quote) ||
       !/\bwe (?:also |further )?(?:prove|show|establish)\b/iu.test(quote)) return false;
-  if (tightSpace.test(quote) && maximum.test(quote) && /\balgorithms\b/iu.test(quote) &&
-      !/\b(?:our|some|two|specific|these|such) algorithms?\b|(?:assum|suppos)\w+/iu.test(row) &&
+  if (tightSpace.test(quote) && approximatesMaximum.test(quote) && algorithmClass.test(quote) &&
+      !changedTask.test(row) && !/\b(?:is|are) (?:below|unknown|less than|at most)|\bupper[- ]bound/iu.test(row) &&
       (!conditional.test(row) || row.trim()===quote.trim())) {
-    return streaming.test(quote) || support.some(s=>streaming.test(s) && graphMatching(s));
+    return streaming.test(quote) || support.some(s=>streamSetup.test(s));
   }
   return quantifiedSpace.test(quote) && /\b(?:any|every|all)\b.+?\b(?:streaming|streams?)\b/iu.test(quote) &&
     !premise.test(row) && (maximum.test(quote) || maximal.test(quote) &&
@@ -105,15 +162,24 @@ function linkedCapacity(document:string,side:Side,quote:string,support:string[])
 // For a directional exclusion, each of the two criteria must cite a
 // positive result. A background mention, an input threshold, or a bound
 // on a different resource cannot make the paper more than "X only".
+
+const insufficientProof=/\b(?:may|wish to|would like to|want to|aim to|intend to|plan to|seek to|attempt to|propose to|hope to|try to|can we|whether|how to|unable to|based on simulations?|via (?:numerical )?(?:experiments?|simulations?)|example consistent with|hypothetical|in a separate (?:paper|work)|argue for|remains? open|unknown whether)\b|计划|打算|尝试|拟证明|有望|数值模拟支持|通过仿真|在另(?:一|外一)篇/iu;
+const withdrawnProof=/\b(?:our proof (?:is|was) (?:incorrect|invalid|flawed)|(?:result|work|paper|bound|proof) (?:has been|was|is) (?:subsequently )?(?:withdrawn|retracted|refuted)|(?:the )?proof of [^.;]{0,164}\bcontains? (?:an? )?(?:error|gap)|counterexample to (?:our|the stated|this) (?:lower |upper )?bound|this (?:lower |upper )?bound does not hold)\b|证明有误|本文已撤回|上述[上下]界不成立/iu;
+
 export function answersBoundRequest(document:string, focus:string, sentence:string, citation:string, related:string[], excluded?:Side) {
   const wanted=requestedBound(focus);
   const both=requestsBothBounds(focus);
   if ((both && excluded) || !both && (!wanted || wanted===excluded)) return false;
   const row=clean(sentence), target=clean(focus),quote=clean(citation);
   const support=related.map(clean).filter(s=>!premise.test(s)&&!notClaimed.test(s)&&!unproved.test(s)&&!attributed.test(s));
+  if (insufficientProof.test(row) || withdrawnProof.test(row) || withdrawnProof.test(document)) return false;
   if (attributed.test(row) || specificNumber.test(target) && !numericResult.test(quote)) return false;
   if (notClaimed.test(row) || unproved.test(row) || boundConflict(document,target,[row,...support])) return false;
+  if (capacity.test(target) && binaryDeletion.test(target) && !completeCapacityBound(row,quote)) return false;
   if (both && !(requestsBothBounds(quote) && requestsBothBounds(row))) return false;
+  if (space.test(target) && maximum.test(target) && approximation.test(target) &&
+      (/\b(?:how to|impossibility of|verifier|checker|claim by|[a-z-]+ exact maximum matching|exact maximum matching and)\b/iu.test(row) ||
+       /(?:,|，)\s*(?:for comparison|we (?:contrast|compare|include)|(?:the |an? )?(?:example|experiment)|unlike)\b/iu.test(row))) return false;
   if (wanted==="lower" && resourceProof(target,row,quote,support)) return true;
   if (wanted && (!affirmsBound(wanted,quote) || !affirmsBound(wanted,row))) return false;
   if (wanted&&capacity.test(target)&&binaryDeletion.test(target)&&linkedCapacity(clean(document),wanted,quote,support)) return true;

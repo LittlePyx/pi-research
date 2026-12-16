@@ -10,6 +10,7 @@ import ts from 'typescript';
 import * as identity from '../lib/canonical-response.mjs';
 import * as evidence from '../lib/evidence-verification.ts';
 import { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE } from '../lib/abstract-integrity.ts';
+import { mathematicalFactRules } from '../lib/discovery/qualified-bounds.ts';
 import * as draft from '../lib/recommendation-draft.mjs';
 
 const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
@@ -26,7 +27,7 @@ function load(name, dependencies) {
     assert.ok(node, key);
     return node.getText(ast);
   });
-  const deps = { ...problemChecks, publicationText, modelFailureCode, ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
+  const deps = { ...problemChecks, publicationText, modelFailureCode, ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, mathematicalFactRules, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
     publicationHolds:async()=>new Map(),
     MONITOR_MODEL: 'fixture', VERIFICATION_TIMEOUT_MS: 1000, VERIFICATION_CORRECTION_TIMEOUT_MS: 1000,
     recordUsage: async () => {}, traceVerificationResponse: () => {}, ...dependencies };
@@ -67,7 +68,7 @@ test('the final recommendation and a corrected draft cannot use a tight norm bou
   const text='The streaming algorithm produces a lower bound on memory for estimating a vector norm and a matching upper bound.';
   const quote='lower bound on memory';
   const evaluate=async(scope,correction,summary)=>{
-    const fields={summaryEn:summary};
+    const fields={summaryEn:summary,recommendationTier:"must_read",proposedRecommendationTier:"must_read"};
     const audit={...verdict,
       scopeChecks:requiredScopeClauses(scope).map((_,i)=>({criterion:i+1,verdict:'supported',evidenceId:'abstract-1',quote})),
       claimChecks:verdict.claimChecks.map(x=>({...x,claimExcerpt:quote,evidenceQuote:quote}))};
@@ -83,11 +84,16 @@ test('the final recommendation and a corrected draft cannot use a tight norm bou
     assert.equal(misplaced.recommended,false);
     assert.equal(misplaced.verificationStatus,'degraded');
     assert.equal(misplaced.summaryEn,'');
+    assert.deepEqual([misplaced.recommendationTier,misplaced.proposedRecommendationTier],['reserve','reserve']);
     const changed=await evaluate(norm,correction,error);
     assert.equal(changed.verificationStatus,correction?'degraded':'pending');
-    if(correction)assert.equal(changed.recommended,false);
+    if(correction){
+      assert.equal(changed.recommended,false);
+      assert.deepEqual([changed.recommendationTier,changed.proposedRecommendationTier],['reserve','reserve']);
+    }
     const good=await evaluate(norm,correction,trueResult);
     assert.equal(good.recommended,true);
+    assert.deepEqual([good.recommendationTier,good.proposedRecommendationTier],['must_read','must_read']);
     assert.equal(good.verificationStatus,correction?'revised':'verified');
   }
 });
@@ -100,7 +106,9 @@ test('a matched retraction prevents publication even with a complete draft and s
     recommendationVerificationEvidence:async()=>({source:'abstract',units:[{id:'abstract-1',text:sentence}]}),
     fetch:async()=>{attempts++;return response({verifications:[{...verdict,canonicalId:id}]})},
   });
-  const [result]=await run({database:{},spaceId:'fixture',candidates:[{canonicalId:id,title:'Complete abstract'}],reviews:[structuredClone(review)]});
+  const rejected={...structuredClone(review),recommendationTier:'must_read',proposedRecommendationTier:'must_read'};
+  const [result]=await run({database:{},spaceId:'fixture',candidates:[{canonicalId:id,title:'Complete abstract'}],reviews:[rejected]});
+  assert.deepEqual([result.recommendationTier,result.proposedRecommendationTier],['reserve','reserve']);
   assert.equal(attempts,0);
   assert.deepEqual(result.verificationReport.publicationHold,hold);
   assert.equal(result.recommended,false);

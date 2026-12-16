@@ -68,3 +68,25 @@ test('successful, denied, partial, unrelated and already retried requests keep t
     new Request('https://site.invalid'+main),
   ])assert.equal(retryMissingEntry(req,missing),missing,req.url);
 });
+
+test('a missing workspace startup dependency retries only its exact public path once',()=>{
+  for(const name of ["workspace-text","today-figures","research-map","research-entry","research-app","publication-versions"]){
+    const path=prefix+name+'-9_-jRQ0C.js';
+    const response=retryMissingEntry(request(path),missing);
+    assert.equal(response.status,307,name);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.equal(response.headers.get('location'),path+'?pi-retry=1');
+    assert.equal(response.headers.has('set-cookie'),false);
+    for(const extra of ['?pi-retry=1','?pi-retry=2','?extra=x','.map','/']){
+      assert.equal(retryMissingEntry(request(path+extra),missing),missing);
+    }
+    for(const req of [
+      request(path,{},'HEAD'),request(path,{},'POST'),request(path,{'sec-fetch-dest':'document'}),
+      request(path,{'sec-fetch-site':'cross-site'}),request(path,{range:'bytes=0-'}),
+    ])assert.equal(retryMissingEntry(req,missing),missing);
+    for(const status of [200,304,403,429,503]){
+      const response=new Response(null,{status});
+      assert.equal(retryMissingEntry(request(path),response),response);
+    }
+  }
+});

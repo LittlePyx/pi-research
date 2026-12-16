@@ -144,3 +144,58 @@ test("a question shows one copy of a sentence with all its verified phrases and 
  await expect(question.locator("q").last().locator("mark")).toHaveText("first measurement");
  expect(await proof.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
 });
+
+async function showCriteria(page,criteria,en=false) {
+ const paper=sample.sources[0];
+ if(en)await page.addInitScript(()=>localStorage.setItem('pi-locale','en'));
+ await page.route(url=>url.pathname==='/api/paper-reading',route=>route.fulfill({json:{paper:{abstractText:first.context,criteria}}}));
+ await page.request.get('/__acceptance/start',{maxRedirects:0});
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=library');
+ await page.locator('nav.pi-paper-panel-navigation').getByRole('button',{name:en?'Evidence':'依据',exact:true}).click();
+ const proof=page.locator('.pi-scope-citations');
+ await proof.getByText(en?'Check selection criteria':'核对推荐条件',{exact:true}).click();
+ await page.evaluate(()=>document.fonts.ready);
+ return proof;
+}
+const first={quote:'size estimate',context:'We give a size estimate for finite graphs.',sourceUrl:'https://arxiv.org/abs/2404.12345'};
+const second={quote:'two passes',context:'We use two passes over the stream.',sourceUrl:'https://arxiv.org/html/2404.12345#S2'};
+test('shared source evidence keeps both criteria, each original text and each link',async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:640});
+ const proof=await showCriteria(page,[
+   {label:'Methods',citations:[first,second]},
+   {label:'Pass count',forQuestion:true,citations:[first,second]},
+ ],true);
+ await expect(proof.locator('dl > div')).toHaveCount(1);
+ const group=proof.locator('[data-question-evidence="true"]');
+ await expect(group.locator('dt')).toHaveText(['Research question · Pass count','Research scope · Methods']);
+ await expect(group.locator('dt[data-space-evidence]')).toHaveCount(1);
+ await expect(group.locator('q')).toHaveText([first.context,second.context]);
+ await expect(group.locator('mark')).toHaveText([first.quote,second.quote]);
+ const links=group.locator('dd a');
+ await expect(links).toHaveCount(2);
+ await expect(links.first()).toHaveAttribute('href',first.sourceUrl);
+ await expect(links.last()).toHaveAttribute('href',second.sourceUrl);
+ await links.last().click({trial:true});
+ expect(await proof.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+});
+test('each criterion retains its own excerpts for partially shared, unlocated and distinct passages',async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:640});
+ const missing={quote:'two passes'};
+ const rows=[[first,second],[first],[first,{...second,sourceUrl:second.sourceUrl+'b'}],
+   [first,{...second,context:'The earlier method required two passes.'}],
+   [first,{...second,quote:'stream'}],[second,first],[missing],[missing],[first,second]];
+ const proof=await showCriteria(page,rows.map((citations,i)=>({
+   label:'条件 '+(i+1),forQuestion:!i||i===6||i===8,citations,
+ })));
+ const groups=proof.locator('dl > div');
+ await expect(groups).toHaveCount(rows.length);
+ for(const [i,refs] of rows.entries()){
+   const row=groups.nth(i);
+   await expect(row.locator('dt')).toHaveCount(1);
+   await expect(row.locator('dt')).toContainText('条件 '+(i+1));
+   await expect(row.locator('q')).toHaveText(refs.map(ref=>ref.context||ref.quote));
+   expect(await row.locator('dd a').evaluateAll(links=>links.map(link=>link.href))).toEqual(refs.map(ref=>ref.sourceUrl).filter(Boolean));
+ }
+ await groups.last().locator('dd a').last().click({trial:true});
+ expect(await proof.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+});

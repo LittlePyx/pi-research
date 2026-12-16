@@ -1,3 +1,4 @@
+import { estimateCriterion, requestsUniformEstimate, supportsUniformEstimate } from "./discovery/robust-estimator.ts";
 import {observationConfidence} from "./discovery/observation-confidence.ts";
 import { missingLifetimeResult } from "./discovery/lifetime-result.ts";
 import { missingMatrixGuarantee, missingDeliveryBound } from "./discovery/result-requirements.ts";
@@ -6,7 +7,7 @@ import { referenceOnly } from "./discovery/evidence-locator.ts";
 import { measurementConflict } from "./discovery/measurement-attribution.ts";
 import { requestedBound, requestsBothBounds } from "./discovery/bound-direction.ts";
 import { boundConflict } from "./discovery/algorithm-bounds.ts";
-import { answersBoundRequest, requestsBoundResult } from "./discovery/bound-answers.ts";
+import { answersBoundRequest, boundQuestion, matchingRegime, requestsBoundResult } from "./discovery/bound-answers.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
 import { findingRequirement, nullFindingGuard } from "./discovery/null-finding.ts";
 import { supportsApproximation } from "./discovery/approximation-result.ts";
@@ -17,7 +18,7 @@ import { citationContext } from "./discovery/citation-context.ts";
 import { storageApparatus, storageParameterValue } from "./discovery/storage-frequency.ts";
 import { cavityExperimentScope, comparableScopeText, comparesQubit, hasDifferentEncoding, principalScopeMatch, sharedCacheScope, sharedLinkScope, worstCaseEvidence } from "./discovery/scope-concepts.ts";
 import { summerReconstruction, requestedSummer, seasonalText } from "./discovery/reconstruction-target.ts";
-import { excludedBoundOnly, positiveResearchScope, requiredScopeClauses } from "./discovery/scope-language.ts";
+import { boundEvidenceRequest, positiveResearchScope, requiredScopeClauses } from "./discovery/scope-language.ts";
 import { coversRequestedDates, durationText, reconstructionSpan, withoutCalendarYears } from "./discovery/reconstruction-values.ts";
 export { requiredScopeClauses, reconstructionSpan };
 
@@ -144,7 +145,12 @@ function citedSentence(citation:Citation,units:EvidenceUnit[]) {
   const offset=unit.text.indexOf(citation.quote);
   const boundary=/[;；。!?！？]|\.(?!\d)(?=\s|$)/u;
   const left=unit.text.slice(0,offset).split(boundary).at(-1) || "";
-  const right=/[;；。!?！？.]$/u.test(citation.quote)?"":unit.text.slice(offset+citation.quote.length).split(boundary)[0];
+  const remaining=unit.text.slice(offset+citation.quote.length);
+  // A citation ending at e.g. "0." in "0.68" did not reach the end
+  // of this sentence. Read the real boundary from the source.
+  const ends=/[;；。!?！？]$/u.test(citation.quote) ||
+    citation.quote.endsWith(".") && (!remaining || /^\s/u.test(remaining));
+  const right=ends?"":remaining.split(boundary)[0];
   return left+ citation.quote +right;
 }
 
@@ -288,15 +294,20 @@ export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[
 // its own source units, citation checks and independent failure list.
 export function prepareScopeEvidence(scope:string,question=false) {
   const clauses=evidenceCriteria(scope,question);
-  const focus=positiveResearchScope(scope);
+  const {focus,excluded}=boundEvidenceRequest(clauses,scope);
+  const required=clauses.join(" ");
+  const uniformEstimate=requestsUniformEstimate(focus);
   const positive=clauses.length ? comparableScopeText(focus) : "";
-  const excludedSide=clauses.map(excludedBoundOnly).find(Boolean);
-  const needsBound=(excludedSide || requestsBoundResult(focus)) && (requestedBound(focus) || requestsBothBounds(focus));
+  const excludedSide=excluded.find(Boolean);
+  const boundFocus=boundQuestion(focus);
+  const needsBound=(excludedSide || requestsBoundResult(boundFocus)) && (requestedBound(boundFocus) || requestsBothBounds(boundFocus));
   const overall=positive ? planGaps(positive) : undefined;
-  const requests=clauses.map(clause=>{
-    const requested=positiveResearchScope(clause);
+  const requests=clauses.map((clause,index)=>{
+    const requested=excluded[index]?"":positiveResearchScope(clause);
     const criterion=clauses.length>1 ? comparableScopeText(requested) : "";
-    return {clause,requested,excluded:excludedBoundOnly(clause),finding:findingRequirement(requested),
+    const estimate=requestsUniformEstimate(requested) || uniformEstimate && estimateCriterion(requested);
+    const directional=needsBound && (requestedBound(boundQuestion(requested)) || requestsBothBounds(boundQuestion(requested)));
+    return {clause,requested,estimate,directional,excluded:excluded[index],finding:findingRequirement(requested),
       plan:criterion ? planGaps(positive,criterion) : undefined} as const;
   });
   function check(data:unknown,units:EvidenceUnit[],title="") {
@@ -320,13 +331,15 @@ export function prepareScopeEvidence(scope:string,question=false) {
     const overstates = observationConfidence(abstract);
     for (const condition of accepted) {
       const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
-      const {clause,requested,excluded,finding}=requests[condition.criterion-1];
-      if (excluded || needsBound && (requestedBound(requested) || requestsBothBounds(requested))) {
+      const {clause,requested,excluded,estimate,directional,finding}=requests[condition.criterion-1];
+      if (excluded || directional) {
         const [result,...extra]=boundQuotations(condition,units);
         const support=extra.filter(c=>!result.body && !c.body && established(c.row)).map(c=>c.quote);
-        if (!established(result.row) || !answersBoundRequest(result.body ? "" : abstract,focus,result.row,result.quote,support,excluded||excludedSide))
+        if (!established(result.row) || !matchingRegime(required,result.quote,support) || !answersBoundRequest(result.body ? "" : abstract,boundFocus,result.row,result.quote,support,excluded||excludedSide))
           failures.push("Criterion "+condition.criterion+": a direct result in the requested bound direction is missing");
       }
+      if (estimate && !supportsUniformEstimate(abstract,boundQuotations(condition,units),required))
+        failures.push("Criterion "+condition.criterion+": the estimator and its independence of diffusion must be documented");
       if (missingLifetimeResult(requested,excerpts))
         failures.push("Criterion "+condition.criterion+": The stated logical lifetime or relative improvement is not supported");
       if (methodConflict(abstract, requested, excerpts))
