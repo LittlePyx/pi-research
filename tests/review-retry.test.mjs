@@ -5,6 +5,8 @@ import ts from "typescript";
 import { readDraftReviews, ReviewDraftError } from "../lib/review-draft.ts";
 import { sameReviewContext } from "../lib/review-context.ts";
 import { mathematicalFactRules } from "../lib/discovery/qualified-bounds.ts";
+import { coverageFactRules } from "../lib/discovery/coverage-evidence.ts";
+import { resultFactRules } from "../lib/recommendation-scope.ts";
 
 const route = readFileSync(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
 const tree = ts.createSourceFile("monitor.ts", route, ts.ScriptTarget.Latest, true);
@@ -24,7 +26,7 @@ function fixture(scenario) {
     MONITOR_GLOBAL_DAILY_ANALYSIS_LIMIT:10, MONITOR_WORKSPACE_DAILY_ANALYSIS_LIMIT:10, MONITOR_SPACE_DAILY_ANALYSIS_LIMIT:10,
     REVIEW_BATCH_SIZE:14, RECOMMENDATION_THRESHOLD:72, MONITOR_MODEL:"offline",
     DEEP_REVIEW_PRIMARY_TIMEOUT_MS:30000, DEEP_REVIEW_RETRY_TIMEOUT_MS:20000,
-    SCOPE_EVIDENCE_RULE:"SCOPE", ABSTRACT_SCOPE_RULE:"ABSTRACT", MEASUREMENT_DRAFT_RULE:"MEASURE", mathematicalFactRules,
+    SCOPE_EVIDENCE_RULE:"SCOPE", ABSTRACT_SCOPE_RULE:"ABSTRACT", MEASUREMENT_DRAFT_RULE:"MEASURE", mathematicalFactRules, coverageFactRules, resultFactRules,
     fetch:()=>{throw Error("unexpected network")}, readDraftReviews, ReviewDraftError, sameReviewContext,
     readReviewContext:()=>({
       activeProblems:{results:messages.length&&scenario==="removed"?[]:[goal]},

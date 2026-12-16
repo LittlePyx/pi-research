@@ -35,6 +35,7 @@ type FirstAttempt = (signal: AbortSignal) => Promise<Response> | undefined;
 declare global {
   interface Window {
     __piStartupClaimed?: boolean;
+    __piClaimFields?: () => string | undefined;
     __piFirstVisit?: {
       active(): boolean;
       localDraft?: {at:number; offer():boolean; shown():boolean};

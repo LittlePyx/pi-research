@@ -22,36 +22,65 @@ test('a fresh visit reaches an editable welcome form in a small script budget', 
 });
 
 test('a fresh home starts one access check while the entry script loads, never the space list',async({page})=>{
-  // Hold the server response independently of the entry script. The old
-  // assertion raced a legitimate draft when the test runner took >300ms.
+  // Hold each original request. A test runner fetch in its place can omit
+  // the browser's same-origin metadata needed to check the local draft.
   const access=Promise.withResolvers(),authorize=Promise.withResolvers(),shell=Promise.withResolvers();
-  const calls=[];
+  const directory=Promise.withResolvers();
+  const name=page.getByRole('textbox',{name:'空间名称',exact:true});
+  const topic=page.getByRole('textbox',{name:/研究方向/});
+  const submit=page.getByRole('button',{name:'创建并进入空间',exact:true});
+  const calls=[],sent=[];
   await page.route(/\/index-[^/]+\.js$/,async r=>{await shell.promise;await r.continue()});
   await page.route('**/api/workspace-session',async r=>{
-    const response=await r.fetch();
-    access.resolve(response.status());
+    access.resolve(r.request().headers()['x-pi-local-draft']);
     await authorize.promise;
-    await r.fulfill({response});
+    await r.continue();
   });
+  await page.route('**/api/spaces',async r=>{await directory.promise;await r.continue()});
   page.on('request',r=>{
     const path=new URL(r.url()).pathname;
-    if(path.startsWith('/api/'))calls.push([r.method(),path]);
+    if(path.startsWith('/api/')){
+      calls.push([r.method(),path]);
+      sent.push(r.url(),r.postData(),r.headers());
+    }
   });
   try{
     await page.goto('/',{waitUntil:'commit'});
-    expect(await access.promise).toBe(200);
-    await expect(page.locator('#pi-first-draft')).toBeAttached();
-    await expect(page.getByRole('textbox',{name:'空间名称'})).toHaveCount(0);
-    expect(calls).toEqual([['POST','/api/workspace-session']]);
-    authorize.resolve();
+    expect(await access.promise).toBe('1');
     await expect(page.locator('#pi-first-draft')).toBeVisible();
-    await expect(page.locator('form')).toHaveCount(0);
+    await expect(page.locator('form,button[type=submit]')).toHaveCount(0);
+    expect(await page.locator('#pi-first-draft :is(input,textarea)').evaluateAll(fields=>fields.map(f=>!!f.form))).toEqual([false,false]);
+    await name.fill('首次研究');
+    await name.press('Enter');
+    await topic.fill('近红外样本\n低分辨率光谱');
+    await topic.evaluate(f=>{window.firstTopic=f;f.setSelectionRange(1,4)});
     expect(calls).toEqual([['POST','/api/workspace-session']]);
-  }finally{authorize.resolve();shell.resolve()}
-  await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeDisabled();
-  await page.getByRole('textbox',{name:'空间名称'}).fill('首次研究');
-  await expect(page.getByRole('button',{name:'创建并进入空间',exact:true})).toBeEnabled();
+    const checked=page.waitForResponse('**/api/workspace-session');
+    authorize.resolve();
+    const response=await checked;
+    expect(response.status()).toBe(200);
+    expect((await response.json()).draftCheck).toBeTruthy();
+    await expect(page.locator('#pi-first-draft')).toBeVisible();
+    await expect(page.locator('form,button[type=submit]')).toHaveCount(0);
+    expect(calls).toEqual([['POST','/api/workspace-session']]);
+    const fetching=page.waitForRequest('**/api/spaces');
+    shell.resolve();
+    await fetching;
+    await expect(page.locator('#pi-create-space button[type=submit]')).toBeDisabled();
+    await expect(page.getByRole('button',{name:'正在核对空间列表…',exact:true})).toBeVisible();
+    await expect(topic).toBeFocused();
+  }finally{authorize.resolve();shell.resolve();directory.resolve()}
+  await expect(submit).toBeEnabled();
+  await expect(name).toHaveValue('首次研究');
+  await expect(topic).toHaveValue('近红外样本\n低分辨率光谱');
+  await expect(topic).toBeFocused();
+  expect(await topic.evaluate(f=>[f===window.firstTopic,f.selectionStart,f.selectionEnd])).toEqual([true,1,4]);
+  await name.clear();
+  await expect(submit).toBeDisabled();
+  await name.fill('首次研究');
+  await expect(submit).toBeEnabled();
   expect(calls).toEqual([['POST','/api/workspace-session'],['GET','/api/spaces']]);
+  expect(JSON.stringify(sent)).not.toMatch(/首次研究|近红外样本|低分辨率光谱/);
   expect(await page.evaluate(()=>Boolean(window.__piFirstVisit))).toBe(false);
 });
 

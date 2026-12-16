@@ -187,6 +187,15 @@
 .pi-review-result small { display:block; font-variant-numeric:tabular-nums; }
 .pi-review-result button { display:inline-flex; align-items:center; min-height:44px; padding:0; background:transparent; border:0; color:#0e615e; font-weight:600; cursor:pointer; }
 .pi-review-result button:hover { text-decoration: underline; text-underline-offset:4px; }
+.pi-manual-library { max-width:48rem; margin:0 0 10px; }
+.pi-manual-library header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0 12px; }
+.pi-manual-library h3 { font-size:14px; font-weight:600; color:#52647b; margin:0; }
+.pi-manual-library button { display:block; padding:0; min-height:44px; max-width:100%; font:inherit; background:none; border:0; color:#175577; cursor:pointer; text-align:left; }
+.pi-manual-library header button { color:#0e615e; font-size:14px; font-weight:600; }
+.pi-manual-library > button { width:100%; padding:10px 0; font-weight:600; line-height:1.45; border-bottom:1px solid #dce6ec; overflow-wrap:anywhere; }
+.pi-manual-library > button span.pi-manual-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+.pi-manual-library button:hover { text-decoration:underline; text-underline-offset:3px; }
+.pi-manual-library button:focus-visible { outline:2px solid #346eae; outline-offset:2px; border-radius:4px; }
 .pi-return-actions { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:.55rem; }
 .v2-app.pi-workspace.pi-product .pi-return-actions button[type="button"] {
   display:inline-flex; align-items:center; justify-content:center; min-height:44px;

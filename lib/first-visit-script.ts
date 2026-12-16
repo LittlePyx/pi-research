@@ -36,12 +36,107 @@ export const firstVisitScript = `(async () => {
         url.startsWith(location.origin + '/_next/static/chunks/') && new URL(url).pathname.endsWith('.js')));
     const navigation = () => performance.getEntriesByType('navigation')[0];
     const remainingPause = () => Math.max(0, 300 - performance.now());
+    // The local-only typing budget belongs to the navigation, including
+    // the initial wait for the document. Keep the access checks separate.
+    const draftPause = () => Math.max(32, 420 - performance.now());
     const timing = arrival(boot.src);
+    // While the runtime is still in flight, offer
+    // only the two unbound fields. No visitor ID,
+    // network request, form or transfer to another tab until startup.
+    const key = 'pi-anonymous-workspace';
+    const stored = name => localStorage.getItem(name);
+    const related = e => !e.key || [key, 'pi-workspace-exit','pi-active-space'].includes(e.key);
+    const broken = () => window.__piBootFailed || performance.getEntriesByType('resource').some(${failedBootResource});
+    const freshDocument = () => !document.cookie && navigation()?.serverTiming?.some(t => t.name === 'pi-new');
+    const discard = card => {
+      card.hidden = true;
+      for (const f of card.querySelectorAll('input,textarea')) f.value = '';
+      const changed = document.getElementById('pi-first-changed');
+      if (changed) changed.hidden = false;
+    };
+    const fields = () => {
+      const card = document.getElementById('pi-first-draft');
+      const inputs = card?.querySelectorAll('input,textarea');
+      if (card?.hidden && inputs?.length === 2 && ![...inputs].some(f => f.form)) return card;
+    };
+    // The final document and deferred modules can both be late. Wait
+    // for the actual fields and stop observing as soon as they arrive.
+    const onFields = show => {
+      let markup;
+      const check = () => {
+        const card = document.getElementById('pi-first-draft');
+        if (!card?.querySelector('textarea') && document.readyState === 'loading') return false;
+        markup?.disconnect();
+        if (card) show(card);
+        return true;
+      };
+      if (!check()) {
+        markup = new MutationObserver(check);
+        markup.observe(document, {childList: true, subtree: true});
+      }
+      return markup;
+    };
+    const early = () => {
+      try {
+        const empty = () => {
+          try {
+            return location.pathname === '/' && !location.hash && !location.search && !document.cookie &&
+              !stored(key) && !stored('pi-active-space') && !stored('pi-workspace-exit');
+          } catch { return false; }
+        };
+        if (window.__piStartupClaimed || window.__piFirstVisit || window.__piClaimFields ||
+            document.hidden || document.prerendering || !navigator.onLine || !navigator.cookieEnabled ||
+            !crypto.randomUUID || !freshDocument() || !empty() || broken() || arrival(url)) return;
+        const files = [...companions()];
+        const retry = Number(sessionStorage.getItem('pi:bootstrap-reload-at'));
+        // Finishing the other downloads must not hide the typing option.
+        // The independent probe below still gates the session request.
+        const results = files.map(arrival);
+        if (files.length < 2 || results.some(r=>r && !arrived(r)) ||
+            retry && Date.now() - retry < 120000) return;
+        const card = fields();
+        if (!card || document.getElementById('pi-bootstrap-retry')?.dataset.ready) return;
+        const detach = () => {
+          delete window.__piClaimFields;
+          removeEventListener('pagehide', cancel);
+          removeEventListener('storage', changed);
+          removeEventListener('hashchange', check);
+          removeEventListener('focus', check);
+          document.removeEventListener('visibilitychange', check);
+        };
+        const cancel = () => { detach(); discard(card); };
+        const changed = e => { if (related(e)) cancel(); };
+        const check = () => { if (!empty()) cancel(); };
+        window.__piClaimFields = () => {
+          detach();
+          try {
+            if (empty() && card.isConnected && !card.hidden && !broken()) {
+              const id = crypto.randomUUID();
+              localStorage.setItem(key,id);
+              if (stored(key) === id) return id;
+            }
+          } catch {}
+          discard(card);
+        };
+        addEventListener('pagehide',cancel);
+        addEventListener('storage',changed);
+        addEventListener('hashchange',check);
+        addEventListener('focus',check);
+        document.addEventListener('visibilitychange',check);
+        card.hidden = false;
+      } catch { /* Use the usual access check. */ }
+    };
     let probe, waitingForRuntime = false;
     if (!timing) {
       const ready = await new Promise(resolve => {
-        let observer, grace;
+        let observer, grace, offerTimer, pendingFields;
+        if (freshDocument()) offerTimer = setTimeout(() => {
+          pendingFields = onFields(early);
+        }, draftPause());
         const finish = ok => {
+          // A hidden page could be restored after this attempt ends.
+          pendingFields?.disconnect();
+          clearTimeout(offerTimer);
           clearTimeout(timer);
           clearTimeout(grace);
           observer?.disconnect();
@@ -116,10 +211,7 @@ export const firstVisitScript = `(async () => {
     if (!waitingForRuntime && !await (probe || usable())) return;
     // If a different entry chunk is already known missing, let the guarded
     // reload run before creating any visitor ID or starting a session.
-    const broken = () => window.__piBootFailed || performance.getEntriesByType('resource').some(${failedBootResource});
-    if (broken()) return;
-    const key = 'pi-anonymous-workspace';
-    const stored = name => localStorage.getItem(name);
+    if (broken() || document.getElementById('pi-first-changed')?.hidden === false) return;
     // Only resume an intact browser/space pair. It may start the usual
     // identity check, never an early draft or a directory/content read.
     const previous = stored(key);
@@ -198,15 +290,16 @@ export const firstVisitScript = `(async () => {
     if (window !== window.top || location.pathname !== '/' || location.search || location.hash ||
         document.hidden || document.prerendering || !navigator.onLine || !unchanged() || window.__piStartupClaimed ||
         !navigator.cookieEnabled || !crypto.randomUUID || window.__piFirstVisit) return;
-    const id = previous || crypto.randomUUID();
-    if (!returning) localStorage.setItem(key, id);
+    const claim = window.__piClaimFields;
+    const id = claim ? claim() : previous || crypto.randomUUID();
+    if (!id) return;
+    if (!returning && !claim) localStorage.setItem(key,id);
     if (stored(key) !== id) return;
     const abort = new AbortController();
     const startedAt = performance.now();
     // An uncached new document is a hint to offer local typing only.
     // The session must independently confirm this exact empty guest.
-    const local = !returning && !document.cookie &&
-      navigation()?.serverTiming?.some(t => t.name === 'pi-new');
+    const local = !returning && freshDocument();
     const response = fetch('/api/workspace-session', {
       mode: 'same-origin',
       method: 'POST', headers: {'Content-Type':'application/json', 'X-Pi-Local-Draft':local?'1':'empty'}, cache: 'no-store', redirect: 'error',
@@ -214,7 +307,10 @@ export const firstVisitScript = `(async () => {
     });
     // A network failure can precede hydration. Surface it to the normal retry loop.
     let headersAt, finished = false;
-    response.then(r => { headersAt = performance.now(); finished = !r.ok; }, () => { finished = true; });
+    response.then(r => {
+      headersAt = performance.now();
+      if (!r.ok) unavailable();
+    }, () => unavailable());
     const active = () => {
       try { return location.pathname === '/' && unchanged() && stored(key) === id; } catch { return false; }
     };
@@ -222,53 +318,52 @@ export const firstVisitScript = `(async () => {
     // first response should not start a second wait before typing is possible.
     // Use the existing response, never fetch a list or post
     // a draft here. These exact two DOM nodes survive client hydration.
-    let draft, panel, markup, expired = false;
+    let draft, markup, expired = false;
+    let panel = claim ? document.getElementById('pi-first-draft') : undefined;
     const current = () => window.__piFirstVisit === visit;
     const valid = () => !returning && active() && !location.hash && !location.search;
-    // The access response or the local typing deadline can arrive
-    // before the fields. Observe only until that same card is parsed.
     const whenReady = show => {
       markup?.disconnect();
-      const check = () => {
-        const card = document.getElementById('pi-first-draft');
-        if (!card?.querySelector('textarea') && document.readyState === 'loading') return false;
-        markup?.disconnect();
-        if (card && current() && !expired) show(card);
-        return true;
-      };
-      if (!check()) {
-        markup = new MutationObserver(check);
-        markup.observe(document, {childList: true, subtree: true});
+      markup = onFields(card => { if (current() && !expired) show(card); });
+    };
+    // The local typing deadline may beat a 403, an interrupted response,
+    // or an unreadable body. Withdraw an unused offer. A failed read is
+    // not proof of a different owner: preserve active input for the usual
+    // in-page retry, never for cross-tab transfer.
+    const unavailable = () => {
+      finished = true;
+      if (!current() || !panel) return;
+      const editing = [...panel.querySelectorAll('input,textarea')].some(f =>
+        f.value || f === document.activeElement);
+      if (!editing) {
+        panel.hidden = true;
+        panel = undefined;
+        return;
       }
+      const note = panel.querySelector('[role=status]');
+      if (note) note.textContent = '暂时无法核对。文字只保留在本页，请在页面载入后重试。';
     };
     // No form, button, persistence or cross-tab recovery before verification.
     const offer = () => {
       if (expired || finished || broken() || document.hidden ||
           document.prerendering || !valid() || document.cookie) return false;
-      const card = document.getElementById('pi-first-draft');
-      const fields = card?.querySelectorAll('input,textarea');
-      if (!card?.hidden || fields?.length !== 2 || [...fields].some(f => f.form)) return false;
+      const card = fields();
+      if (!card) return false;
       panel = card;
       card.hidden = false;
       return true;
     };
     const clear = () => {
       if (!panel) return;
-      panel.hidden = true;
-      for (const f of panel.querySelectorAll('input,textarea')) f.value = '';
+      discard(panel);
       panel = undefined;
-      // The response can disprove draft ownership while the app is
-      // still downloading. Keep that decision after clearing the fields.
-      const changed = document.getElementById('pi-first-changed');
-      if (changed) changed.hidden = false;
     };
     // Count navigation time as well. Don't add another long pause when
     // it took over a second just to receive the page and its runtime.
-    const delay = Math.max(32, 760 - startedAt);
-    const slow = local && setTimeout(async () => {
-      // A check started while the runtime was late can still be pending
-      // once that exact module succeeds. Never use a timer as proof.
-      if (waitingForRuntime && !await probe) return;
+    const delay = draftPause();
+    // The same two unbound fields can appear while both the check and
+    // the runtime are pending. Only reveal() may attach recovery.
+    const slow = local && setTimeout(() => {
       if (current() && !finished) whenReady(() => {
         if (!document.getElementById('pi-bootstrap-retry')?.dataset.ready) offer();
       });
@@ -294,7 +389,7 @@ export const firstVisitScript = `(async () => {
             draft = piMountFirstDraft(card, valid, current,
               tab => tab.localStorage.getItem(key) === id);
         });
-      } catch { /* The regular access check and retry logic own all failures. */ }
+      } catch { unavailable(); }
     }, remainingPause());
     const remove = () => {
       markup?.disconnect();
@@ -317,7 +412,7 @@ export const firstVisitScript = `(async () => {
     };
     const recheck = () => { if ((draft || panel) && !valid()) cancel(); };
     const changed = e => {
-      if (!e.key || [key, 'pi-workspace-exit','pi-active-space'].includes(e.key)) cancel();
+      if (related(e)) cancel();
     };
     const expiry = setTimeout(() => {
       // Keep the owner check for a slow writer, but do not reuse an old session.

@@ -27,12 +27,17 @@ const references=[graphNeighbor(sources[1],'reference'),...Array.from({length:3}
   canonicalId:'fixture:reference-'+index,title:'External reference '+(index+1),authors:'Fixture author',url:'https://example.test/reference/'+index,year:'2020',kind:'reference',provider:'Semantic Scholar',
 }))];
 const mf=new Miniflare({host:'127.0.0.1',port:acceptancePort,cf:false,d1Databases:['DB'],compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat'],bindings:{DEEPSEEK_API_KEY:'sk-isolated-browser-fixture-no-provider-access'},modulesRoot:root,assets:{directory:fileURLToPath(new URL('../dist/client/',import.meta.url)),binding:'ASSETS',routerConfig:{has_user_worker:true,invoke_user_worker_ahead_of_assets:true}},modules:[{type:'ESModule',path:root+'browser-acceptance-entry.js',contents:`import app from './index.js';export default{async fetch(r,e,c){const u=new URL(r.url);
-if(u.pathname==='/__acceptance/empty-library'){
+if(u.pathname==='/__acceptance/empty-library'||u.pathname==='/__acceptance/paging-library'){
  const id=crypto.randomUUID(),guest='manual-reader-'+crypto.randomUUID();
  await e.DB.batch([
    e.DB.prepare("INSERT INTO research_spaces(id,owner_user_id,name,member_name) VALUES(?,?,?,?)")
      .bind(id,'anonymous:'+guest,'My Papers','Test reader'),
    e.DB.prepare("INSERT INTO monitor_runs(id,space_id,auto_search_enabled) VALUES(?,?,0)").bind(crypto.randomUUID(),id),
+   ...(u.pathname==='/__acceptance/paging-library'?[e.DB.prepare(
+     "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<65) "+
+     "INSERT INTO monitored_papers(id,space_id,canonical_id,title,authors,venue,url,horizon,discovered_at) "+
+     "SELECT ?1||'-'||n,?1,'fixture:paging-'||n,'Page change '||n,'Test reader','Pagination fixture','https://example.test/'||n,'years','2026-06-01' FROM seq"
+   ).bind(id)]:[]),
  ]);
  return new Response(null,{status:302,headers:{Location:'/?lang=zh#library?space='+id,'Set-Cookie':'pi_anonymous_workspace='+guest+'; Path=/; SameSite=Lax'}});
 }

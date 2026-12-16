@@ -1,6 +1,34 @@
 import {test,expect} from '@playwright/test';
 import sample from '../fixtures/library-comparison.json' with {type:'json'};
 
+test('a confirmed paper link loads public reading code while its own record is pending',async({page})=>{
+ const paper=sample.sources[0];
+ const held=Promise.withResolvers();
+ const started=Promise.withResolvers();
+ let chunks=0,focus=0,reading=0;
+ await page.request.get('/__acceptance/start',{maxRedirects:0});
+ await page.route(url=>url.pathname==='/api/monitor'&&url.searchParams.get('paperId')===paper.id,async route=>{
+  focus++;started.resolve();
+  await held.promise;
+  await route.continue().catch(()=>{});
+ });
+ await page.route(url=>url.pathname.includes('/paper-reading-content-')&&url.pathname.endsWith('.js'),route=>{
+  chunks++;
+  return route.continue();
+ });
+ page.on('request',request=>{if(new URL(request.url()).pathname==='/api/paper-reading')reading++});
+ try{
+  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=today',{waitUntil:'commit'});
+  await started.promise;
+  await expect.poll(()=>chunks,{timeout:3200}).toBe(1);
+  expect(reading).toBe(0);
+  await expect(page.locator('.v2-paper-head h1')).toHaveCount(0);
+ }finally{held.resolve()}
+ await expect(page.locator('.v2-paper-head h1')).toContainText('Finite-blocklength');
+ await expect.poll(()=>reading).toBe(1);
+ expect({chunks,focus}).toEqual({chunks:1,focus:1});
+});
+
 test('reader distinguishes abstract, preprint and archived journal sources on the evidence tab',async({page,isMobile})=>{
  if(isMobile)await page.setViewportSize({width:320,height:780});
  const paper=sample.sources[0];
@@ -243,5 +271,35 @@ test('each criterion retains its own excerpts for partially shared, unlocated an
    expect(await row.locator('dd a').evaluateAll(links=>links.map(link=>link.href))).toEqual(refs.map(ref=>ref.sourceUrl).filter(Boolean));
  }
  await groups.last().locator('dd a').last().click({trial:true});
+ expect(await proof.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+for(const en of [false,true])test('one pair of sources stays readable for a question and consecutive scope checks '+en,async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:640});
+ const rows=[
+   {label:'Observation',forQuestion:true,citations:[first,second]},
+   {label:'Method',citations:[first,second]},
+   {label:'Measurement',citations:[{...first},{...second}]},
+   {label:'Different order',citations:[second,first]},
+   {label:'Other source',citations:[first,{...second,sourceUrl:second.sourceUrl+'b'}]},
+   {label:'Later check',citations:[first,second]},
+ ];
+ const proof=await showCriteria(page,rows,en);
+ const groups=proof.locator('dl > div');
+ await expect(proof.locator('dt')).toHaveCount(6);
+ await expect(groups).toHaveCount(4);
+ const group=groups.first();
+ await expect(group).toHaveAttribute('data-question-evidence','true');
+ const q=en?'Research question · ':'研究问题 · ', s=en?'Research scope · ':'研究方向 · ';
+ await expect(group.locator('dt')).toHaveText([q+'Observation',s+'Method',s+'Measurement']);
+ await expect(group.locator('[data-space-evidence]')).toHaveCount(2);
+ await expect(group.locator('q')).toHaveText([first.context,second.context]);
+ await expect(group.locator('mark')).toHaveText([first.quote,second.quote]);
+ await expect(group.locator('a')).toHaveCount(2);
+ await expect(groups.nth(1).locator('q')).toHaveText([second.context,first.context]);
+ await expect(groups.nth(2).locator('a').last()).toHaveAttribute('href',second.sourceUrl+'b');
+ await expect(groups.nth(3).locator('dt')).toHaveText('Later check');
+ await expect(groups.nth(3).locator('q')).toHaveText([first.context,second.context]);
+ for(const link of await group.locator('a').all())await link.click({trial:true});
  expect(await proof.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
 });

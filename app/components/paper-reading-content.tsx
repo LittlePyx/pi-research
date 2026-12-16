@@ -5,6 +5,7 @@ import { abstractRecoverySummary } from "../../lib/abstract-recovery-presentatio
 import { workspaceFetch as fetch } from "../../lib/workspace-request";
 import { useEffect, useState } from "react";
 import { MathText } from "./math-text";
+import {preprintDoi} from "../../lib/registry-doi";
 import type { ReadingCriterion } from "../../lib/scope-citations";
 import type { ReadingGap } from "../../lib/reading-gap";
 import "./paper-reading.css";
@@ -22,22 +23,23 @@ function SelectionGap({gap,locale}:{gap?:ReadingGap;locale:"zh"|"en"}) {
 }
 const showsStoredAbstract = (summary?: ReadingSummary | null) => !summary || (summary.kind === "source-excerpt" && summary.expandAbstract === true);
 
-// Two independent checks can point to the exact same passages. Keep both
-// labels, including their roles. A changed source, selected phrase, surrounding
-// text, or order makes a different set. Do not pool partially overlapping sets.
+// Preserve every criterion and its role. Only share an identical ordered
+// list of located passages. Keep separate questions and nonadjacent scope
+// checks distinct, even if a user has revisited the same evidence.
 function citationGroups(criteria:ReadingCriterion[]) {
-  const groups:{question?:string; space?:string; citations:ReadingCriterion["citations"]}[]=[];
+  const groups:{question?:string; spaces:string[]; citations:ReadingCriterion["citations"]}[]=[];
   for (const {label,forQuestion,citations} of criteria) {
-    const role=forQuestion?"question":"space";
     const same=citations.length && groups.find(group=>
-      !group[role] && group.citations.length===citations.length &&
+      (forQuestion ? !group.question : !group.spaces.length || group===groups.at(-1)) &&
+      group.citations.length===citations.length &&
       citations.every(({quote,context,sourceUrl,recordDoi},i)=>{
         const ref=group.citations[i];
         return (sourceUrl||recordDoi) && sourceUrl===ref.sourceUrl && recordDoi===ref.recordDoi &&
           quote===ref.quote && context===ref.context;
       }));
-    if (same) same[role]=label;
-    else groups.push({[role]:label,citations});
+    if (!same) groups.push({question:forQuestion?label:undefined,spaces:forQuestion?[]:[label],citations});
+    else if (forQuestion) same.question=label;
+    else same.spaces.push(label);
   }
   return groups;
 }
@@ -118,14 +120,15 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
     </dl>}
     {criteria.length>0&&<details className="pi-scope-citations">
       <summary>{zh?"核对推荐条件":"Check selection criteria"}</summary>
-      <dl>{citationGroups(criteria).map(({question,space,citations},i)=><div key={i} data-question-evidence={question?true:undefined}>
+      <dl>{citationGroups(criteria).map(({question,spaces,citations},i)=><div key={i} data-question-evidence={question?true:undefined}>
         {question&&<dt>{zh?"研究问题 · ":"Research question · "}<MathText inline>{question}</MathText></dt>}
-        {space&&<dt data-space-evidence="true">{question&&(zh?"研究方向 · ":"Research scope · ")}<MathText inline>{space}</MathText></dt>}
+        {spaces.map((space,k)=><dt key={k} data-space-evidence="true">{question&&(zh?"研究方向 · ":"Research scope · ")}<MathText inline>{space}</MathText></dt>)}
         {citationPassages(citations).map(({quotes,sourceUrl,recordDoi,text},j)=><dd key={j}>
           {sourceUrl?<a href={sourceUrl} target="_blank" rel="noreferrer">{journal(sourceUrl)?
             (zh?"期刊正文 · PMC":"Journal · PMC"):sourceUrl.startsWith("https://arxiv.org/abs/")?
               (zh?"预印本摘要":"Preprint abstract"):(zh?"预印本正文":"Preprint")} ↗</a>:
-            recordDoi?<a href={"https://doi.org/"+recordDoi} target="_blank" rel="noreferrer">{zh?"摘要 · DOI":"Abstract · DOI"} ↗</a>:
+            recordDoi?<a href={"https://doi.org/"+recordDoi} target="_blank" rel="noreferrer">{preprintDoi(recordDoi)?
+              (zh?"预印本记录 · DOI":"Preprint record · DOI"):(zh?"摘要 · DOI":"Abstract · DOI")} ↗</a>:
             <span>{zh?"摘要":"Abstract"}</span>}
           <q className={/^\\\[[\s\S]+\\\]$/u.test(text)?"pi-cited-equation":undefined}>{highlightedPassage(text,quotes)}</q>
         </dd>)}

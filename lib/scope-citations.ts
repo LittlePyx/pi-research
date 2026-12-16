@@ -2,6 +2,7 @@ import { evidenceCriteria, prepareScopeEvidence } from "./recommendation-scope.t
 import { problemSignature } from "./problem-evidence.ts";
 import {replayQuestion, supportsSavedScope, type ReviewSource} from "./current-problem-evidence.ts";
 import { arxivPublicationUrl, normalizePublicationDoi, preprintDoi } from "./publication-versions.ts";
+import {techRxivDoi} from "./registry-doi.ts";
 import { journalSection, scopeSourceUrl } from "./discovery/scope-passages.ts";
 
 export type ReadingCriterion = { label:string; forQuestion?:true; citations:{quote:string;context?:string;sourceUrl?:string;recordDoi?:string}[] };
@@ -10,7 +11,7 @@ export type ReadingCriterion = { label:string; forQuestion?:true; citations:{quo
 // reports, internal instructions, third-party links or claims as quotations.
 export function readingCriteria(paper:{
   verificationStatus:string; verificationJson:string; abstractText:string;
-  doi:string|null; url:string; preprintUrl?:string|null; source?:string; canonicalId?:string;
+  doi:string|null; url:string; preprintUrl?:string|null; source?:string; canonicalId?:string; journalDoi?:string|null; journalUrl?:string|null;
 },abstractPreprintUrl?:string):ReadingCriterion[] {
   if (!["verified","revised"].includes(paper.verificationStatus)) return [];
   try { return projectReadingCriteria(paper,JSON.parse(paper.verificationJson)?.scopeEvidence,abstractPreprintUrl); }
@@ -22,13 +23,19 @@ type CheckedScope = ReturnType<ReturnType<typeof prepareScopeEvidence>["check"]>
 // A registry landing page is a way to check the paper, not proof that
 // its HTML contains the stored abstract. Never infer it from model output
 // or use it as a substitute for an unresolved manuscript attribution.
-function abstractRecord(paper:ReviewSource & {source?:string}) {
-  if (paper.preprintUrl || !["crossref","openalex","semantic_scholar","europe_pmc"].includes(paper.source||"")) return;
+function abstractRecord(paper:ReviewSource & {source?:string; journalDoi?:string|null; journalUrl?:string|null}) {
+  if (!["crossref","openalex","semantic_scholar","europe_pmc"].includes(paper.source||"")) return;
   const doi=normalizePublicationDoi(paper.doi);
-  if (!doi || preprintDoi(doi) || doi.length>255 || !/^10\.\d{4,9}\/[-a-z0-9._;()/]+$/.test(doi) ||
+  if (!doi || doi.length>255 || !/^10\.\d{4,9}\/[-a-z0-9._;()/]+$/.test(doi) ||
       /\/\.{1,2}(?:\/|$)/.test(doi) || paper.canonicalId?.toLowerCase()!=="doi:"+doi ||
       paper.url.toLowerCase()!=="https://doi.org/"+doi) return;
-  return doi;
+  if (!preprintDoi(doi)) return paper.preprintUrl ? undefined : doi;
+  // A Crossref deposit with no linked journal can refer back to its own
+  // registry record. Do not infer a version, manuscript or article URL.
+  if (paper.source!=="crossref" || paper.journalDoi!==null || paper.journalUrl!==null ||
+      paper.preprintUrl?.toLowerCase()!=="https://doi.org/"+doi) return;
+  if (techRxivDoi(doi) || /^10\.(?:2139\/ssrn\.[1-9]\d*|21203\/rs\.3\.rs-[1-9]\d*\/v[1-9]\d*|1101\/(?:\d{4}\.\d{2}\.\d{2}\.\d+|\d{5,7})(?:v\d+)?)$/.test(doi))
+    return doi;
 }
 
 // Use the validated check directly. A round trip through JSON would repeat

@@ -1,3 +1,4 @@
+import {coverageGuard} from "./discovery/coverage-evidence.ts";
 import {splitsNumber} from "./discovery/evidence-numbers.ts";
 import {missingScalingResult} from "./discovery/scaling-evidence.ts";
 import {missingQuantumResult} from "./discovery/quantum-evidence.ts";
@@ -154,6 +155,7 @@ export function sanitizeEvidenceVerificationDraft(
   const abstractText = options.factDraft ? (options.evidenceTexts || []).join(" ") : "";
   const reversesFinding = nullFindingGuard(abstractText);
   const overstates = observationConfidence(abstractText);
+  const coverageConflict = options.factDraft ? coverageGuard(evidenceTexts) : undefined;
   const numberedEvidence = options.evidenceById !== undefined || options.allowedEvidenceIds !== undefined;
   const submitted = Array.isArray(draft.claimChecks) ? draft.claimChecks : [];
   const citedByField = new Map<string,string[]>();
@@ -189,12 +191,15 @@ export function sanitizeEvidenceVerificationDraft(
     const statements = fact && options.factDraft
       ? [claimExcerpt, options.factDraft[`${fact}Zh`] || "", options.factDraft[`${fact}En`] || ""] : [claimExcerpt];
     const linked = contexts.map(text=>({text,quote:evidenceQuote || rawIdEvidence}));
+    const checkCoverage = options.factDraft ? coverageConflict : coverageGuard(documents);
     const quoteVerified = (numberedEvidence
       ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
       : !evidenceId && normalizedQuote.length >= 8 && contexts.length > 0)
       && !documents.some(text=>splitsNumber(text.toLowerCase(),normalizedQuote))
       && !referenceOnly(evidenceQuote || rawIdEvidence)
       && supportedMeasurements(claimExcerpt,[passage]) && !contexts.some(text => reversesFinding(claimExcerpt,[text]))
+      && !checkCoverage?.(
+        claimExcerpt,linked.map(p=>({row:p.text,quote:p.quote})),options.factDraft?"excerpt":"field")
       && !documents.some(text=>ambiguousErrorQuote(text,evidenceQuote))
       && (excerpt===passage || supportedErrorBars(claimExcerpt,[excerpt]))
       && (numberedEvidence || contexts.every(text=>supportedErrorBars(claimExcerpt,[text])))
@@ -297,7 +302,11 @@ export function sanitizeEvidenceVerificationDraft(
       boundConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []) ||
       droppedBoundQualification(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
   ) : [];
-  const allFieldsCovered = !overstated.length && !confusedMethods.length && !confusedBounds.length && uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length && !misattributed.length;
+  const unsupportedCoverage = options.factDraft && coverageConflict ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      coverageConflict(options.factDraft?.[`${field}${lang}`] || "",resultCitations(field)))
+  ) : [];
+  const allFieldsCovered = !unsupportedCoverage.length && !overstated.length && !confusedMethods.length && !confusedBounds.length && uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length && !misattributed.length;
   // One grounded item never cancels an unsupported or malformed sibling,
   // even if both checks concern the same field or the list was oversized.
   const invalidChecks = submitted.length !== claimChecks.length || claimChecks.some(item => !item.grounded);
@@ -312,6 +321,7 @@ export function sanitizeEvidenceVerificationDraft(
       ...(coverageScore < minimumCoverageScore ? [`coverage ${coverageScore} below ${minimumCoverageScore}`] : []),
       ...(uncoveredFields.length ? ["missing grounded coverage: " + uncoveredFields.join(", ")] : []),
       ...(ungroundedNumbers.length ? ["unsupported or inconsistent measurements in: " + ungroundedNumbers.join(", ")] : []),
+      ...(unsupportedCoverage.length ? ["unsupported coverage or density ratio assumption in: " + unsupportedCoverage.join(", ")] : []),
       ...(confusedMethods.length ? ["unsupported use of method or convergence result in: " + confusedMethods.join(", ")] : []),
       ...(confusedBounds.length ? ["unsupported algorithm or bound in: " + confusedBounds.join(", ")] : []),
       ...(reversed.length ? ["unsupported detection or non-detection in: " + reversed.join(", ")] : []),

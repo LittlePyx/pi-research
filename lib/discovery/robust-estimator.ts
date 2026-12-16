@@ -17,6 +17,41 @@ export function requestsUniformEstimate(scope:string, query=false) {
   return posterior.test(topic) && transport.test(topic) && discretization.test(topic) && robustness.test(topic) && (query || regime.test(topic));
 }
 
+// In the absence of transport, explicit p-robustness of an elliptic
+// solver/estimator concerns polynomial degree. Keep mixed objectives
+// untouched, including papers that discuss a second form of robustness.
+export function degreeOnlyEstimate(title:string, abstract:string) {
+  const name=text(title).replaceAll("$p$","p"),body=text(abstract).replaceAll("$p$","p");
+  const degree=/\b(?:p|polynomial[- ]degree)[- ]robust(?:ness|ly)?\b/giu;
+  const all=name+" "+body;
+  if(regime.test(all) || !discretization.test(all) || !/\ba[- ]posteriori\b/iu.test(body) || !/\bestimators?\b/iu.test(body) ||
+      !body.match(degree) || robustness.test(all.replace(degree,"")) ||
+      /\b(?:convection|convective|advection|advective|transport|flow|viscosity|p[eé]clet|diffusivity|singular\w*|perturb\w*|independent\w*|vanishing|uniform\w*)\b|对流|输运|扩散/iu.test(all)) return false;
+  const unbounded=/\bunbounded domains?\b/iu;
+  if(unbounded.test(name) && unbounded.test(body) && /\b(?:reaction[- ]diffusion|Helmholtz)\b/iu.test(body))return true;
+  return /\bmultigrid\b/iu.test(name) && !!name.match(degree) &&
+    /\bmultigrid\b/iu.test(body) && /\belliptic\b/iu.test(body);
+}
+
+// Only for a request about robustness of a convection-diffusion
+// estimator. Both title and abstract must identify a different object.
+// A paper also discussing the requested regime keeps its existing slot.
+export function anotherEstimateTarget(title:string,abstract:string) {
+  const name=text(title),body=text(abstract);
+  if (degreeOnlyEstimate(name,body)) return true;
+  if (!transport.test(name) || !/\b(?:convection[- ]diffusion|diffusion[- ]convection)\b/iu.test(body)) return false;
+  const full=name+" "+body;
+  if (regime.test(full) || robustness.test(full) ||
+      /\b(?:uniform\w*(?![\w-]| refinements?\b)|independent\w*|viscosity|[Pp][eé]clet|reconstruct\w*|solution (?:errors?|estimates?|bounds?)|errors? (?:in|of|for) (?:the )?(?:scalar |approximate |numerical |weak )?solution|singular\w* perturb\w*|advection)\b|鲁棒|后验|重构/iu.test(full)) return false;
+  const maximum=/\bdiscrete maximum principles?\b/iu;
+  if (maximum.test(name) && maximum.test(body) &&
+      !/\b(?:posteriori|estimat\w*|error|residuals?|indicators?|reliab\w*)\b/iu.test(full)) return true;
+  const spectral=/\beigenvalue problems?\b/iu;
+  return spectral.test(name) && spectral.test(body) &&
+    !/\b(?:errors?|estimates?|bounds?) (?:also )?(?:holds? )?(?:in|of|for) (?:the )?(?:scalar |approximate |numerical |weak )?solution\b/iu.test(full) &&
+    /\b(?:we (?:derive|establish|prove|obtain|give)) (?:a posteriori )?error (?:estimates|bounds) for (?:the )?eigenvalues and eigenfunctions\b/iu.test(body);
+}
+
 const author=/\b(?:we (?:also |then |further )?(?:derive|establish|obtain|prove|give|develop|present|show)|our (?:analysis|proof) (?:gives|establishes|demonstrates|proves|shows)|this (?:article|work|paper) (?:presents|proves|establishes|derives|develops))\b|(?:本文|我们|本研究)(?:进而|进一步|还)?(?:建立|给出|构造|证明|得到|推导)/iu;
 const uncertain=/\b(?:previous|prior|cited|known|earlier|other authors|another paper|separate|different|further studies|based only on|instead|conjectur\w*|propos\w*|preliminary|potential\w*|partly|almost|possibly|may|might|would|could|should|hope|aim|plan|intend|attempt|assum\w*|future|simulate\w*|simulations?|experiments?|numerical evidence|empirical|appear\w*|unproven|fail\w*|only|not|no|cannot|without|unreliable|question|conditional|if|unless)\b|曾经|先前|前人|文献中|已有|希望|猜测|可能|将要|尚未|无法|数值试验|不可靠|并非|未能|假设/iu;
 const conflict=/\b(?:our (?:reliability |efficiency )?(?:argument|proof) is (?:invalid|incorrect)|(?:proof|claim|work|result) (?:has been|was|is) (?:retracted|withdrawn|refuted)|(?:estimates?|estimators?|reliability|bounds?) (?:are|is|remain|remains) (?:not|no longer) (?:uniform|robust|reliable)|(?:estimates?|estimators?|constants?|bounds?) (?:depend|depends|deteriorate|deteriorates) (?:on|as) (?:the )?(?:reciprocal of (?:the )?)?(?:diffusion|viscosity|p[eé]clet)|does not hold (?:for|when|in) (?:the )?(?:small |large |high |low )?(?:diffusion|viscosity|p[eé]clet))\b|已撤回|证明有误|不具备鲁棒性|常数依赖于扩散/iu;

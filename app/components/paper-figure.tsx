@@ -365,10 +365,12 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
   if(!rail.current||index<0||index>=figures.length)return;
   const slide=rail.current.children[index] as HTMLElement|undefined;
   if(!slide)return;
+  // Other slides can be empty until explicitly opened. Select the target
+  // in one paint, even if an image load interrupts native smooth scrolling.
   openSlide(index);
+  setActive(index);
   direction.current=index;
-  rail.current.scrollTo({left:slide.offsetLeft,
-   behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  rail.current.scrollTo({left:slide.offsetLeft,behavior:'instant'});
  };
  const navigate=(event:React.KeyboardEvent<HTMLButtonElement>,index:number)=>{
   if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
@@ -406,7 +408,10 @@ function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figur
     if(!width)return;
     const index=Math.max(0,Math.min(figures.length-1,Math.round(viewport.scrollLeft/width)));
     setActive(index);
-    if(Math.abs(viewport.scrollLeft-index*width)<1){
+    // clientWidth is rounded. On a fractional-width rail the rounding
+    // error accumulates across slides, so compare the actual snap point.
+    const slide=viewport.children[index] as HTMLElement|undefined;
+    if(slide && Math.abs(viewport.scrollLeft-slide.offsetLeft)<1){
      direction.current=index;
      openSlide(index);
     }

@@ -8,6 +8,7 @@ import {build} from 'esbuild';
 const require=createRequire(import.meta.url),settle=()=>new Promise(resolve=>setImmediate(resolve));
 async function module(path){const result=await build({entryPoints:[path],bundle:true,write:false,platform:'node',format:'esm'});return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)}
 const integrity=await module('lib/abstract-integrity.ts'),presentation=await module('lib/abstract-recovery-presentation.ts');
+const registry=await module('lib/registry-doi.ts');
 function harness(){
  const cells=[],pending=[],requests=[],timers=new Map();let index=0,tree,dirty=false,clock=100000,timerId=0;
  const props={spaceId:'s',paperId:'p',locale:'zh',stage:'awaiting_evidence',reason:''};
@@ -15,7 +16,7 @@ function harness(){
  const code=ts.transpileModule(readFileSync('app/components/paper-reading-content.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,mod={exports:{}};
  const timer=(fn,ms)=>{const id=++timerId;timers.set(id,{fn,at:clock+ms});return id};
  const workspaceFetch=(url,init={})=>new Promise(resolve=>requests.push({url,init,resolve:(data,ok=true)=>resolve({ok,json:async()=>data})}));
- new Function('require','exports','Date','setTimeout','clearTimeout',code)(name=>name==='react'?hooks:name.includes('abstract-integrity')?integrity:name.includes('abstract-recovery-presentation')?presentation:name.includes('workspace-request')?{workspaceFetch}:name.includes('saved-read')?savedReadsWith(workspaceFetch):name.includes('paper-review-refresh')?{PaperReviewRefresh:()=>null}:name.includes('math-text')?{MathText:()=>null}:name.endsWith('.css')?{}:require(name),mod.exports,class extends Date{static now(){return clock}},timer,id=>timers.delete(id));
+ new Function('require','exports','Date','setTimeout','clearTimeout',code)(name=>name==='react'?hooks:name==='../../lib/registry-doi'?registry:name.includes('abstract-integrity')?integrity:name.includes('abstract-recovery-presentation')?presentation:name.includes('workspace-request')?{workspaceFetch}:name.includes('saved-read')?savedReadsWith(workspaceFetch):name.includes('paper-review-refresh')?{PaperReviewRefresh:()=>null}:name.includes('math-text')?{MathText:()=>null}:name.endsWith('.css')?{}:require(name),mod.exports,class extends Date{static now(){return clock}},timer,id=>timers.delete(id));
  const render=()=>{let passes=0;do{if(++passes>20)throw Error('Unstable render');dirty=false;index=0;tree=mod.exports.PaperReadingContent(props);for(const run of pending.splice(0))run()}while(dirty);return tree};
  const nodes=()=>{const found=[],visit=node=>{if(Array.isArray(node))node.forEach(visit);else if(node&&typeof node==='object'){found.push(node);visit(node.props?.children)}};visit(tree);return found};
  render();return{props,requests,render,nodes,text:()=>JSON.stringify(tree),advance(ms){clock+=ms;for(const[id,t]of [...timers])if(t.at<=clock){timers.delete(id);t.fn()}render()}};

@@ -67,6 +67,13 @@ async function enterComparison(page){
   await checkQuestion(page,question);
   await page.getByRole('button',{name:'准备有据的比较与任务',exact:true}).click();
 }
+// Only the local acceptance control is idempotent. Verify its reply
+// before exercising the normal refresh and recovery buttons.
+async function releaseComparisonLock(page) {
+  const response = await page.request.get('/__acceptance/release', {maxRetries: 1});
+  expect(response.status()).toBe(200);
+  expect(await response.text()).toBe('released');
+}
 async function ready(page){await expect(page.getByRole('region',{name:'比较成果概览',exact:true})).toBeVisible();if(!await page.getByRole('textbox',{name:'目前的判断及依据',exact:true}).isVisible())await page.getByRole('region',{name:'比较成果概览',exact:true}).getByRole('button',{name:/^(记录我的判断|编辑我的判断|查看本地草稿)$/}).click();await expect(page.getByRole('textbox',{name:'目前的判断及依据',exact:true})).toBeVisible();}
 async function saveComparison(page,button){
  const response=page.waitForResponse(r=>{
@@ -1068,7 +1075,7 @@ test('provider cooldown is explained and review resumes with its original source
   await request.get(controls+'/scenario?mode=review-rate-limit');await enterComparison(page);
   await expect(page.getByRole('region',{name:'比较进度与恢复',exact:true})).toContainText('模型请求较多');
   await expect(page.getByRole('button',{name:'继续核对',exact:true})).toBeDisabled();
-  await page.request.get('/__acceptance/release');
+  await releaseComparisonLock(page);
   await page.getByRole('button',{name:'刷新进度',exact:true}).click();
   await page.getByRole('button',{name:'继续核对',exact:true}).click();await ready(page);
   expect((await (await request.get(controls+'/counts')).json()).draft).toBe(1);
@@ -1115,7 +1122,7 @@ test('persistent malformed output stops after one retry and restores the same co
  await expect(page.getByRole('region',{name:'比较进度与恢复',exact:true})).toContainText('JSON 格式有误');
  expect((await (await request.get(controls+'/counts')).json()).draft).toBe(2);
  const origin=page.url();await checkQuestion(page,question);await page.reload();await checkQuestion(page,question);
- await request.get(controls+'/scenario');await page.request.get('/__acceptance/release');
+ await request.get(controls+'/scenario');await releaseComparisonLock(page);
  await page.getByRole('button',{name:'刷新进度',exact:true}).click();await page.getByRole('button',{name:'继续生成',exact:true}).click();await ready(page);
  await expect(page).toHaveURL(origin);
 });
@@ -1144,7 +1151,7 @@ test('invalid task references explain the cause and resume the same comparison w
  await expect(progress).toContainText('继续时将重新生成并核对引用');
  const origin=page.url();await page.reload();await checkQuestion(page,question);
  expect((await (await request.get(controls+'/counts')).json()).draft).toBe(2);
- await request.get(controls+'/scenario');await page.request.get('/__acceptance/release');await page.getByRole('button',{name:'刷新进度',exact:true}).click();
+ await request.get(controls+'/scenario');await releaseComparisonLock(page);await page.getByRole('button',{name:'刷新进度',exact:true}).click();
  await page.getByRole('button',{name:'继续生成',exact:true}).click();await ready(page);await expect(page).toHaveURL(origin);
  expect((await (await request.get(controls+'/counts')).json()).draft).toBe(1);
 });
@@ -1161,7 +1168,7 @@ test('a single invalid task reference recovers automatically before independent 
 test('resuming a failed generation announces active work while the request is pending',async({page,request})=>{
  await request.get(controls+'/scenario?mode=draft-invalid-reference-always');await enterComparison(page);
  const progress=page.getByRole('region',{name:'比较进度与恢复',exact:true});await expect(progress).toContainText('引用了不存在');
- await request.get(controls+'/scenario');await page.request.get('/__acceptance/release');await page.getByRole('button',{name:'刷新进度',exact:true}).click();
+ await request.get(controls+'/scenario');await releaseComparisonLock(page);await page.getByRole('button',{name:'刷新进度',exact:true}).click();
  let release;const held=new Promise(resolve=>{release=resolve;});let waiting=false;
  await page.route('**/api/research-workbook',async routed=>{if(routed.request().method()==='POST'&&routed.request().postDataJSON().action==='advance'&&!waiting){waiting=true;await held;}await routed.continue();});
  try {await page.getByRole('button',{name:'继续生成',exact:true}).click();await expect(progress.getByRole('status').first()).toHaveText('正在重新生成有据的比较');}

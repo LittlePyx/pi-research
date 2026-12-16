@@ -5,13 +5,15 @@ const emptyGuest={mode:"browser",signedIn:false,linked:false,differentWorkspace:
 
 // Stop the actual HTML stream twice. The access response can arrive before
 // either field, and the RSC payload can arrive much later than both fields.
-for(const scenario of ["empty","changed","locked","slow framework","late style","pending","delayed fields","delayed switch","delayed rejection","return","return metered","return cleared"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
+for(const scenario of ["empty","changed","locked","stalled tail","slow framework","late style","pending","delayed fields","delayed modules","delayed modules changed","delayed switch","delayed rejection","return","return metered","return cleared"]) test("streamed welcome with a late form and "+scenario+" identity",async({page,baseURL})=>{
   const html=await (await page.request.get("/")).text();
   // Pause after the preview script but before the draft. An incomplete
   // welcome must not be mistaken for the fully interactive welcome.
   const returning=scenario.startsWith("return");
   const pending=scenario==="pending";
   const delayed=scenario.startsWith("delayed ");
+  const allPending=scenario.startsWith("delayed modules");
+  const changeOwner=scenario==="delayed switch" || scenario==="delayed modules changed";
   const draftCheck="0".repeat(32)+"."+"c".repeat(64);
   const first=pending ? html.indexOf('</script>',html.indexOf('id="pi-bootstrap-retry"'))+9
     : scenario==="late style" ? html.indexOf('<style data-pi-welcome')
@@ -67,7 +69,8 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
         modules++;
         await new Promise(r=>setTimeout(r,350));
       }
-      const asset=await page.request.get(url.href);
+      if(allPending&&url.pathname.endsWith(".js"))await tail.promise;
+      const asset=await page.request.get(url.href,{maxRetries:1});
       res.writeHead(asset.status(),{"Content-Type":asset.headers()["content-type"]||"application/octet-stream"});
       res.end(await asset.body());
     } catch(e) {
@@ -140,21 +143,21 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
       expect({visits,lists,faults}).toEqual({visits:1,lists:0,faults:[]});
       return;
     }
-    await expect.poll(()=>checks,{timeout:5200}).toBe(1);
+    if(!allPending)await expect.poll(()=>checks,{timeout:5200}).toBe(1);
     if(delayed){
       // The parser has the initializer, but neither the form nor the
       // identity response. Let the normal local-only deadline elapse.
       await page.evaluate(()=>new Promise(r=>setTimeout(r,1190)));
       await expect(page.locator("#pi-first-draft")).toHaveCount(0);
-      if(scenario==="delayed switch")await page.evaluate(()=>localStorage.setItem("pi-anonymous-workspace","another-local-browser-id"));
+      if(changeOwner)await page.evaluate(()=>localStorage.setItem("pi-anonymous-workspace","another-local-browser-id"));
       fields.resolve();
       const input=page.locator("#pi-first-draft input"),question=page.locator("#pi-first-draft textarea");
       await question.waitFor({state:"attached"});
       expect(await page.evaluate(()=>document.readyState)).toBe("loading");
-      if(scenario==="delayed switch"){
+      if(changeOwner){
         await page.evaluate(()=>new Promise(r=>setTimeout(r,180)));
         await expect(question).toBeHidden();
-        expect({checks,lists,faults}).toEqual({checks:1,lists:0,faults:[]});
+        expect({checks,lists,faults}).toEqual({checks:allPending?0:1,lists:0,faults:[]});
         return;
       }
       await expect(input).toBeVisible({timeout:1600});
@@ -163,7 +166,8 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
       await question.press("Enter");
       await question.evaluate(n=>{window.firstField=n;n.setSelectionRange(1,3)});
       await expect(page.locator("form")).toHaveCount(0);
-      expect({visits,checks,lists,faults}).toEqual({visits:1,checks:1,lists:0,faults:[]});
+      expect({visits,checks,lists,faults}).toEqual({visits:1,checks:allPending?0:1,lists:0,faults:[]});
+      if(allPending)expect(await page.evaluate(()=>localStorage.getItem("pi-anonymous-workspace"))).toBeNull();
       expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toMatch(/分段抵达|公开样例/);
       tail.resolve();
       if(scenario==="delayed rejection"){
@@ -187,7 +191,7 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
     const input=page.locator("#pi-first-draft input"),question=page.locator("#pi-first-draft textarea");
     await question.waitFor({state:"attached"});
     if(slower)expect([framework,modules]).toEqual([1,1]);
-    const editable=scenario==="empty"||scenario==="late style"||slower;
+    const editable=scenario==="empty"||scenario==="stalled tail"||scenario==="late style"||slower;
     if(editable){
       await expect(input).toBeVisible();
       await input.fill("空白页测试");
@@ -202,6 +206,16 @@ for(const scenario of ["empty","changed","locked","slow framework","late style",
     await expect(page.locator("#pi-create-space")).toHaveCount(0);
     expect({visits,checks,lists,faults}).toEqual({visits:1,checks:1,lists:0,faults:[]});
     if(!editable)return;
+    if(scenario==="stalled tail"){
+      // The connection stalls exactly after the fields. A user who has
+      // started typing must still have a safe way to continue on a new page.
+      const again=page.locator("#pi-first-draft button");
+      await expect(again).toBeVisible({timeout:11300});
+      await expect(again).toHaveText("带上文字重试");
+      await expect(question).toHaveValue("公开样例\n数学");
+      expect(await question.evaluate(n=>[n===document.activeElement,n.selectionStart,n.selectionEnd])).toEqual([true,1,3]);
+      expect({visits,checks,lists,faults}).toEqual({visits:1,checks:1,lists:0,faults:[]});
+    }
     tail.resolve();
     await expect(page.locator("#pi-create-space button[type=submit]")).toBeEnabled();
     await expect(page.getByRole("textbox",{name:"空间名称"})).toHaveValue("空白页测试");

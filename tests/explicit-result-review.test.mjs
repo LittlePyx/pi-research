@@ -182,3 +182,137 @@ test("an additional requested property has to constrain this estimator",()=>{
   const full="We prove reliable upper and lower a posteriori error bounds with constants that are uniform in the vanishing viscosity limit.";
   assert.ok(verify(q,article(method,full),full,method));
 });
+
+test("discrete solution bounds and eigenvalue errors stay distinct from uniform estimates",()=>{
+  const classify=reportedResultForReview(estimate,[estimateSearch]);
+  const maximum={title:"Discrete maximum principles for convection-diffusion equations",
+    abstractText:article("We study a finite element method for convection-diffusion equations.",
+      "We establish a discrete maximum principle for the computed solution on acute meshes.")};
+  const spectrum={title:"Estimates for the convection-diffusion eigenvalue problem",
+    abstractText:article("We analyze the finite element discretization of the convection-diffusion eigenvalue problem.",
+      "We prove a posteriori error estimates for eigenvalues and eigenfunctions.")};
+  for(const paper of [maximum,spectrum]){
+    assert.equal(classify(paper),"indirect",paper.title);
+    assert.equal(classify({...paper,title:"An adaptive discretization"}),undefined);
+    assert.equal(classify({...paper,abstractText:article("We introduce a new grid for a convection-diffusion problem.")}),undefined);
+    for(const addition of ["A related estimate is robust for small diffusion.",
+      "The paper additionally treats the error of the reconstructed solution.",
+      "We estimate the residual independently of the diffusion parameter.",
+      "Further bounds hold at high Peclet numbers."]){
+      assert.notEqual(classify({...paper,abstractText:paper.abstractText+" "+addition}),"indirect",addition);
+    }
+    assert.notEqual(classify({...paper,abstractText:article(method,result,paper.abstractText)}),"indirect");
+  }
+  assert.notEqual(classify({...maximum,abstractText:maximum.abstractText+" We also give a posteriori error estimates."}),"indirect");
+  assert.equal(classify({...maximum,abstractText:maximum.abstractText+" The principle gives physical bounds of the solution."}),"indirect");
+  assert.equal(reportedResultForReview(estimate+" 同时要求特征值界。",[estimateSearch]),undefined);
+});
+
+test("robustness to polynomial degree cannot stand in for small-diffusion robustness",()=>{
+ const classify=reportedResultForReview(estimate,[estimateSearch]);
+ const degree={title:"A posteriori error estimates for elliptic equations on unbounded domains",
+   abstractText:article("We analyze the finite element method for reaction-diffusion and Helmholtz problems on unbounded domains.",
+   "We prove that the a posteriori estimator is polynomial-degree-robust.")};
+ const mg={title:"A-posteriori driven p-robust multigrid for the mixed finite element method",
+   abstractText:article("We study a multigrid solver for second-order elliptic equations.",
+   "We prove a p-robust contraction and show that the a posteriori estimator is p-robustly efficient.")};
+ for(const w of [degree,mg,{title:mg.title.replace("p-robust","$p$-robust"),
+   abstractText:mg.abstractText.replaceAll("p-robust","$p$-robust")}]){
+   assert.equal(classify(w),"indirect");
+   assert.equal(classify({...w,title:"A posteriori estimates for discretizations"}),undefined);
+   for(const extra of [
+    "The same estimator covers advection.", "The argument also covers a transport problem.",
+    "We also consider convection-diffusion equations.","We also treat the vanishing viscosity limit.",
+    "The estimate is robust with respect to contrast.", "The estimate holds for small diffusion.",
+    "The constant is independent of the diffusion coefficient.", "We also derive bounds at high Peclet numbers.",
+    "进一步考虑对流扩散方程。"
+   ])assert.notEqual(classify({...w,abstractText:w.abstractText+" "+extra}),"indirect",extra);
+   assert.notEqual(classify({...w,abstractText:article(method,result,w.abstractText)}),"indirect");
+   assert.notEqual(classify({...w,abstractText:w.abstractText.replaceAll("$p$","p").replaceAll("p-robust","robust").replaceAll("polynomial-degree-robust","robust")}),"indirect");
+ }
+ assert.equal(reportedResultForReview(estimate+" 也需要多项式次数鲁棒。",[estimateSearch]),undefined);
+});
+
+test("an additional uniform estimate or a solution estimate stays eligible alongside a spectral result",()=>{
+ const classify=reportedResultForReview(estimate,[estimateSearch]);
+ const title="Convection-diffusion eigenvalue problems";
+ const stem=article("We analyze a finite element method for a convection-diffusion eigenvalue problem.",
+   "We prove a posteriori error bounds for the eigenvalues and eigenfunctions.");
+ for(const more of ["The bounds are uniform.", "We also prove error estimates for the solution.",
+   "A second a posteriori estimate holds for the scalar solution.", "The error constants are uniformly bounded."]){
+   assert.notEqual(classify({title,abstractText:stem+" "+more}),"indirect",more);
+ }
+});
+
+test("a single explicit estimator search may use different word keys for the same equation",()=>{
+ const make=(id,key,abstractText)=>({
+   canonicalId:id,directionKey:"topic:"+key,horizon:"years",score:83,
+   isCurrentDiscovery:true,isRouteOrigin:false,qualityQueueLane:"",evidenceReady:true,
+   primary:{relevanceScore:84,qualityScore:87},
+   candidate:{title:"Finite element computations for convection-diffusion",abstractText,
+    provenance:[{queryText:estimateSearch,sourceKey:"papers"}]}
+ });
+ const related=make("earlier","finite+element+convection",article("We study estimates on adaptive grids."));
+ const other=make("other","estimation+errors",article("We present a modified mesh algorithm."));
+ const simulation=make("computation","finite+element+convection",article(
+   "We consider convection-diffusion equations and stabilized finite elements.",
+   "Numerical experiments demonstrate improvements in accuracy.").replace("proof","experiment"));
+ const target=make("result","convection+diffusion+posteriori",article(method,result));
+ const first=[related,other,simulation],plan={problemQueries:{years:estimateSearch}};
+ const pick=({candidate=target,selected=first,settings=plan,skip=[],scope=estimate}={})=>
+   preferRequestedFinding(selected,[...selected,candidate],new Set(skip),scope,settings);
+ assert.deepEqual(pick(),[related,other,target]);
+ const simulated={...simulation,candidate:{...simulation.candidate,
+   title:"Numerical finite elements for convection-dominated problems"}};
+ assert.deepEqual(pick({selected:[simulated,other,related]}),[target,other,related]);
+ assert.strictEqual(pick({selected:[related,simulated]}).at(1),simulated);
+ const tail=[other,simulated];
+ const later=(selected)=>preferRequestedFinding(selected,[...selected,target],new Set(),estimate,plan,true);
+ assert.deepEqual(later(tail),[other,target]);
+ for(const candidate of [
+   {...simulated.candidate,title:"Finite element methods for heat equations"},
+   {...simulated.candidate,abstractText:simulated.candidate.abstractText.replace("convection-diffusion","transport")},
+   {...simulated.candidate,abstractText:simulated.candidate.abstractText+" We establish reliable a posteriori estimators."}
+ ]){
+   const pair=[other,{...simulated,candidate}];
+   assert.strictEqual(later(pair),pair);
+ }
+ assert.deepEqual(pick({selected:[simulation,related,other]}),[target,related,other]);
+ for(const selected of [[related,simulation],[other,simulation],[{...related,directionKey:target.directionKey},other,simulation]])
+   assert.strictEqual(pick({selected}),selected);
+ for(const update of [
+  {primary:{relevanceScore:80,qualityScore:88}},{isRouteOrigin:true},{qualityQueueLane:"reserved"},{evidenceReady:false},
+  {directionKey:"topic:unrelated"},{directionKey:"topic:convection+diffusion+spectra"},
+  {candidate:{...target.candidate,title:"A different equation"}},
+  {directionKey:"branch:search"},{directionKey:"topic:finite+element+posteriori"},{horizon:"days"},{isCurrentDiscovery:false},
+  {candidate:{...target.candidate,verificationPending:true}},
+  ...[[],[{sourceKey:"different",queryText:estimateSearch}],[{sourceKey:"papers"}],
+      [{sourceKey:"papers",queryText:estimateSearch},{sourceKey:"papers",queryText:"a different topic"}]]
+     .map(provenance=>({candidate:{...target.candidate,provenance}})),
+  {candidate:{...target.candidate,abstractText:article(method,result.replace("diffusion coefficient","mesh size"))}},
+ ])assert.strictEqual(pick({candidate:{...target,...update}}),first);
+ for(const skip of [["result"],["computation"]])assert.strictEqual(pick({skip}),first);
+ assert.strictEqual(pick({settings:{queries:{years:[estimateSearch]}}}),first);
+ assert.strictEqual(pick({settings:{...plan,topicRules:[{subject:["other"],focus:["topic"]}]}}),first);
+ const rule={subject:["convection diffusion","galerkin"],focus:["a posteriori","viscosity"],context:[]};
+ const settings={...plan,topicRules:[rule]};
+ assert.deepEqual(pick({settings}),[related,other,target]);
+ for(const topicRules of [[rule,rule],[{...rule,context:["extra requirement"]}],
+   [{...rule,subject:["Allen Cahn"]}],[{...rule,focus:["outlier"]}],[{...rule,focus:[]}]]){
+   assert.strictEqual(pick({settings:{...settings,topicRules}}),first);
+ }
+ const archive=(value,id,source)=>({...value,canonicalId:id,candidate:{...value.candidate,
+    provenance:[{sourceKey:source,queryText:estimateSearch}]}});
+ const degree=archive(make("degree","robust+finite+element",article(
+    "We analyze the finite element method for reaction-diffusion and Helmholtz problems on unbounded domains.",
+    "We prove that the a posteriori estimator is polynomial-degree-robust.")),"arxiv:0000.10001","arxiv:topic");
+ degree.candidate.title="A posteriori error estimates for elliptic equations on unbounded domains";
+ const eligible=archive(target,"arxiv:0000.10002","datacite:arxiv");
+ const supplement=(current,option=eligible)=>preferRequestedFinding([other,current],[other,current,option],new Set(),estimate,settings,true);
+ assert.deepEqual(supplement(degree),[other,eligible]);
+ for(const unsuitable of [
+  archive(degree,"doi:10.1000/other","arxiv:topic"),archive(degree,degree.canonicalId,"crossref:problem"),
+  {...degree,candidate:{...degree.candidate,abstractText:degree.candidate.abstractText+" We also study advection."}},
+ ])assert.deepEqual(supplement(unsuitable),[other,unsuitable]);
+ assert.strictEqual(pick({scope:estimate+" 同时研究谱半径。"}),first);
+});

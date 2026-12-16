@@ -160,6 +160,88 @@ test('nonempty, account, recovery, ambiguous and rejected sessions stay neutral 
   }finally{release()}
 });
 
+
+// The response may come after the local-only typing threshold but before
+// hydration. A failed check must never invite someone to start a new draft.
+for(const result of ["denied","unavailable","malformed","connection","focused","written","changed"])test("a failed early check closes untouched fields and protects current input - "+result,async({page})=>{
+  const release=await stall(page);
+  const first=Promise.withResolvers(),sent=Promise.withResolvers(), events=[],errors=[];
+  let attempts=0,documents=0;
+  const engaged=["focused","written","changed"].includes(result);
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("request",r=>{if(r.isNavigationRequest())documents++});
+  await page.route('**/api/**',async r=>{
+    const req=r.request(),path=new URL(req.url()).pathname;
+    events.push([req.method(),path,req.postData()]);
+    if(path==="/api/workspace-session"&&req.method()==="POST"&&req.postDataJSON().action==="initialize"){
+      if(++attempts>1)return r.continue().catch(()=>{});
+      await first.promise;
+      try{
+        if(result==="connection")await r.abort("connectionfailed");
+        else if(result==="malformed")await r.fulfill({status:200,contentType:"application/json",body:"{"});
+        else await r.fulfill({status:result==="unavailable"?503:403,json:{error:"unavailable"}});
+      }finally{sent.resolve()}
+      return;
+    }
+    if(path==="/api/spaces"&&req.method()==="GET")return r.continue().catch(()=>{});
+    await r.abort().catch(()=>{});
+  });
+  try{
+    await page.goto('/',{waitUntil:'commit'});
+    await expect.poll(()=>attempts).toBe(1);
+    await expect(name(page)).toBeVisible();
+    if(engaged){
+      await name(page).focus();
+      if(result!=="focused"){
+        await name(page).fill("星团笔记");
+        await topic(page).fill("只留在本页的文字");
+        await topic(page).evaluate(e=>{window.slowField=e;e.setSelectionRange(1,5)});
+      }
+    }
+    first.resolve();
+    await sent.promise;
+    if(!engaged){
+      await expect(name(page)).toHaveCount(0,{timeout:2500});
+      await expect(page.locator("#pi-first-changed")).toBeHidden();
+    }else{
+      await expect(page.locator("#pi-first-draft [role=status]")).toContainText("核对",{timeout:2500});
+      if(result==="focused"){
+        await expect(name(page)).toBeFocused();
+        await name(page).fill("星团笔记");
+      }else{
+        await expect(topic(page)).toHaveValue("只留在本页的文字");
+        expect(await topic(page).evaluate(e=>[document.activeElement===e,e===window.slowField,e.selectionStart,e.selectionEnd])).toEqual([true,true,1,5]);
+      }
+      if(result==="changed"){
+        await page.evaluate(()=>{localStorage.setItem("pi-anonymous-workspace",crypto.randomUUID());window.dispatchEvent(new Event("focus"))});
+        await expect(page.locator("#pi-first-changed")).toBeVisible();
+        await expect(name(page)).toHaveCount(0);
+        expect(await page.locator("#pi-first-draft input,#pi-first-draft textarea").evaluateAll(xs=>xs.map(x=>x.value))).toEqual(["",""]);
+      }
+    }
+    expect(events.length).toBe(1);
+    await expect(page.locator("form")).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"带上文字重试"})).toHaveCount(0);
+  }finally{first.resolve();release()}
+  if(result==="focused"||result==="written"){
+    const retry=page.getByRole("button",{name:"重新核对空间",exact:true});
+    await expect(retry).toBeVisible();
+    await expect(name(page)).toHaveValue("星团笔记");
+    await expect(page.locator("form")).toHaveCount(0);
+    await retry.click();
+    await expect(page.locator("#pi-create-space button[type=submit]")).toBeEnabled();
+    await expect(name(page)).toHaveValue("星团笔记");
+    if(result==="written")await expect(topic(page)).toHaveValue("只留在本页的文字");
+    expect(events.map(v=>v[1])).toEqual(["/api/workspace-session","/api/workspace-session","/api/spaces"]);
+  }else if(result==="changed"){
+    await expect(page.getByRole("heading",{name:"浏览器中的工作区已变化"})).toBeVisible();
+    expect(events).toHaveLength(1);
+  }
+  expect(JSON.stringify(events)).not.toMatch(/星团笔记|只留在本页的文字/);
+  expect(documents).toBe(1);
+  expect(errors).toEqual([]);
+});
+
 test('Enter submits the current fields exactly once only after the space list is verified',async({page})=>{
   const release=await stall(page);
   const submitted=[];

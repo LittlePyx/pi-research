@@ -169,13 +169,18 @@ export function WorkspaceEntry() {
     const abort = new AbortController();
     accessRead.current = abort;
     const visit = window.__piFirstVisit;
+    // Hydration can finish before the inline runtime observer. Adopt
+    // these fields once, with the same strict empty-guest proof.
+    const claim = !visit && window.__piClaimFields;
+    const id = claim && claim();
+    if (claim && !id) { setOwnerLost(true); return; }
     const sameVisit = visit?.active;
     const firstDraft = document.getElementById("pi-first-draft");
     if (!draftOwner.current && firstDraft && !firstDraft.hidden) {
       // Hold only a check, never the text. A different browser identity must
       // mount a different set of fields, even if its own space list is empty.
-      localDraft.current = !!visit?.localDraft?.shown();
-      draftOwner.current = sameVisit ? guestDraftOwner(sameVisit) : () => false;
+      localDraft.current = !!id || !!visit?.localDraft?.shown();
+      draftOwner.current = id ? guestDraftOwner() ?? (() => false) : sameVisit ? guestDraftOwner(sameVisit) : () => false;
     }
     if (!checkOwner()) return;
     const fresh = newVisit() || !!draftOwner.current;
@@ -210,6 +215,15 @@ export function WorkspaceEntry() {
       emptyGuest = true;
       draftCheck.current = session.draftCheck;
       if (abort.signal.aborted || window.location.hash || window.location.search) return;
+      // The local typing offer can precede the user leaving this tab.
+      // Keep an edited or focused field intact. A blank, unused offer
+      // must not mount a form in the background while the list is pending.
+      if (document.hidden && firstDraft &&
+          ![...firstDraft.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea")]
+            .some(field => field.value || document.activeElement === field)) {
+        firstDraft.hidden = true;
+        return;
+      }
       if (fresh || (returningGuest && !document.hidden)) {
         draftOwner.current ??= fresh ? guestDraftOwner(sameVisit) : original;
         if (checkOwner()) {

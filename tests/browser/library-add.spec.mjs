@@ -4,6 +4,56 @@ const button=(target,name)=>target.getByRole('button',{name,exact:true});
 const panel=page=>page.locator('.pi-library-add');
 const overflow=page=>page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
 
+test('an owned library link restores its search without fetching Today or waiting for the monitor',async({page})=>{
+ const release=Promise.withResolvers(),requested=Promise.withResolvers();
+ const searches=[],today=[],errors=[];
+ const monitor=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/monitor'&&r.request().method()==='GET');
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('request',r=>{
+   const url=new URL(r.url());
+   if(url.pathname==='/api/library/search')searches.push({queryInUrl:url.searchParams.has('q'),read:r.method()==='POST'?r.postDataJSON()?.fields?.q:null});
+   if(['/api/task-brief','/api/workspace-continuation','/api/live-recommendations'].includes(url.pathname))today.push(url.pathname);
+ });
+ await page.route(url=>url.pathname==='/api/monitor',async route=>{
+   if(route.request().method()==='GET'){
+     requested.resolve();
+     await release.promise;
+   }
+   await route.continue().catch(()=>{});
+ });
+ try{
+   await page.goto('/__acceptance/start');
+   await requested.promise;
+   await expect(page.locator('.pi-library-search input')).toHaveValue('erasure');
+   await expect(page.locator('[data-library-paper]').first()).toBeVisible();
+   expect(searches).toEqual([{queryInUrl:false,read:'erasure'}]);
+   expect(today).toEqual([]);
+ }finally{release.resolve()}
+ await (await monitor).finished();
+ // Let a second debounced search have time to fire when the first snapshot arrives.
+ await page.waitForTimeout(450);
+ await expect(page.locator('.pi-library-search input')).toHaveValue('erasure');
+ expect(today).toEqual([]);
+ expect(searches).toEqual([{queryInUrl:false,read:'erasure'}]);
+ expect(errors).toEqual([]);
+});
+
+test('a library link outside the directory never looks up its query in another space',async({page})=>{
+ await page.goto('/__acceptance/empty-library');
+ await expect(page.locator('.pi-library-workspace')).toContainText('论文库还是空的');
+ const requests=[];
+ page.on('request',r=>{
+   const path=new URL(r.url()).pathname;
+   if(['/api/library/search','/api/task-brief','/api/workspace-continuation','/api/monitor'].includes(path))requests.push(path);
+ });
+ await page.goto('/?lang=zh&workspace-access=1#library?space=71dad568-2351-437d-a400-15755dff0001&q=unavailable-document');
+ await expect(page.locator('.pi-link-recovery h1')).toHaveText('当前工作区无法访问这个链接');
+ await expect(page.locator('.pi-library-search input')).toHaveCount(0);
+ await expect(page.locator('.pi-manual-library')).toHaveCount(0);
+ await page.waitForTimeout(450);
+ expect(requests).toEqual([]);
+});
+
 test('a confirmed save never brings back the empty library while a slow count is pending',async({page,isMobile})=>{
  if(isMobile)await page.setViewportSize({width:320,height:720});
  await page.goto('/__acceptance/empty-library');
@@ -72,11 +122,11 @@ test('an empty library accepts one DOI without a model, saves a private note and
  await expect(add).toContainText('Ada Li');
  await expect(add).toContainText('2024-03');
  await expect(add).toContainText('含来源摘要');
- await expect(add).toContainText('未评审');
+ await expect(add).toContainText('Pi 尚未评估');
  expect(await overflow(page)).toBe(false);
  await button(add,'保存并阅读').click();
  await expect(page.locator('.v2-paper-head h1')).toContainText('Stable estimates');
- await expect(page.locator('.v2-paper-head')).toContainText('手动添加 · 未评审');
+ await expect(page.locator('.v2-paper-head')).toContainText('手动添加 · Pi 尚未评估');
  await expect(page.locator('.pi-paper-abstract')).toContainText('0 < ε < 1 and r > k');
  await expect(page.locator('.v2-original-link')).toHaveAttribute('href','https://doi.org/10.5555/manual.001');
  const here=page.url();
@@ -318,4 +368,45 @@ test('a denied paper read cannot repeat a save, reveal the abstract or trigger a
  expect(opens).toBe(1);expect(saves).toBe(1);
  await expect(page.locator('.v2-paper-head')).toHaveCount(0);
  await expect(page.getByText(/0 < ε < 1 and r > k/)).toHaveCount(0);
+});
+
+test('returning before a first scan lets the owner read a manual paper from Today',async({page,isMobile})=>{
+ if(isMobile)await page.setViewportSize({width:320,height:760});
+ const errors=[],writes=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('request',r=>{
+   const p=new URL(r.url()).pathname;
+   if(p==='/api/model-settings'||p==='/api/monitor'&&r.method()==='POST'&&r.postDataJSON()?.action!=='read')writes.push(p);
+ });
+ await page.goto('/__acceptance/empty-library');
+ const space=new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('space');
+ expect(space).toBeTruthy();
+ await button(page.locator('.pi-library-workspace'),'添加第一篇论文 →').click();
+ const add=panel(page),input=add.getByRole('textbox');
+ await input.fill('10.5555/manual.001');
+ await input.press('Enter');
+ await button(add,'保存并阅读').click();
+ await expect(page.locator('.v2-paper-head h1')).toContainText('Stable estimates');
+ const saved=new URL(page.url()).hash.split('?')[0];
+ await page.goto('/?lang=zh#today?space='+space);
+ const card=page.getByRole('region',{name:'手动添加的论文',exact:true});
+ await expect(card).toBeVisible({timeout:6000});
+ await expect(card).toContainText('手动添加 · Pi 尚未评估');
+ const title=card.getByRole('button',{name:/Stable estimates/});
+ await expect(title).toBeInViewport();
+ expect(await overflow(page)).toBe(false);
+ await title.focus();
+ await page.keyboard.press('Enter');
+ await expect(page.locator('.v2-paper-head h1')).toContainText('Stable estimates');
+ await expect(page.locator('.pi-paper-abstract')).toContainText('0 < ε < 1 and r > k');
+ expect(new URL(page.url()).hash.split('?')[0]).toBe(saved);
+ expect(new URL(page.url()).hash).toContain('from=today');
+ await page.goBack();
+ await expect(card).toBeVisible();
+ await button(card,'打开论文库').click();
+ await expect(page.locator('.v2-library-paper-main')).toContainText('Stable estimates');
+ await expect(panel(page).getByRole('textbox')).toHaveCount(0);
+ expect(await overflow(page)).toBe(false);
+ expect(writes).toEqual([]);
+ expect(errors).toEqual([]);
 });

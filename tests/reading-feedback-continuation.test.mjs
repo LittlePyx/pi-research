@@ -2,7 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
-import {readingQueueExclusions,nextReadingPaperId} from '../lib/today-presentation.mjs';
+import {manualLibraryLinks,readingQueueExclusions,nextReadingPaperId} from '../lib/today-presentation.mjs';
+
+test('first scan reading links include only readable manual entries from this queue',()=>{
+ const now=Date.UTC(2026,5,1);
+ const manual={analysisSource:"library",qualityStage:"discovered",title:"Saved paper",userState:"unseen",readingStatus:"unread"};
+ const papers=[{analysisSource:"metadata"},{qualityStage:"recommended"},{qualityStage:"reviewing"},
+   {publicationWarning:{zh:"已撤回"}},{feedback:"not_relevant"},{readingStatus:"read"},{readingStatus:"cited"},
+   {userState:"dismissed"},{snoozedUntil:"2099-12-01",saved:true},{title:" "},{saved:true},{readingStatus:"queued"},
+   {readingStatus:"unread"}].map((x,i)=>({...manual,id:String(i),...x}));
+ const ids=xs=>manualLibraryLinks(xs,readingQueueExclusions(xs,now)).map(x=>x.id);
+ assert.deepEqual(ids(papers),["10","11"]);
+ assert.deepEqual(ids(papers.slice(0,10)),[]);
+ assert.deepEqual(ids(papers.slice(12)),["12"]);
+});
 import {paperUserStateView} from '../lib/paper-user-state.mjs';
 
 const app=readFileSync(new URL('../app/research-app.tsx',import.meta.url),'utf8');

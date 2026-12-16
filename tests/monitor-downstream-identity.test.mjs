@@ -1,7 +1,7 @@
 import * as problemChecks from '../lib/problem-evidence.ts';
 import {publicationText} from '../lib/publication-text.ts';
 import {modelFailureCode} from '../lib/monitor-fault-policy.mjs';
-import {checkScopeEvidence,requiredScopeClauses} from "../lib/recommendation-scope.ts";
+import {checkScopeEvidence,requiredScopeClauses,resultFactRules} from "../lib/recommendation-scope.ts";
 import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -11,6 +11,7 @@ import * as identity from '../lib/canonical-response.mjs';
 import * as evidence from '../lib/evidence-verification.ts';
 import { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE } from '../lib/abstract-integrity.ts';
 import { mathematicalFactRules } from '../lib/discovery/qualified-bounds.ts';
+import { coverageFactRules } from '../lib/discovery/coverage-evidence.ts';
 import * as draft from '../lib/recommendation-draft.mjs';
 
 const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
@@ -27,7 +28,7 @@ function load(name, dependencies) {
     assert.ok(node, key);
     return node.getText(ast);
   });
-  const deps = { ...problemChecks, publicationText, modelFailureCode, ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, mathematicalFactRules, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
+  const deps = { ...problemChecks, publicationText, modelFailureCode, ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, mathematicalFactRules, coverageFactRules, resultFactRules, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
     publicationHolds:async()=>new Map(),
     MONITOR_MODEL: 'fixture', VERIFICATION_TIMEOUT_MS: 1000, VERIFICATION_CORRECTION_TIMEOUT_MS: 1000,
     recordUsage: async () => {}, traceVerificationResponse: () => {}, ...dependencies };

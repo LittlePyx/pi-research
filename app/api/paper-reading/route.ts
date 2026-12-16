@@ -19,7 +19,8 @@ function readOwnedPaper(db: ReturnType<typeof getDatabase>, spaceId: string, pap
       ${REVIEW_SOURCES_SQL} AS reviewSources, COALESCE(i.research_problem_id,'')<>'' AS previouslyLinked,
       i.research_problem_impact_zh AS impactZh,i.research_problem_impact_en AS impactEn,
       i.research_decision_zh AS decisionZh,i.research_decision_en AS decisionEn,
-      rp.id AS problemId, rt.id AS problemTrackId, rp.question AS problemQuestion, v.preprint_url AS preprintUrl, COALESCE(i.abstract_text, '') AS abstractText, i.analysis_source AS analysisSource, i.llm_recommended AS llmRecommended,
+      rp.id AS problemId, rt.id AS problemTrackId, rp.question AS problemQuestion, v.preprint_url AS preprintUrl, v.journal_doi AS journalDoi, v.journal_url AS journalUrl,
+      COALESCE(i.abstract_text, '') AS abstractText, i.analysis_source AS analysisSource, i.llm_recommended AS llmRecommended,
       COALESCE(i.verification_status, '') AS verificationStatus, COALESCE(i.verification_json, '{}') AS verificationJson,
       COALESCE(i.method_zh, '') AS methodZh, COALESCE(i.method_en, '') AS methodEn,
       COALESCE(i.contribution_zh, '') AS contributionZh, COALESCE(i.contribution_en, '') AS contributionEn
@@ -28,7 +29,7 @@ function readOwnedPaper(db: ReturnType<typeof getDatabase>, spaceId: string, pap
     ${CURRENT_PROBLEM_JOIN}
     LEFT JOIN paper_publication_versions v ON v.paper_id = p.id AND v.space_id = p.space_id
     WHERE p.id = ? AND p.space_id = ? AND s.owner_user_id = ? LIMIT 1`)
-    .bind(paperId, spaceId, userId).first<ExcerptPaper & ProblemGuidance & { canonicalId:string; reviewSources:string|null; problemId:string|null; problemQuestion:string|null; problemTrackId:string|null; title:string; preprintUrl:string|null; analysisSource: string | null; llmRecommended: number | null }>();
+    .bind(paperId, spaceId, userId).first<ExcerptPaper & ProblemGuidance & { canonicalId:string; reviewSources:string|null; problemId:string|null; problemQuestion:string|null; problemTrackId:string|null; title:string; preprintUrl:string|null; journalDoi:string|null; journalUrl:string|null; analysisSource: string | null; llmRecommended: number | null }>();
 }
 
 type ReadingPaper = NonNullable<Awaited<ReturnType<typeof readOwnedPaper>>>;

@@ -2,6 +2,7 @@ import {splitsNumber} from "./discovery/evidence-numbers.ts";
 import {missingScalingResult} from "./discovery/scaling-evidence.ts";
 import {missingQuantumResult} from "./discovery/quantum-evidence.ts";
 import {expansionMeasurementConflict} from "./discovery/expansion-measurement.ts";
+import {coverageGuard, coverageTarget} from "./discovery/coverage-evidence.ts";
 import {secondaryDepthRequest, secondaryDepthEvidence, setupPrecedesDepth} from "./discovery/secondary-eclipse.ts";
 import {requestedSpectralDrift, driftRequirement, supportsSpectralDrift} from "./discovery/observed-drift.ts";
 import { estimateCriterion, requestsUniformEstimate, supportsUniformEstimate } from "./discovery/robust-estimator.ts";
@@ -9,11 +10,13 @@ import {observationConfidence} from "./discovery/observation-confidence.ts";
 import { missingLifetimeResult } from "./discovery/lifetime-result.ts";
 import { missingMatrixGuarantee, missingDeliveryBound } from "./discovery/result-requirements.ts";
 import { methodConflict } from "./discovery/method-attribution.ts";
+import { requestsTrackingResult, supportsTrackingResult, trackingFactRules } from "./discovery/gradient-tracking.ts";
+import { requestsForestMeasurement, supportsForestMeasurement } from "./discovery/forest-measurement.ts";
 import { referenceOnly } from "./discovery/evidence-locator.ts";
 import { measurementConflict } from "./discovery/measurement-attribution.ts";
 import { requestedBound, requestsBothBounds } from "./discovery/bound-direction.ts";
 import { boundConflict } from "./discovery/algorithm-bounds.ts";
-import { answersBoundRequest, boundQuestion, matchingRegime, requestsBoundResult } from "./discovery/bound-answers.ts";
+import { answersBoundRequest, boundQuestion, matchingCondition, matchingRegime, requestsBoundResult } from "./discovery/bound-answers.ts";
 import { observationConflict } from "./discovery/observation-source.ts";
 import { findingRequirement, nullFindingGuard } from "./discovery/null-finding.ts";
 import { supportsApproximation } from "./discovery/approximation-result.ts";
@@ -216,7 +219,7 @@ function boundQuotations(condition:CheckedCondition, units:EvidenceUnit[]) {
   return groups.sort((a,b)=>Number(b.primary)-Number(a.primary)).map(({unit,start,end})=>{
     const quote=unit.text.slice(start,end);
     const row=citedSentence({evidenceId:unit.id,quote},units);
-    return {quote,row,body:!!unit.sourceUrl};
+    return {quote,row,unit,body:!!unit.sourceUrl};
   });
 }
 
@@ -292,6 +295,15 @@ export function evidenceCriteria(scope:string,question=false) {
   return topic ? [topic] : [];
 }
 
+export function resultFactRules(scopes:string[]) {
+  const questions=scopes.filter(Boolean).flatMap(s=>[s,...requiredScopeClauses(s)]);
+  const rules=trackingFactRules(questions);
+  if (questions.some(requestsForestMeasurement)) rules.push(
+    "For Lyman alpha forest BAO measurements, quote the forest sample and this study's distance or expansion result. Cite both statements, using additionalEvidence when needed. A correlation, BAO scale precision alone, a simulation, a forecast or a value from a different sample cannot answer that measurement question."
+  );
+  return rules;
+}
+
 export function checkScopeEvidence(scope = "", data:unknown, units:EvidenceUnit[], title="", question=false) {
   return prepareScopeEvidence(scope,question).check(data,units,title);
 }
@@ -316,9 +328,15 @@ export function prepareScopeEvidence(scope:string,question=false) {
     const criterion=clauses.length>1 ? comparableScopeText(requested) : "";
     const estimate=requestsUniformEstimate(requested) || uniformEstimate && estimateCriterion(requested);
     const directional=needsBound && (requestedBound(boundQuestion(requested)) || requestsBothBounds(boundQuestion(requested)));
-    return {clause,requested,estimate,directional,excluded:excluded[index],finding:findingRequirement(requested),
+    return {clause,requested,estimate,directional,forest:requestsForestMeasurement(requested),tracking:requestsTrackingResult(requested),
+      matching:matchingCondition(focus,requested),coverage:coverageTarget(requested),excluded:excluded[index],finding:findingRequirement(requested),
       plan:criterion ? planGaps(positive,criterion) : undefined} as const;
   });
+  // A requirement spanning clauses needs a complete set of quotations in
+  // one check. When a clause already asks for that result, only citations
+  // assigned to that clause can satisfy it.
+  const forestResult=clauses.length>0 && !requests.some(r=>r.forest) && requestsForestMeasurement(focus);
+  const trackResult=clauses.length>0 && !requests.some(r=>r.tracking) && requestsTrackingResult(focus);
   function check(data:unknown,units:EvidenceUnit[],title="") {
     const checks=Array.isArray(data)?data:[];
     const failures:string[]=[];
@@ -334,6 +352,7 @@ export function prepareScopeEvidence(scope:string,question=false) {
       } else accepted.push({criterion:index+1,...primary,...(extra.length?{additionalEvidence:extra}:{})});
     }
     const abstract = units.filter(u=>!u.sourceUrl).map(u=>u.text).join(" ");
+    const coverageConflict=coverageGuard(units.map(u=>u.text));
     if (depthRequest) {
       for (const condition of accepted) {
         const extra=condition.additionalEvidence;
@@ -359,7 +378,7 @@ export function prepareScopeEvidence(scope:string,question=false) {
     };
     for (const condition of accepted) {
       const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
-      const {clause,requested,excluded,estimate,directional,finding}=requests[condition.criterion-1];
+      const {clause,requested,excluded,estimate,directional,finding,forest,tracking}=requests[condition.criterion-1];
       if (excluded || directional) {
         const [result,...extra]=passages(condition);
         const support=extra.filter(c=>!result.body && !c.body && established(c.row)).map(c=>c.quote);
@@ -370,6 +389,14 @@ export function prepareScopeEvidence(scope:string,question=false) {
         failures.push("Criterion "+condition.criterion+": cite the code, channel and scaling exponent bound or estimate together");
       if (missingQuantumResult(requested,passages(condition),abstract,false,units.filter(u=>!u.sourceUrl).map(u=>u.text)))
         failures.push("Criterion "+condition.criterion+": cite the measured observable and experimental conditions for this result");
+      const matches=requests[condition.criterion-1].matching;
+      if (matches && !passages(condition).some(c=>established(c.row) && matches(c.quote,c.row)))
+        failures.push("Criterion "+condition.criterion+": cite the matching result with its approximation factor and stream conditions");
+      const covers=requests[condition.criterion-1].coverage;
+      if (covers && !covers(abstract,passages(condition)))
+        failures.push("Criterion "+condition.criterion+": cite the finite-sample coverage result for weighted conformal prediction under covariate shift");
+      if (coverageConflict?.(requested,passages(condition),"request"))
+        failures.push("Criterion "+condition.criterion+": cite the finite-sample coverage result with its density-ratio condition");
       if (secondaryDepthRequest(requested) && !secondaryDepthEvidence(requested,abstract,passages(condition)))
         failures.push("Criterion "+condition.criterion+": cite the measured eclipse depth or its limit from the requested observations");
       if (viscosity && expansionMeasurementConflict(requested,passages(condition).map(c=>({quote:c.quote,text:c.row})),abstract))
@@ -381,6 +408,10 @@ export function prepareScopeEvidence(scope:string,question=false) {
         failures.push("Criterion "+condition.criterion+": the estimator and its independence of diffusion must be documented");
       if (missingLifetimeResult(requested,excerpts))
         failures.push("Criterion "+condition.criterion+": The stated logical lifetime or relative improvement is not supported");
+      if (forest && !supportsForestMeasurement(requested,passages(condition),abstract))
+        failures.push("Criterion "+condition.criterion+": the forest sample or measured distance or expansion result is unsupported");
+      if (tracking && !supportsTrackingResult(requested,passages(condition)))
+        failures.push("Criterion "+condition.criterion+": no convergence result for the requested asynchronous gradient tracking method");
       if (methodConflict(abstract, requested, excerpts))
         failures.push("Criterion "+condition.criterion+": the evidence conflicts with the requested method or convergence result");
       if (boundConflict(abstract, requested, excerpts))
@@ -394,6 +425,12 @@ export function prepareScopeEvidence(scope:string,question=false) {
       if (reversesFinding(finding, excerpts))
         failures.push("Criterion "+condition.criterion+": the cited result does not establish the requested detection or non-detection");
     }
+    if (forestResult && !accepted.some(c=>requests[c.criterion-1].requested &&
+        supportsForestMeasurement(focus,passages(c),abstract)))
+      failures.push("The citations do not link a Lyman alpha forest BAO measurement to a distance or expansion result");
+    if (trackResult && !accepted.some(c=>requests[c.criterion-1].requested &&
+        supportsTrackingResult(focus,passages(c))))
+      failures.push("The citations do not establish convergence of the requested asynchronous gradient tracking method");
     if (depthRequest && clauses.length>1 && !accepted.some(c=>{
       const clause=requests[c.criterion-1].requested;
       return /secondary[- ]eclipse|次食/iu.test(clause) &&

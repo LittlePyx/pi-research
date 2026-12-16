@@ -1,6 +1,6 @@
 import { reportsPassesOnly } from "./algorithm-bounds.ts";
 import { reviewableAbstract } from "./abstract-audit.ts";
-import { requestsUniformEstimate, statedEstimator } from "./robust-estimator.ts";
+import { anotherEstimateTarget, requestsUniformEstimate, statedEstimator } from "./robust-estimator.ts";
 import { answersBoundRequest } from "./bound-answers.ts";
 import { boundEvidenceRequest, requiredScopeClauses } from "./scope-language.ts";
 
@@ -72,6 +72,8 @@ export function explicitReviewContrast(scope:string,query:string) {
       const cut=/\b(?:max(?:imum)?[- ](?:di)?cut|maximum directed cut)\b/iu;
       if(cut.test(title)&&cut.test(abstractText)&&/\bstream(?:ing|s)?\b/iu.test(text)&&
           !/\bmatch(?:ing|ings|ed|es)?\b|匹配/iu.test(text))return "indirect";
+    } else if (anotherEstimateTarget(title,abstractText)) {
+      return "indirect";
     } else if (/\bconvection[- ]diffusion\b/iu.test(text)&&
         /\b(?:numerical experiments?|numerical simulations?|benchmarks?)\b/iu.test(abstractText)&&
         /\b(?:accuracy|errors?|improv\w*|performance)\b/iu.test(abstractText)&&

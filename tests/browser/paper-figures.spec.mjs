@@ -76,13 +76,27 @@ test('the library retries a temporary failure and replaces a dead image with an 
  const calls=[];
  let useSavedPreview=false,savedLookup;
  const auditUrl='/api/library?format=figure-audit&spaceId=acceptance-library';
- // Only the page receives the simulated previews. Snapshot the actual
- // publication record first, including any prior definitive source miss.
+ // Only the page receives the simulated previews. The shared test Worker
+ // may have a 20 s miss from a previous test. Start the comparison after
+ // it expires so the two snapshots have the same effective lookup state.
  await page.request.get('/__acceptance/start',{maxRedirects:0});
- const before=await (await page.request.get(auditUrl)).json();
- const stored=before.papers.find(item=>item.paperId===paper.id);
- expect(stored.sourceUrl).toBe(paper.url);
- expect(['unchecked','temporary_failure','unresolved']).toContain(stored.outcome);
+ const readOriginal=async()=>{
+  const response=await page.request.get(auditUrl);
+  expect(response.ok()).toBeTruthy();
+  const {papers}=await response.json();
+  const original=papers.find(item=>item.paperId===paper.id);
+  expect(original.sourceUrl).toBe(paper.url);
+  expect(['unchecked','temporary_failure','unresolved']).toContain(original.outcome);
+  return original;
+ };
+ let stored=await readOriginal();
+ if(stored.outcome!=='unchecked'){
+  await expect.poll(async()=>{
+   stored=await readOriginal();
+   return stored.outcome;
+  },{timeout:25000,intervals:[500,1500,2500]}).toBe('unchecked');
+ }
+ expect(stored.outcome).toBe('unchecked');
  await page.route(url=>url.pathname==='/api/library/search',async route=>{
   if(!useSavedPreview||route.request().method()!=='POST'||new URL(route.request().url()).search!=='?lookup=1')return route.continue();
   savedLookup=route.request().postDataJSON();
@@ -1252,4 +1266,105 @@ test('a stalled figure allows a deliberate retry of just the unfinished panel wi
   await expect(enlarge).toBeFocused();
   await expect(first.getByRole('status')).toHaveCount(0);
  }finally{release()}
+});
+
+test('a direct figure choice shows its number, slot and caption together even when its image is late',async({page,isMobile})=>{
+ const requested=[];
+ const delay=Promise.withResolvers();
+ await page.route(url=>url.hostname==='figures.example.test',async route=>{
+  const file=new URL(route.request().url()).pathname;
+  requested.push(file);
+  if(file==='/5.svg')await delay.promise;
+  await route.fulfill({contentType:'image/svg+xml',body:svg}).catch(()=>{});
+ });
+ const selection={status:'available',figure:figure('1','Overview'),moreFigures:[2,3,4,5,6,7].map(n=>figure(String(n),'Device '+n))};
+ await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===paper.id,
+   route=>route.fulfill({json:selection}));
+ try{
+  await page.goto('/__acceptance/start');
+  await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=today');
+  const gallery=page.getByRole('region',{name:'论文原图'});
+  const rail=gallery.locator('.pi-figure-rail');
+  const choose=n=>gallery.getByRole('button',{name:'图 '+n,exact:true});
+  await gallery.scrollIntoViewIfNeeded();
+  await expect(gallery.getByRole('img',{name:'Overview'})).toBeInViewport();
+  await choose(5).evaluate(button=>{
+   const gallery=button.closest('section'),rail=gallery.querySelector('.pi-figure-rail');
+   // Observe the actual next paint. There must be no trip past
+   // unrequested, empty slides when choosing a distant figure by number.
+   window.figurePaint=new Promise(resolve=>button.addEventListener('click',()=>requestAnimationFrame(()=>{
+    const slide=rail.children[4];
+    const bounds=rail.getBoundingClientRect();
+    resolve([button.getAttribute('aria-current'),gallery.querySelector('.pi-figure-gallery-position').textContent,
+     !slide.inert,!!slide.querySelector('figcaption'),Math.abs(slide.getBoundingClientRect().left-bounds.left)<1]);
+   }),{once:true}));
+  });
+  if(isMobile)await choose(5).tap();else await choose(5).click();
+  expect(await page.evaluate(()=>window.figurePaint)).toEqual(['true','5 / 7',true,true,true]);
+  await expect.poll(()=>requested).toEqual(['/1.svg','/5.svg']);
+  await expect(rail.locator('.pi-figure-slide').nth(4)).toBeInViewport();
+  await choose(5).focus();
+  await page.keyboard.press('End');
+  await expect(choose(7)).toBeFocused();
+  await expect(choose(7)).toHaveAttribute('aria-current','true');
+  await expect(gallery.getByRole('img',{name:'Device 7'})).toBeInViewport();
+  const fifth=page.waitForResponse(images+'5.svg');
+  delay.resolve();
+  expect(await (await fifth).text()).toBe(svg);
+  // WebKit may report the size at which it laid out an SVG. Check the
+  // actual bytes above and decoding of that very source in the target slot.
+  const image=rail.locator('.pi-figure-slide').nth(4).locator('img').first();
+  await expect(image).toHaveAttribute('src',images+'5.svg');
+  expect(await image.evaluate(async img=>{
+   await img.decode();
+   return img.complete && img.naturalWidth>0 && img.naturalHeight>0 && img.currentSrc===img.src;
+  })).toBe(true);
+  await expect(choose(7)).toHaveAttribute('aria-current','true');
+  await expect(gallery.getByRole('img',{name:'Device 7'})).toBeInViewport();
+  await page.keyboard.press('Home');
+  await expect(choose(1)).toBeFocused();
+  await expect(choose(1)).toHaveAttribute('aria-current','true');
+  await expect(gallery.getByRole('img',{name:'Overview'})).toBeInViewport();
+  expect(requested).toEqual(['/1.svg','/5.svg','/7.svg']);
+ }finally{delay.resolve()}
+});
+
+test('scrolling to a distant slide on a fractional-width rail opens only the snapped image',async({page,isMobile})=>{
+ const requested=[];
+ await page.route(url=>url.hostname==='figures.example.test',async route=>{
+ const file=new URL(route.request().url()).pathname;
+ requested.push(file);
+ await route.fulfill({contentType:'image/svg+xml',body:svg}).catch(()=>{});
+ });
+ const selection={status:'available',figure:figure('1','Overview'),moreFigures:[2,3,4,5,6,7].map(n=>figure(String(n),'Device '+n))};
+ await page.route(url=>url.pathname==='/api/paper-figure'&&url.searchParams.get('paperId')===paper.id,
+  route=>route.fulfill({json:selection}));
+ await page.goto('/__acceptance/start');
+ await page.goto('/#paper/'+paper.id+'?space=acceptance-library&from=today');
+ const gallery=page.getByRole('region',{name:'论文原图'});
+ const rail=gallery.locator('.pi-figure-rail');
+ const choose=n=>gallery.getByRole('button',{name:'图 '+n,exact:true});
+ await gallery.scrollIntoViewIfNeeded();
+ await expect(gallery.getByRole('img',{name:'Overview'})).toBeInViewport();
+ const geometry=await rail.evaluate(async viewport=>{
+  viewport.style.width='246.5px';
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  const left=viewport.children[6].offsetLeft;
+  viewport.scrollTo({left,behavior:'instant'});
+  return Math.abs(left-viewport.clientWidth*6);
+ });
+ expect(geometry).toBeGreaterThan(1);
+ await expect(choose(7)).toHaveAttribute('aria-current','true');
+ await expect(gallery.getByRole('img',{name:'Device 7'})).toBeInViewport();
+ await expect.poll(()=>requested).toEqual(['/1.svg','/7.svg']);
+ if(isMobile){
+  await rail.dispatchEvent('touchstart',{touches:[{identifier:4,clientX:40,clientY:100}]});
+  await rail.dispatchEvent('touchend',{changedTouches:[{identifier:4,clientX:148,clientY:100}]});
+ }else{
+  await gallery.getByRole('button',{name:'上一张图'}).click();
+ }
+ await expect(choose(6)).toHaveAttribute('aria-current','true');
+ await expect(gallery.getByRole('img',{name:'Device 6'})).toBeInViewport();
+ await expect(gallery.getByRole('button',{name:'下一张图'})).toBeEnabled();
+ expect(requested).toEqual(['/1.svg','/7.svg','/6.svg']);
 });

@@ -1,3 +1,4 @@
+import { coverageReview } from "./coverage-review.ts";
 import { screeningResult } from "./explicit-results.ts";
 import { comparesBoundsOnly, graphMatching, namesMatchingProblem } from "./algorithm-bounds.ts";
 import { deniedRequestedFinding } from "./null-finding.ts";
@@ -507,5 +508,7 @@ function observationForReview(scope: string, queries: string[]) {
 export function requestedReviewFinding(
   scope: string, queries: string[], topics?: {subject:string[]; focus:string[]}[],
 ) {
-  return matchingFinding(scope, queries, topics) || observationForReview(scope, queries);
+  return matchingFinding(scope, queries, topics) ||
+    (queries.length===1 ? coverageReview(scope,queries[0],topics) : undefined) ||
+    observationForReview(scope, queries);
 }

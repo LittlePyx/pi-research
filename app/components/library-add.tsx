@@ -109,7 +109,7 @@ export function LibraryAdd<Paper extends {id:string}>({id,locale,spaceId,query,o
           : <p>{zh?"将保存期刊版，同时保留":"Saving the journal version with a link to the"}{" "}
             <a target="_blank" rel="noopener noreferrer" href={preview.preview.preprintUrl}>{zh?"预印本":"preprint"} ↗</a></p>)}
         {preview.preview.relatedDoi&&<p>{zh?"关联发表版本":"Related publication"} · <a target="_blank" rel="noopener noreferrer" href={"https://doi.org/"+preview.preview.relatedDoi}>{preview.preview.relatedDoi} ↗</a></p>}
-        <p>{preview.preview.hasAbstract?(zh?"含来源摘要":"Includes source abstract"):(zh?"来源未提供可用摘要，可通过原文链接阅读。":"No usable abstract. Read via the source link.")} · {zh?"仅存入论文库，未评审":"Library only · Unreviewed"}</p>
+        <p>{preview.preview.hasAbstract?(zh?"含来源摘要":"Includes source abstract"):(zh?"来源未提供可用摘要，可通过原文链接阅读。":"No usable abstract. Read via the source link.")} · {zh?"仅存入论文库，Pi 尚未评估":"Library only · Not reviewed by Pi"}</p>
         {preview.similar&&<p>{zh?"已有同名论文，可能是其他版本。":"A paper with this title may be another version."}</p>}
       </div>}
       {existing&&<div className="pi-library-add-preview">

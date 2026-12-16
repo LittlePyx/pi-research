@@ -159,3 +159,25 @@ test('abstract quotes expose only the matching arXiv abstract and remain indepen
   assert.deepEqual(readingCriteria(paper,url.replace('00005','00006'))[0].citations,[{quote}]);
   assert.deepEqual(readingCriteria({...paper,abstractText:journal.abstractText},url),[]);
 });
+
+test('a Crossref preprint record needs one exact repository DOI across all identifiers',()=>{
+ const quote='The estimate holds only on a specified set of samples.';
+ const scopeEvidence={passed:true,criteria:['Verify the scope'],checks:[{criterion:1,quote}]};
+ const forDoi=id=>({...journal,journalDoi:null,journalUrl:null,verificationStatus:'verified',verificationJson:JSON.stringify({scopeEvidence}),
+   doi:id,canonicalId:'doi:'+id,url:'https://doi.org/'+id,preprintUrl:'https://doi.org/'+id});
+ const record=forDoi('10.2139/ssrn.8123456');
+ const citations=(paper,other)=>readingCriteria(paper,other)[0].citations;
+ for(const id of ['10.2139/ssrn.8123456','10.21203/rs.3.rs-12345/v1','10.36227/techrxiv.1234567.v2','10.1101/2025.01.01.123456'])
+   assert.deepEqual(citations(forDoi(id)),[{quote,recordDoi:id}]);
+ for(const edit of [{source:'openalex'},{source:'manual'},{source:undefined},{canonicalId:'doi:'+doi},
+   {url:'https://doi.org/'+doi},{url:record.url+'?download=1'},{preprintUrl:null},{preprintUrl:url},
+   {preprintUrl:record.url+'/other'},{preprintUrl:'https://doi.org/'+doi},{journalDoi:doi},{journalUrl:'https://doi.org/'+doi},{journalDoi:undefined},
+   {doi:'10.2139/ssrn.8123457'}])assert.deepEqual(citations({...record,...edit}),[{quote}]);
+ for(const id of ['10.2139/ssrn.','10.2139/ssrn.8123456.other','10.2139/ssrn.8123456/../other','10.1234/work',
+   '10.21203/rs.something','10.48550/arxiv.2501.00005','10.1101/2025.01.01.123456?foreign=1'])
+   assert.deepEqual(citations(forDoi(id)),[{quote}]);
+ assert.deepEqual(citations(record,url),[{quote}]);
+ const data={scopeEvidence:{...scopeEvidence,checks:[{criterion:1,quote,sourceDoi:doi}]}};
+ assert.deepEqual(citations({...record,verificationJson:JSON.stringify(data)}),[{quote}]);
+ assert.deepEqual(readingCriteria({...record,abstractText:'A separate abstract.'}),[]);
+});

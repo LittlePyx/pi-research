@@ -8,6 +8,7 @@ import ts from 'typescript';
 
 const load=createRequire(import.meta.url);
 const require=name=>name==='../../lib/paper-source-identity'?load('../lib/paper-source-identity.ts')
+ :name==='../../lib/discovery-archive-semantics.mjs'?load('../lib/discovery-archive-semantics.mjs')
  :name==='./use-paper-artwork'?{usePaperArtwork:enabled=>enabled?{
    ...load('../lib/editorial-paper-figure.ts'),...load('../lib/quantum-experiment-preview.mjs'),PaperFigure:()=>null,
  }:null}

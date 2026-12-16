@@ -13,7 +13,8 @@ const app = readFileSync(new URL("../app/research-app.tsx", import.meta.url), "u
 const primaryLibrary = readFileSync(new URL("../app/components/primary-library.tsx", import.meta.url), "utf8");
 
 test("the paper library keeps the discovery archive separate from the recommendation inbox", () => {
-  assert.match(monitor, /WHERE p\.space_id = \?\s+ORDER BY CASE WHEN p\.id = \? THEN 0 ELSE 1 END, p\.discovered_at DESC, i\.quality_score DESC LIMIT 2000/);
+  assert.match(monitor, /WHERE p\.space_id = \?\s+ORDER BY CASE WHEN p\.id = \? THEN 0 ELSE 1 END, p\.discovered_at DESC, i\.quality_score DESC, manual_add_order DESC LIMIT 2000/);
+  assert.match(monitor, /CASE WHEN i\.analysis_source = 'library' THEN p\.rowid ELSE 0 END AS manual_add_order/);
   assert.match(monitor, /\.bind\(space\.id, focusPaperId\)\.all<PaperRow>/);
   assert.match(monitor, /const currentPapers = await currentPaperReviews\(papers\.results\)/);
   assert.match(monitor, /const papers=rows\.map\(currentPaperReview\)/);

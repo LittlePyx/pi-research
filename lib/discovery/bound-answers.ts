@@ -1,3 +1,4 @@
+import { coversMatchingFactor, specifiesMatchingFactor } from "./matching-factor.ts";
 import { boundConflict, graphMatching, maximum, maximal, namesMatchingProblem, notClaimed, space, spaceResult } from "./algorithm-bounds.ts";
 import { affirmsBound, cleanBoundText as clean, requestedBound, requestsBothBounds } from "./bound-direction.ts";
 
@@ -21,6 +22,8 @@ const memory=/\b(?:space|memory)\b|空间|内存/iu;
 const onePass=/\b(?:one|1|single)[- ]pass\b|单遍|一遍|单轮/iu;
 const twoPass=/\b(?:two|2)[- ]pass(?:es)?\b|两遍|两轮|二遍/iu;
 const unboundedDeletes=/\b(?:arbitrary|unbounded|unrestricted|unlimited)(?: edge)? deletions?\b|(?:无限(?:次)?|任意(?:次)?|无界)删除|删除(?:数|次数)不受限/iu;
+const unrestricted=/\b(?:unlimited|unbounded|arbitrary|unrestricted) number of (?:edge )?deletions?\b|(?:任意|不限|无限)(?:多)?(?:次|条)?(?:的)?(?:边|条边)(?:的)?删除|删除(?:边的)?(?:次数|数量)?(?:没有上限|不限)/iu;
+const dynamic=/\bfully[- ]dynamic\b|全动态/iu;
 const boundedDeletes=/\b(?:bounded|limited)[- ](?:edge[- ])?deletions?\b|有界删除|删除次数受限/iu;
 const insertions=/\b(?:no (?:edge )?deletions?(?: are allowed)?|without (?:edge )?deletions?|do not allow (?:any )?deletions?|only (?:edge )?insertions?(?: are allowed)?|insert(?:ions?)?[- ]only)\b|(?:只|仅)(?:有|能|允许|考虑)?插入|不(?:可|能|允许|得)删(?:除)?(?:边)?|无删除|删除次数(?:必须)?为(?:零|0)/iu;
 
@@ -28,7 +31,10 @@ const insertions=/\b(?:no (?:edge )?deletions?(?: are allowed)?|without (?:edge 
 // requested direction. Keep the cited text unchanged.
 export function boundQuestion(focus:string) {
   if (!graphMatching(focus) || !memory.test(focus)) return focus;
-  return focus.replace(insertions," insertion-only ");
+  // A numeric condition is not a denial of the bound itself.
+  return focus.replace(insertions," insertion-only ")
+    .replace(/\bno (?:larger|greater) than\b(?= *[\x24\d.])/giu,"at most")
+    .replace(/\bno smaller than\b(?= *[\x24\d.])/giu,"at least");
 }
 const weightedGraph=/(?<!un)\bweight(?:ed)? (?:graphs?|matchings?|edges?)\b|(?<!无)加权(?:图|匹配)|最大权(?:重)?匹配/iu;
 const bipartite=/\bbipartite\b|二分图/iu;
@@ -47,12 +53,35 @@ export function matchingRegime(scope:string, result:string, extra:string[]) {
       .some(rule=>rule.test(target)&&!rule.test(claim))) return false;
   if (boundedDeletes.test(target) && !boundedDeletes.test(claim) &&
       !extra.some(s=>streamSetup.test(s) && boundedDeletes.test(s) && !premise.test(s))) return false;
+  if (dynamic.test(target)&&!dynamic.test(claim) ||
+      unrestricted.test(target)&&!unboundedDeletes.test(claim)&&!unrestricted.test(claim) ||
+      !coversMatchingFactor(target,claim)) return false;
   const required=ratio.exec(target);
   if (required) {
     const shown=ratio.exec(claim);
     if (!shown || (shown[1]||shown[2])!==(required[1]||required[2])) return false;
   }
   return true;
+}
+
+// A question about the complexity or an algorithm can impose a factor
+// without naming a side of the bound. Check the exact excerpt and the
+// whole sentence it came from, so editing out an endpoint cannot help.
+export function matchingCondition(scope:string,clause:string) {
+  if (!maximum.test(scope) || !(memory.test(scope) || streaming.test(scope) || /图流/u.test(scope))) return;
+  const factor=specifiesMatchingFactor(scope);
+  const fullyDynamic=dynamic.test(scope), unlimited=unrestricted.test(scope)||unboundedDeletes.test(scope);
+  if (!factor && !fullyDynamic && !unlimited) return;
+  if (!maximum.test(clause) && !specifiesMatchingFactor(clause) && !dynamic.test(clause) &&
+      !unrestricted.test(clause) && !unboundedDeletes.test(clause)) return;
+  return (quote:string,row:string)=>{
+    if (!maximum.test(quote) || !ownStatement.test(row) || !declared.test(row) ||
+        notClaimed.test(row) || unproved.test(row) || attributed.test(row) || /\b(?:earlier|prior|existing|previous|previously)\b|已有|既有|先前|前人/iu.test(row)) return false;
+    if (fullyDynamic && !dynamic.test(quote) ||
+        unlimited && !unboundedDeletes.test(quote) && !unrestricted.test(quote)) return false;
+    return !factor || approximation.test(quote) && coversMatchingFactor(scope,quote) &&
+      (quote===row || coversMatchingFactor(scope,row));
+  };
 }
 
 const searchHistory=/\b(?:history|survey|literature review|comparison|comparing|previous|existing|prior|cited|earlier|known)\b|历史|综述|对比|比较|引用|已有|前人/iu;

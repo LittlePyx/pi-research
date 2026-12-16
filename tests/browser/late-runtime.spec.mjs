@@ -88,6 +88,8 @@ test("a lone delayed runtime lets a verified new guest type before loading the l
   const {state,events,release}=await hold(page);
   try {
     await expect(input(page)).toBeVisible({timeout:4500});
+    // Check the session request even if local fields appeared earlier.
+    await expect.poll(()=>state.checks).toBe(1);
     await input(page).fill("延迟网络");
     await question(page).fill(text);
     await question(page).evaluate(element=>{element.setSelectionRange(2,5);window.originalField=element;});
@@ -126,7 +128,12 @@ test("a runtime that recovers during a slow guest check unlocks only the two loc
       const visit=window.__piFirstVisit;
       return visit && performance.now()>Math.max(1150,visit.startedAt+300);
     },null,{timeout:3500,polling:50});
-    await expect(input(page)).toHaveCount(0);
+    // The regular request has started. A successful runtime is no longer
+    // required for the two unbound fields. Still no submission or draft transfer.
+    await expect(input(page)).toBeVisible();
+    await expect(page.locator("form")).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"带上文字重试"})).toHaveCount(0);
+    expect(events).toEqual(check);
     entry.resolve();
     await expect(input(page)).toBeVisible({timeout:3500});
     await input(page).fill("迟到的脚本");
@@ -151,8 +158,13 @@ test("a timer cannot establish a visitor while a second startup file is pending"
     await page.evaluate(()=>new Promise(r=>setTimeout(r,1250)));
     expect(state.checks).toBe(0);
     expect(await page.evaluate(()=>localStorage.getItem("pi-anonymous-workspace"))).toBeNull();
+    await expect(input(page)).toBeVisible();
+    expect(state).toEqual({visits:1,held:2,checks:0,lists:0,writes:0});
     other();
-    await expect(input(page)).toBeVisible({timeout:4500});
+    // A visible field is deliberately independent of visitor creation.
+    // The successful companion still permits ONE check before the runtime.
+    await expect.poll(()=>state.checks,{timeout:4500}).toBe(1);
+    await expect(input(page)).toBeVisible();
     expect(state).toEqual({visits:1,held:2,checks:1,lists:0,writes:0});
   } finally {other();release();}
   await expectReadyToContinue(page);
@@ -163,6 +175,7 @@ for(const failure of ["503","empty","syntax"])test("a late runtime failure canno
   const {state,release}=await hold(page,{failure});
   try {
     await expect(input(page)).toBeVisible({timeout:4500});
+    await expect.poll(()=>state.checks).toBe(1);
     await input(page).fill("观察网络");
     await question(page).fill(text);
   } finally {release();}
@@ -271,6 +284,73 @@ test("a second delayed runtime after automatic recovery must arrive before a gue
   } finally {release();}
   await expectReadyToContinue(page);
   expect(state).toEqual({visits:1,held:1,checks:1,lists:1,writes:0});
+});
+
+
+// A single late runtime and a slow identity response can overlap. Even
+// when the ordinary session request has started, typing must stay local.
+for(const outcome of ["confirmed","rejected","failed"]) test("two local fields while only the runtime and access are outstanding - "+outcome,async({page})=>{
+  const runtimeGate=Promise.withResolvers(), access=Promise.withResolvers();
+  const requests=[],bodies=[];
+  let documents=0;
+  page.on("request",r=>{if(r.isNavigationRequest())documents++});
+  await page.route(runtime,async route=>{
+    await runtimeGate.promise;
+    if(outcome==="failed") return route.fulfill({status:503,body:"unavailable"}).catch(()=>{});
+    await route.continue().catch(()=>{});
+  });
+  await page.route("**/api/**",async route=>{
+    const r=route.request(), path=new URL(r.url()).pathname;
+    requests.push([r.method(),path]);
+    bodies.push(r.postData());
+    if(path==="/api/workspace-session" && r.method()==="POST" && r.postDataJSON().action==="initialize"){
+      await access.promise;
+      if(outcome==="rejected") return route.fulfill({json:{...fresh,mode:"locked"}}).catch(()=>{});
+      return route.continue().catch(()=>{});
+    }
+    if(path==="/api/spaces" && r.method()==="GET") return route.continue().catch(()=>{});
+    await route.abort().catch(()=>{});
+  });
+  const held=[["POST","/api/workspace-session"]];
+  try{
+    await page.goto("/",{waitUntil:"commit"});
+    await expect.poll(()=>requests,{timeout:4500}).toEqual(held);
+    await expect(input(page)).toBeVisible({timeout:2300});
+    await input(page).fill("星团的近红外谱");
+    await input(page).press("Enter");
+    await question(page).fill(text);
+    await question(page).evaluate(el=>{window.loneField=el;el.setSelectionRange(1,5)});
+    await expect(page.locator("form, a[href^='/signin-with-chatgpt']")).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"带上文字重试"})).toHaveCount(0);
+    expect(requests).toEqual(held);
+    expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toMatch(/近红外|星团/);
+    if(outcome==="failed"){
+      runtimeGate.resolve();
+      await expect(page.getByRole("button",{name:"放弃输入并刷新"})).toBeVisible();
+      await expect(question(page)).toHaveValue(text);
+      await expect(page.getByRole("button",{name:"带上文字重试"})).toHaveCount(0);
+    }else if(outcome==="rejected"){
+      access.resolve();
+      await expect(page.locator("#pi-first-changed")).toBeVisible();
+      expect(await page.locator("#pi-first-draft input,#pi-first-draft textarea").evaluateAll(xs=>xs.map(x=>x.value))).toEqual(["",""]);
+    }
+    expect(requests).toEqual(held);
+  }finally{runtimeGate.resolve();access.resolve()}
+  if(outcome==="confirmed"){
+    await expect(page.locator("#pi-create-space button[type=submit]")).toBeEnabled();
+    await expect(input(page)).toHaveValue("星团的近红外谱");
+    await expect(question(page)).toHaveValue(text);
+    await expect(question(page)).toBeFocused();
+    expect(await question(page).evaluate(e=>[e===window.loneField,e.selectionStart,e.selectionEnd])).toEqual([true,1,5]);
+    expect(requests).toEqual([...held,["GET","/api/spaces"]]);
+  }else{
+    await page.waitForLoadState("load");
+    if(outcome==="rejected")await expect(input(page)).toHaveCount(0);
+    else await expect(question(page)).toHaveValue(text);
+    expect(requests).toEqual(held);
+  }
+  expect(documents).toBe(1);
+  expect(JSON.stringify(bodies)).not.toMatch(/近红外|星团/);
 });
 
 test("the delayed runtime path still leaves recovery links alone",async({page})=>{

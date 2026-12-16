@@ -3,6 +3,7 @@ import {readSavedJson,SavedReadError} from '../../lib/saved-read';
 import {Suspense,useEffect,useRef,useState,type ReactNode} from 'react';
 import { workspaceFetch as fetch } from '../../lib/workspace-request';
 import {recentInEdition} from '../../lib/bulletin-freshness';
+import {archiveQualityStagePresentation} from '../../lib/discovery-archive-semantics.mjs';
 import {DigestOverview,type DigestOverviewData} from './digest-overview';
 import {MathText} from './math-text';
 import './research-entry.css';
@@ -42,7 +43,7 @@ function checkedResult(value:unknown, requireGoal=false):Result {
 export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations,todayCovers,livePapers=[],liveJobId,scanState,pendingFullReviews=0,firstScanPrompt}: {
  scanState?:"idle"|"running"|"error";
  pendingFullReviews?:number;
- firstScanPrompt?:{actions?:ReactNode;notice?:ReactNode}|null;
+ firstScanPrompt?:{actions?:ReactNode;notice?:ReactNode;manualPapers?:{id:string;title:string}[]}|null;
  spaceId:string;spaceName?:string;fieldDescription?:string;locale:'zh'|'en';demo:boolean;refreshKey:string;scanStatus:string;blocked:string;
  onDiscover:()=>void;onRead:(id:string,task?:{trackId:string;question:string})=>void;onRoute:(id:string)=>void;onSaved:()=>void;onReadingList:(ids:string[])=>void;
  resume:{id:string;title:string;readingNote:string}|null;onProgress:()=>void;
@@ -283,6 +284,17 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
       </button>
       {currentBrief&&<small>{zh?"下方显示上次发布的快报。":"The last published edition follows."}</small>}
     </div>}
+    {returnActions&&!resume&&onLibrary&&!!firstScanPrompt?.manualPapers?.length&&
+     <section className="pi-manual-library" aria-label={zh?"手动添加的论文":"Manually added papers"}>
+      <header>
+       <h3>{archiveQualityStagePresentation("library",locale).label}</h3>
+       <button type="button" onClick={onLibrary}>{zh?"打开论文库":"Open library"} <span aria-hidden="true">→</span></button>
+      </header>
+      {firstScanPrompt.manualPapers.map(paper=>
+       <button type="button" key={paper.id} onClick={()=>onRead(paper.id)}>
+        <span className="pi-manual-title"><MathText inline>{paper.title}</MathText></span>
+       </button>)}
+     </section>}
     {returnActions}
     <ResearchBulletin locale={locale} compact
       field={fieldHeader&&(!archived||savedScope)?{scope:savedScope?.description?.trim()||fieldDescription?.trim()||spaceName,

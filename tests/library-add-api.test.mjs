@@ -217,5 +217,30 @@ test("a library paper requires an owned space and a stable preview, keeps notes 
       assert.equal(exported.split("@article{").length,2);
       assert.ok(exported.includes(journalDoi));assert.ok(exported.includes(manuscriptDoi));
     }
+    // A quick import may save several papers in one database second.
+    await addSpace("order",owner);
+    for(const id of ["aa","bb","cc","dd","ee"]){
+      await db.batch([
+        db.prepare(`INSERT INTO monitored_papers
+          (id,space_id,canonical_id,title,source,horizon,discovered_at)
+          VALUES(?,'order',?,?,'library-arxiv','recent',?)`)
+          .bind(id,"work:"+id,"Manually added "+id,id==="ee"?"2026-01-01 13:59:59":"2026-01-01 14:00:00"),
+        db.prepare("INSERT INTO paper_insights (paper_id,space_id,analysis_source) VALUES(?,'order','library')").bind(id),
+      ]);
+    }
+    const expected=["dd","cc","bb","aa","ee"];
+    const home=await check(await call("/api/monitor?spaceId=order"));
+    const lists=[home.monitor.historyPapers];
+    for(const sort of ["newest","priority"]){
+      lists.push((await check(await call("/api/library/search?spaceId=order&sort="+sort))).papers);
+    }
+    for(const list of lists){
+      assert.deepEqual(list.map(p=>p.id),expected);
+      for(const p of list){
+        assert.equal(p.qualityStage,"discovered");
+        assert.equal(p.analysisSource,"library");
+        assert.ok(!("manual_add_order" in p));
+      }
+    }
   }finally{await mf.dispose()}
 });

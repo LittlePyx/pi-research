@@ -8,13 +8,44 @@ function harness(){
  const cells=[],effects=[],timers=new Map(),requests=[];let index=0,nextTimer=0,state;
  const hooks={useState(initial){const i=index++;cells[i]??={value:initial};return[cells[i].value,v=>{cells[i].value=typeof v==='function'?v(cells[i].value):v}]},useRef(initial){const i=index++;cells[i]??={current:initial};return cells[i]},useEffect(fn,deps){const i=index++,old=cells[i];if(!old||deps.some((v,n)=>v!==old.deps[n]))effects.push(()=>{old?.cleanup?.();cells[i]={deps,cleanup:fn()}})}};
  const mod={exports:{}};
- new Function('require','exports','setTimeout','clearTimeout',code)(name=>name==='react'?hooks:{workspaceFetch:(url,init)=>new Promise(resolve=>requests.push({url,init,resolve:(data,ok=true)=>resolve({ok,json:async()=>data})}))},mod.exports,(fn)=>{timers.set(++nextTimer,fn);return nextTimer},id=>timers.delete(id));
+ new Function('require','exports','setTimeout','clearTimeout',code)(name=>name==='react'?hooks:{workspaceFetch:(url,init)=>new Promise(resolve=>requests.push({url,init,resolve:(data,ok=true)=>resolve({ok,json:async()=>data})}))},mod.exports,(fn,delay)=>{fn.delay=delay;timers.set(++nextTimer,fn);return nextTimer},id=>timers.delete(id));
  const props={spaceId:'s',enabled:true,q:'',filter:'all',stage:'all',inbox:'all',sort:'newest',tag:'all',refresh:'initial'};
  const render=()=>{index=0;state=mod.exports.useLibrarySearch(props);effects.splice(0).forEach(fn=>fn());return state};
  const flush=()=>{for(const [id,fn] of timers){timers.delete(id);fn()}};
- render();return{props,requests,render,flush,state:()=>state};
+ render();return{props,requests,render,flush,state:()=>state,delays:()=>[...timers.values()].map(fn=>fn.delay)};
 }
 const page=(id,offset=0)=>({papers:[{id}],total:121,offset,nextOffset:offset===120?null:offset+60,counts:{total:121,inbox:0,accepted:0,dismissed:0}});
+test('open immediately, debounce search edits and wait for real catalog changes',async()=>{
+ const h=harness();
+ assert.deepEqual(h.delays(),[0]);
+ h.flush();
+ h.props.catalogVersion='first';h.props.catalogTotal=121;
+ h.render();h.render();h.flush();
+ assert.equal(h.requests.length,1);
+ h.requests.shift().resolve(page('before'));await settle();h.render();h.render();h.flush();
+ assert.equal(h.requests.length,0);
+ h.props.catalogVersion='changed';h.render();h.render();h.flush();
+ assert.equal(h.requests.length,1,'refresh even when the total is unchanged');
+ h.requests.shift().resolve(page('after'));await settle();assert.equal(h.render().data.papers[0].id,'after');
+ for(const q of ['l','li','lim']){h.props.q=q;h.render();assert.deepEqual(h.delays(),[180])}
+ h.flush();assert.equal(h.requests.length,1);assert.match(h.requests.shift().url,/q=lim/);
+ h.props.enabled=false;h.render();
+ h.props.enabled=true;h.render();assert.deepEqual(h.delays(),[0]);
+});
+test('check mismatched first totals just once, in either response order',async()=>{
+ for(const early of [true,false]){
+   const h=harness();h.flush();
+   const snapshot=()=>{h.props.catalogVersion='initial';h.props.catalogTotal=122;h.render()};
+   if(early)snapshot();
+   h.requests.shift().resolve(page('old'));await settle();h.render();
+   if(!early)snapshot();
+   h.render();h.flush();assert.equal(h.requests.length,1);
+   h.requests.shift().resolve(page('current'));await settle();h.render();h.render();h.flush();
+   assert.equal(h.requests.length,0,'a stale total must not cause a request loop');
+   h.props.spaceId='another';h.props.catalogVersion=undefined;h.render();h.flush();
+   assert.equal(h.requests.length,1);assert.equal(h.state().data,null);
+ }
+});
 test('late search responses cannot overwrite a new query, and changing filters resets pagination',async()=>{
  const h=harness();h.flush();const old=h.requests.shift();h.props.q='DOI';h.render();h.flush();const current=h.requests.shift();
  current.resolve(page('match'));await settle();assert.equal(h.render().data.papers[0].id,'match');

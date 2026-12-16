@@ -92,7 +92,7 @@ import {primaryTechRxivDoi} from "../lib/registry-doi";
 import { modelConnectionFailureState, modelConnectionProblemCopy } from "../lib/model-connection-state";
 import { ModelSettingsRejection, modelSettingsRequest } from "../lib/model-settings-request";
 import { activateModalFocus, dialogButton } from "../lib/modal-focus";
-import { briefPaperEntries, remainingBriefEntries, coverageIdentity, scanDisplayProgress, scanFunnel, isReadReference, resumeReading, readingQueueExclusions, nextReadingPaperId } from "../lib/today-presentation.mjs";
+import { briefPaperEntries, remainingBriefEntries, coverageIdentity, scanDisplayProgress, scanFunnel, isReadReference, resumeReading, manualLibraryLinks, readingQueueExclusions, nextReadingPaperId } from "../lib/today-presentation.mjs";
 import { TodayContinuation } from './components/today-continuation';
 import { comparisonLocation as savedComparisonLocation, readComparisonLocation } from "../lib/workbook-continuation";
 import { useWorkspaceNavigation } from "./components/use-workspace-navigation";
@@ -156,7 +156,9 @@ const AnswerMarkdown = lazy(() => import("./components/answer-markdown").then(mo
 const GraphResearchDesk = lazy(() => import("./components/graph-research-desk").then(module => ({ default: module.GraphResearchDesk })));
 const LibraryExplorer = lazy(() => import("./components/library-explorer").then(module => ({ default: module.LibraryExplorer })));
 const SynthesisReading = lazy(() => import("./components/synthesis-reading").then(module => ({ default: module.SynthesisReading })));
-const PaperReadingPanel = lazy(() => import("./components/paper-reading-content"));
+const loadPaperReading = () => import("./components/paper-reading-content");
+type PaperReadingModule = Awaited<ReturnType<typeof loadPaperReading>>;
+const LazyPaperReading = lazy(loadPaperReading);
 const ReadingCalendar = lazy(() => import("./components/reading-calendar").then(module => ({ default: module.ReadingCalendar })));
 const ResearchEntry = lazy(() => loadResearchEntry().then(module => ({ default: module.ResearchEntry })));
 const ResearchLeads = lazy(() => import("./components/research-leads").then(module => ({ default: module.ResearchLeads })));
@@ -2367,6 +2369,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const [designInvitation,setDesignInvitation]=useState(startup?.invitation || "");
   const [newSpace, setNewSpace] = useState({ name: "", memberName: "", description: "" });
   const [selectedMonitorPaper, setSelectedMonitorPaper] = useState<MonitorPaper | null>(null);
+  const [readingModule, setReadingModule] = useState<PaperReadingModule>();
+  const PaperReadingPanel = readingModule?.default ?? LazyPaperReading;
   const updateOpenedPaperReviewStage = useCallback((paperId: string, qualityStage: "queued") => {
     setSelectedMonitorPaper(current => current?.id === paperId && current.qualityStage !== qualityStage ? { ...current, qualityStage } : current);
   }, []);
@@ -2760,7 +2764,10 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const discoveryBrief=todaySurface==="discovery"&&taskBriefState.brief?.job?.trigger!=="legacy"?taskBriefState.brief:null;
   const discoveryBriefOverview=locale==="zh"?discoveryBrief?.summary.overviewZh:discoveryBrief?.summary.overviewEn;
   const editionPublishedAt=taskBriefState.archive?.editions.find(edition=>edition.id===taskBriefState.brief?.snapshotId)?.publishedAt||taskBriefState.brief?.capturedAt;
-  const libraryPage=useLibrarySearch<MonitorPaper>({spaceId:activeSpace.id,collection:libraryCollection,enabled:!demo&&view==='library'&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),q:librarySearch,filter:libraryFilter,stage:libraryStageFilter,inbox:inboxFilter,sort:librarySort,tag:libraryTag,page:libraryPageNumber,onPage:page=>{setLibraryPageNumber(page);updateWorkspaceHash({libraryPage:page},'push');},refresh:JSON.stringify([libraryRevision,monitor?.lastRunAt,monitor?.historyCounts,selectedMonitorPaper?.id,selectedMonitorPaper?.feedback,selectedMonitorPaper?.saved,selectedMonitorPaper?.readingStatus,selectedMonitorPaper?.readingNote])});
+  const libraryPage=useLibrarySearch<MonitorPaper>({spaceId:activeSpace.id,collection:libraryCollection,enabled:!demo&&view==='library'&&!spaceLinkBlocked&&!workspaceLoadFailed&&!activeSpace.id.startsWith('space-')&&!activeSpace.id.startsWith('local-'),q:librarySearch,filter:libraryFilter,stage:libraryStageFilter,inbox:inboxFilter,sort:librarySort,tag:libraryTag,page:libraryPageNumber,onPage:page=>{setLibraryPageNumber(page);updateWorkspaceHash({libraryPage:page},'push');},
+    catalogVersion:monitor?JSON.stringify([monitor.lastRunAt,monitor.historyCounts]):undefined,
+    catalogTotal:monitor?.historyCounts?.all,
+    refresh:JSON.stringify([libraryRevision,selectedMonitorPaper?.id,selectedMonitorPaper?.feedback,selectedMonitorPaper?.saved,selectedMonitorPaper?.readingStatus,selectedMonitorPaper?.readingNote])});
   usePublicationVersions(activeSpace.id, [
     ...(selectedMonitorPaper ? [selectedMonitorPaper] : []),
     ...(taskBriefState.brief?.records || []), ...(libraryPage.data?.papers || []), ...historyPapers,
@@ -3293,10 +3300,14 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
           try{savedSpace=window.localStorage.getItem(demo ? "pi-demo-active-space" : "pi-active-space")}catch{/* Keep owned server spaces accessible. */}
           const initialLocation=readWorkspaceLocation(window.location.hash);
           const requestedSpace=initialLocation.space;
-          // A confirmed paper link can show the reader's own loading state
-          // immediately. Do not open Today or start its requests in between.
-          if(initialLocation.view === "paper-detail" && data.spaces.some(space=>space.id===requestedSpace)){
-            setView("paper-detail");
+          // Start the confirmed destination and all its filters together.
+          // A transient Today view would request an unrelated brief and resume card.
+          if(data.spaces.some(space=>space.id===requestedSpace)){
+            if(initialLocation.view === "paper-detail") setView("paper-detail");
+            if(initialLocation.view === "library"){
+              restoreLibraryLocation(initialLocation);
+              setView("library");
+            }
           }
           if(requestedSpace&&!data.spaces.some(space=>space.id===requestedSpace)){
             setRequestedLocation(initialLocation);
@@ -3326,7 +3337,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       });
 
     return () => {cancelled=true;abort.abort();window.clearTimeout(hydrationTimer)};
-  }, [demo,startup]);
+  }, [demo,startup,restoreLibraryLocation]);
 
   useEffect(() => {
     document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
@@ -3450,8 +3461,14 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     let completed = false, disposed = false;
     const isTarget = () => !disposed && window.location.hash === hash && activeSpace.id === paperNetworkSpaceRef.current;
     if (location.from === "workbook" && location.track) setWorkbookTrackId(location.track);
-    readSavedPaper<MonitorPaper>(activeSpace.id, location.id!, abort.signal)
-      .then(paper => {
+    const record = readSavedPaper<MonitorPaper>(activeSpace.id, location.id!, abort.signal);
+    // A paper link already names a confirmed workspace. Overlap just the
+    // public code with this read. Only a matching record can load its text.
+    let prepared: PaperReadingModule | undefined;
+    if (!document.hidden && isTarget()) {
+      void loadPaperReading().then(module => { prepared = module; }).catch(() => { /* The reader boundary handles a failed import. */ });
+    }
+    record.then(paper => {
         const targetId = paper.id;
         if (!isTarget() || abort.signal.aborted) return;
         if (targetId !== location.id) {
@@ -3462,6 +3479,9 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         }
         completed = true;
         setNoteSaveError(""); setNoteDraftUnavailable(false); setShowNoteRecovery(false);
+        // Use an already resolved component without suspending. Never
+        // switch the component under a reader that has already mounted.
+        if (prepared) setReadingModule(prepared);
         setSelectedMonitorPaper(paper); setPaperNoteDraft(paper.readingNote || "");
         setView("paper-detail"); restoreScroll();
       }).catch(() => {
@@ -4310,7 +4330,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
     awaitingFirstScan&&monitor&&!monitorLoadFailed&&monitor.automation?.dailySearchEnabled===true&&todayDiscoveryState==="idle"&&modelAvailable
       ?{notice:<p className="pi-digest-empty">{locale==="zh"?"自动搜索已开启。首篇通过核验后会在这里显示。":"Automatic search is on. The first verified paper will appear here."}</p>}:
     awaitingFirstScan&&monitor&&!monitorLoadFailed&&!automaticSearchSelected&&todayDiscoveryState==="idle"
-      ?{actions:<div className="pi-digest-empty pi-review-result pi-first-return">
+      ?{manualPapers:manualLibraryLinks(historyPapers, excludedReadingIds),actions:<div className="pi-digest-empty pi-review-result pi-first-return">
         <div className="pi-return-actions">
           {firstScanButton}
           {manualPaperButton}
@@ -4722,6 +4742,12 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       if (!current) return current;
       const updatePaper = (item: MonitorPaper): MonitorPaper => item.id === paper.id ? openedPaper : item;
       const historyPapers = (current.historyPapers || current.papers).map(updatePaper);
+      // Saving and reading can share a document with Today. A new manual
+      // record is missing from its pre-save history, even after opening it.
+      // Never infer a higher total from a partial page of an existing library.
+      if (returnView === "library" && paper.analysisSource === "library" &&
+          paper.qualityStage === "discovered" && current.historyCounts?.all === historyPapers.length &&
+          !historyPapers.some(item => item.id === paper.id)) historyPapers.unshift(openedPaper);
       return { ...current, papers: current.papers.map(updatePaper), historyPapers, historyCounts: historyCountsFor(historyPapers,current.historyCounts,current.historyPapers||current.papers) };
     });
     fetch("/api/feedback", {
