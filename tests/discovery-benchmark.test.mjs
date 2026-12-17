@@ -1,3 +1,4 @@
+import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -69,7 +70,7 @@ for (const profileKey of ["information_theory", "applied_mathematics"]) {
 
 test("monitor retrieval and both LLM review passes consume benchmark calibration", async () => {
   const [monitor, liveBenchmark] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../scripts/run-discovery-benchmark.mjs", import.meta.url), "utf8"),
   ]);
   assert.match(monitor, /mergeBenchmarkQueryCoverage/);

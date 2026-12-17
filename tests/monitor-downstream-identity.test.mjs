@@ -1,5 +1,5 @@
+import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
 import * as identity from '../lib/canonical-response.mjs';
@@ -7,7 +7,7 @@ import * as evidence from '../lib/evidence-verification.ts';
 import { ABSTRACT_SCOPE_RULE } from '../lib/abstract-integrity.ts';
 import * as draft from '../lib/recommendation-draft.mjs';
 
-const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
+const source = await readMonitorSource({ stripExports: true });
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
 const helpers = ['cleanText', 'recommendationVerificationPayload', 'recommendationVerificationFields',
   'recommendationVerificationRequiredFields', 'correctedRecommendationReview', 'isPublishedRecommendation',

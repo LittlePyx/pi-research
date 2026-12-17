@@ -1,10 +1,11 @@
+import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 test("explicit feedback changes the next source and query budget", async () => {
   const [monitor, planning, memory] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../lib/monitor-route-planning.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/preference-memory.ts", import.meta.url), "utf8"),
   ]);
@@ -22,7 +23,7 @@ test("explicit feedback changes the next source and query budget", async () => {
 
 test("research routes receive independent, starvation-aware exploration slots", async () => {
   const [monitor, schema, migration] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../drizzle/0020_sharp_susan_delgado.sql", import.meta.url), "utf8"),
   ]);
@@ -41,7 +42,7 @@ test("research routes receive independent, starvation-aware exploration slots", 
 test("legacy local databases self-heal before route coverage indexes are created", async () => {
   const [repository, client] = await Promise.all([
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
 
   assert.match(repository, /\["route_id", "ALTER TABLE monitor_discovery_coverage ADD COLUMN route_id TEXT"\]/);
@@ -55,8 +56,8 @@ test("legacy local databases self-heal before route coverage indexes are created
 
 test("monitoring starts immediately and advances through resumable two-pass AI stages", async () => {
   const [monitor, client, worker, schema, migration, liveChecks] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readMonitorSource(),
+    readResearchAppSource(),
     readFile(new URL("../worker/index.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../drizzle/0021_lush_the_professor.sql", import.meta.url), "utf8"),
@@ -167,7 +168,7 @@ test("monitoring starts immediately and advances through resumable two-pass AI s
 
 test("screening refreshes stale fallback plans and enriches evidence before deep review", async () => {
   const [monitor, profiles] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../app/api/monitor/domain-profiles.ts", import.meta.url), "utf8"),
   ]);
 
@@ -194,8 +195,8 @@ test("screening refreshes stale fallback plans and enriches evidence before deep
 
 test("today and its daily brief are capped at six and reranked across directions", async () => {
   const [monitor, client, styles, archiveSemantics] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readMonitorSource(),
+    readResearchAppSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../lib/discovery-archive-semantics.mjs", import.meta.url), "utf8"),
   ]);
@@ -224,7 +225,7 @@ test("today and its daily brief are capped at six and reranked across directions
 });
 
 test("discovery and evidence expansion run independent upstream calls concurrently", async () => {
-  const monitor = await readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
+  const monitor = await readMonitorSource();
 
   assert.match(monitor, /Semantic Scholar · OpenAlex · arXiv · DataCite 并行检索/);
   assert.match(monitor, /const \[semantic, openAlex, arxiv, dataCite\] = await Promise\.all/);
@@ -242,8 +243,8 @@ test("the release gate exercises live sources, both research profiles, and the c
 
 test("accepted-paper token efficiency uses private audit allocations", async () => {
   const [monitor, client] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readMonitorSource(),
+    readResearchAppSource(),
   ]);
 
   assert.match(monitor, /acceptedCostMetrics/);
@@ -254,7 +255,7 @@ test("accepted-paper token efficiency uses private audit allocations", async () 
 
 test("the model connection verifies browser keys without exposing credentials", async () => {
   const [client, styles, credentials, settingsRoute, panel] = await Promise.all([
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../lib/model-credentials.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/model-settings/route.ts", import.meta.url), "utf8"),

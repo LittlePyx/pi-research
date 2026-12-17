@@ -1,3 +1,4 @@
+import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -210,11 +211,11 @@ test("a corrected draft is decided by grounded core evidence instead of an arbit
 
 test("recommendations and research actions use independent verification and fail closed", async () => {
   const [monitor, actions, map, problem, client, schema, repository, migration] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../app/api/research-actions/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/research-problem/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
     readFile(new URL("../drizzle/0035_cool_lady_bullseye.sql", import.meta.url), "utf8"),
@@ -242,9 +243,9 @@ test("recommendations and research actions use independent verification and fail
 
 test("verification is bounded to two content passes while one transport retry preserves the correction opportunity", async () => {
   const [monitor, verification, client] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../lib/evidence-verification.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
   assert.match(verification, /"pending"/);
   assert.match(monitor, /function pendingRecommendationReview/);
@@ -300,7 +301,7 @@ test("verification is bounded to two content passes while one transport retry pr
 });
 
 test("an incomplete recommendation draft can regenerate once without trapping the scan", async () => {
-  const monitor = await readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
+  const monitor = await readMonitorSource();
   assert.match(monitor, /INCOMPLETE_DRAFT_REGENERATION_LIMIT = 1/);
   assert.match(monitor, /draftRegenerationAttempts: Record<string, number>/);
   assert.match(monitor, /work\.draftRegenerationAttempts\[canonicalId\] = regenerationAttempts \+ 1/);

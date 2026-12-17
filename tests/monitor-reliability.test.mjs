@@ -1,3 +1,4 @@
+import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -66,11 +67,11 @@ test("unavailable analysis is not mislabeled as a zero-recommendation quality ou
 
 test("monitor persists internal reliability telemetry without exposing a user quality console", async () => {
   const [route, feedback, schema, repository, client] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../app/api/feedback/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
 
   assert.match(schema, /monitor_reliability_events/);
@@ -89,7 +90,7 @@ test("monitor persists internal reliability telemetry without exposing a user qu
 });
 
 test("DeepSeek stages stay below the production request cancellation boundary", async () => {
-  const route = await readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
+  const route = await readMonitorSource();
   assert.match(route, /DEEP_REVIEW_PRIMARY_TIMEOUT_MS = 22_000/);
   assert.match(route, /DEEP_REVIEW_RETRY_TIMEOUT_MS = 16_000/);
   assert.match(route, /QUICK_SCREEN_FAST_TIMEOUT_MS = 24_000/);
@@ -99,8 +100,8 @@ test("DeepSeek stages stay below the production request cancellation boundary", 
 
 test("one slow deep review is deferred instead of failing the whole scan", async () => {
   const [route, client] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readMonitorSource(),
+    readResearchAppSource(),
   ]);
 
   assert.match(route, /deepDeferredIds: string\[\]/);

@@ -1,5 +1,5 @@
+import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
 import { createServer } from 'node:http';
@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { createScreeningRequestTrace } from '../lib/screening-request-trace.mjs';
 import { matchScreeningRecords } from '../lib/screening-identity.mjs';
 
-const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
+const source = await readMonitorSource({ stripExports: true });
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
 function load(name, dependencies) {
   dependencies = {

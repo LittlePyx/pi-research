@@ -1,3 +1,4 @@
+import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -27,7 +28,7 @@ test("server-renders a neutral Pi Research loading state before resolving worksp
   assert.doesNotMatch(html, /Yilin|Ming|Sarah/);
   assert.doesNotMatch(html, /<h2>论文扫描<\/h2>/);
   assert.doesNotMatch(html, /设置重点来源/);
-  const client=await readFile(new URL('../app/research-app.tsx',import.meta.url),'utf8');
+  const client=await readResearchAppSource();
   assert.match(client,/发现进度/);
   assert.match(client,/更多推荐/);
   assert.doesNotMatch(client,/pi-today-reading-tools/);
@@ -37,13 +38,13 @@ test("server-renders a neutral Pi Research loading state before resolving worksp
 
 test("ships live monitoring, deduplication, and readable type", async () => {
   const [route, queue, feedback, profiles, repository, css, client] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../lib/monitor-candidate-queue.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/feedback/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/monitor/domain-profiles.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
 
   assert.match(route, /api\.crossref\.org\/works/);
@@ -103,11 +104,11 @@ test("ships live monitoring, deduplication, and readable type", async () => {
 
 test("continuously explores new discovery branches and grows a connected research map", async () => {
   const [monitor, mapRoute, schema, repository, clientSource, css, worker, viteConfig, scheduler, paperNetwork, citationWorkbench] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../worker/index.ts", import.meta.url), "utf8"),
     readFile(new URL("../vite.config.ts", import.meta.url), "utf8"),
@@ -415,7 +416,7 @@ test("builds persistent personalized learning paths from real research papers", 
     readFile(new URL("../app/api/learning-path/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
 
@@ -466,7 +467,7 @@ test("creates immutable public snapshots with live paper links and independent m
     readFile(new URL("../db/share-snapshots.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/share/[token]/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/share/[token]/share-actions.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/share/[token]/share-page.css", import.meta.url), "utf8"),
   ]);
 
@@ -495,9 +496,9 @@ test("imports public research materials into reviewed, space-isolated profile me
     readFile(new URL("../app/api/research-imports/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../app/api/ask/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
 
@@ -531,11 +532,11 @@ test("imports public research materials into reviewed, space-isolated profile me
 
 test("keeps a durable, view-aware paper inbox with reversible decisions", async () => {
   const [monitor, feedback, ask, spaces, client, css, library] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../app/api/feedback/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/ask/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/spaces/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../app/components/primary-library.tsx", import.meta.url), "utf8"),
   ]);
@@ -560,7 +561,7 @@ test("keeps a durable, view-aware paper inbox with reversible decisions", async 
 
 test("uses the official Pi Research and P&I Lab logos across product surfaces", async () => {
   const [client, sharePage, layout, css, productMark, teamMark] = await Promise.all([
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/share/[token]/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/layout.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),

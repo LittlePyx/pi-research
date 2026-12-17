@@ -1,3 +1,4 @@
+import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -9,7 +10,7 @@ import { parseResearchRouteExperimentQueryKey } from '../lib/research-route-expe
 import { pendingQualityCandidateCondition, qualityQueueCountsSql } from '../lib/monitor-quality-status-sql.mjs';
 
 test('the actual monitor reader reloads enriched evidence for frozen jobs in both fixture spaces', { timeout: 30000 }, async () => {
-  const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
+  const source = await readMonitorSource({ stripExports: true });
   const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
   const reader = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === 'pendingCandidateQueue');
   assert.ok(reader);

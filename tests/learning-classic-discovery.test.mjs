@@ -1,3 +1,4 @@
+import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -17,7 +18,7 @@ test("Crossref digitization dates cannot turn Shannon 1948 into a 2013 work", as
   assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026, 2, 30]] } }), null);
   assert.equal(crossrefPublicationDate({}), null);
   for (const api of ["research-map", "monitor"]) {
-    const source = await readFile(new URL(`../app/api/${api}/route.ts`, import.meta.url), "utf8");
+    const source = api === "monitor" ? await readMonitorSource({ stripExports: true }) : await readFile(new URL(`../app/api/${api}/route.ts`, import.meta.url), "utf8");
     const section = source.slice(source.indexOf("function publicationDate("), source.indexOf("\n}", source.indexOf("function publicationDate(")) + 2);
     const compiled = ts.transpileModule(section, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const date = new Function("crossrefPublicationDate", `${compiled}; return publicationDate;`)(crossrefPublicationDate);

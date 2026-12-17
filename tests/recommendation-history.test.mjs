@@ -1,3 +1,4 @@
+import { readMonitorSourceSync, readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -42,9 +43,9 @@ test("a zero-yield rescan cannot erase papers selected earlier the same day", ()
 });
 
 test("durable recommendation history protects prior results and keeps saved verification candidates in a compact background state", () => {
-  const route = fs.readFileSync(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
+  const route = readMonitorSourceSync();
   const repository = fs.readFileSync(new URL("../db/repository.ts", import.meta.url), "utf8");
-  const app = fs.readFileSync(new URL("../app/research-app.tsx", import.meta.url), "utf8");
+  const app = readResearchAppSourceSync();
 
   assert.match(repository, /ever_recommended INTEGER NOT NULL DEFAULT 0/);
   assert.match(repository, /WHERE audit\.space_id = paper_insights\.space_id[^]*audit\.recommended = 1/);
@@ -65,7 +66,7 @@ test("durable recommendation history protects prior results and keeps saved veri
 });
 
 test("the production review upsert cannot downgrade a previously published recommendation", () => {
-  const route = fs.readFileSync(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
+  const route = readMonitorSourceSync();
   const match = route.match(/`INSERT INTO paper_insights\s*\(([^`]+?)\)\s*SELECT ([^`]+?)\s*WHERE \$\{monitorPaperNotDismissedSql\("\?", "\?"\)\}([^`]+?)`/);
   assert.ok(match, "paper insight upsert SQL must remain extractable for its regression test");
   const columns = match[1].split(",").map((column) => column.trim()).filter(Boolean);

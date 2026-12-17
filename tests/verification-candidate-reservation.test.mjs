@@ -1,11 +1,11 @@
+import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
 import { selectBalancedByGroup, selectAgedProvenanceFairCandidates } from '../lib/discovery/candidate-selection.mjs';
 import { isMonitorRouteProvenance, monitorRouteOriginKind } from '../lib/monitor-route-planning.ts';
 
-const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
+const source = await readMonitorSource({ stripExports: true });
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
 const functions = ['cleanText', 'normalizedResearchText', 'candidateScreeningPriority', 'candidateDirectionKey',
   'selectHorizonScreeningCandidates', 'researchLeadLane', 'selectResearchLeadScreeningCandidates', 'selectCurrentAndBacklogReviewBatch'];

@@ -1,14 +1,14 @@
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const appUrl = new URL("../app/research-app.tsx", import.meta.url);
 const cssUrl = new URL("../app/globals.css", import.meta.url);
 const mapRouteUrl = new URL("../app/api/research-map/route.ts", import.meta.url);
 const mapModelUrl = new URL("../lib/research-map.ts", import.meta.url);
 
 test("primary pages use progressive disclosure instead of repeating internal process detail", async () => {
-  const [app, css] = await Promise.all([readFile(appUrl, "utf8"), readFile(cssUrl, "utf8")]);
+  const [app, css] = await Promise.all([readResearchAppSource(), readFile(cssUrl, "utf8")]);
   const routeCards = app.slice(app.indexOf('<section className="v2-route-groups">'), app.indexOf('<RouteReferenceViews key='));
 
   assert.doesNotMatch(app, /<section className="v2-library-overview"/);
@@ -24,7 +24,7 @@ test("primary pages use progressive disclosure instead of repeating internal pro
 });
 
 test("route workspace keeps one decision surface and moves supporting context behind calm navigation", async () => {
-  const [app, css] = await Promise.all([readFile(appUrl, "utf8"), readFile(cssUrl, "utf8")]);
+  const [app, css] = await Promise.all([readResearchAppSource(), readFile(cssUrl, "utf8")]);
   const workspace = app.slice(app.indexOf('{(view === "thread-detail"'), app.indexOf('{(view === "learn"'));
 
   assert.doesNotMatch(workspace, /ResearchLeadDecisionPanel|v2-route-agenda-panel/);
@@ -39,7 +39,7 @@ test("route workspace keeps one decision surface and moves supporting context be
 });
 
 test("route overview cards show one summary and one state-aware action", async () => {
-  const app = await readFile(appUrl, "utf8");
+  const app = await readResearchAppSource();
   const routeOverview = app.slice(app.indexOf('{(view === "threads"'), app.indexOf('{(view === "thread-detail"'));
   const routeCards = await readFile(new URL("../app/components/research-leads.tsx", import.meta.url), "utf8");
   assert.match(routeOverview, /ResearchLeads tracks=/);
@@ -53,7 +53,7 @@ test("route overview cards show one summary and one state-aware action", async (
 });
 
 test("Today groups recommended reading and keeps scan records expandable", async () => {
-  const [app, entry] = await Promise.all([readFile(appUrl, "utf8"), readFile(new URL("../app/components/research-entry.tsx", import.meta.url), "utf8")]);
+  const [app, entry] = await Promise.all([readResearchAppSource(), readFile(new URL("../app/components/research-entry.tsx", import.meta.url), "utf8")]);
   const today = app.slice(app.indexOf('{view === "today"'), app.indexOf('{(view === "threads"'));
   const scanDetails = today.slice(today.indexOf('<details className="v2-scan-details">'), today.indexOf('</details>', today.indexOf('<details className="v2-scan-details">')));
 
@@ -72,7 +72,7 @@ test("Today groups recommended reading and keeps scan records expandable", async
 
 test("library and paper detail keep reading primary while management and audit stay on demand", async () => {
   const [app, css, library] = await Promise.all([
-    readFile(appUrl, "utf8"),
+    readResearchAppSource(),
     readFile(cssUrl, "utf8"),
     readFile(new URL("../app/components/primary-library.tsx", import.meta.url), "utf8"),
   ]);
@@ -103,7 +103,7 @@ test("library and paper detail keep reading primary while management and audit s
 });
 
 test("research memory separates explicit and inferred evidence while collapsing profile and note detail", async () => {
-  const app = await readFile(appUrl, "utf8");
+  const app = await readResearchAppSource();
   const memory = app.slice(app.indexOf('{view === "memory"'), app.indexOf('{view === "paper-detail" &&'));
   const importModal = app.slice(app.indexOf('{importOpen &&'), app.indexOf('{feedbackDialog &&'));
 
@@ -118,7 +118,7 @@ test("research memory separates explicit and inferred evidence while collapsing 
 
 test("learning, demo, share, and modal copy keep product facts ahead of interface narration", async () => {
   const [app, demo, share] = await Promise.all([
-    readFile(appUrl, "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/demo/demo-workspace.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/share/[token]/page.tsx", import.meta.url), "utf8"),
   ]);
@@ -134,7 +134,7 @@ test("learning, demo, share, and modal copy keep product facts ahead of interfac
 });
 
 test("primary product copy states research content, status, and actions without interface narration", async () => {
-  const app = await readFile(appUrl, "utf8");
+  const app = await readResearchAppSource();
 
   assert.match(app, /home:"今日快报"/);
   assert.match(app, /home:"Today’s brief"/);

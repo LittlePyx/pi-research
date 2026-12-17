@@ -1,15 +1,14 @@
+import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const monitorPath = new URL("../app/api/monitor/route.ts", import.meta.url);
 const feedbackPath = new URL("../app/api/feedback/route.ts", import.meta.url);
 const libraryPath = new URL("../app/api/library/route.ts", import.meta.url);
 const mapPath = new URL("../app/api/research-map/route.ts", import.meta.url);
-const appPath = new URL("../app/research-app.tsx", import.meta.url);
 
 test("direction evidence gaps guide daily retrieval without replacing every horizon", async () => {
-  const monitor = await readFile(monitorPath, "utf8");
+  const monitor = await readMonitorSource();
   assert.match(monitor, /function directionDiscoverySignal/);
   assert.match(monitor, /nextSearchQuery/);
   assert.match(monitor, /evidenceGapEn/);
@@ -25,7 +24,7 @@ test("direction evidence gaps guide daily retrieval without replacing every hori
 
 test("daily plans are regenerated only when durable research guidance changes", async () => {
   const [monitor, planning] = await Promise.all([
-    readFile(monitorPath, "utf8"),
+    readMonitorSource(),
     readFile(new URL("../lib/monitor-route-planning.ts", import.meta.url), "utf8"),
   ]);
   const plannerStart = monitor.indexOf("async function ensureDailyQueryPlan");
@@ -47,7 +46,7 @@ test("daily plans are regenerated only when durable research guidance changes", 
 });
 
 test("citation discovery follows new citing work while durable scans backtrack references", async () => {
-  const monitor = await readFile(monitorPath, "utf8");
+  const monitor = await readMonitorSource();
   assert.match(monitor, /horizon\.key === "years" \? \["references"\] : \["citations"\]/);
   assert.match(monitor, /routeId: seed\.track_id/);
 });
@@ -72,7 +71,7 @@ test("today feedback refreshes direction intelligence and research memory", asyn
 });
 
 test("the interface explains the research-route and daily-discovery loop", async () => {
-  const app = await readFile(appPath, "utf8");
+  const app = await readResearchAppSource();
   assert.match(app, /研究线索驱动的今日检索/);
   assert.match(app, /SHOW_INTERNAL_QUALITY_UI && monitor\?\.queryPlan/);
   assert.match(app, /ResearchGapDiscoveryStatus/);
