@@ -6,10 +6,6 @@
 .pi-route-current-check { color:#50647a; font-size:.875rem; }
 .pi-route-current-check strong { margin-inline-end:6px; }
 .pi-route-current-card .pi-research-primary { min-height:44px; align-self:center; }
-.pi-route-current-summary { display:flex; flex-wrap:wrap; gap:12px 28px; margin:16px 0 0; padding:0 2px; }
-.pi-route-current-summary div { min-width:0; max-width:100%; }
-.pi-route-current-summary dt { color:#54677c; font-size:.8125rem; }
-.pi-route-current-summary dd { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; margin:4px 0 0; overflow-wrap:anywhere; }
 @media(max-width:650px) {
   .pi-route-current-card { grid-template-columns:minmax(0,1fr); padding:16px; gap:12px; }
   .pi-route-current-card .pi-research-primary { justify-self:start; }

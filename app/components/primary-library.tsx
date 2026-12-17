@@ -1,12 +1,15 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { archiveQualityStagePresentation, isRecommendationQualityStage } from "../../lib/discovery-archive-semantics.mjs";
 import { LibraryExport } from "./library-export";
+import { InterfaceIcon } from "./interface-icon";
 import { MathText } from "./math-text";
 import type {RouteSelection} from './use-route-selection';
 import {comparisonEligibilityText,type ComparisonEligibility} from '../../lib/comparison-eligibility';
+import {curatedPaperThumbnail,type PaperThumbnail} from "../../lib/paper-thumbnail";
 import {useLibraryReturn} from './use-library-return';
+import {useLibraryThumbnails} from './use-library-thumbnails';
 
 type Locale = "zh" | "en";
 type LibraryFilter = "inbox" | "accepted" | "all" | "dismissed";
@@ -17,6 +20,9 @@ type ReadingStatus = "unread" | "queued" | "reading" | "read" | "mastered" | "ci
 type LibraryPaper = {
   id: string;
   canonicalId?: string;
+  doi?: string | null;
+  url?: string;
+  thumbnail?: PaperThumbnail;
   comparisonEligibility?: ComparisonEligibility;
   routeMembership?: {status:'included'|'excluded';category:string};
   title: string;
@@ -72,7 +78,6 @@ type PrimaryLibraryProps<Paper extends LibraryPaper> = {
   total?: number;
   page: LibraryPageState;
   readingSaving: boolean;
-  sharingSnapshot: boolean;
   remainingDemoCount: number;
   onFilter: (filter: LibraryFilter) => void;
   onSearch: (query: string, history: "push" | "replace") => void;
@@ -86,7 +91,7 @@ type PrimaryLibraryProps<Paper extends LibraryPaper> = {
   onLater: (paper: Paper) => void;
   onNotRelevant: (paper: Paper) => void;
   onReturnInbox: (paper: Paper) => void;
-  onShare: (paper: Paper) => void;
+  onShare?: (paper: Paper) => void;
   onLoadMore: () => void;
 };
 
@@ -123,43 +128,100 @@ function PaperDiscoverySourceBadge({ paper, locale }: { paper: LibraryPaper; loc
   return <span className="v2-paper-discovery-source" title={labels.join(" · ")} aria-label={labels.join(" · ")}><i />{primary}{labels.length > 1 ? ` +${labels.length - 1}` : ""}</span>;
 }
 
+function LibraryThumbnail({thumbnail,locale,onOpen,onUnavailable}:{thumbnail:PaperThumbnail;locale:Locale;onOpen:()=>void;onUnavailable:()=>void}) {
+  const [failed,setFailed]=useState(false);
+  if(failed)return null;
+  const label=thumbnail.label?(locale==="zh"?`查看原文图 ${thumbnail.label}`:`Read original figure ${thumbnail.label}`)
+    :(locale==="zh"?"查看论文配图":"Read the paper figure");
+  return <button type="button" className="pi-library-thumbnail" aria-label={label} title={[label,thumbnail.credit].filter(Boolean).join(" · ")} onClick={onOpen}>
+    <img src={thumbnail.url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={()=>{setFailed(true);onUnavailable()}}/>
+  </button>;
+}
+
 export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibraryProps<Paper>) {
   const { locale, labels, page } = props;
+  const searchInput=useRef<HTMLInputElement>(null);
+  const zh=locale==="zh",total=props.total,offset=props.demo?page.offset:page.data?.offset??page.offset;
+  const start=offset+1,end=Math.min(offset+props.papers.length,total??0);
+  const resultCount=total===undefined
+    ? page.error?(zh?"全库查询暂未成功":"Library search unavailable"):(zh?"正在查询全库…":"Searching the library…")
+    : total===0?(zh?"0 篇论文":"0 papers")
+    : !props.papers.length?(zh?`本页无论文 · 共 ${total} 篇`:`No papers on this page · ${total} total`)
+    : zh?`第 ${start}–${end} 篇 / 共 ${total} 篇`:`${start}–${end} of ${total} papers`;
+  const comparing=Boolean(props.comparisonTrackId&&props.comparisonSelection);
+  const [comparisonPanel,setComparisonPanel]=useState<{spaceId:string;open:boolean}|null>(null);
+  const comparisonPanelId=useId();
+  const comparisonOpen=comparisonPanel?.spaceId===props.spaceId?comparisonPanel.open:comparing;
   const [openManagement, setOpenManagement] = useState('');
+  const figureRows=JSON.stringify(props.papers.map(paper=>[paper.id,Boolean(paper.thumbnail)]));
+  const {list,thumbnails,recover}=useLibraryThumbnails(props.spaceId,props.visible&&!props.demo,figureRows);
   const rememberReading=useLibraryReturn(props.userId,props.spaceId,props.visible,!page.busy&&!page.error&&Boolean(page.data&&page.data.offset===page.offset),JSON.stringify([props.search,props.filter,props.sort,props.tag,page.offset,props.papers.map(p=>p.id)]));
   return <main hidden={!props.visible} className="v2-page v2-library-page pi-library-workspace">
     {props.monitorReadNotice}
-    <section className="v2-page-head"><div><p className="v2-kicker">{props.spaceName}</p><h1>{locale === "zh" ? "论文库" : "Library"}</h1><p className="pi-page-purpose">{locale === "zh" ? "查找已发现的论文，查看评审结果，安排阅读并留下笔记。" : "Find discovered papers, inspect reviews, plan reading and keep notes."}</p></div><LibraryExport spaceId={props.spaceId} locale={locale}/></section>
+    <section className="v2-page-head pi-library-heading"><div><p className="v2-kicker">{props.spaceName}</p><h1>{locale === "zh" ? "论文库" : "Library"}</h1></div><LibraryExport spaceId={props.spaceId} locale={locale} figureAudit={!props.demo}/></section>
     {props.collection&&<section className="pi-content-loading" aria-label={locale==='zh'?'补充路线材料':'Add route materials'}>
       <strong>{locale==='zh'?'从论文库补充路线材料':'Add material from the library'}</strong>
       {props.collection.onBack&&<button type="button" onClick={props.collection.onBack}>{locale==='zh'?'返回路线材料':'Back to route materials'}</button>}
       {props.collection.error&&<p role="alert">{props.collection.error}</p>}
     </section>}
-    <div className="v2-library-tabs">
-      <button className={props.filter === "inbox" ? "active" : ""} aria-pressed={props.filter === "inbox"} type="button" onClick={() => props.onFilter("inbox")}>{labels.inbox}<span>{props.counts?.inbox ?? "—"}</span></button>
-      <button className={props.filter === "accepted" ? "active" : ""} aria-pressed={props.filter === "accepted"} type="button" onClick={() => props.onFilter("accepted")}>{labels.accepted}<span>{props.counts?.accepted ?? "—"}</span></button>
-      <button className={props.filter === "dismissed" ? "active" : ""} aria-pressed={props.filter === "dismissed"} type="button" onClick={() => props.onFilter("dismissed")}>{labels.ignored}<span>{props.counts?.dismissed ?? "—"}</span></button>
-      <button className={props.allFilterActive ? "active" : ""} aria-pressed={props.allFilterActive} type="button" onClick={() => props.onFilter("all")}>{locale === "zh" ? "全部发现" : "All discoveries"}<span>{props.counts?.total ?? "—"}</span></button>
+    <div className="pi-library-command">
+      <div className="v2-library-tabs" role="group" aria-label={zh?"论文状态":"Paper status"}>
+        {([
+          {id:"all",text:zh?"全部发现":"All discoveries",count:props.counts?.total,active:props.allFilterActive},
+          {id:"inbox",text:labels.inbox,count:props.counts?.inbox,active:props.filter==="inbox"},
+          {id:"accepted",text:labels.accepted,count:props.counts?.accepted,active:props.filter==="accepted"},
+          {id:"dismissed",text:labels.ignored,count:props.counts?.dismissed,active:props.filter==="dismissed"},
+        ] as const).map(item=><button key={item.id} className={item.active?"active":""} aria-pressed={item.active} type="button"
+          onClick={()=>props.onFilter(item.id)}>{item.text}<span>{item.count??"—"}</span></button>)}
+      </div>
+      <div className="v2-library-toolbar">
+        <div className="pi-library-search">
+          <label><InterfaceIcon name="search"/><input ref={searchInput} enterKeyHint="search" maxLength={240} value={props.search}
+            onChange={event=>props.onSearch(event.target.value,"replace")} placeholder={zh?"题名、作者、DOI、摘要或笔记":"Title, author, DOI, abstract or notes"}
+            aria-label={labels.historySearch}/></label>
+          {props.search&&<button className="pi-clear-search" type="button" onClick={()=>{props.onSearch("","push");searchInput.current?.focus({preventScroll:true});}}>{zh?"清除搜索":"Clear search"}</button>}
+        </div>
+        <div className="pi-library-filters">
+          <select value={props.sort} onChange={event=>props.onSort(event.target.value as LibrarySort)} aria-label={zh?"历史记录排序":"Sort history"}><option value="priority">{labels.sortPriority}</option><option value="newest">{labels.sortNewest}</option><option value="quality">{labels.sortQuality}</option></select>
+          <select value={props.tag} onChange={event=>props.onTag(event.target.value as LibraryTag)} aria-label={zh?"资料筛选":"Filter records"}><option value="all">{zh?"所有资料":"All records"}</option><option value="saved">{zh?"仅收藏":"Saved"}</option><option value="notes">{zh?"有笔记":"With notes"}</option></select>
+        </div>
+      </div>
     </div>
-    <div className="v2-library-toolbar">
-      <label><span aria-hidden="true">⌕</span><input maxLength={240} value={props.search} onChange={(event) => props.onSearch(event.target.value, "replace")} placeholder={locale === "zh" ? "搜索题名、作者、DOI、摘要或笔记" : "Search title, author, DOI, abstract or notes"} aria-label={labels.historySearch} /></label>
-      {props.search && <button className="pi-clear-search" type="button" onClick={() => props.onSearch("", "push")}>{locale === "zh" ? "清除搜索" : "Clear search"}</button>}
-      <select value={props.sort} onChange={(event) => props.onSort(event.target.value as LibrarySort)} aria-label={locale === "zh" ? "历史记录排序" : "Sort history"}><option value="priority">{labels.sortPriority}</option><option value="newest">{labels.sortNewest}</option><option value="quality">{labels.sortQuality}</option></select>
-      <select value={props.tag} onChange={(event) => props.onTag(event.target.value as LibraryTag)} aria-label={locale === "zh" ? "资料筛选" : "Filter records"}><option value="all">{locale === "zh" ? "所有资料" : "All records"}</option><option value="saved">{locale === "zh" ? "仅收藏" : "Saved"}</option><option value="notes">{locale === "zh" ? "有笔记" : "With notes"}</option></select>
+    <div className="pi-library-results-bar">
+      <p className="pi-library-result-count" role="status">{resultCount}{!props.demo&&total!==undefined&&page.busy&&(zh?" · 正在更新":" · Updating")}</p>
+      {props.comparisonControls&&<button type="button" className="pi-library-compare-trigger" aria-expanded={comparisonOpen} aria-controls={comparisonPanelId}
+        onClick={()=>setComparisonPanel({spaceId:props.spaceId,open:!comparisonOpen})}>{zh?"比较选材":"Compare papers"}</button>}
     </div>
-    {props.comparisonControls}
-    <p className="pi-library-result-count" role="status">{props.total === 0 ? (locale === "zh" ? "0 篇论文" : "0 papers") : props.total === undefined ? (page.error ? (locale === "zh" ? "全库查询未完成" : "Library query incomplete") : (locale === "zh" ? "正在查询全库…" : "Searching the library…")) : (locale === "zh" ? `第 ${page.offset+1}–${Math.min(page.offset+props.papers.length,props.total)} 篇 / 共 ${props.total} 篇` : `${page.offset+1}–${Math.min(page.offset+props.papers.length,props.total)} of ${props.total} papers`)}{!props.demo && page.busy && (locale === "zh" ? " · 正在更新" : " · Updating")}</p>
-    {!props.demo && page.error && <p role="alert">{locale === "zh" ? "全库查询暂未成功，已显示的内容保留。" : "Library search failed; displayed results are preserved."}<button type="button" onClick={page.retry}>{locale === "zh" ? "重试" : "Retry"}</button></p>}
-    <div className="v2-library-list">
+    {props.comparisonControls&&<div id={comparisonPanelId} hidden={!comparisonOpen}>{comparisonOpen&&props.comparisonControls}</div>}
+    {!props.demo&&page.error&&<div className="pi-library-query-error" role="alert">{total!==undefined&&(zh?"查询暂未更新，当前显示上次的结果。":"Showing results from the last successful query.")}<button type="button" onClick={page.retry}>{zh?"重试查询":"Retry search"}</button></div>}
+    <div className="v2-library-list" ref={list}>
       {props.papers.map((paper) => {
         const managementId = `library-management-${props.spaceId}-${paper.id}`;
         const managing = openManagement === managementId;
-        return <article className={`v2-library-paper ${paper.userState}`} key={paper.id} data-library-paper={paper.id}>
-          {props.comparisonSelection&&<div className="pi-library-compare-choice"><label><input type="checkbox" aria-label={`${locale==='zh'?'选择比较':'Select for comparison'} ${paper.title}`} checked={props.comparisonSelection.value.papers.some(p=>p.canonicalId.toLowerCase()===paper.canonicalId?.toLowerCase())} disabled={!props.comparisonSelection.value.papers.some(p=>p.canonicalId.toLowerCase()===paper.canonicalId?.toLowerCase())&&(!props.comparisonTrackId||!paper.canonicalId||paper.comparisonEligibility!=='eligible'||props.comparisonSelection.value.papers.length>=3)} onChange={()=>{if(paper.canonicalId)props.comparisonSelection?.toggle({canonicalId:paper.canonicalId,title:paper.title});}} />{locale==='zh'?'加入比较':'Select to compare'}</label><small>{!props.comparisonTrackId?(locale==='zh'?'先选择比较所属路线':'Choose a comparison route first'):comparisonEligibilityText(paper.comparisonEligibility,locale==='zh')}</small></div>}
-          <button className="v2-library-paper-main" type="button" onClick={() => {rememberReading(paper.id);props.onOpen(paper);}}><h2><MathText inline>{paper.title}</MathText></h2><p className="v2-library-paper-meta">{paper.authors} · {paper.venue} · {formatPaperDate(paper.publishedAt, locale)}</p><div className="v2-library-paper-flags"><span className={`v2-history-state ${paper.userState}`}>{paper.userState === "unseen" ? labels.unseen : paper.userState === "accepted" ? labels.accepted : paper.userState === "dismissed" ? labels.ignored : paper.userState === "snoozed" ? labels.snoozed : labels.seenPending}</span><span className={`v2-tier-badge ${paper.qualityStage === "recommended" ? paper.recommendationTier || "browse" : paper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{paper.qualityStage === "recommended" ? recommendationTierLabel(paper.recommendationTier || "browse", locale) : paper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(paper, locale) : archiveQualityStagePresentation(paper.qualityStage, locale).label}</span><span>{readingStatusLabel(paper.readingStatus || "unread", locale)}</span></div><footer><b>{labels.viewAnalysis} →</b></footer></button>
+        const savedThumbnail = paper.thumbnail || curatedPaperThumbnail(paper);
+        const foundThumbnail = thumbnails?.get(paper.id);
+        const thumbnail = !savedThumbnail || foundThumbnail?.replaces === savedThumbnail.url
+          ? foundThumbnail?.thumbnail || savedThumbnail : savedThumbnail;
+        const selectedForComparison = props.comparisonSelection?.value.papers.some(selected =>
+          selected.canonicalId.toLowerCase() === paper.canonicalId?.toLowerCase()) || false;
+        const canCompare = Boolean(comparing && paper.canonicalId &&
+          paper.comparisonEligibility === "eligible" && (props.comparisonSelection?.value.papers.length || 0) < 3);
+        const compareHint = comparisonEligibilityText(paper.comparisonEligibility, zh);
+        const openPaper = () => { rememberReading(paper.id); props.onOpen(paper); };
+        return <article className={`v2-library-paper ${paper.userState}`} key={paper.id} data-library-paper={paper.id}
+          data-find-thumbnail={!thumbnail&&(paper.url||paper.doi||paper.canonicalId)?'':undefined}>
+          <div className="pi-library-paper-content" data-comparison={comparing}>
+            {comparing&&<label className="pi-library-compare-toggle" title={compareHint}>
+              <input type="checkbox" aria-label={`${locale==="zh"?"选择比较":"Select for comparison"} ${paper.title}`}
+                title={compareHint} checked={selectedForComparison} disabled={!selectedForComparison&&!canCompare}
+                onChange={()=>{if(paper.canonicalId)props.comparisonSelection?.toggle({canonicalId:paper.canonicalId,title:paper.title});}}/>
+            </label>}
+            <button className="v2-library-paper-main" type="button" onClick={openPaper}><h2><MathText inline>{paper.title}</MathText></h2><p className="v2-library-paper-meta">{paper.authors} · {paper.venue} · {formatPaperDate(paper.publishedAt, locale)}</p><div className="v2-library-paper-flags"><span className={`v2-history-state ${paper.userState}`}>{paper.userState === "unseen" ? labels.unseen : paper.userState === "accepted" ? labels.accepted : paper.userState === "dismissed" ? labels.ignored : paper.userState === "snoozed" ? labels.snoozed : labels.seenPending}</span><span className={`v2-tier-badge ${paper.qualityStage === "recommended" ? paper.recommendationTier || "browse" : paper.qualityStage === "reviewing" ? "reserve" : "browse"}`}>{paper.qualityStage === "recommended" ? recommendationTierLabel(paper.recommendationTier || "browse", locale) : paper.qualityStage === "reviewing" ? recommendationAuditPhaseLabel(paper, locale) : archiveQualityStagePresentation(paper.qualityStage, locale).label}</span><span>{readingStatusLabel(paper.readingStatus || "unread", locale)}</span></div></button>
+          </div>
           <div className="pi-library-row-actions">
-            <button type="button" onClick={() => {rememberReading(paper.id);props.onExploreGraph(paper);}}>{locale === "zh" ? "在图谱中探索" : "Explore in graph"}</button>
             <button type="button" className="pi-library-manage-button" aria-expanded={managing} aria-controls={managementId} onClick={() => setOpenManagement(managing ? '' : managementId)}>{locale === "zh" ? "管理" : "Manage"} <span aria-hidden="true">{managing ? '−' : '+'}</span></button>
+            {thumbnail&&<LibraryThumbnail key={thumbnail.url} thumbnail={thumbnail} locale={locale} onOpen={openPaper}
+              onUnavailable={()=>recover(paper.id,thumbnail.url)}/>}
           </div>
           {props.collection&&<div className="pi-library-management" role="group" aria-label={locale==='zh'?'路线收录':'Route collection'}>
             <select aria-label={locale==='zh'?'归类并加入文献集合':'Classify and add to collection'} disabled={Boolean(props.collection.pending)} value={paper.routeMembership?.status==='included'?paper.routeMembership.category:''}
@@ -171,20 +233,21 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
             {paper.routeMembership?.status==='included'&&<button type="button" disabled={Boolean(props.collection.pending)} onClick={()=>props.collection?.onSave(paper,'excluded',paper.routeMembership!.category)}>{locale==='zh'?'从集合排除':'Exclude from collection'}</button>}
           </div>}
           <div className="pi-library-management" id={managementId} hidden={!managing} role="group" aria-label={locale === "zh" ? "论文管理操作" : "Paper management actions"}>
+            <button type="button" onClick={() => {rememberReading(paper.id);props.onExploreGraph(paper);}}>{locale === "zh" ? "在图谱中探索" : "Explore in graph"}</button>
             <select disabled={props.readingSaving} value={paper.readingStatus || "unread"} onChange={(event) => props.onReadingStatus(paper, event.target.value as ReadingStatus)} aria-label={locale === "zh" ? "阅读状态" : "Reading status"}>{(["unread", "queued", "reading", "read", "mastered", "cited"] as ReadingStatus[]).map((status) => <option value={status} key={status}>{readingStatusLabel(status, locale)}</option>)}</select>
             {!["accepted", "dismissed"].includes(paper.userState) ? <>
               <button type="button" onClick={() => props.onRelevant(paper)}>✓ {labels.relevant}</button>
               <button type="button" onClick={() => props.onLater(paper)}>◷ {labels.readLater}</button>
               <button type="button" onClick={() => props.onNotRelevant(paper)}>× {labels.notRelevant}</button>
             </> : <button type="button" onClick={() => props.onReturnInbox(paper)}>↶ {labels.returnPending}</button>}
-            <button type="button" onClick={() => props.onShare(paper)} disabled={props.sharingSnapshot}>↗ {labels.sharePaper}</button>
+            {props.onShare&&<button type="button" onClick={() => props.onShare?.(paper)}>{labels.sharePaper}</button>}
           </div>
-          <details className="pi-library-context"><summary>{locale === "zh" ? "推荐理由与来源" : "Rationale & sources"}</summary><p className="v2-library-paper-why"><b>{isRecommendationQualityStage(paper.qualityStage) ? labels.whySuitable : locale === "zh" ? "归档说明" : "Archive note"}</b>{isRecommendationQualityStage(paper.qualityStage) ? ((locale === "zh" ? paper.whyReadZh : paper.whyReadEn) || (locale === "zh" ? "正在共享质量队列中核对，尚未形成正式推荐。" : "This candidate is still being checked in the shared quality queue and is not yet a formal recommendation.")) : archiveQualityStagePresentation(paper.qualityStage, locale).note}</p><PaperDiscoverySourceBadge paper={paper} locale={locale} /></details>
+          <details className="pi-library-context"><summary>{locale === "zh" ? "推荐理由与来源" : "Rationale & sources"}</summary><p className="v2-library-paper-why"><b>{isRecommendationQualityStage(paper.qualityStage) ? labels.whySuitable : locale === "zh" ? "归档说明" : "Archive note"}</b><MathText>{isRecommendationQualityStage(paper.qualityStage) ? ((locale === "zh" ? paper.whyReadZh : paper.whyReadEn) || (locale === "zh" ? "正在共享质量队列中核对，尚未形成正式推荐。" : "This candidate is still being checked in the shared quality queue and is not yet a formal recommendation.")) : archiveQualityStagePresentation(paper.qualityStage, locale).note}</MathText></p><PaperDiscoverySourceBadge paper={paper} locale={locale} /></details>
         </article>;
       })}
       {props.demo && props.remainingDemoCount > 0 && <button className="v2-library-load-more" type="button" onClick={props.onLoadMore}>{locale === "zh" ? `继续显示（剩余 ${props.remainingDemoCount} 篇）` : `Show more (${props.remainingDemoCount} remaining)`}</button>}
       {(props.demo || page.data && !page.busy && !page.error) && props.total === 0 && <p className="v2-monitor-empty">{locale === "zh" ? "当前筛选没有匹配论文。可清除搜索并查看全部发现。" : "No papers match these filters. Clear the search and view all discoveries."}<button type="button" onClick={props.onClearAll}>{locale === "zh" ? "查看全部发现" : "View all discoveries"} →</button></p>}
     </div>
-    {!props.demo && page.data && page.data.total > 0 && <nav className="pi-library-pagination" aria-label={locale === "zh" ? "文献分页" : "Library pagination"}><button type="button" disabled={page.busy || page.offset === 0} onClick={() => page.setOffset(Math.max(0, page.offset - 60))}>{locale === "zh" ? "上一页" : "Previous"}</button><span>{locale === "zh" ? `第 ${Math.floor(page.data.offset / 60) + 1} 页 · 每页 60 篇` : `Page ${Math.floor(page.data.offset / 60) + 1} · 60 per page`}</span><button type="button" disabled={page.busy || page.data.nextOffset === null} onClick={() => page.setOffset(page.data!.nextOffset!)}>{locale === "zh" ? "下一页" : "Next"}</button></nav>}
+    {!props.demo && page.data && page.data.total > 0 && <nav className="pi-library-pagination" aria-label={locale === "zh" ? "文献分页" : "Library pagination"}><button type="button" disabled={page.busy || page.data.offset === 0} onClick={() => page.setOffset(Math.max(0, page.data!.offset - 60))}>{locale === "zh" ? "上一页" : "Previous"}</button><span>{locale === "zh" ? `第 ${Math.floor(page.data.offset / 60) + 1} 页 · 每页 60 篇` : `Page ${Math.floor(page.data.offset / 60) + 1} · 60 per page`}</span><button type="button" disabled={page.busy || page.data.nextOffset === null} onClick={() => page.setOffset(page.data!.nextOffset!)}>{locale === "zh" ? "下一页" : "Next"}</button></nav>}
   </main>;
 }

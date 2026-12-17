@@ -25,7 +25,7 @@ export function RouteStageMap({ track, locale, onPaper }: {
   return <section className="pi-stage-map" aria-label={zh ? "文献脉络" : "Literature overview"}>
     <div className="pi-stage-columns" key={track.id}>{stages.map((stage, index) => {
       const items = papers.filter(paper => paper.role === stage.role).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
-      return <section key={stage.role}><header><span>{String(index + 1).padStart(2, "0")}</span><div><h3>{stage.title}</h3><p>{stage.description}</p></div><small>{items.length}</small></header>
+      return <section key={stage.role}><header><span>{String(index + 1).padStart(2, "0")}</span><div><h3><MathText inline>{stage.title}</MathText></h3><p><MathText>{stage.description}</MathText></p></div><small>{items.length}</small></header>
         {items.length ? items.map(renderPaper) : <p className="pi-stage-empty">{zh ? "尚未收录本阶段材料" : "No material collected for this stage"}</p>}
       </section>;
     })}</div>

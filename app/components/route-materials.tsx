@@ -36,17 +36,17 @@ function reviewedAssessment(paper:LibraryPaper):GraphRelevance|null{
   }catch{return null;}
 }
 
-export function RouteComparisonQuestion({spaceId,trackId,locale,selection,showEditor}:{
-  spaceId:string;trackId:string;locale:'zh'|'en';selection:RouteSelection;showEditor:boolean;
+export function RouteComparisonQuestion({locale,selection,source,showEditor=true}:{
+  locale:'zh'|'en';selection:RouteSelection;source?:{spaceId:string;trackId:string};showEditor?:boolean;
 }) {
   const zh=locale==='zh';
-  const key=spaceId+':'+trackId;
-  const {data,error,reload}=useSavedRead(key,'/api/research-problem?'+new URLSearchParams({spaceId,trackId}),decodeQuestion);
+  const query=source?new URLSearchParams(source).toString():'';
+  const {data,error,reload}=useSavedRead(query,query?'/api/research-problem?'+query:'',decodeQuestion,Boolean(source));
   const problem=data?.problemState.problem;
   const question=problem?.status==='active'?problem.question:'';
   const questionEditor=useRef<HTMLDetailsElement>(null);
-  const needsQuestion=showEditor&&!selection.value.question&&selection.value.papers.length>0;
-  useEffect(()=>{if(question)selection.seedQuestion(question,true);},[key,question,selection]);
+  const needsQuestion=showEditor&&!selection.value.question;
+  useEffect(()=>{if(question)selection.seedQuestion(question,true);},[question,selection]);
   useEffect(()=>{
     if(needsQuestion&&questionEditor.current)questionEditor.current.open=true;
   },[needsQuestion]);
@@ -153,7 +153,7 @@ export function RouteMaterials({spaceId,track,locale,selection,location,active,o
               source?<a href={source} target="_blank" rel="noreferrer"><MathText inline>{paper.title}</MathText> ↗</a>:<MathText inline>{paper.title}</MathText>}</h3>
             <p className="pi-material-authors">{[paper.authors,paper.venue].filter(Boolean).join(' · ')}</p>
             {reason&&<p className="pi-material-reason"><MathText inline>{reason}</MathText></p>}
-            {assessment?.quote&&<details className="pi-material-details"><summary>{zh?'摘要依据':'Abstract evidence'}</summary><blockquote>{assessment.quote}</blockquote><p>{zh?assessment.limitationZh:assessment.limitationEn}</p></details>}
+            {assessment?.quote&&<details className="pi-material-details"><summary>{zh?'摘要依据':'Abstract evidence'}</summary><blockquote><MathText>{assessment.quote}</MathText></blockquote><p>{zh?assessment.limitationZh:assessment.limitationEn}</p></details>}
           </div>
           <div className="pi-material-actions">
             {(paper.comparisonEligibility==='eligible'||selected)&&<GraphPaperChoice paper={paper} locale={locale} selection={selection}/>}

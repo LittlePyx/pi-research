@@ -28,6 +28,9 @@
 .pi-workspace-welcome button:disabled,.pi-workspace-access button:disabled{opacity:.5;cursor:default}
 .pi-welcome-demo{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;width:fit-content;margin:16px auto 0;color:#657b96;font-size:14px;text-decoration:none}
 .pi-welcome-demo:hover{color:#244b75;text-decoration:underline;text-underline-offset:5px}
+.pi-quantum-template{margin:12px 0;padding:12px 14px;border:1px solid #dce5ef;border-radius:8px;background:#f6f9fc}
+.pi-quantum-template p{margin:0 0 8px;color:#51647a;font-size:14px;line-height:1.55}
+.pi-quantum-template button{min-height:38px;padding:6px 0;color:#245dc1;font-weight:600;text-align:left}
 .pi-workspace-access{color:#273c55}
 .pi-access-status{display:flex;align-items:center;gap:14px;margin-bottom:16px}
 .pi-access-symbol{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:10px;background:#eff4fa;color:#355c87}

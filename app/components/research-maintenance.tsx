@@ -1,4 +1,5 @@
 'use client';
+import {MathText} from "./math-text";
 import { workspaceFetch as fetch } from "../../lib/workspace-request";
 
 import {useEffect,useState} from 'react';
@@ -14,7 +15,8 @@ export function ResearchMaintenance({spaceId,trackId='',locale}:{spaceId:string;
     {data&&<p>{trackId?(zh?`本路线：已核对 ${data.routes.checked||0}/${data.routes.total} 个论文归属，${data.routes.related||0} 个相关，${data.routes.insufficient||0} 个依据不足`:`This route: ${data.routes.checked||0}/${data.routes.total} assignments checked, ${data.routes.related||0} related, ${data.routes.insufficient||0} insufficient`):(zh?`引用：${data.graph.complete||0} 篇查询完成 · ${data.graph.partial||0} 篇部分覆盖 · ${data.graph.pending||0} 篇待查 · ${data.graph.blocked||0} 篇受阻`:`Citations: ${data.graph.complete||0} complete · ${data.graph.partial||0} partial · ${data.graph.pending||0} pending · ${data.graph.blocked||0} blocked`)}</p>}
     {state?.lastAttemptAt? <p>{zh?'最近处理':'Last attempt'}：{new Date(state.lastAttemptAt).toLocaleString(zh?'zh-CN':'en-US')}{state.nextAt?` · ${zh?'下次可调度':'Next eligible'} ${new Date(state.nextAt).toLocaleString(zh?'zh-CN':'en-US')}`:''}</p>:null}
     <details><summary>{zh?'查看更新范围与最近结果':'Update scope and latest result'}</summary><p>{zh?'新材料自动参与路线相关性核对，引用按批次补查；成功查询通常每周刷新。活跃空间沿用 7 天活动窗口，暂停设置仍生效。下次可调度时间不是完成期限。':'New papers enter route review; citations are checked in batches and successful lookups normally refresh weekly. The existing seven-day activity window and pause settings still apply. Eligibility time is not a completion deadline.'}</p>
-      {!!recent.title&&<p>{zh?'最近材料':'Latest material'}：{String(recent.title)}{typeof recent.reviewed==='number'?` · ${zh?'已核对':'Reviewed'} ${recent.reviewed}`:''}{typeof recent.relations==='number'?` · ${zh?'已存关系':'Saved links'} ${recent.relations}`:''}</p>}
-      <p>{zh?'自动相关性归类不代表质量推荐或正式证据；主干变更保留确认，学习完成状态由你决定。':'Automatic relevance does not establish quality or formal evidence. Backbone changes require confirmation; learning completion stays under your control.'}</p>
+      {!!recent.title&&<p>{zh?'最近材料':'Latest material'}：<MathText>{String(recent.title)}</MathText>{typeof recent.reviewed==='number'?` · ${zh?'已核对':'Reviewed'} ${recent.reviewed}`:''}{typeof recent.relations==='number'?` · ${zh?'已存关系':'Saved links'} ${recent.relations}`:''}</p>}
+      {typeof recent.confirmed==='number'&&<p>{zh?`最近一轮自动收录 ${recent.confirmed} 篇论文`:`${recent.confirmed} papers automatically added in the latest pass`}</p>}
+      <p>{zh?'通过证据核验并确认直接相关的论文自动收录。路线版本和阅读进度由你确认。':'Papers with verified evidence and confirmed direct relevance are added automatically. You confirm route versions and reading progress.'}</p>
     </details></aside></details>;
 }

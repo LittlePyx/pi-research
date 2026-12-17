@@ -340,7 +340,7 @@
 /* Dialogs: a visible title and close control, a scrollable body, stable actions. */
 .v2-app.pi-workspace .v2-modal { padding:24px; }
 .v2-app.pi-workspace .v2-modal-backdrop { background:rgba(18,35,46,.46); backdrop-filter:blur(2px); }
-.v2-app.pi-workspace .v2-modal > div { max-width:920px; max-height:calc(100dvh - 48px); border:1px solid #cbd8e0; border-radius:12px; background:#fff; box-shadow:0 20px 70px #12232e30; }
+.v2-app.pi-workspace .v2-modal > div { max-width:920px; border:1px solid #cbd8e0; border-radius:12px; background:#fff; box-shadow:0 20px 70px #12232e30; }
 .v2-app.pi-workspace .v2-modal-head { position:sticky; top:0; z-index:3; padding:20px 24px; background:#fff; border-bottom:1px solid var(--pi-line); align-items:flex-start; }
 .v2-app.pi-workspace .v2-modal-head h2 { font:600 23px/1.4 var(--font-geist-sans, system-ui),sans-serif; }
 .v2-app.pi-workspace .v2-modal-head > div > p:last-child { font:13px/1.75 var(--font-geist-sans, system-ui),sans-serif; color:var(--pi-muted); }
@@ -386,7 +386,7 @@
  .v2-app.pi-workspace .v2-action-inbox-list article > button { grid-column:2; justify-self:start; }
  .v2-app.pi-workspace .pi-workbook { width:calc(100% - 32px); padding-top:24px; }
  .v2-app.pi-workspace .v2-modal { padding:10px; }
- .v2-app.pi-workspace .v2-modal > div { max-height:calc(100dvh - 20px); max-width:100%; border-radius:9px; }
+ .v2-app.pi-workspace .v2-modal > div { max-width:100%; border-radius:9px; }
  .v2-app.pi-workspace .v2-modal-head { padding:16px; }
  .v2-app.pi-workspace .v2-source-settings-actions button { flex:1 1 auto; }
  .v2-app.pi-workspace :is(.pi-study-session,.pi-memory-focus,.pi-memory-notebook,.v2-route-workspace-panel,.v2-research-synthesis,.v2-research-problem.pi-problem-reading,.v2-paper-detail-grid,.pi-graph-desk) { padding:18px; }
@@ -469,7 +469,7 @@
 .v2-app.pi-workspace :is(.v2-route-workspace-tabs,.v2-library-toolbar) { padding:8px 0; gap:8px 20px; }
 .v2-app.pi-workspace :is(.v2-route-workspace-tabs button.active,.v2-library-tabs button.active,.pi-graph-tasks > button[aria-pressed="true"]) { background:transparent; color:var(--pi-accent); border-bottom:2px solid var(--pi-accent); }
 .v2-app.pi-workspace :is(.v2-verification-badge,.v2-freshness-badge,.v2-tier-badge) { border:0; border-radius:0; background:transparent; padding:0; color:var(--pi-muted); font-size:13px; font-weight:400; box-shadow:none; }
-.v2-app.pi-workspace :is(.v2-daily-paper-flags,.pi-reading-list footer details > div) { gap:8px 20px; }
+.v2-app.pi-workspace .v2-daily-paper-flags { gap:8px 20px; }
 .v2-app.pi-workspace :is(.pi-current-path h2,.pi-research-start h2,.pi-memory-focus h2) { font:600 22px/1.5 var(--font-geist-sans,system-ui),sans-serif; }
 .v2-app.pi-workspace :is(.pi-goal-suggestions,.pi-start-options) { display:grid; grid-template-columns:minmax(0,1fr); gap:0; }
 .v2-app.pi-workspace .pi-goal-suggestions button { padding:10px 0; border:0; border-bottom:1px solid var(--pi-line); border-radius:0; background:transparent; color:var(--pi-accent); cursor:pointer; }
@@ -491,7 +491,6 @@
 .v2-app.pi-workspace .pi-start-options article > button:last-child { padding-left:0; }
 .v2-app.pi-workspace .pi-start-confirm > button { background:var(--pi-accent); color:white; padding:10px 18px; }
 .v2-app.pi-workspace .pi-start-confirm p { font-size:14px; }
-.v2-app.pi-workspace .pi-reading-list footer > button { background:transparent; border:0; padding:8px 0 8px 16px; color:var(--pi-accent); }
 .v2-app.pi-workspace .pi-graph-task-toolbar { display:flex; align-items:center; gap:24px; }
 .v2-app.pi-workspace .pi-graph-task-toolbar .pi-graph-tasks { flex:1; display:flex; flex-wrap:wrap; }
 .v2-app.pi-workspace .pi-graph-task-toolbar .pi-graph-tasks > button { display:block; padding:12px 16px; }
@@ -530,3 +529,33 @@
 .v2-app.pi-workspace .pi-ask-error p { margin:0; font-size:14px; line-height:1.7; }
 .v2-app.pi-workspace .pi-ask-error button { white-space:nowrap; padding:8px 12px; color:#245dc1; border:1px solid #d8dde5; border-radius:5px; }
 @media(max-width:600px) { .v2-app.pi-workspace .pi-ask-error { align-items:flex-start; flex-direction:column; } }
+
+/* Anchored actions use the same surface and interactive row treatment. */
+.pi-action-list {
+  position:absolute;
+  z-index:20;
+  padding:5px;
+  border:1px solid #dce4ed;
+  border-radius:9px;
+  background:var(--pi-surface);
+  box-shadow:0 8px 24px #172b4124;
+}
+.v2-app.pi-workspace .pi-action-list button {
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  width:100%;
+  min-height:44px;
+  padding:8px 10px;
+  border:0;
+  border-radius:5px;
+  background:transparent;
+  color:#243b54;
+  text-align:start;
+}
+.v2-app.pi-workspace .pi-action-list button:is(:enabled:hover,:focus-visible,[aria-current]) {
+  background:#eef3f9;
+  text-decoration:none;
+}
+.v2-app.pi-workspace .pi-action-list button:focus-visible { outline-offset:-2px; }
+.pi-action-list button:disabled { opacity:.6; cursor:default; }

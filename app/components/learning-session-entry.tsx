@@ -20,7 +20,7 @@ export function LearningSessionEntry({ step, locale, openingId, onOpen }: {
     : task.resource.readingStatus === "reading" ? (zh ? "继续阅读与笔记" : "Continue reading & notes")
       : (zh ? "开始阅读" : "Start reading");
   return <section className="pi-learning-session-entry" aria-label={zh ? "本次学习" : "This study session"}>
-    <p className="pi-session-stage">{zh ? step.titleZh : step.titleEn} · {zh ? "下一篇阅读" : "Next reading"}</p>
+    <p className="pi-session-stage"><MathText>{zh ? step.titleZh : step.titleEn}</MathText> · {zh ? "下一篇阅读" : "Next reading"}</p>
     <h2><MathText inline>{task.resource.title}</MathText></h2>
     {focus && <p className="pi-session-focus"><strong>{zh ? "阅读重点：" : "Reading focus: "}</strong><MathText inline>{focus}</MathText></p>}
     {task.supplementary && <p>{zh ? "补充阅读；本阶段原始材料仍待补齐，不计入阶段完成。" : "Supplementary reading; original stage material is still missing. This does not complete the stage."}</p>}

@@ -1,30 +1,328 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {workspaceFetch} from '../../lib/workspace-request';
-type Figure={url:string;caption:string;sourceUrl:string};
-function checkedFigure(value:unknown):Figure|null {
- if(!value||typeof value!=='object'||!('figure' in value))return null;
- const figure=value.figure;
- if(!figure||typeof figure!=='object'||!('url' in figure)||typeof figure.url!=='string'||!figure.url||!('caption' in figure)||typeof figure.caption!=='string'||!('sourceUrl' in figure)||typeof figure.sourceUrl!=='string')return null;
- return {url:figure.url,caption:figure.caption,sourceUrl:figure.sourceUrl};
+import {MathText} from './math-text';
+import {plainMathText} from '../../lib/math-text';
+import {INLINE_FIGURE_PREFIX,MAX_INLINE_FIGURE_URL,localFigureThumbnailUrl,type PaperFigure as Figure,type PaperFigureLink,type PaperFigureResult,type PaperFigurePdf} from '../../lib/paper-figure';
+
+const https=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\//i.test(value);
+const inlineFigure=(url:string)=>url.startsWith(INLINE_FIGURE_PREFIX)&&url.length<=MAX_INLINE_FIGURE_URL;
+const storedThumbnail=(url:string)=>url.startsWith('/api/library-thumbnail?');
+const asset=(url:unknown)=>https(url)||(typeof url==='string'&&(inlineFigure(url)||storedThumbnail(url)||/^\/brief-demo\/[\w.-]+\.(?:png|jpe?g|webp|svg)$/.test(url)));
+const figureKey=(figure:Figure)=>[figure.sourceUrl,figure.label,figure.version,inlineFigure(figure.url)?'inline':figure.url].join(':');
+
+function readFigureResult(value:unknown):PaperFigureResult {
+ if(!value||typeof value!=='object')return {status:'unavailable',figure:null};
+ const {figure,moreFigures,status,sourceUrl,sourceNote,linkedFigures,retryAfterMs,pdf}=value as Partial<PaperFigureResult>;
+ const valid=(item:Figure|null|undefined):item is Figure=>Boolean(item&&asset(item.url)&&typeof item.caption==='string'&&https(item.sourceUrl)&&
+  [item.label,item.credit,item.captionEn].every(text=>text===undefined||typeof text==='string')&&
+  (item.additionalUrls===undefined||Array.isArray(item.additionalUrls)&&item.additionalUrls.every(asset)));
+ const raw=[figure,...(Array.isArray(moreFigures)?moreFigures:[])].filter(valid);
+ return {status:raw.length?'available':status==='no_figure'||status==='source_only'?status:'unavailable',
+  figure:raw[0]||null,moreFigures:raw.slice(1),sourceUrl:https(sourceUrl)?sourceUrl:undefined,
+  sourceNote:sourceNote==='subscription'||sourceNote==='reuse'||sourceNote==='public_pdf'?sourceNote:undefined,
+  retryAfterMs:typeof retryAfterMs==='number'&&retryAfterMs>=1000&&retryAfterMs<=300_000?retryAfterMs:undefined,
+  pdf:pdf&&https(pdf.url)&&(pdf.sourceUrl===undefined||https(pdf.sourceUrl))&&typeof pdf.credit==='string'&&
+   (pdf.version==='published'||pdf.version==='preprint')&&Array.isArray(pdf.figures)&&pdf.figures.length<=4&&
+   pdf.figures.every(item=>item&&typeof item.label==='string'&&typeof item.caption==='string')?pdf:undefined,
+  linkedFigures:Array.isArray(linkedFigures)?linkedFigures.filter(item=>item&&typeof item.label==='string'&&https(item.sourceUrl)
+   &&[item.caption,item.captionEn].every(text=>text===undefined||typeof text==='string')):[]};
 }
-export function PaperFigure({spaceId,paperId,demo,locale}:{spaceId:string;paperId:string;demo:boolean;locale:'zh'|'en'}) {
- const [figure,setFigure]=useState<Figure|null>(null),[failed,setFailed]=useState(false);
+
+function FigureSourceLink({item,zh}:{item:PaperFigureLink;zh:boolean}) {
+ const caption=zh?item.caption:item.captionEn;
+ const label=(zh?'图 ':'Fig. ')+item.label;
+ return <a className="pi-figure-source-link" href={item.sourceUrl} target="_blank" rel="noreferrer">
+  {caption?<MathText inline>{label+' · '+caption}</MathText>:zh?'到原文查看'+label:'View '+label+' at the source'} ↗
+ </a>;
+}
+
+function OriginalFigure({figure,locale,detail,lazy=false,thumbnail=false,links,onUnavailable}:{figure:Figure;locale:'zh'|'en';detail:boolean;lazy?:boolean;thumbnail?:boolean;links?:PaperFigureLink[];onUnavailable?:()=>void}) {
+ const zh=locale==='zh';
+ const [failed,setFailed]=useState<number[]>([]),[retry,setRetry]=useState(0),[enlarged,setEnlarged]=useState(false);
+ const [previewFailed,setPreviewFailed]=useState(false);
+ const [failedOriginal,setFailedOriginal]=useState<string>();
  const dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
+ const title=figure.label?(zh?'原文图 ':'Original figure ')+figure.label:(zh?'论文首图':'First figure');
+ const caption=(!zh&&figure.captionEn)||figure.caption;
+ const license=figure.license==='by-nc-nd/4.0'?'CC BY-NC-ND 4.0':figure.license==='by/4.0'?'CC BY 4.0':undefined;
+ const version=figure.version==='preprint'?(zh?'预印本图版':'Preprint figure'):
+  figure.version==='published'?(zh?'期刊正式版':'Published version'):
+  figure.version==='accepted'?(zh?'作者接受稿':'Accepted manuscript'):undefined;
+ const sourceAlreadyLinked=links?.some(item=>item.sourceUrl===figure.sourceUrl);
+ const images=[figure.url,...(figure.additionalUrls||[])];
+ const localPreview=!detail&&images.length===1?localFigureThumbnailUrl(figure.url):undefined;
+ const previewUrl=!previewFailed&&localPreview?localPreview:figure.url;
+ const originalUrl=figure.originalUrl&&asset(figure.originalUrl)?figure.originalUrl:figure.url;
+ const fullSizePreview=!detail&&!thumbnail&&images.length===1&&originalUrl!==previewUrl&&originalUrl!==failedOriginal;
+ const unavailable=failed.length===images.length;
+ useEffect(()=>{if(unavailable)onUnavailable?.()},[unavailable,onUnavailable]);
  useEffect(()=>{
-  if(demo)return;
-  const abort=new AbortController();
-  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId}),{signal:abort.signal})
-   .then(async r=>r.ok?r.json():null).then(data=>{if(!abort.signal.aborted)setFigure(checkedFigure(data))}).catch(()=>{});
-  return()=>abort.abort();
- },[spaceId,paperId,demo]);
- useEffect(()=>{
-  const element=dialog.current;if(!element)return;
-  // Native dialog provides Escape and focus return; backdrop dismissal is an additional pointer action.
-  const dismiss=(event:MouseEvent)=>{if(event.target===element)element.close()};
-  element.addEventListener('click',dismiss);
-  return()=>element.removeEventListener('click',dismiss);
- },[figure,failed]);
- if(!figure||failed)return null;
- return <figure className="pi-poster-figure"><button type="button" onClick={()=>{dialog.current?.showModal();closeButton.current?.focus()}} aria-label={locale==='zh'?'放大论文首图':'Enlarge first figure'}><img src={figure.url} alt={figure.caption} referrerPolicy="no-referrer" onError={()=>setFailed(true)}/><span>{locale==='zh'?'论文首图 · 点击放大':'First figure · Enlarge'} ↗</span></button><dialog ref={dialog} className="pi-figure-dialog" aria-label={locale==='zh'?'论文首图':'First figure'}><button ref={closeButton} className="pi-figure-close" type="button" onClick={()=>dialog.current?.close()} aria-label={locale==='zh'?'关闭首图':'Close figure'}>×</button><img src={figure.url} alt={figure.caption} referrerPolicy="no-referrer"/><p>{figure.caption}</p><a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{locale==='zh'?'查看原论文图注':'View original figure caption'} ↗</a></dialog></figure>;
+  const element=dialog.current;
+  if(!element)return;
+  const onBackdropClick=(event:MouseEvent)=>{if(event.target===element)element.close()};
+  element.addEventListener('click',onBackdropClick);
+  return()=>element.removeEventListener('click',onBackdropClick);
+ },[]);
+ const imagePanels=(inDialog:boolean)=><div className="pi-figure-images" data-multiple={images.length>1}>
+  {images.map((preview,index)=>{
+   const url=index>0?preview:inDialog||fullSizePreview?originalUrl:previewUrl;
+   return failed.includes(index)?<span key={index} className="pi-figure-missing-panel">
+   {zh?'分图未加载':'Panel unavailable'} · {index+1}
+  </span>:<img key={index+':'+retry} src={retry&&!url.startsWith('data:')?url+(url.includes('?')?'&':'?')+'pi-figure-retry='+retry:url}
+   alt={images.length===1?plainMathText(caption)||title:(zh?'分图 ':'Panel ')+(index+1)} referrerPolicy="no-referrer"
+   loading={!inDialog&&lazy?'lazy':undefined} decoding="async"
+   onError={inDialog?undefined:()=>{
+    if(fullSizePreview)setFailedOriginal(originalUrl);
+    else if(url===localPreview)setPreviewFailed(true);
+    else setFailed(current=>current.includes(index)?current:[...current,index]);
+   }}/>;
+  })}
+ </div>;
+ if(unavailable)return thumbnail?null:<div className="pi-paper-figure-state" role="status" data-status="unavailable">
+  <strong>{title}</strong><p>{zh?'图像暂时未加载。':'The image could not be loaded.'}</p>
+  <button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([]);setFailedOriginal(undefined)}}>{zh?'重新加载':'Reload figure'}</button>
+  <a href={figure.sourceUrl} target="_blank" rel="noreferrer">{zh?'查看原文图':'View original figure'}</a>
+ </div>;
+ return <figure className={thumbnail?'pi-poster-figure pi-figure-thumbnail':'pi-poster-figure'}>
+  <button type="button" onClick={()=>{setEnlarged(true);dialog.current?.showModal();closeButton.current?.focus()}} aria-label={zh?'放大'+title:figure.label?'Enlarge figure '+figure.label:'Enlarge first figure'}>
+   {imagePanels(false)}
+   {!thumbnail&&<span>{title} · {zh?'点击放大':'Enlarge'}</span>}
+  </button>
+  {!thumbnail&&(detail||figure.credit||figure.version||Boolean(links?.length))&&<figcaption>
+   {caption&&<span className="pi-figure-caption-text"><MathText>{caption}</MathText></span>}
+   <small>
+   {figure.credit&&<>{figure.credit} · </>}
+   {version&&<>{version} · </>}
+   {figure.method==='pdf_crop'&&(zh?'原文 PDF 裁图 · ':'Cropped from the source PDF · ')}
+   {license&&<><a href={'https://creativecommons.org/licenses/'+figure.license+'/'}>{license}</a>{!sourceAlreadyLinked&&' · '}</>}
+   {!sourceAlreadyLinked&&<a href={figure.sourceUrl} target="_blank" rel="noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原文图注':'View original figure caption')}</a>}
+   {failed.length>0&&<button type="button" onClick={()=>{setRetry(value=>value+1);setFailed([])}}>{zh?'重载分图':'Reload panels'}</button>}
+  </small>
+   {links?.map(item=><small key={item.sourceUrl}><FigureSourceLink item={item} zh={zh}/></small>)}
+  </figcaption>}
+  <dialog ref={dialog} className="pi-figure-dialog" aria-label={title} onClose={()=>setEnlarged(false)}>
+   <button ref={closeButton} className="pi-figure-close" type="button" onClick={()=>dialog.current?.close()} aria-label={zh?'关闭图片':'Close figure'}>×</button>
+   {enlarged&&imagePanels(true)}
+   <p><MathText>{caption}</MathText></p>
+   {thumbnail&&<p>{[title,figure.credit,version,figure.method==='pdf_crop'?(zh?'原文 PDF 裁图':'Cropped from the source PDF'):undefined,license].filter(Boolean).join(' · ')}</p>}
+   <a href={figure.sourceUrl} target="_blank" rel="noopener noreferrer">{figure.method==='pdf_crop'?(zh?'查看 PDF 原页':'View original PDF page'):(zh?'查看原论文图注':'View original figure caption')}</a>
+  </dialog>
+ </figure>;
 }
+
+function PaperFigureGallery({figures,locale,onPrimaryUnavailable}:{figures:Figure[];locale:'zh'|'en';onPrimaryUnavailable?:()=>void}) {
+ const zh=locale==='zh';
+ const [active,setActive]=useState(0);
+ const rail=useRef<HTMLDivElement>(null);
+ const direction=useRef(0);
+ const touch=useRef<{x:number;y:number}|null>(null);
+ const jump=(index:number)=>{
+  if(!rail.current||index<0||index>=figures.length)return;
+  const slide=rail.current.children[index] as HTMLElement|undefined;
+  if(!slide)return;
+  direction.current=index;
+  rail.current.scrollTo({left:slide.offsetLeft,
+   behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+ };
+ return <section className="pi-figure-gallery" aria-label={zh?'论文原图':'Original figures'}>
+  <header><h2>{zh?'论文原图':'Original figures'}</h2>
+   <span className="pi-figure-gallery-position" aria-live="polite">{active+1} / {figures.length}</span>
+  </header>
+  <div className="pi-figure-carousel">
+   <div className="pi-figure-rail" ref={rail} role="listbox" aria-label={zh?'滑动或用方向键切换图片':'Swipe or use arrow keys to change figures'} tabIndex={0}
+   onTouchStart={event=>{
+    const point=event.touches.length===1?event.touches[0]:null;
+    touch.current=point?{x:point.clientX,y:point.clientY}:null;
+   }}
+   onTouchEnd={event=>{
+    const start=touch.current;
+    touch.current=null;
+    const point=event.changedTouches[0];
+    if(!start||!point)return;
+    const horizontal=point.clientX-start.x;
+    const vertical=point.clientY-start.y;
+    if(Math.abs(horizontal)>=44&&Math.abs(horizontal)>1.5*Math.abs(vertical))jump(direction.current+(horizontal<0?1:-1));
+   }}
+   onTouchCancel={()=>{touch.current=null}}
+   onKeyDown={event=>{
+    if(event.target!==event.currentTarget||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    event.preventDefault();
+    jump(event.key==='Home'?0:event.key==='End'?figures.length-1:direction.current+(event.key==='ArrowRight'?1:-1));
+   }}
+   onScroll={event=>{
+    const viewport=event.currentTarget;
+    const width=viewport.clientWidth;
+    if(!width)return;
+    const index=Math.max(0,Math.min(figures.length-1,Math.round(viewport.scrollLeft/width)));
+    setActive(index);
+    if(Math.abs(viewport.scrollLeft-index*width)<1)direction.current=index;
+   }}>
+   {figures.map((figure,index)=><div className="pi-figure-slide" key={figureKey(figure)} inert={index!==active}>
+    <OriginalFigure figure={figure} locale={locale} detail lazy={index!==0} onUnavailable={index===0?onPrimaryUnavailable:undefined}/>
+   </div>)}
+   </div>
+   <button type="button" className="pi-figure-edge pi-figure-edge-prev" aria-label={zh?'上一张图':'Previous figure'} disabled={active===0} onClick={()=>jump(direction.current-1)}>
+    <span aria-hidden="true"/>
+   </button>
+   <button type="button" className="pi-figure-edge pi-figure-edge-next" aria-label={zh?'下一张图':'Next figure'} disabled={active===figures.length-1} onClick={()=>jump(direction.current+1)}>
+    <span aria-hidden="true"/>
+   </button>
+  </div>
+  <div className="pi-figure-gallery-index" role="group" aria-label={zh?'选择图号':'Choose a figure'}>
+   {figures.map((figure,index)=><button type="button" key={figureKey(figure)} onClick={()=>jump(index)} aria-current={index===active?'true':undefined}>
+    {zh?'图 ':'Fig. '}{figure.label||index+1}
+   </button>)}
+  </div>
+ </section>;
+}
+
+function PdfRecoveredFigure({pdf,endpoint,locale,detail,thumbnail}:{pdf:PaperFigurePdf;endpoint:string;locale:'zh'|'en';detail:boolean;thumbnail:boolean}){
+ const [recovered,setRecovered]=useState<Figure|null|undefined>(undefined);
+ const [attempt,setAttempt]=useState(0);
+ useEffect(()=>{
+  const abort=new AbortController();
+  let retryTimer:ReturnType<typeof setTimeout>|undefined;
+  const recover=(allowRetry:boolean)=>{
+   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20_000)]);
+   import('../../lib/paper-pdf-crop').then(async module=>{
+    const figure=await module.cropPaperPdf(endpoint,pdf,signal);
+    if(abort.signal.aborted)return;
+    setRecovered(figure);
+    if(figure)void module.persistPaperPdfCrop(endpoint,pdf,figure,AbortSignal.timeout(12000)).catch(()=>undefined);
+   })
+    .catch(()=>{
+     if(abort.signal.aborted)return;
+     if(allowRetry)retryTimer=setTimeout(()=>recover(false),1500);
+     else setRecovered(null);
+    });
+  };
+  recover(detail);
+  return()=>{abort.abort();clearTimeout(retryTimer)};
+ },[endpoint,pdf,detail,attempt]);
+ if(recovered)return <OriginalFigure figure={recovered} locale={locale} detail={detail} thumbnail={thumbnail}/>;
+ if(thumbnail)return null;
+ const zh=locale==='zh';
+ return <div className="pi-paper-figure-state" role="status">
+  <p>{recovered===undefined?(zh?'正在从开放 PDF 定位原图…':'Locating the original figure in the open PDF…'):
+   (zh?'已找到原文 PDF，暂未能定位可展示的图。':'The source PDF is available. An inline figure could not be located.')}</p>
+  <a href={pdf.sourceUrl||pdf.url} target="_blank" rel="noreferrer">{zh?'到原文 PDF 查看图表':'View figures in the source PDF'} ↗</a>
+  {detail&&recovered===null&&<button type="button" onClick={()=>{setRecovered(undefined);setAttempt(value=>value+1)}}>{zh?'重新定位原图':'Retry PDF figure'}</button>}
+ </div>;
+}
+
+export function PaperFigure({spaceId,paperId,demo,locale,detail=false,defer=false,thumbnail=false,originalUrl,initial,savedCover}:{
+ spaceId:string;paperId:string;demo:boolean;locale:'zh'|'en';detail?:boolean;defer?:boolean;thumbnail?:boolean;originalUrl?:string;initial?:PaperFigureResult|null;savedCover?:Figure;
+}) {
+ const [loaded,setLoaded]=useState<PaperFigureResult|null>(null),[retry,setRetry]=useState(0);
+ const [visible,setVisible]=useState(!defer||detail);
+ const [savedCoverFailed,setSavedCoverFailed]=useState(false);
+ const [failedCovers,setFailedCovers]=useState<string[]>([]);
+ const [openFallback,setOpenFallback]=useState(false);
+ const [openChecked,setOpenChecked]=useState(false),[cropFallback,setCropFallback]=useState(false);
+ const placeholder=useRef<HTMLSpanElement>(null);
+ const preview=!detail&&!savedCoverFailed?savedCover:undefined;
+ const result:PaperFigureResult|null|undefined=preview?{status:'available',figure:preview}:
+  loaded?.status==='unavailable'&&initial?.status==='source_only'?initial:loaded??initial;
+ const known=Boolean(preview||initial?.status==='no_figure'||initial?.figure&&(initial.moreFigures?.length||!detail&&initial.figure.method!=='pdf_crop'));
+ const lookupReady=detail||!defer||visible;
+ const complete=Boolean(initial?.figure);
+ useEffect(()=>{
+  if(lookupReady||demo||known||!placeholder.current)return;
+  if(typeof IntersectionObserver==='undefined'){const timer=setTimeout(()=>setVisible(true),0);return()=>clearTimeout(timer)}
+  const observer=new IntersectionObserver(entries=>{
+   if(entries.some(entry=>entry.isIntersecting)){setVisible(true);observer.disconnect()}
+  },{rootMargin:'800px'});
+  observer.observe(placeholder.current);
+  return()=>observer.disconnect();
+ },[lookupReady,demo,known]);
+ useEffect(()=>{
+  if(demo||known||!lookupReady)return;
+  const abort=new AbortController();
+  const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(12000)]);
+  let recovery:ReturnType<typeof setTimeout>|undefined;
+  const tryAgain=(delay:number)=>{
+   if(!retry)recovery=setTimeout(()=>setRetry(value=>value+1),delay);
+  };
+  workspaceFetch('/api/paper-figure?'+new URLSearchParams({spaceId,paperId,v:'12',...(detail?{gallery:'1'}:{thumbnail:'1'}),...(openFallback?{tier:'open'}:{}),...(retry?{retry:'1'}:{})}),{signal,cache:retry?'reload':'default'})
+   .then(async response=>response.ok?response.json():[408,425,429].includes(response.status)||response.status>=500?{retryAfterMs:1500}:null)
+   .then(data=>{
+    if(abort.signal.aborted)return;
+    const next=readFigureResult(data);
+    if(next.figure||next.pdf||!complete&&!openFallback)
+     setLoaded(current=>current?.status==='no_figure'&&next.status==='unavailable'?current:next);
+    if(openFallback)setOpenChecked(true);
+    if(!next.figure&&!next.pdf&&next.retryAfterMs)tryAgain(next.retryAfterMs);
+   })
+   .catch(()=>{
+    if(abort.signal.aborted)return;
+    if(openFallback)setOpenChecked(true);
+    else if(!complete)setLoaded(current=>current?.status==='no_figure'?current:{status:'unavailable',figure:null});
+    tryAgain(1500);
+   });
+  return()=>{abort.abort();clearTimeout(recovery)};
+ },[spaceId,paperId,demo,known,retry,detail,lookupReady,complete,openFallback]);
+
+ const zh=locale==='zh';
+ const tryOpen=!known&&!demo&&!openFallback&&result?.figure?.version==='published'?()=>setOpenFallback(true):undefined;
+ const recoverImage=preview?()=>{setSavedCoverFailed(true);setVisible(true);setRetry(1)}:
+  result?.figure&&storedThumbnail(result.figure.url)?()=>{if(!retry)setRetry(1)}:
+  tryOpen||(openFallback&&!openChecked?undefined:result?.pdf?()=>setCropFallback(true):undefined);
+ if((!thumbnail||lookupReady)&&result?.pdf&&(!result.figure||cropFallback))return <PdfRecoveredFigure pdf={result.pdf} locale={locale} detail={detail} thumbnail={thumbnail}
+  endpoint={'/api/paper-figure?'+new URLSearchParams({spaceId,paperId,pdf:'1',...(openFallback?{tier:'open'}:{})})}/>;
+ if(result?.figure){
+  const figures=[result.figure,...result.moreFigures||[]];
+  if(!detail){
+   const covers=figures.slice(0,3);
+   const next=covers.find(item=>!failedCovers.includes(figureKey(item)));
+   const cover=next||covers[covers.length-1];
+   const key=figureKey(cover);
+   return <OriginalFigure key={key} figure={cover} locale={locale} detail={false} thumbnail={thumbnail} lazy={defer||thumbnail} links={result.linkedFigures}
+    onUnavailable={recoverImage||((!openFallback||openChecked)&&next?()=>setFailedCovers(current=>current.includes(key)?current:[...current,key]):undefined)}/>;
+  }
+  if(figures.length===1)return <OriginalFigure key={figureKey(result.figure)} figure={result.figure} locale={locale} detail links={result.linkedFigures} onUnavailable={recoverImage}/>;
+  return <div className="pi-paper-figures">
+   {result.linkedFigures?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
+   <PaperFigureGallery key={figures.map(figureKey).join('\n')} figures={figures} locale={locale} onPrimaryUnavailable={recoverImage}/>
+  </div>;
+ }
+ const noFigure=result?.status==='no_figure';
+ const source=noFigure?result?.sourceUrl:result?.sourceUrl||initial?.sourceUrl||originalUrl;
+ const sourceOnly=result?.status==='source_only';
+ const loading=!demo&&!loaded&&!sourceOnly&&!noFigure;
+ const publicPdf=result?.sourceNote==='public_pdf';
+ const checkingAlternatives=detail&&sourceOnly&&!demo&&!loaded;
+ const retryLookup=detail&&loaded&&!noFigure&&!demo&&<button type="button" onClick={()=>{setLoaded(null);setRetry(value=>value+1)}}>{zh?'重新查找':'Retry lookup'}</button>;
+ const sourceMessage=result?.sourceNote==='subscription'
+  ?(zh?'期刊全文需要机构订阅。':'Full text requires an institutional subscription.')
+  :(zh?'已定位原图，可在原文查看。':'The original figure is located in the source.');
+ if(!lookupReady&&!demo&&!known)return <span ref={placeholder} className="pi-paper-figure-observer" aria-hidden="true"/>;
+ if(thumbnail){
+  const guide=publicPdf&&result?.linkedFigures?.[0];
+  return guide?<a className="pi-figure-source-link" href={guide.sourceUrl} target="_blank" rel="noreferrer">
+   {zh?`原文图 ${guide.label} ↗`:`Original figure ${guide.label} ↗`}
+  </a>:null;
+ }
+ if(!detail&&(loading||noFigure||!source))return null;
+ if(publicPdf&&source){
+  const guides=detail?result.linkedFigures:result.linkedFigures?.slice(0,1);
+  return <div className="pi-paper-figure-state pi-public-figure-source" data-status="source_only" aria-busy={checkingAlternatives}>
+   <strong>{zh?'出版方 PDF 图表':'Figures in the publisher PDF'}</strong>
+   {checkingAlternatives&&<p role="status">{zh?'正在查找其他可展示的图源…':'Looking for another source of the original figures…'}</p>}
+   <div className="pi-public-figure-links">
+    {guides?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)}
+    {detail&&<a href={source} target="_blank" rel="noreferrer">{zh?'打开公开全文 PDF':'Open the public PDF'} ↗</a>}
+    {retryLookup}
+   </div>
+  </div>;
+ }
+ return <div className="pi-paper-figure-state" role="status" data-status={noFigure?'no_figure':sourceOnly?'source_only':loading?'loading':'unavailable'}>
+  {detail&&<><strong>{zh?'论文配图':'Paper figures'}</strong>
+   <p>{loading?(zh?'正在查找论文原图…':'Looking up the original figures…'):checkingAlternatives?(zh?'正在查找其他可展示的图源…':'Looking for another source of the original figures…'):noFigure?(zh?'已核对的全文版本无配图。':'The checked full-text version has no figures.'):sourceOnly?sourceMessage:(zh?'暂未取得可在此展示的原文图。':'No displayable original figures could be retrieved.')}</p></>}
+  {detail&&sourceOnly&&Boolean(result?.linkedFigures?.length)
+   ?result?.linkedFigures?.map(item=><FigureSourceLink key={item.sourceUrl} item={item} zh={zh}/>)
+   :source&&<a href={source} target="_blank" rel="noreferrer">{noFigure?(zh?'查看已核对的全文':'Open the checked full text'):result?.sourceNote==='subscription'?(zh?'打开期刊页（需订阅）':'Open journal (subscription)'):(zh?'到原文查看图表':'Check figures in the paper')}</a>}
+  {retryLookup}
+ </div>;
+}
+

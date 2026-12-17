@@ -1,5 +1,4 @@
-/* Math stays in the surrounding typography; wide formulae scroll locally. */
-.pi-math { display: inline-flex; align-items: baseline; max-width: 100%; vertical-align: baseline; overflow-x: auto; overflow-y: hidden; }
+/* Inline math follows the line box and KaTeX's own break points. */
 .pi-math .katex { font-size: 1em; color: inherit; }
-.pi-math-display { display: block; margin-block: .65em; }
+.pi-math-display { display: block; max-width: 100%; margin-block: .65em; overflow-x: auto; overflow-y: hidden; }
 .pi-math-display .katex-display { margin: 0; text-align: left; }

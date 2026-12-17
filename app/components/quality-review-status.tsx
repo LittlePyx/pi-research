@@ -1,3 +1,4 @@
+import {MathText} from "./math-text";
 import { monitorQualityReviewStatus } from "../../lib/monitor-quality-queue.mjs";
 
 export type AbstractPaperStatus = { id: string; title: string; status: string; retryAt: number | null; checkedAt: string | null; attempts: { source: string; outcome: string; retryAt?: number }[] };
@@ -45,7 +46,7 @@ export function QualityReviewStatus({ monitor, locale, failureMessage, phase, fo
       {status.pendingCount > 0 && status.awaitingAbstractCount > 0 && <span>{zh ? "另有摘要待补全" : "Also awaiting abstracts"} <b>{status.awaitingAbstractCount}</b></span>}
     </div>
     {abstractPapers.length > 0 && <ul className="v2-abstract-wait-list">{abstractPapers.map(paper => <li key={paper.id}>
-      <div className="v2-abstract-wait-title"><h3>{paper.title}</h3>{onOpenPaper && <button type="button" onClick={() => onOpenPaper(paper.id)}>{zh ? "查看论文" : "View paper"}</button>}</div>
+      <div className="v2-abstract-wait-title"><h3><MathText inline>{paper.title}</MathText></h3>{onOpenPaper && <button type="button" onClick={() => onOpenPaper(paper.id)}>{zh ? "查看论文" : "View paper"}</button>}</div>
       <p>{outcomes[paper.status] || outcomes.unknown}{paper.checkedAt && <> · {zh ? "上次补找 " : "Last attempt "}<time>{formatTime(paper.checkedAt.replace(" ", "T") + (paper.checkedAt.endsWith("Z") ? "" : "Z"), locale)}</time></>}</p>
       <details><summary>{zh ? "查看补找来源与结果" : "Recovery sources and results"}</summary>
         {paper.attempts.length ? <ul>{paper.attempts.map((attempt, index) => <li key={`${attempt.source}:${index}`}><span>{attempt.source}</span> · {outcomes[attempt.outcome] || outcomes.unknown}{attempt.retryAt ? <> · {zh ? "该来源可重试 " : "Source eligible "}{formatTime(new Date(attempt.retryAt).toISOString(), locale)}</> : null}</li>)}</ul> : <p>{outcomes.unknown}</p>}
