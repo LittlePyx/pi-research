@@ -1,7 +1,7 @@
+import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {paperUserStateView} from '../lib/paper-user-state.mjs';
 import {libraryUserStateSql} from '../lib/library-search.mjs';
@@ -14,7 +14,7 @@ test('optimistic UI, monitor and library SQL use the same decision and reading p
  }finally{db.close()}
 });
 test('optimistic updates apply deltas to full catalog counts instead of replacing them with a partial list',()=>{
- const source=readFileSync(new URL('../app/research-app.tsx',import.meta.url),'utf8'),ast=ts.createSourceFile('app.tsx',source,ts.ScriptTarget.Latest,true);
+ const source=readResearchAppSourceSync({stripExports:true}),ast=ts.createSourceFile('app.tsx',source,ts.ScriptTarget.Latest,true);
  const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='historyCountsFor');assert.ok(fn);
  const code=ts.transpileModule(fn.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
  const count=new Function(code+';return historyCountsFor')();

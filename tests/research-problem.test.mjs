@@ -1,3 +1,4 @@
+import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -104,8 +105,8 @@ test("research-problem conclusions expose their evidence trail and discovery use
   const [api, map, monitor, client, styles] = await Promise.all([
     readFile(new URL("../app/api/research-problem/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readMonitorSource(),
+    readResearchAppSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
   assert.match(api, /sanitizeResearchProblemAssessment\(llm\.parsed, statementIds, hypothesisIds\)/);

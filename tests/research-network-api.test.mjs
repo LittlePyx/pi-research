@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -26,7 +27,6 @@ const schemaPath = new URL("../db/schema.ts", import.meta.url);
 const repositoryPath = new URL("../db/repository.ts", import.meta.url);
 const semanticScholarPath = new URL("../lib/semantic-scholar.ts", import.meta.url);
 const semanticScholarQuotaPath = new URL("../lib/semantic-scholar-quota.ts", import.meta.url);
-const monitorPath = new URL("../app/api/monitor/route.ts", import.meta.url);
 const migrationPath = new URL("../drizzle/0022_bright_kat_farrell.sql", import.meta.url);
 const continuationMigrationPath = new URL("../drizzle/0023_lethal_unicorn.sql", import.meta.url);
 const throttleMigrationPath = new URL("../drizzle/0024_dry_nitro.sql", import.meta.url);
@@ -422,7 +422,7 @@ test("concurrent quota reservations cannot both consume the final shared slot", 
 });
 
 test("monitor discovery shares the Semantic Scholar throttle and never performs fixed-delay retries", async () => {
-  const monitor = await readFile(monitorPath, "utf8");
+  const monitor = await readMonitorSource({ stripExports: true });
   assert.match(monitor, /import \{ fetchSemanticScholar \} from "\.\.\/\.\.\/\.\.\/lib\/semantic-scholar"/);
   assert.match(monitor, /feature: "monitor"/);
   assert.match(monitor, /featureDailyLimit: MONITOR_SEMANTIC_SCHOLAR_DAILY_LIMIT/);

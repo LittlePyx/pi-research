@@ -1,3 +1,4 @@
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -552,7 +553,7 @@ test("scheduler and API keep automatic gap discovery bounded and inside the shar
     readFile(new URL("../app/api/research-synthesis/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/research-problem/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
   assert.match(worker, /runScheduledResearchGapDiscovery/);
   assert.match(worker, /x-pi-scheduled-gap-discovery/);

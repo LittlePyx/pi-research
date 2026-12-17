@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readMonitorSource } from './helpers/source-bundles.mjs';
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import ts from 'typescript';
@@ -12,7 +13,7 @@ async function loadModule(path) {
 const integrity = await loadModule('lib/abstract-integrity.ts');
 const {abstractEvidenceUnits} = await loadModule('lib/evidence-verification.ts');
 async function loadFunction(path,name,deps) {
-  const source = await readFile(path,'utf8');
+  const source = path === 'app/api/monitor/route.ts' ? await readMonitorSource({ stripExports: true }) : await readFile(path,'utf8');
   const ast = ts.createSourceFile(path,source,ts.ScriptTarget.Latest,true);
   const fn = ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);
   assert.ok(fn);

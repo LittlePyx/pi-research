@@ -1,3 +1,4 @@
+import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -124,8 +125,8 @@ test("takeover increments the generation and permanently fences the crashed owne
 
 test("route, browser, and scheduler carry and enforce the private lease generation", async () => {
   const [route, client, worker] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readMonitorSource(),
+    readResearchAppSource(),
     readFile(new URL("../worker/index.ts", import.meta.url), "utf8"),
   ]);
   assert.match(route, /startMonitorLeaseHeartbeat\(database/);

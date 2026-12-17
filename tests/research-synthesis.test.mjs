@@ -1,3 +1,4 @@
+import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -54,8 +55,8 @@ test("synthesis discovery requires a traceable evidence-gap statement and safe q
 test("route synthesis is source-linked, incremental, and feeds daily discovery", async () => {
   const [api, client, monitor, map, repository, schema] = await Promise.all([
     readFile(new URL("../app/api/research-synthesis/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readResearchAppSource(),
+    readMonitorSource(),
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),

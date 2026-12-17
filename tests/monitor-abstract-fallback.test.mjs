@@ -1,3 +1,4 @@
+import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -5,7 +6,7 @@ import ts from 'typescript';
 import { Miniflare } from 'miniflare';
 
 async function loadFunction(name, dependencies) {
-  const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
+  const source = await readMonitorSource({ stripExports: true });
   const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
   const node = ast.statements.find(item => ts.isFunctionDeclaration(item) && item.name?.text === name);
   assert.ok(node, `actual ${name} must exist`);

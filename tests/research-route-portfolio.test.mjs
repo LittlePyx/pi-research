@@ -1,3 +1,4 @@
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -18,7 +19,7 @@ test("an unavailable target workspace starts from an isolated empty research sta
     pendingEvidenceCount: 0, readyRouteCount: 0, degradedRouteCount: 0, pausedRouteCount: 0,
   });
 
-  const client = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
+  const client = await readResearchAppSource();
   const switchSpace = client.match(/const switchSpace = \(space: Space\) => \{([\s\S]*?)\n {2}\};/)?.[1] || "";
   assert.match(switchSpace, /setResearchMap\(emptyResearchMapState\(\)\)/);
   assert.match(switchSpace, /setSelectedThread\(null\)/);
@@ -39,7 +40,7 @@ test("research-map API exposes one deduplicated route portfolio contract", async
 });
 
 test("the route list keeps its next action and only offers maintenance when needed", async () => {
-  const client = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
+  const client = await readResearchAppSource();
 
   assert.equal(client.match(/<RoutePortfolioOverview attentionKind=/g)?.length, 1);
   assert.match(client, /onAction=\{handleRouteAttention\}/);

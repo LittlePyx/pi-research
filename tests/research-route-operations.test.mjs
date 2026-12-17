@@ -1,3 +1,4 @@
+import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -120,10 +121,10 @@ test("paused routes leave automatic guidance and confirmed-evidence retrieval wi
 
 test("route management keeps one shared five-stage funnel while route cards stay compact", async () => {
   const [client, styles, mapRoute, monitorRoute] = await Promise.all([
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
   ]);
 
   assert.equal(client.match(/<RoutePipelineFunnel track=/g)?.length, 1);

@@ -1,3 +1,4 @@
+import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -190,7 +191,7 @@ test("unrepresentable provider retry deadlines use safe finite fallback", async 
 
 test("every production OpenAlex path uses the shared D1 source circuit", async () => {
   const [monitor, researchMap, researchNetwork, schema, repository] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/research-network/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),

@@ -5,6 +5,9 @@ const MONITOR_MODULE_FILES = [
   "../../app/api/monitor/route.ts",
   "../../app/api/monitor/types.ts",
   "../../app/api/monitor/candidate-normalization.ts",
+  "../../app/api/monitor/candidate-selection.ts",
+  "../../app/api/monitor/abstract-enrichment.ts",
+  "../../app/api/monitor/paper-projection.ts",
   "../../app/api/monitor/notifications.ts",
   "../../app/api/monitor/work-queue.ts",
 ];
@@ -13,6 +16,7 @@ const RESEARCH_APP_MODULE_FILES = [
   "../../app/research-app.tsx",
   "../../app/components/research-app-types.ts",
   "../../app/components/research-app-copy.ts",
+  "../../app/components/research-app-support.tsx",
 ];
 
 function stripTopLevelExports(source) {

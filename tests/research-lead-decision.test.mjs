@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { researchLeadActionableGap } from "../lib/research-map.ts";
@@ -8,7 +9,6 @@ import { RESEARCH_ROUTE_BASELINE_MODEL, RESEARCH_ROUTE_BASELINE_SQL } from "../l
 const migrationUrl = new URL("../drizzle/0051_tricky_wither.sql", import.meta.url);
 const baselineMigrationUrl = new URL("../drizzle/0052_route_version_baselines.sql", import.meta.url);
 const apiUrl = new URL("../app/api/research-map/route.ts", import.meta.url);
-const uiUrl = new URL("../app/research-app.tsx", import.meta.url);
 const cssUrl = new URL("../app/globals.css", import.meta.url);
 
 test("existing formal routes receive one exact, non-destructive v1 baseline", async () => {
@@ -114,7 +114,7 @@ test("route reads and proposals establish baselines before version evaluation", 
 });
 
 test("research findings own evidence review and current research actions", async () => {
-  const [ui, css] = await Promise.all([readFile(uiUrl, "utf8"), readFile(cssUrl, "utf8")]);
+  const [ui, css] = await Promise.all([readResearchAppSource(), readFile(cssUrl, "utf8")]);
   assert.doesNotMatch(ui, /function ResearchLeadDecisionPanel/);
   assert.match(ui, /function ResearchProblemWorkbench/);
   assert.match(ui, /最关键的不确定性/);
@@ -152,7 +152,7 @@ test("an identified evidence gap becomes a direct, freshness-safe discovery acti
 });
 
 test("route workspace puts active research before disclosed secondary decisions and management", async () => {
-  const [ui, css] = await Promise.all([readFile(uiUrl, "utf8"), readFile(cssUrl, "utf8")]);
+  const [ui, css] = await Promise.all([readResearchAppSource(), readFile(cssUrl, "utf8")]);
   const detail = ui.slice(ui.indexOf('{(view === "thread-detail"'), ui.indexOf('{(view === "learn"'));
   const currentTaskIndex = detail.indexOf("<RouteStart");
   const tabsIndex = detail.indexOf('className="v2-route-workspace-tabs pi-route-navigation"');
@@ -171,7 +171,7 @@ test("route workspace puts active research before disclosed secondary decisions 
 });
 
 test("problem and synthesis workbenches keep decisions before expandable evidence context", async () => {
-  const [ui, css] = await Promise.all([readFile(uiUrl, "utf8"), readFile(cssUrl, "utf8")]);
+  const [ui, css] = await Promise.all([readResearchAppSource(), readFile(cssUrl, "utf8")]);
   const synthesisStart = ui.indexOf("function ResearchSynthesisWorkbench");
   const problemStart = ui.indexOf("function ResearchProblemWorkbench");
   const synthesis = ui.slice(synthesisStart, ui.indexOf("function researchProblemStageLabel", synthesisStart));

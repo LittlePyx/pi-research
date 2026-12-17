@@ -1,3 +1,4 @@
+import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -141,9 +142,9 @@ test("retry policy classifies transient failures and stops credential retries", 
 
 test("route, worker, and browser driver all honor the elected owner", async () => {
   const [route, worker, client] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../worker/index.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
   assert.match(route, /MONITOR_NEW_RUN_CLAIM_SQL/);
   assert.match(route, /monitorLeaseCredentialsMatch\(run, requestedLease\)/);

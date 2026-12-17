@@ -1,14 +1,15 @@
+import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 test("route, gap, synthesis, and citation-network discoveries share the daily quality queue", async () => {
   const [monitor, mapRoute, networkRoute, queue, app] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/research-network/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/monitor-candidate-queue.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
 
   assert.match(monitor, /await enqueueMonitorCandidates\(database, spaceId, candidates\)/);
@@ -42,7 +43,7 @@ test("route, gap, synthesis, and citation-network discoveries share the daily qu
 
 test("route candidates cannot starve and Today exposes explicit route provenance only after recommendation", async () => {
   const [monitor, planning, queue] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../lib/monitor-route-planning.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/monitor-candidate-queue.ts", import.meta.url), "utf8"),
   ]);
@@ -98,7 +99,7 @@ test("route candidates cannot starve and Today exposes explicit route provenance
 
 test("system-curated map context has a separate, non-destructive confirmation path", async () => {
   const [monitor, evidence] = await Promise.all([
-    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readMonitorSource(),
     readFile(new URL("../lib/research-map-evidence.ts", import.meta.url), "utf8"),
   ]);
   assert.match(monitor, /SYSTEM_CURATED_RESEARCH_MAP_REVIEW_ID_PREFIX/);

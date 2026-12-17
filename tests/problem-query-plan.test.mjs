@@ -1,6 +1,6 @@
+import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {build,transform} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';
 import vm from 'node:vm';
@@ -17,7 +17,7 @@ test('problem slots survive a full broad plan in every horizon without growing t
  assert.deepEqual(parseProblemQueries(query,{id:'q',track_id:'t'}),query);
 });
 test('UTC database start time does not become an eight-hour-old scan in Shanghai',async()=>{
- const app=readFileSync('app/research-app.tsx','utf8');
+ const app=readResearchAppSourceSync({stripExports:true});
  const fn=app.slice(app.indexOf('function timeValue('),app.indexOf('\nfunction recommendationTierLabel'));
  const code=(await transform(fn,{loader:'ts'})).code;
  const get=vm.runInNewContext(code+';timeValue');

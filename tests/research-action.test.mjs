@@ -1,3 +1,4 @@
+import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -95,7 +96,7 @@ test("the executable action loop persists progress and routes searches into the 
   const schema = readFileSync(new URL("../db/schema.ts", import.meta.url), "utf8");
   const actionApi = readFileSync(new URL("../app/api/research-actions/route.ts", import.meta.url), "utf8");
   const mapApi = readFileSync(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8");
-  const app = readFileSync(new URL("../app/research-app.tsx", import.meta.url), "utf8");
+  const app = readResearchAppSourceSync();
   assert.match(schema, /research_action_runs/);
   assert.match(actionApi, /status = 'ready'/);
   assert.match(actionApi, /paper_reading_progress/);

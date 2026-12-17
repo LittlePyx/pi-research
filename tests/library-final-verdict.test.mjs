@@ -1,8 +1,8 @@
+import { readMonitorSourceSync } from "./helpers/source-bundles.mjs";
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-const source = fs.readFileSync(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
+const source = readMonitorSourceSync({ stripExports: true });
 const expression = source.match(/CASE\s+WHEN i\.llm_recommended = 1[\s\S]+?END AS quality_stage/)?.[0];
 assert.ok(expression);
 test('library SQL displays the latest final verdict instead of a historical pending audit', () => {

@@ -1,9 +1,9 @@
+import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import { shouldReclaimMonitorLease } from '../lib/monitor-follower-control.mjs';
-const source = fs.readFileSync(new URL('../app/research-app.tsx', import.meta.url), 'utf8');
+const source = readResearchAppSourceSync({ stripExports: true });
 const ast = ts.createSourceFile('client.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const compiled = ts.transpileModule(['advanceMonitorPipeline', 'followMonitorPipeline', 'isMonitorScanning'].map(name =>
   ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === name).getText(ast)).join('\n'),

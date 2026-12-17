@@ -1,3 +1,4 @@
+import { readMonitorSourceSync, readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -7,8 +8,8 @@ import {
   routeDiscoveryPresentation,
 } from "../lib/discovery-archive-semantics.mjs";
 
-const monitor = readFileSync(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
-const app = readFileSync(new URL("../app/research-app.tsx", import.meta.url), "utf8");
+const monitor = readMonitorSourceSync();
+const app = readResearchAppSourceSync();
 const primaryLibrary = readFileSync(new URL("../app/components/primary-library.tsx", import.meta.url), "utf8");
 
 test("the paper library keeps the discovery archive separate from the recommendation inbox", () => {
