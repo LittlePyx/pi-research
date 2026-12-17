@@ -21,10 +21,19 @@ async function insight(db:D1Database,spaceId:string,paperId:string) {
 }
 export async function readReviewRefresh(db:D1Database,spaceId:string,paperId:string) {
   const paper=await insight(db,spaceId,paperId);
-  if(!paper)return {eligible:false,status:'unavailable',retryAt:0};
+  const eligible=Boolean(paper&&paper.analysis_source==='deepseek'&&paper.llm_recommended&&paper.abstract_text.length>=120&&!isPossiblyTruncatedAbstract(paper.abstract_text));
+  if(!paper||!eligible)return {eligible:false,needsRefresh:false,status:'unavailable',retryAt:0};
   const revision=await evidenceRevision(paper.abstract_text);
   const row=await db.prepare('SELECT * FROM paper_review_refresh WHERE space_id=? AND paper_id=? AND revision=?').bind(spaceId,paperId,revision).first<RefreshState>();
-  return {eligible:paper.analysis_source==='deepseek'&&!!paper.llm_recommended&&paper.abstract_text.length>=120&&!isPossiblyTruncatedAbstract(paper.abstract_text),status:row?.status||'pending',retryAt:row?.retry_at||0,busy:!!row&&row.lease_until>Date.now(),attempts:row?.attempts||0,revision};
+  let reviewedRevision:string|undefined;
+  try {
+    const value=JSON.parse(String(paper.verification_json))?.evidenceRevision;
+    if(typeof value==='string'&&/^[a-f0-9]{64}$/.test(value))reviewedRevision=value;
+  } catch { /* Earlier reviews may have no evidence fingerprint. */ }
+  const recovered=!(row||reviewedRevision)&&await db.prepare("SELECT 1 AS found FROM paper_abstract_recovery WHERE space_id=? AND paper_id=? AND status='found' AND source_url<>''")
+    .bind(spaceId,paperId).first<{found:number}>();
+  const needsRefresh=row?row.status!=='ready':reviewedRevision?reviewedRevision!==revision:Boolean(recovered);
+  return {eligible,needsRefresh,status:row?.status||'pending',retryAt:row?.retry_at||0,busy:!!row&&row.lease_until>Date.now(),attempts:row?.attempts||0,revision};
 }
 export type Audited = {recommended:boolean;verificationStatus:string;verificationCoverageScore:number;verificationRetryable:boolean;verificationReport:Record<string,unknown>} & Record<string,unknown>;
 export async function advanceReviewRefresh(db:D1Database,spaceId:string,paperId:string,audit:(draft?:Audited)=>Promise<Audited>) {
