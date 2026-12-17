@@ -3,7 +3,9 @@ type Review={canonicalId:string;recommended:boolean;isPaper:boolean;verification
 export type TaskBriefSummary={briefDate:string;status:string;headlineZh:string;headlineEn:string;overviewZh:string;overviewEn:string;signalsZh:string[];signalsEn:string[];readingPlanZh:string[];readingPlanEn:string[];metrics:Record<string,number>;model:string;error?:string|null};
 export type TaskBriefRecord={paperId:string|null;canonicalId:string;title:string;authors:string;venue:string;doi:string|null;url:string;publishedAt:string|null;discoveredAt:string|null;source:string;horizon:string;queries:{channel:string;query:string}[];abstractText:string;abstractHash:string|null;abstractTruncated:boolean;selected:boolean;signalZh:string;signalEn:string;actionZh:string;actionEn:string;review:Review|null};
 export type TaskBriefPayload={version:1;job:{id:string;startedAt:string;trigger:string;resumeOfJobId:string|null};scope:{description:string;problemId:string|null};plan:{days:string[];months:string[];years:string[]}|null;summary:TaskBriefSummary;records:TaskBriefRecord[];coverage:{candidateCount:number;reviewCount:number;capturedCount:number;bounded:boolean}};
-export type TaskBriefView=TaskBriefPayload & {snapshotId:string;capturedAt:string;currentStates:{paperId:string;readingStatus:string;feedback:string|null;saved:boolean;recommended:boolean;snoozed:boolean}[]};
+export type TaskBriefView=TaskBriefPayload & {snapshotId:string;capturedAt:string;covers?:Record<string,import('./paper-figure').PaperFigure>;currentStates:{paperId:string;readingStatus:string;feedback:string|null;saved:boolean;recommended:boolean;snoozed:boolean}[]};
+export type TodayEdition={id:string;date:string;publishedAt:string;trigger:string};
+export type TodayArchive={editions:TodayEdition[];currentId:string|null;issue:TaskBriefView|null;changes:{added:number;removed:number}|null};
 async function storageAvailable(db:D1Database){return Boolean(await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='monitor_task_briefs'").first());}
 function object(text:string):Record<string,unknown>{try{const v=JSON.parse(text);return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch{return {}}}
 async function hash(text:string){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));return Array.from(new Uint8Array(bytes)).map(b=>b.toString(16).padStart(2,'0')).join('');}
@@ -11,8 +13,14 @@ async function hash(text:string){const bytes=await crypto.subtle.digest('SHA-256
 /** Captures the actual candidates/reviews supplied to this task's brief, before daily merging. */
 export async function prepareTaskBriefCapture(db:D1Database,spaceId:string,jobId:string,description:string,summary:TaskBriefSummary,candidates:Candidate[],reviews:Review[],selectedCanonicalIds:string[]) {
  const job=await db.prepare('SELECT id,started_at,trigger_source,resume_of_job_id,work_queue_json FROM monitor_scan_jobs WHERE id=? AND space_id=?').bind(jobId,spaceId).first<{id:string;started_at:string;trigger_source:string;resume_of_job_id:string|null;work_queue_json:string}>();
- // Legacy/test databases may predate the migration. Never invent an unbound snapshot.
- if(!job||!await storageAvailable(db))return null;
+ if(!job)return null;
+ if(!await storageAvailable(db))await db.batch([
+  db.prepare(`CREATE TABLE IF NOT EXISTS monitor_task_briefs (
+   id TEXT PRIMARY KEY NOT NULL, space_id TEXT NOT NULL REFERENCES research_spaces(id) ON DELETE CASCADE,
+   scan_job_id TEXT NOT NULL REFERENCES monitor_scan_jobs(id) ON DELETE CASCADE,
+   payload_json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`),
+  db.prepare('CREATE INDEX IF NOT EXISTS idx_monitor_task_briefs_space_job ON monitor_task_briefs(space_id,scan_job_id,created_at)'),
+ ]);
  const work=object(job.work_queue_json),frozen=work.frozenQueryPlan as {queries?:Record<string,unknown>;problemQueries?:{problemId?:unknown}}|undefined;
  const plan=frozen?.queries?Object.fromEntries(['days','months','years'].map(h=>[h,Array.isArray(frozen.queries?.[h])?(frozen.queries![h] as unknown[]).filter((q):q is string=>typeof q==='string'):[]])) as TaskBriefPayload['plan']:null;
  const candidateById=new Map(candidates.map(c=>[c.canonicalId,c])),reviewById=new Map(reviews.map(r=>[r.canonicalId,r]));
@@ -42,4 +50,81 @@ export async function readTaskBrief(db:D1Database,spaceId:string,jobId='',snapsh
  const ids=payload.records.map(r=>r.paperId).filter((id):id is string=>Boolean(id));
  const states=ids.length?(await db.prepare(`SELECT p.id AS paperId,COALESCE(r.status,'unread') AS readingStatus,f.feedback,COALESCE(f.saved,0) AS saved,CASE WHEN julianday(d.snoozed_until)>julianday('now') THEN 1 ELSE 0 END AS snoozed,CASE WHEN i.llm_recommended=1 AND i.analysis_source='deepseek' THEN 1 ELSE 0 END AS recommended FROM monitored_papers p LEFT JOIN paper_delivery_state d ON d.paper_id=p.id AND d.space_id=p.space_id LEFT JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id LEFT JOIN paper_reading_progress r ON r.paper_id=p.id AND r.space_id=p.space_id LEFT JOIN paper_feedback f ON f.paper_id=p.id AND f.space_id=p.space_id WHERE p.space_id=? AND p.id IN (${ids.map(()=>'?').join(',')})`).bind(spaceId,...ids).all<{paperId:string;readingStatus:string;feedback:string|null;saved:number;recommended:number;snoozed:number}>()).results:[];
  return {...payload,snapshotId:row.id,capturedAt:row.created_at,currentStates:states.map(s=>({...s,saved:Boolean(s.saved),recommended:Boolean(s.recommended),snoozed:Boolean(s.snoozed)}))};
+}
+
+const strings=(value:string):string[]=>{
+ try{const items=JSON.parse(value);return Array.isArray(items)?items.filter(item=>typeof item==='string'):[]}catch{return []}
+};
+
+async function readLegacyEdition(db:D1Database,spaceId:string,id:string):Promise<TaskBriefView|null>{
+ const row=await db.prepare(`SELECT id,brief_date,updated_at,headline_zh,headline_en,overview_zh,overview_en,
+  signals_zh,signals_en,reading_plan_zh,reading_plan_en,paper_ids,metrics_json,model,status
+  FROM monitor_daily_briefs WHERE space_id=? AND id=? AND status='ready'`).bind(spaceId,id).first<Record<string,string>>();
+ if(!row)return null;
+ const ids=strings(row.paper_ids).slice(0,48);
+ const papers=ids.length?(await db.prepare(`SELECT id,canonical_id,title,authors,venue,doi,url,published_at,source,horizon
+  FROM monitored_papers WHERE space_id=? AND id IN (${ids.map(()=>'?').join(',')})`).bind(spaceId,...ids).all<Record<string,string|null>>()).results:[];
+ const signalsZh=strings(row.signals_zh),signalsEn=strings(row.signals_en),readingPlanZh=strings(row.reading_plan_zh),readingPlanEn=strings(row.reading_plan_en);
+ const records=ids.flatMap((id,index)=>{
+  const p=papers.find(paper=>paper.id===id);
+  return p?[{paperId:id,canonicalId:p.canonical_id||id,title:p.title||id,authors:p.authors||'',venue:p.venue||'',doi:p.doi,url:p.url||'',
+   publishedAt:p.published_at,discoveredAt:null,source:p.source||'',horizon:p.horizon||'',queries:[],abstractText:'',abstractHash:null,
+   abstractTruncated:false,selected:true,signalZh:signalsZh[index]||'',signalEn:signalsEn[index]||'',
+   actionZh:readingPlanZh[index]||'',actionEn:readingPlanEn[index]||'',review:null}]:[];
+ });
+ return {version:1,snapshotId:'legacy-'+row.id,capturedAt:row.updated_at,job:{id:row.id,startedAt:row.updated_at,trigger:'legacy',resumeOfJobId:null},
+  scope:{description:'',problemId:null},plan:null,summary:{briefDate:row.brief_date,headlineZh:row.headline_zh,headlineEn:row.headline_en,overviewZh:row.overview_zh,
+   overviewEn:row.overview_en,signalsZh,signalsEn,readingPlanZh,readingPlanEn,model:row.model,status:row.status,metrics:object(row.metrics_json) as Record<string,number>},
+  records,currentStates:[],coverage:{candidateCount:ids.length,reviewCount:records.length,capturedCount:records.length,bounded:false}};
+}
+
+export async function prepareLegacyEditionPreservation(db:D1Database,spaceId:string,id:string,jobId:string|null) {
+ if(!jobId||!await storageAvailable(db))return null;
+ const preserved=await db.prepare(`SELECT j.id FROM monitor_scan_jobs j WHERE j.space_id=? AND j.id=? AND j.status='ready'
+  AND NOT EXISTS(SELECT 1 FROM monitor_task_briefs b WHERE b.space_id=j.space_id AND b.scan_job_id=j.id)`).bind(spaceId,jobId).first();
+ if(!preserved)return null;
+ const issue=await readLegacyEdition(db,spaceId,id);
+ if(!issue)return null;
+ return db.prepare(`INSERT OR IGNORE INTO monitor_task_briefs(id,space_id,scan_job_id,payload_json,created_at)
+  VALUES(?,?,?,?,?)`).bind(issue.snapshotId,spaceId,jobId,JSON.stringify({...issue,job:{...issue.job,id:jobId}}),issue.capturedAt);
+}
+
+export async function readTodayArchive(db:D1Database,spaceId:string,editionId:string):Promise<TodayArchive>{
+ const snapshotStorage=await storageAvailable(db);
+ // Pin the first saved edition of a completed scan. Later enrichment may add evidence snapshots for the same job.
+ const snapshots=snapshotStorage?(await db.prepare(`SELECT b.id, json_extract(b.payload_json,'$.summary.briefDate') AS date,
+  COALESCE(j.completed_at,b.created_at) AS publishedAt, j.trigger_source AS trigger
+  FROM monitor_scan_jobs j JOIN monitor_task_briefs b ON b.space_id=j.space_id AND b.scan_job_id=j.id
+  WHERE j.space_id=? AND j.status='ready' AND json_extract(b.payload_json,'$.summary.status')='ready'
+   AND COALESCE(json_extract(j.work_queue_json,'$.scanMode'),'')!='quality_queue'
+   AND (j.resume_of_job_id IS NULL OR EXISTS(
+    SELECT 1 FROM monitor_scan_jobs interrupted WHERE interrupted.id=j.resume_of_job_id
+     AND interrupted.space_id=j.space_id AND interrupted.status='error'))
+   AND b.rowid=(SELECT MIN(first.rowid) FROM monitor_task_briefs first WHERE first.space_id=j.space_id AND first.scan_job_id=j.id
+    AND json_extract(first.payload_json,'$.summary.status')='ready')
+  ORDER BY datetime(publishedAt) DESC,b.rowid DESC LIMIT 30`).bind(spaceId).all<TodayEdition>()).results:[];
+ const legacy=(await db.prepare(`SELECT 'legacy-'||d.id AS id,d.brief_date AS date,d.updated_at AS publishedAt,'legacy' AS trigger
+  FROM monitor_daily_briefs d WHERE d.space_id=? AND d.status='ready'
+  ${snapshotStorage?`AND NOT EXISTS(SELECT 1 FROM monitor_task_briefs b WHERE b.space_id=d.space_id AND b.scan_job_id=d.scan_job_id)
+   AND NOT EXISTS(SELECT 1 FROM monitor_scan_jobs j WHERE j.id=d.scan_job_id AND j.space_id=d.space_id AND j.status!='ready')`:''}
+  ORDER BY d.brief_date DESC LIMIT 30`).bind(spaceId).all<TodayEdition>()).results;
+ const time=(value:string)=>Date.parse(/[zZ]|[+-]\d\d:\d\d$/.test(value)?value:value.replace(' ','T')+'Z');
+ const editions=[...snapshots,...legacy].sort((a,b)=>time(b.publishedAt)-time(a.publishedAt)).slice(0,30);
+ const selected=editionId||editions[0]?.id;
+ const savedIds=new Set(snapshots.map(item=>item.id));
+ const read=(id:string)=>savedIds.has(id)?readTaskBrief(db,spaceId,'',id):readLegacyEdition(db,spaceId,id.slice(7));
+ const selectedIndex=editions.findIndex(edition=>edition.id===selected);
+ const archivedSnapshot=editionId&&selectedIndex<0&&snapshotStorage&&!editionId.startsWith('legacy-')
+  ? await db.prepare(`SELECT b.id FROM monitor_task_briefs b JOIN monitor_scan_jobs j ON j.id=b.scan_job_id AND j.space_id=b.space_id
+    WHERE b.space_id=? AND b.id=? AND j.status='ready' AND json_extract(b.payload_json,'$.summary.status')='ready'`)
+    .bind(spaceId,editionId).first<{id:string}>():null;
+ const issue=selected&&selectedIndex>=0?await read(selected):editionId.startsWith('legacy-')
+  ? await readLegacyEdition(db,spaceId,editionId.slice(7))
+  : archivedSnapshot?await readTaskBrief(db,spaceId,'',archivedSnapshot.id):null;
+ const prev=issue&&editions[selectedIndex+1]?await read(editions[selectedIndex+1].id):null;
+ const keys=(brief:TaskBriefView)=>new Set(brief.records.filter(r=>r.selected).map(r=>r.paperId||r.canonicalId));
+ const before=prev?keys(prev):null,after=issue?keys(issue):null;
+ return {editions,currentId:editions[0]?.id||null,issue,changes:before&&after?{
+  added:[...after].filter(id=>!before.has(id)).length,removed:[...before].filter(id=>!after.has(id)).length,
+ }:null};
 }

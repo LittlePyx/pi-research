@@ -20,7 +20,7 @@ function normalizedReservations(reservations: SemanticScholarQuotaReservation[])
  * rows. SQLite/D1 serializes the condition check and the UPSERT as one write,
  * so concurrent requests cannot both consume the final shared slot.
  */
-export async function reserveSemanticScholarUsage(
+export async function reserveDailyRequests(
   database: D1Database,
   reservations: SemanticScholarQuotaReservation[],
   usageDate: string,
@@ -44,3 +44,5 @@ export async function reserveSemanticScholarUsage(
   ).bind(...bindings, usageDate, usageDate).run();
   return (result.meta.changes || 0) === quotas.length;
 }
+
+export { reserveDailyRequests as reserveSemanticScholarUsage };

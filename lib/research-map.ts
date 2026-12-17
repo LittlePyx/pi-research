@@ -354,6 +354,8 @@ export type ResearchTrack = {
   recentPaperCount: number;
   confirmedEvidenceCount: number;
   pendingEvidenceCount: number;
+  automaticEvidencePendingCount?: number;
+  automaticEvidenceConfirmedCount?: number;
   queuedForReviewCount: number;
   reviewingForReviewCount: number;
   recommendedCandidateCount: number;

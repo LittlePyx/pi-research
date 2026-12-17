@@ -4,6 +4,7 @@ import nativeHandler from "vinext/server/app-router-entry";
 import {deletedSpaceRequest} from '../lib/space-deletion';
 import {anonymousWorkspaceId} from '../lib/workspace-identity';
 import {workspaceOverloadResponse} from '../lib/workspace-overload';
+import {MONITOR_YIELD_RUN_LEASE_SQL} from "../lib/monitor-runtime-control.mjs";
 import {
   MONITOR_SCHEDULER_BUCKET_MS,
   SCHEDULED_MONITOR_INCIDENT_SPACE_SQL,
@@ -33,7 +34,12 @@ import { SCHEDULED_RESEARCH_ROUTE_EVOLUTION_SQL } from "../lib/research-route-ev
 import { developmentUnboundedEnabled } from "../lib/development-policy.mjs";
 import { runLearningStageScheduler } from "../lib/learning-stage-scheduler";
 import { runEmailDigests } from "../lib/email-digest";
+import { autoConfirmReviewedRouteEvidence } from "../lib/research-map-evidence";
+import { ensureRouteMaintenanceSchema } from "../db/research-maintenance-schema";
 import { runResearchMaintenance } from "../lib/research-maintenance";
+import { preparePaperThumbnail, type ThumbnailPaper } from "../lib/prepare-paper-thumbnail";
+import { curatedPaperThumbnail, paperThumbnailKey, reusableThumbnailUrl } from "../lib/paper-thumbnail";
+import type { PaperFigureResult } from "../lib/paper-figure";
 import type { GraphRelevance } from "../lib/graph-task";
 import {
   claimResearchGapDiscovery,
@@ -51,7 +57,34 @@ async function workspaceHandler(request:Request,env:Env,ctx:ExecutionContext){
   if(busy)return busy;
   throw error;
  }
- return nativeHandler.fetch(request,env,ctx);
+ const response = await nativeHandler.fetch(request,env,ctx);
+ const url = new URL(request.url);
+ if (env.IMAGES && request.method === "POST" && url.pathname === "/api/shares" && response.status === 201) {
+   const copy = response.clone();
+   ctx.waitUntil((async () => {
+     const { token } = await copy.json() as { token: string };
+     const { getShareSnapshot } = await import("../db/share-snapshots");
+     const snapshot = await getShareSnapshot(token, env.DB);
+     if (!snapshot) return;
+     const ids = snapshot.payload.papers.map(paper => paper.id);
+     const { results } = await env.DB.prepare(`SELECT id,doi,url,canonical_id AS canonicalId FROM monitored_papers
+       WHERE space_id=? AND id IN (${ids.map(()=>"?").join(",")})`).bind(snapshot.spaceId,...ids).all<ThumbnailPaper>();
+     const byId = new Map(results.map(paper => [paper.id, paper]));
+     await warmPaperThumbnails(env,ctx,snapshot.spaceId,ids.flatMap(id => byId.get(id) || []),request.headers);
+   })().catch(()=>console.error("Share thumbnail preparation deferred")));
+ }
+ if (request.method === "GET" && response.ok && url.pathname === "/api/paper-figure" && !url.searchParams.has("pdf")) {
+   const copy = response.clone();
+   ctx.waitUntil((async () => {
+     const result = await copy.json() as PaperFigureResult;
+     if (!reusableThumbnailUrl(result.figure)) return;
+     const spaceId = url.searchParams.get("spaceId") || "";
+     const paper = await env.DB.prepare("SELECT id,doi,url,canonical_id AS canonicalId FROM monitored_papers WHERE space_id=? AND id=?")
+       .bind(spaceId,url.searchParams.get("paperId")||"").first<ThumbnailPaper>();
+     if (paper) await preparePaperThumbnail(env.DB,spaceId,paper,async()=>result,env.IMAGES,true);
+   })().catch(()=>console.error("Paper thumbnail preparation deferred")));
+ }
+ return response;
 }
 
 interface Env {
@@ -65,13 +98,7 @@ interface Env {
   PI_DEVELOPMENT_UNBOUNDED?: string;
   MONITOR_SCHEDULER_SECRET?: string;
   MONITOR_INDEPENDENT_SCHEDULER_SECRET?: string;
-  IMAGES: {
-    input(stream: ReadableStream): {
-      transform(options: Record<string, unknown>): {
-        output(options: { format: string; quality: number }): Promise<{ response(): Response }>;
-      };
-    };
-  };
+  IMAGES?: ImagesBinding;
 }
 
 interface ExecutionContext {
@@ -90,6 +117,82 @@ const SCHEDULER_LEASE_MS = MONITOR_SCHEDULER_BUCKET_MS - 60_000;
 const VISIT_BACKSTOP_LEASE_MS = 35_000;
 const HARD_STALE_JOB_HOURS = 6;
 const VISIT_BACKSTOP_GAP_MS = 25 * 60 * 1000;
+
+async function warmLibraryThumbnails(env: Env, ctx: ExecutionContext, spaceId: string, headers: HeadersInit) {
+  if (!env.IMAGES) return;
+  const { results } = await env.DB.prepare(`SELECT p.id,p.doi,p.url,p.canonical_id AS canonicalId
+    FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id
+    LEFT JOIN paper_reading_progress r ON r.paper_id=p.id AND r.space_id=p.space_id
+    WHERE p.space_id=? AND (i.ever_recommended=1 OR r.status IN ('reading','queued'))
+    ORDER BY CASE WHEN r.status='reading' THEN 0 ELSE 1 END, datetime(i.last_recommended_at) DESC LIMIT 16`)
+    .bind(spaceId).all<ThumbnailPaper>();
+  await warmPaperThumbnails(env,ctx,spaceId,results,headers);
+}
+
+async function warmPaperThumbnails(env: Env, ctx: ExecutionContext, spaceId: string, papers: ThumbnailPaper[], headers: HeadersInit) {
+  const eligible=papers.filter(paper=>!curatedPaperThumbnail(paper));
+  if (!eligible.length) return;
+  const keys=eligible.map(paper=>paperThumbnailKey(spaceId,paper));
+  const cache=await env.DB.prepare(`SELECT paper_key FROM paper_thumbnails
+    WHERE ((state='ready' AND length(image)>0) OR next_attempt_at>?) AND paper_key IN (${keys.map(()=>"?").join(",")})`)
+    .bind(new Date().toISOString(),...keys).all<{paper_key:string}>();
+  const excluded=new Set(cache.results.map(row=>row.paper_key));
+  for(const paper of eligible.filter(paper=>!excluded.has(paperThumbnailKey(spaceId,paper))).slice(0,2)){
+    await preparePaperThumbnail(env.DB,spaceId,paper,async()=>{
+      const response=await nativeHandler.fetch(new Request("https://pi-research.internal/api/paper-figure?"+
+        new URLSearchParams({spaceId,paperId:paper.id}),{headers}),env,ctx);
+      if(!response.ok){await response.body?.cancel();return null;}
+      return await response.json() as PaperFigureResult;
+    },env.IMAGES);
+  }
+}
+
+type ContinuationState = {
+  status?: string;
+  alreadyAdvancing?: boolean;
+  leaseOwner?: boolean;
+  leaseToken?: string | null;
+  leaseGeneration?: number;
+  automationDeferred?: boolean;
+  automation?: { paused?: boolean };
+  scanJob?: { id?: string; checkpoint?: string; scanMode?: string } | null;
+};
+
+async function continueReadyReview(env: Env, ctx: ExecutionContext, completed: string, headers: HeadersInit, deadline: number) {
+  const [spaceId, completedJobId] = JSON.parse(completed) as [string, string];
+  let previousJobId = completedJobId;
+  while (Date.now() < deadline) {
+    const due = await env.DB.prepare(`SELECT 1 FROM monitor_runs r JOIN monitor_scan_jobs j ON j.space_id=r.space_id
+      WHERE r.space_id=? AND j.id=? AND j.checkpoint='complete' AND r.status='ready' AND r.active_job_id IS NULL
+      AND r.automation_paused_at IS NULL AND r.next_run_at<=?
+      AND j.id=(SELECT id FROM monitor_scan_jobs WHERE space_id=r.space_id ORDER BY datetime(started_at) DESC,rowid DESC LIMIT 1)`)
+      .bind(spaceId,previousJobId,new Date().toISOString()).first();
+    if (!due) return;
+    const call = async (payload: Record<string, unknown>) => handler.fetch(new Request("https://pi-research.internal/api/monitor?pipeline=1", {
+      method:"POST", headers, body:JSON.stringify({spaceId,...payload}),
+    }),env,ctx);
+    const started=await call({trigger:"scheduled",action:"start",idempotencyKey:`quality-continuation:${previousJobId}`});
+    let state=((await started.json().catch(()=>null)) as {monitor?:ContinuationState}|null)?.monitor;
+    const jobId=state?.scanJob?.id, leaseToken=state?.leaseToken, leaseGeneration=state?.leaseGeneration;
+    if (!started.ok||!jobId||!leaseToken||leaseGeneration===undefined||state?.leaseOwner!==true) return;
+    try {
+      if(state?.scanJob?.scanMode!=="quality_queue")return;
+      for(let step=0;step<16&&state.status!=="ready"&&state.status!=="error"&&Date.now()<deadline;step++){
+        const advanced=await call({action:"advance",jobId,leaseToken,leaseGeneration});
+        state=((await advanced.json().catch(()=>null)) as {monitor?:ContinuationState}|null)?.monitor;
+        if(!advanced.ok||!state||state.leaseOwner===false||state.alreadyAdvancing||state.automationDeferred||state.automation?.paused)return;
+      }
+      if(state.status!=="ready"||state.scanJob?.checkpoint!=="main_complete"||Date.now()>=deadline)return;
+      const enhanced=await call({action:"enhance",jobId});
+      await enhanced.body?.cancel();
+      if(!enhanced.ok||!enhanced.headers.has("X-Pi-Completed-Review"))return;
+      previousJobId=jobId;
+    } finally {
+      if(state?.status!=="ready"&&state?.status!=="error")
+        await env.DB.prepare(MONITOR_YIELD_RUN_LEASE_SQL).bind(spaceId,jobId,leaseToken,leaseGeneration).run();
+    }
+  }
+}
 
 async function reconcileExpiredSchedulerTicks(env: Env) {
   await env.DB.prepare(
@@ -596,7 +699,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
   const lease = await acquireSchedulerLease(env, trigger);
   if (!lease.acquired) return { acquired: false, trigger };
   if (env.RESEND_API_KEY && env.EMAIL_FROM) ctx.waitUntil(runEmailDigests(env).catch(() => { console.error('Email digest dispatch failed'); }));
-  const maintenanceWork = trigger !== "visit_backstop" ? runResearchMaintenance(env.DB, env.DEEPSEEK_API_KEY ? async input => {
+  const maintenanceWork = trigger !== "visit_backstop" ? ensureRouteMaintenanceSchema(env.DB).then(() => runResearchMaintenance(env.DB, env.DEEPSEEK_API_KEY ? async input => {
     const response = await handler.fetch(new Request("https://pi-research.internal/api/graph-relevance", {
       method: "POST", headers: { "Content-Type": "application/json", Cookie: `pi_anonymous_workspace=${input.workspaceId}` },
       body: JSON.stringify({spaceId:input.spaceId,question:input.question,canonicalIds:input.canonicalIds}),
@@ -617,7 +720,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
       body:JSON.stringify({spaceId:input.spaceId,action:'audit-precision'}),
     }),env,ctx);
     if(!response.ok)throw new Error('role_review_unavailable');
-  } : undefined).catch(() => {console.error('Research maintenance could not complete');}) : Promise.resolve();
+  } : undefined, spaceId => autoConfirmReviewedRouteEvidence(env.DB, spaceId))).catch(() => {console.error('Research maintenance could not complete');}) : Promise.resolve();
   const { tickId, leaseToken } = lease;
   let dueSpaceCount = 0;
   let startedCount = 0;
@@ -727,25 +830,40 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
       const workspaceId = space.owner_user_id.startsWith("anonymous:") ? space.owner_user_id.slice("anonymous:".length) : "";
       if (!workspaceId) throw new Error("Scheduled workspace identity is unavailable");
       const headers = { "Content-Type": "application/json", Cookie: `pi_anonymous_workspace=${workspaceId}` };
-      let response = await handler.fetch(new Request("https://pi-research.internal/api/monitor", {
+      const unpublished=await env.DB.prepare(`SELECT j.id FROM monitor_scan_jobs j JOIN monitor_runs r ON r.space_id=j.space_id
+        WHERE j.space_id=? AND r.status='ready' AND r.active_job_id IS NULL AND j.checkpoint='main_complete'
+          AND j.id=(SELECT id FROM monitor_scan_jobs WHERE space_id=j.space_id ORDER BY datetime(started_at) DESC,rowid DESC LIMIT 1)`)
+        .bind(space.id).first<{id:string}>();
+      if(unpublished){
+        const publication=await handler.fetch(new Request("https://pi-research.internal/api/monitor?pipeline=1",{
+          method:"POST", headers, body:JSON.stringify({spaceId:space.id,action:"enhance",jobId:unpublished.id}),
+        }),env,ctx);
+        await publication.body?.cancel();
+        if(publication.status===202)return {paused:false,deferred:false,advanced:0,completed:false,following:true};
+        if(!publication.ok)throw new Error(`Saved monitor publication returned ${publication.status}`);
+      }
+      let response = await handler.fetch(new Request("https://pi-research.internal/api/monitor?pipeline=1", {
         method: "POST",
         headers,
-        body: JSON.stringify({ spaceId: space.id, trigger: "scheduled", action: "start" }),
+        body: JSON.stringify({ spaceId: space.id, trigger: "scheduled", action: "start",
+          ...(unpublished?{idempotencyKey:`quality-continuation:${unpublished.id}`}:{}) }),
       }), env, ctx);
       let state = await response.json().catch(() => ({})) as {
         monitor?: {
           status?: string;
           automationDeferred?: boolean;
+          manualScanRequired?:boolean;
           alreadyRunning?: boolean;
           alreadyAdvancing?: boolean;
           leaseOwner?: boolean;
           leaseToken?: string | null;
           leaseGeneration?: number;
           automation?: { paused?: boolean };
-          scanJob?: { id?: string; checkpoint?: string } | null;
+          scanJob?: { id?: string; checkpoint?: string; scanMode?: string } | null;
         };
       };
       if (!state.monitor) throw new Error(`Scheduled monitor start returned ${response.status}`);
+      if (state.monitor.manualScanRequired) return {paused:false,deferred:false,advanced:0,completed:false};
       await recordProgress("start", state.monitor.scanJob);
       if (state.monitor.automation?.paused || state.monitor.automationDeferred) {
         return { paused: Boolean(state.monitor.automation?.paused), deferred: Boolean(state.monitor.automationDeferred), advanced: 0, completed: false };
@@ -756,35 +874,51 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
       }
       startedCount += 1;
       let advanced = 0;
-      for (let step = 0; step < SCHEDULED_ADVANCE_STEPS && state.monitor && !["ready", "error"].includes(state.monitor.status || ""); step += 1) {
-        response = await handler.fetch(new Request("https://pi-research.internal/api/monitor", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            spaceId: space.id,
-            action: "advance",
-            jobId: state.monitor.scanJob?.id,
-            leaseToken: state.monitor.leaseToken,
-            leaseGeneration: state.monitor.leaseGeneration,
-          }),
-        }), env, ctx);
-        state = await response.json().catch(() => ({})) as typeof state;
-        if (!response.ok || !state.monitor) throw new Error(`Scheduled monitor advance returned ${response.status}`);
-        await recordProgress("advance", state.monitor.scanJob);
-        if (state.monitor.leaseOwner === false || state.monitor.alreadyAdvancing) {
-          return { paused: false, deferred: false, advanced, completed: false, following: true };
+      const claimedJobId = state.monitor.scanJob?.id;
+      const claimedToken = state.monitor.leaseToken;
+      const claimedGeneration = state.monitor.leaseGeneration;
+      try {
+        const advanceDeadline=Date.now()+(trigger==="visit_backstop"?18_000:160_000);
+        const qualityPass=state.monitor.scanJob?.scanMode==="quality_queue";
+        for (let step = 0; (step < SCHEDULED_ADVANCE_STEPS || qualityPass && step < 16 && Date.now() < advanceDeadline) && state.monitor && !["ready", "error"].includes(state.monitor.status || ""); step += 1) {
+          response = await handler.fetch(new Request("https://pi-research.internal/api/monitor?pipeline=1", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              spaceId: space.id,
+              action: "advance",
+              jobId: state.monitor.scanJob?.id,
+              leaseToken: state.monitor.leaseToken,
+              leaseGeneration: state.monitor.leaseGeneration,
+            }),
+          }), env, ctx);
+          state = await response.json().catch(() => ({})) as typeof state;
+          if (!response.ok || !state.monitor) throw new Error(`Scheduled monitor advance returned ${response.status}`);
+          await recordProgress("advance", state.monitor.scanJob);
+          if (state.monitor.leaseOwner === false || state.monitor.alreadyAdvancing) {
+            return { paused: false, deferred: false, advanced, completed: false, following: true };
+          }
+          advanced += 1;
         }
-        advanced += 1;
+        if (state.monitor?.status === "ready" && state.monitor.scanJob?.checkpoint === "main_complete") {
+          const enhanceResponse = await handler.fetch(new Request("https://pi-research.internal/api/monitor?pipeline=1", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ spaceId: space.id, action: "enhance", jobId: state.monitor.scanJob.id }),
+          }), env, ctx);
+          if (!enhanceResponse.ok) throw new Error(`Scheduled monitor enhancement returned ${enhanceResponse.status}`);
+          const completed=enhanceResponse.headers.get("X-Pi-Completed-Review");
+          await enhanceResponse.body?.cancel();
+          ctx.waitUntil(warmLibraryThumbnails(env,ctx,space.id,headers).catch(()=>console.error("Library thumbnail prefetch deferred")));
+          if(completed)await continueReadyReview(env,ctx,completed,headers,advanceDeadline);
+        }
+        return { paused: false, deferred: false, advanced, completed: state.monitor?.status === "ready" };
+      } finally {
+        if (claimedJobId && claimedToken && claimedGeneration !== undefined && !["ready", "error"].includes(state.monitor?.status || "")) {
+          await env.DB.prepare(MONITOR_YIELD_RUN_LEASE_SQL)
+            .bind(space.id, claimedJobId, claimedToken, claimedGeneration).run();
+        }
       }
-      if (state.monitor?.status === "ready" && state.monitor.scanJob?.checkpoint === "main_complete") {
-        const enhanceResponse = await handler.fetch(new Request("https://pi-research.internal/api/monitor", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ spaceId: space.id, action: "enhance", jobId: state.monitor.scanJob.id }),
-        }), env, ctx);
-        if (!enhanceResponse.ok) throw new Error(`Scheduled monitor enhancement returned ${enhanceResponse.status}`);
-      }
-      return { paused: false, deferred: false, advanced, completed: state.monitor?.status === "ready" };
     }));
     for (const result of results) {
       if (result.status === "rejected") {
@@ -868,19 +1002,52 @@ const worker = {
 
     if (url.pathname === "/_vinext/image") {
       const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
+      const images=env.IMAGES;
       return handleImageOptimization(request, {
         fetchAsset: (path) => env.ASSETS.fetch(new Request(new URL(path, request.url))),
-        transformImage: async (body, { width, format, quality }) => {
-          const result = await env.IMAGES.input(body).transform(width > 0 ? { width } : {}).output({ format, quality });
+        transformImage: images ? async (body, { width, format, quality }) => {
+          const result = await images.input(body).transform(width > 0 ? { width } : {})
+            .output({ format: format as ImageOutputOptions["format"], quality });
           return result.response();
-        },
+        } : undefined,
       }, allowedWidths);
     }
 
+    if(url.pathname==="/api/monitor"&&request.method==="POST"){
+      const response=await handler.fetch(request,env,ctx);
+      const completed=response.headers.get("X-Pi-Completed-Review"), ready=response.headers.get("X-Pi-Ready-To-Publish");
+      if(completed||ready){
+        const headers=new Headers(request.headers);
+        headers.delete("content-length");
+        const deadline=Date.now()+18_000;
+        const [spaceId,jobId]=JSON.parse((completed||ready)!) as [string,string];
+        ctx.waitUntil((async()=>{
+          if(!completed){
+            const publication=await handler.fetch(new Request("https://pi-research.internal/api/monitor?pipeline=1",{
+              method:"POST",headers,body:JSON.stringify({spaceId,jobId,action:"enhance"}),
+            }),env,ctx);
+            await publication.body?.cancel();
+            if(!publication.ok||!publication.headers.has("X-Pi-Completed-Review"))return;
+          }
+          ctx.waitUntil(warmLibraryThumbnails(env,ctx,spaceId,headers).catch(()=>console.error("Library thumbnail prefetch deferred")));
+          await continueReadyReview(env,ctx,JSON.stringify([spaceId,jobId]),headers,deadline);
+        })().catch(()=>console.error("Review continuation deferred to the scheduler")));
+        const publicHeaders=new Headers(response.headers);
+        publicHeaders.delete("X-Pi-Completed-Review");
+        publicHeaders.delete("X-Pi-Ready-To-Publish");
+        return new Response(response.body,{status:response.status,headers:publicHeaders});
+      }
+      return response;
+    }
     return handler.fetch(request, env, ctx);
   },
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runScheduledMonitorSweep(env, ctx, "cloudflare_cron"));
+    if (env.DB && new Date(controller.scheduledTime).getUTCMinutes() === 0) {
+      ctx.waitUntil(env.DB.prepare(`DELETE FROM paper_figure_resolutions WHERE lookup_key IN
+        (SELECT lookup_key FROM paper_figure_resolutions WHERE expires_at<=? ORDER BY expires_at LIMIT 200)`)
+        .bind(controller.scheduledTime).run().catch(()=>console.error("Figure cache cleanup deferred")));
+    }
   },
 };
 

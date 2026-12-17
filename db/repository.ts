@@ -13,6 +13,7 @@ export type ApiUser = {
 
 type RuntimeEnv = {
   DB?: D1Database;
+  IMAGES?: ImagesBinding;
   DEEPSEEK_API_KEY?: string;
   DEEPSEEK_MODEL?: string;
   SEMANTIC_SCHOLAR_API_KEY?: string;
@@ -242,6 +243,9 @@ export async function ensureSchema(database = getDatabase()) {
 
 async function bootstrapSchema(database: D1Database) {
   await database.batch([
+    database.prepare("CREATE TABLE IF NOT EXISTS paper_thumbnails (paper_key TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'pending', metadata_json TEXT, image BLOB, next_attempt_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
+    database.prepare("CREATE TABLE IF NOT EXISTS paper_figure_resolutions (lookup_key TEXT PRIMARY KEY, result_json TEXT NOT NULL, expires_at INTEGER NOT NULL)"),
+    database.prepare("CREATE INDEX IF NOT EXISTS idx_paper_figure_resolutions_expiry ON paper_figure_resolutions(expires_at)"),
     database.prepare("CREATE TABLE IF NOT EXISTS research_spaces (id TEXT PRIMARY KEY NOT NULL, owner_user_id TEXT NOT NULL, name TEXT NOT NULL, member_name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', accent TEXT NOT NULL DEFAULT 'blue', preferred_locale TEXT NOT NULL DEFAULT 'zh', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_research_spaces_owner_name ON research_spaces(owner_user_id, name)"),
     database.prepare("CREATE INDEX IF NOT EXISTS idx_research_spaces_owner ON research_spaces(owner_user_id)"),

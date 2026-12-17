@@ -52,7 +52,7 @@ CREATE TABLE `library_graph_checks` (
 );
 --> statement-breakpoint
 CREATE INDEX `idx_library_graph_space` ON `library_graph_checks` (`space_id`);--> statement-breakpoint
-CREATE TABLE `research_route_library` (
+CREATE TABLE IF NOT EXISTS `research_route_library` (
 	`id` text PRIMARY KEY NOT NULL,
 	`space_id` text NOT NULL,
 	`track_id` text NOT NULL,
@@ -65,5 +65,5 @@ CREATE TABLE `research_route_library` (
 	FOREIGN KEY (`paper_id`) REFERENCES `monitored_papers`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `idx_route_library_track_paper` ON `research_route_library` (`track_id`,`paper_id`);--> statement-breakpoint
-CREATE INDEX `idx_route_library_space` ON `research_route_library` (`space_id`,`track_id`);
+CREATE UNIQUE INDEX IF NOT EXISTS `idx_route_library_track_paper` ON `research_route_library` (`track_id`,`paper_id`);--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS `idx_route_library_space` ON `research_route_library` (`space_id`,`track_id`);

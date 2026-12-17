@@ -1,6 +1,8 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
 import {spaceDeletionAvailable} from '../../../lib/space-deletion';
+import { quantumScope } from '../../../lib/quantum-experiment-preview.mjs';
+import { seedQuantumWorkspace } from '../../../lib/quantum-workspace';
 
 type SpaceRow = {
   id: string;
@@ -95,10 +97,16 @@ export async function POST(request: Request) {
       memberName?: string;
       description?: string;
       preferredLocale?: string;
+      template?: string;
     };
-    const name = payload.name?.trim().slice(0, 80) ?? "";
+    const quantum = payload.template === "quantum-experiments";
+    if (quantum && (request.headers.get("sec-fetch-site") === "cross-site"
+      || (request.headers.get("origin") && request.headers.get("origin") !== new URL(request.url).origin))) {
+      return Response.json({error:"Invalid origin"},{status:403});
+    }
+    const name = quantum ? "量子物理实验" : payload.name?.trim().slice(0, 80) ?? "";
     const memberName = payload.memberName?.trim().slice(0, 80) || user.displayName;
-    const description = payload.description?.trim().slice(0, 300) ?? "";
+    const description = quantum ? quantumScope : payload.description?.trim().slice(0, 300) ?? "";
     if (!name) return Response.json({ error: "Space name is required" }, { status: 400 });
 
     const database = getDatabase();
@@ -106,14 +114,21 @@ export async function POST(request: Request) {
     const id = crypto.randomUUID();
     const accents = ["blue", "umber", "sage", "plum"];
     const accent = accents[Math.floor(Math.random() * accents.length)];
-    await database.prepare("INSERT INTO research_spaces (id, owner_user_id, name, member_name, description, accent, preferred_locale) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    const createSql = "INSERT INTO research_spaces (id, owner_user_id, name, member_name, description, accent, preferred_locale) VALUES (?, ?, ?, ?, ?, ?, ?)";
+    await database.prepare(quantum ? createSql + " ON CONFLICT(owner_user_id,name) DO NOTHING" : createSql)
       .bind(id, user.userId, name, memberName, description, accent, payload.preferredLocale === "en" ? "en" : "zh")
       .run();
 
-    const row = await database.prepare("SELECT id, name, member_name, description, accent, preferred_locale, created_at FROM research_spaces WHERE id = ? AND owner_user_id = ?")
-      .bind(id, user.userId)
+    const readSql = "SELECT id, name, member_name, description, accent, preferred_locale, created_at FROM research_spaces WHERE owner_user_id = ?";
+    const row = await database.prepare(readSql + (quantum ? " AND name = ?" : " AND id = ?"))
+      .bind(user.userId, quantum ? name : id)
       .first<SpaceRow>();
-    return Response.json({ space: row ? toSpace(row) : null }, { status: 201 });
+    if (quantum && row) {
+      const deleted = await spaceDeletionAvailable(database) && await database.prepare("SELECT 1 FROM research_space_deletions WHERE space_id=?").bind(row.id).first();
+      if (deleted) return Response.json({error:"Restore the quantum space before adding papers"},{status:409});
+      await seedQuantumWorkspace(database, row.id);
+    }
+    return Response.json({ space: row ? toSpace(row) : null }, { status: row?.id === id ? 201 : 200, headers:{"Cache-Control":"private, no-store"} });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to create research space";
     const status = message.includes("UNIQUE") ? 409 : 500;

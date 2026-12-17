@@ -2,6 +2,7 @@ import {libraryExportRows} from '../monitor/route';
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
 import { preferenceSignalStatement } from "../../../lib/preference-memory";
+import { readPaperFigureAuditPage } from "../../../lib/paper-figure-audit";
 import { reconcileResearchMapEvidenceStatements } from "../../../lib/research-map-evidence";
 
 import { readingNoteHash as contentHash, readingNoteGuard, invalidateReadingNoteStatements } from "../../../lib/reading-note-consistency.mjs";
@@ -225,11 +226,28 @@ export async function GET(request: Request) {
  if(!spaceId)return Response.json({error:'spaceId is required'},{status:400});
  const context=await ownedSpace(request,spaceId);
  if(!context)return Response.json({error:'Research space not found'},{status:404});
- const format=params.get('format')==='json'?'json':params.get('format')==='ris'?'ris':'bibtex';
+ const requested=params.get('format');
+ const format=requested==='figure-audit'||requested==='json'||requested==='ris'?requested:'bibtex';
  const scope=format==='json'||params.get('scope')==='all'?'all':'accepted';
  const cutoff=(await context.database.prepare('SELECT MAX(rowid) AS cutoff FROM monitored_papers WHERE space_id=?').bind(spaceId).first<{cutoff:number}>())?.cutoff||0;
  const exportedAt=new Date().toISOString();
  async function* chunks() {
+  if(format==='figure-audit'){
+   yield JSON.stringify({version:1,exportedAt,space:context!.space}).slice(0,-1)+',"papers":[';
+   const counts:Record<string,number>={};
+   let after='',total=0;
+   for(;;){
+    const page=await readPaperFigureAuditPage(context!.database,spaceId,after,cutoff);
+    if(!page.length)break;
+    for(const paper of page){
+     counts[paper.outcome]=(counts[paper.outcome]||0)+1;
+     yield (total++?',':'')+JSON.stringify(paper);
+    }
+    after=page[page.length-1].paperId;
+   }
+   yield '],"total":'+total+',"outcomes":'+JSON.stringify(counts)+'}';
+   return;
+  }
   if(format==='json')yield JSON.stringify({version:1,exportedAt,space:context!.space}).slice(0,-1)+',"papers":[';
   let after='',index=0;
   for(;;) {
@@ -251,7 +269,8 @@ export async function GET(request: Request) {
  const iterator=chunks(),encoder=new TextEncoder();
  const body=new ReadableStream<Uint8Array>({async pull(controller){try{const next=await iterator.next();if(next.done)controller.close();else controller.enqueue(encoder.encode(next.value))}catch(error){controller.error(error)}},async cancel(){await iterator.return();}});
  const safeName=context.space.name.replace(/[^a-zA-Z0-9_-]/g,'_')||'PiResearch';
- return new Response(body,{headers:{'Content-Type':format==='json'?'application/json; charset=utf-8':format==='ris'?'application/x-research-info-systems; charset=utf-8':'application/x-bibtex; charset=utf-8','Content-Disposition':`attachment; filename="${safeName}.${format==='json'?'json':format==='ris'?'ris':'bib'}"`,'Cache-Control':'private, no-store'}});
+ const filename=format==='figure-audit'?safeName+'-figure-audit.json':safeName+'.'+(format==='json'?'json':format==='ris'?'ris':'bib');
+ return new Response(body,{headers:{'Content-Type':format==='json'||format==='figure-audit'?'application/json; charset=utf-8':format==='ris'?'application/x-research-info-systems; charset=utf-8':'application/x-bibtex; charset=utf-8','Content-Disposition':`attachment; filename="${filename}"`,'Cache-Control':'private, no-store'}});
 }
 
 export async function PATCH(request: Request) {
