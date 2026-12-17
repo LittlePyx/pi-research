@@ -131,3 +131,24 @@ test('opening the route queue processes only its owner’s pending work while sh
     assert.deepEqual({...f.db.prepare("SELECT attempts,lane FROM research_maintenance WHERE space_id='target'").get()},{attempts:0,lane:'route'});
   } finally { f.db.close(); }
 });
+
+test('retryable maintenance records structured secret-free diagnostics by stage and category',async()=>{
+  const f=fixture();try{
+    f.addSpace('a');
+    await f.run();
+    f.db.exec('UPDATE research_maintenance SET next_at=0');
+    const secret='sk-secret-key-should-never-persist';
+    const rateLimited=await f.run(async()=>{throw new Error(`relevance_unavailable:429 ${secret} ${abstract}`);},2000000);
+    assert.equal(rateLimited.status,'retryable');
+    assert.deepEqual({...rateLimited.diagnostic},{stage:'route_review',category:'rate_limit',code:'provider_rate_limited',httpStatus:429,recordedAt:2000000});
+    const stored=f.db.prepare('SELECT result_json FROM research_maintenance WHERE space_id=?').get('a').result_json;
+    assert.doesNotMatch(stored,/sk-secret-key|Gaussian entropy/);
+
+    f.db.exec('UPDATE research_maintenance SET next_at=0, attempts=1');
+    const confirmFail=await f.run(f.review,3000000,undefined,async()=>{throw new Error('SQLITE_BUSY: database is locked');});
+    assert.equal(confirmFail.status,'retryable');
+    assert.equal(confirmFail.diagnostic.stage,'route_confirm');
+    assert.equal(confirmFail.diagnostic.category,'database');
+    assert.equal(confirmFail.diagnostic.code,'database_error');
+  }finally{f.db.close();}
+});

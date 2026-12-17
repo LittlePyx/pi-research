@@ -24,7 +24,7 @@ export async function POST(request:Request) {
     const response=await reviewRelevance(new Request(new URL('/api/graph-relevance',request.url),{
       method:'POST',headers,body:JSON.stringify({spaceId,question,canonicalIds}),
     }));
-    if(!response.ok)throw new Error('relevance_unavailable');
+    if(!response.ok)throw new Error(`relevance_unavailable:${response.status}`);
     return ((await response.json()) as {assessments:GraphRelevance[]}).assessments;
   },Date.now(),undefined,undefined,id=>autoConfirmReviewedRouteEvidence(db,id),{spaceId,ownerId:user.userId});
   const scheduling=await db.prepare('SELECT next_at AS nextAt,lease_until AS leaseUntil FROM research_maintenance WHERE space_id=?')

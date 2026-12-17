@@ -9,6 +9,33 @@ export const MAINTENANCE_ELIGIBLE_SQL = `SELECT s.id,s.owner_user_id FROM resear
 type RoutePaper={id:string;canonicalId:string;title:string;abstractText:string;trackId:string;titleEn:string;titleZh:string};
 export type MaintenanceReview=(input:{spaceId:string;workspaceId:string;question:string;canonicalIds:string[]})=>Promise<GraphRelevance[]>;
 export type MaintenanceGraph=(input:{spaceId:string;workspaceId:string;paperId:string})=>Promise<{status:string;relations:number;updated?:boolean}>;
+export type MaintenanceStage='graph_lookup'|'role_refresh'|'route_query'|'route_review'|'route_persist'|'route_confirm';
+export type MaintenanceErrorCategory='auth'|'rate_limit'|'timeout'|'provider'|'model_output'|'database'|'network'|'runtime';
+export type MaintenanceDiagnostic={stage:MaintenanceStage;category:MaintenanceErrorCategory;code:string;httpStatus?:number;recordedAt:number};
+
+export function classifyMaintenanceError(error:unknown,stage:MaintenanceStage,now:number):MaintenanceDiagnostic {
+  const errObj=typeof error==='object'&&error!==null?error as {name?:unknown;message?:unknown;status?:unknown}:null;
+  const name=typeof errObj?.name==='string'?errObj.name:'';
+  const rawMessage=typeof errObj?.message==='string'?errObj.message:typeof error==='string'?error:'';
+  const statusProp=typeof errObj?.status==='number'?errObj.status:undefined;
+  const matchedStatus=statusProp??Number(rawMessage.match(/\b([45]\d{2})\b/)?.[1]||0);
+  const httpStatus=matchedStatus>=400&&matchedStatus<=599?matchedStatus:undefined;
+  if(httpStatus===401||httpStatus===403||/\b(unauthorized|forbidden|invalid.?api.?key|auth)\b/i.test(rawMessage))
+    return {stage,category:'auth',code:'model_auth_failed',...(httpStatus?{httpStatus}:{}),recordedAt:now};
+  if(httpStatus===429||/\b(rate.?limit|too many requests|cooldown|quota)\b/i.test(rawMessage))
+    return {stage,category:'rate_limit',code:'provider_rate_limited',httpStatus:httpStatus??429,recordedAt:now};
+  if(httpStatus===408||httpStatus===504||name==='AbortError'||name==='TimeoutError'||/\b(timeout|timed out|aborted)\b/i.test(rawMessage))
+    return {stage,category:'timeout',code:'request_timeout',...(httpStatus?{httpStatus}:{}),recordedAt:now};
+  if((httpStatus&&httpStatus>=500)||/\brelevance_unavailable\b/i.test(rawMessage))
+    return {stage,category:'provider',code:'provider_unavailable',...(httpStatus?{httpStatus}:{}),recordedAt:now};
+  if(name==='SyntaxError'||/\b(json|malformed|schema|unexpected token)\b/i.test(rawMessage))
+    return {stage,category:'model_output',code:'invalid_model_output',recordedAt:now};
+  if(/\b(sqlite|d1_error|database|constraint|no such table|no such column)\b/i.test(rawMessage))
+    return {stage,category:'database',code:'database_error',recordedAt:now};
+  if(name==='TypeError'||/\b(fetch failed|network|econnreset|enotfound|socket)\b/i.test(rawMessage))
+    return {stage,category:'network',code:'network_error',recordedAt:now};
+  return {stage,category:'runtime',code:'runtime_error',...(httpStatus?{httpStatus}:{}),recordedAt:now};
+}
 
 /** Runs outside page requests. One small batch per lease, spaces and lanes rotate. */
 export async function runResearchMaintenance(database:D1Database,review?:MaintenanceReview,now=Date.now(),refreshGraph?:MaintenanceGraph,refreshRoles?:(input:{spaceId:string;workspaceId:string})=>Promise<void>,confirmRouteEvidence?:(spaceId:string)=>Promise<number>,scope?:{spaceId:string;ownerId:string}) {
@@ -29,9 +56,11 @@ export async function runResearchMaintenance(database:D1Database,review?:Mainten
     WHERE space_id=? AND ${dueSql} AND lease_until<=?`).bind(token,now+180000,now,scope?0:1,lane,due.space_id,now,now).run();
   if(!claim.meta.changes)return {status:'busy'};
   let status='idle';let graphProgress=false;let detail:Record<string,unknown>={};
+  let stage:MaintenanceStage=lane==='graph'?'graph_lookup':'route_query';
   try{detail.routeCursor=JSON.parse(due.result_json).routeCursor||'';}catch{detail.routeCursor='';}
   try {
     if(lane==='graph') {
+      stage='graph_lookup';
       const paper=await database.prepare(`SELECT p.id,p.canonical_id,p.doi,p.title FROM monitored_papers p
         LEFT JOIN library_graph_checks g ON g.paper_id=p.id AND g.space_id=p.space_id
         LEFT JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id
@@ -44,9 +73,11 @@ export async function runResearchMaintenance(database:D1Database,review?:Mainten
       else if(paper)status='unconfigured';
     } else if(!review) {status='unconfigured';}
     else if(!scope && refreshRoles && due.attempts % 4 === 1) {
+      stage='role_refresh';
       await refreshRoles({spaceId:due.space_id,workspaceId:due.owner_user_id.slice('anonymous:'.length)});
       status='reviewed';
     } else {
+      stage='route_query';
       // Read the entire library over successive batches, not just title keyword hits.
       const query=`FROM research_tracks t JOIN monitored_papers p ON p.space_id=t.space_id
         LEFT JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id
@@ -65,7 +96,9 @@ export async function runResearchMaintenance(database:D1Database,review?:Mainten
         const rows=await database.prepare(`SELECT p.id,p.canonical_id AS canonicalId,p.title,substr(COALESCE(i.abstract_text,''),1,5000) AS abstractText,t.id AS trackId,t.title_en AS titleEn,t.title_zh AS titleZh ${query} ${candidateFilter} AND t.id=?
           ORDER BY ${proposalPriority} COALESCE(rr.checked_at,0),COALESCE(i.ever_recommended,0) DESC,p.discovered_at,p.id LIMIT 4`).bind(due.space_id,now,first.trackId).all<RoutePaper>();
         const papers=rows.results,eligible=papers.filter(p=>p.abstractText.length>=120);
+        stage='route_review';
         const reviewed=eligible.length?await review({spaceId:due.space_id,workspaceId:due.owner_user_id.slice('anonymous:'.length),question:routeReviewQuestion(papers[0].titleEn,papers[0].titleZh),canonicalIds:eligible.map(p=>p.canonicalId)}):[];
+        stage='route_persist';
         const checked=groundedGraphRelevance(reviewed,papers);let saved=0,related=0;
         for(const paper of papers) {
           const assessment=checked.find(a=>a.canonicalId===paper.canonicalId)!;
@@ -83,15 +116,16 @@ export async function runResearchMaintenance(database:D1Database,review?:Mainten
         status=saved?'reviewed':'stale';detail={...detail,title:papers[0].titleZh||papers[0].titleEn,reviewed:saved,related};
       }
     }
-  }catch{status='retryable';}
+  }catch(error){status='retryable';detail.diagnostic=classifyMaintenanceError(error,stage,now);}
   if(lane==='route'&&confirmRouteEvidence){
     try{
+      stage='route_confirm';
       const confirmed=await confirmRouteEvidence(due.space_id);
       if(confirmed){
         if(status!=='retryable')status='reviewed';
         detail.confirmed=confirmed;
       }
-    }catch{status='retryable';}
+    }catch(error){status='retryable';detail.diagnostic=classifyMaintenanceError(error,stage,now);}
   }
   const succeeded=graphProgress||status==='reviewed';
   const finish=await database.prepare(`UPDATE research_maintenance SET status=?,result_json=?,last_success_at=CASE WHEN ? THEN ? ELSE last_success_at END,
