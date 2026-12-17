@@ -11,7 +11,7 @@ import { currentReadingMemories } from "../../../lib/current-reading-memories";
 import { PROBLEM_QUERY_POLICY, parseProblemQueries, protectProblemQueries, problemSourceKey, type ProblemQueries } from "../../../lib/problem-query-plan";
 import { ABSTRACT_SCOPE_RULE } from "../../../lib/abstract-integrity";
 import { buildPreferenceGuidance, feedbackExampleContext, FEEDBACK_POLICY_VERSION, PREFERENCE_GUIDANCE_RULES } from "../../../lib/feedback-policy.mjs";
-import { catalogSource, mergeSourceTitles, normalizeSourceTitle, priorityJournalWindow, researchSourcePlan, sourcePlanIssn } from "../../../lib/research-source-plan";
+import { mergeSourceTitles, normalizeSourceTitle, priorityJournalWindow, researchSourcePlan, sourcePlanIssn } from "../../../lib/research-source-plan";
 import { readDailyReviewProgress, needsDailyReviewTopup, dailyReviewTopupDue, DAILY_TOPUP_INTERVAL_MS } from "../../../lib/daily-review-target";
 import { CITATION_SCAN_SEEDS_SQL, citationDiscoveryDescription } from "../../../lib/citation-scan-seeds";
 import { pendingQualityCandidateCondition, qualityQueueCountsSql, qualityAbstractDetailsSql } from "../../../lib/monitor-quality-status-sql.mjs";
@@ -22,10 +22,8 @@ import { createScreeningRequestTrace } from "../../../lib/screening-request-trac
 import { matchScreeningRecords } from "../../../lib/screening-identity.mjs";
 import { canonicalResponseId, uniqueCanonicalResponses } from "../../../lib/canonical-response.mjs";
 import { traceReviewQueue, traceReviewOutcome, traceReviewEvent, traceVerificationResponse, traceReviewPersistenceFailure } from "../../../lib/review-progress-trace.mjs";
-import { researchGapQuestion } from "../../../lib/research-gap-scope.mjs";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { buildDataCiteArxivQuery, parseDataCiteArxivRecords } from "../../../lib/discovery/datacite";
-import { crossrefPublicationDate } from "../../../lib/discovery/crossref";
 import {
   benchmarkCalibrationPrompt,
   discoveryCalibrationSignals,
@@ -138,7 +136,6 @@ import {
   RESEARCH_ROUTE_SHADOW_RESULT_LIMIT,
   parseResearchRouteExperimentQueryKey,
   researchRouteExperimentPlanKey,
-  type ResearchRouteExperimentArm,
 } from "../../../lib/research-route-experiment";
 import { formalResearchMapEvidencePredicate, promoteAlreadyAcceptedResearchMapEvidence, SYSTEM_CURATED_RESEARCH_MAP_REVIEW_ID_PREFIX, upsertPendingResearchMapEvidence } from "../../../lib/research-map-evidence";
 import { activeResearchRouteSupplyPredicate } from "../../../lib/research-map-curation";
@@ -148,517 +145,49 @@ import { prioritizedReviewTracks } from "../../../lib/review-context";
 import { fetchSemanticScholar } from "../../../lib/semantic-scholar";
 import { getDomainProfile, inferDomainProfile } from "./domain-profiles";
 
-type Horizon = "days" | "months" | "years";
-type ScanTrigger = "manual" | "scheduled" | "visit";
-type CrossrefDate = { "date-parts"?: number[][] };
-type CrossrefItem = {
-  DOI?: string;
-  URL?: string;
-  title?: string[];
-  abstract?: string;
-  author?: Array<{ given?: string; family?: string; name?: string }>;
-  "container-title"?: string[];
-  published?: CrossrefDate;
-  "published-online"?: CrossrefDate;
-  "published-print"?: CrossrefDate;
-  "is-referenced-by-count"?: number;
-  score?: number;
-  type?: string;
-};
-type CrossrefResponse = { message?: { items?: CrossrefItem[] } };
-type SemanticScholarPaper = {
-  paperId?: string;
-  externalIds?: { DOI?: string; ArXiv?: string } | null;
-  title?: string;
-  abstract?: string | null;
-  authors?: Array<{ name?: string }>;
-  venue?: string | null;
-  url?: string;
-  publicationDate?: string | null;
-  year?: number | null;
-  citationCount?: number;
-};
-type SemanticScholarResponse = { data?: SemanticScholarPaper[] };
-type SemanticScholarGraphResponse = { data?: Array<{ citingPaper?: SemanticScholarPaper | null; citedPaper?: SemanticScholarPaper | null }> };
-type OpenAlexWork = {
-  id?: string;
-  doi?: string | null;
-  title?: string;
-  display_name?: string;
-  relevance_score?: number;
-  publication_date?: string | null;
-  cited_by_count?: number;
-  authorships?: Array<{ author?: { display_name?: string } }>;
-  primary_location?: { landing_page_url?: string | null; source?: { display_name?: string } | null } | null;
-  abstract_inverted_index?: Record<string, number[]> | null;
-};
-type OpenAlexResponse = { results?: OpenAlexWork[] };
-type DeepSeekResponse = {
-  choices?: Array<{ message?: { content?: string | null }; finish_reason?: string | null }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
-  error?: { message?: string };
-};
+import {
+  isPublishedRecommendation, loadRouteReviewTitles, paperReviewMapRole, routeReviewOrigins,
+  type Candidate, type CandidateProvenance, type CoverageRow, type CrossrefResponse,
+  type DailyBriefRow, type DeepSeekResponse, type DiscoveryBranchScore, type DiscoveryQuery,
+  type ExplorationMode, type Horizon, type MapTrackContext, type NotificationRow,
+  type OpenAlexResponse, type PaperReview, type PaperRow, type PreferenceRow, type QueryPlan,
+  type QuickScreen, type RunRow, type ScanJobRow, type ScanTrigger, type ScanWorkQueue,
+  type SemanticScholarGraphResponse, type SemanticScholarPaper, type SemanticScholarResponse, type SpaceRow,
+  type StagedJobRow, type WeeklyReviewRow,
+} from "./types";
+import {
+  GENERIC_TERMS, asciiOnly, cleanText, databaseTime, dateBefore, directionDiscoverySignal,
+  isoDate, normalizeArxivItem, normalizeDataCiteArxivItem, normalizeItem, normalizeOpenAlexItem, normalizeSemanticScholarItem,
+  normalizeVenue, normalizedResearchText, openAlexAbstract, parseResearchProblemHypotheses, parseSanitizedBriefList,
+  parseVenues, relevanceSignals, rotatedSlice, sanitizeRetiredFulltextCopy, scoreCandidate,
+} from "./candidate-normalization";
+import { createScanNotifications, saveWeeklyReview, upsertResearchNotification } from "./notifications";
+import {
+  CANDIDATE_WORK_QUEUE_LIMIT, DEEP_REVIEW_CARRYOVER_LIMIT, DEEP_REVIEW_MAX_LIMIT,
+  FRESH_LANE_DEEP_REVIEW_LIMIT, FRESH_LANE_SCREEN_LIMIT, INCOMPLETE_DRAFT_REGENERATION_LIMIT,
+  MONITOR_PIPELINE_VERSION, RESCUE_SCREEN_LIMIT, RESUMABLE_SCAN_CHECKPOINTS, VERIFICATION_ATTEMPT_LIMIT,
+  inferResumeCheckpoint as inferResumeCheckpointWithLimit, monitorProgressByCheckpoint,
+  newScanWorkQueue, normalizePlannedQueries, parseScanWorkQueue, statusForCheckpoint,
+} from "./work-queue";
 
-type SpaceRow = {
-  id: string;
-  name: string;
-  description: string;
-  ownerUserId: string;
-  memoryContext?: string;
-  positiveExamples?: string;
-  negativeExamples?: string;
-};
-type ExplorationMode = "focused" | "balanced" | "open";
-type PreferenceRow = { profile_key: string; priority_venues: string; tracked_authors: string; exploration_mode: string; user_modified: number };
-type QueryPlan = {
-  problemQueries?: ProblemQueries;
-  planDate: string;
-  explorationMode: ExplorationMode;
-  queries: Record<Horizon, string[]>;
-  rationaleZh: string;
-  rationaleEn: string;
-  model: string;
-  error: string | null;
-};
-type RunRow = {
-  status: string;
-  last_run_at: string | null;
-  next_run_at: string | null;
-  new_count: number;
-  scanned_count: number;
-  discovery_round: number;
-  active_job_id: string | null;
-  lease_generation: number;
-  lock_expires_at: string | null;
-  last_trigger: string;
-  last_user_activity_at: string | null;
-  scheduled_runs_since_activity: number;
-  automation_paused_at: string | null;
-  automation_pause_reason: string;
-  error: string | null;
-};
-type ScanJobRow = {
-  id: string;
-  status: string;
-  current_horizon: string;
-  current_source: string;
-  progress: number;
-  discovered_count: number;
-  new_candidate_count: number;
-  duplicate_count: number;
-  reviewed_count: number;
-  recommended_count: number;
-  rejected_count: number;
-  attempt: number;
-  trigger_source: string;
-  resume_of_job_id: string | null;
-  checkpoint: string;
-  first_recommendation_at: string | null;
-  request_key: string | null;
-  failure_kind: string;
-  failure_source: string;
-  retry_count: number;
-  next_retry_at: string | null;
-  last_success_stage: string;
-  last_success_source: string;
-  started_at: string;
-  completed_at: string | null;
-  error: string | null;
-  work_queue_json?: string;
-};
-type DailyBriefRow = {
-  brief_date: string;
-  status: string;
-  headline_zh: string;
-  headline_en: string;
-  overview_zh: string;
-  overview_en: string;
-  signals_zh: string;
-  signals_en: string;
-  reading_plan_zh: string;
-  reading_plan_en: string;
-  watchlist_zh: string;
-  watchlist_en: string;
-  paper_ids: string;
-  metrics_json: string;
-  model: string;
-  error: string | null;
-  updated_at: string;
-};
-type WeeklyReviewRow = {
-  week_key: string;
-  status: string;
-  title_zh: string;
-  title_en: string;
-  overview_zh: string;
-  overview_en: string;
-  gains_zh: string;
-  gains_en: string;
-  gaps_zh: string;
-  gaps_en: string;
-  next_steps_zh: string;
-  next_steps_en: string;
-  source_days: number;
-  model: string;
-  error: string | null;
-  updated_at: string;
-};
-type NotificationRow = {
-  id: string;
-  kind: string;
-  priority: string;
-  title_zh: string;
-  title_en: string;
-  body_zh: string;
-  body_en: string;
-  action_view: string;
-  entity_id: string | null;
-  read_at: string | null;
-  created_at: string;
-};
-type CoverageRow = {
-  source_key: string;
-  channel: string;
-  attempt_count: number;
-  candidate_count: number;
-  total_candidate_count: number;
-  new_candidate_count: number;
-  query_text: string;
-  next_cursor: number;
-  zero_yield_streak: number;
-  branch_status: string;
-  cooldown_until: string | null;
-  first_scanned_at: string | null;
-  last_scanned_at: string | null;
-  last_error: string | null;
-};
-type PaperRow = {
-  ever_recommended?: number;
-  id: string;
-  canonical_id: string;
-  doi: string | null;
-  title: string;
-  authors: string;
-  venue: string;
-  url: string;
-  published_at: string | null;
-  horizon: Horizon;
-  citation_count: number;
-  relevance_score: number;
-  discovered_at: string;
-  last_recommended_at: string | null;
-  abstract_text: string;
-  summary_zh: string;
-  summary_en: string;
-  why_read_zh: string;
-  why_read_en: string;
-  quality_score: number;
-  priority_venue: number;
-  analysis_source: string;
-  analysis_model: string;
-  screening_reason: string;
-  llm_recommended: number;
-  llm_relevance_score: number;
-  show_count: number;
-  first_shown_at: string | null;
-  last_shown_at: string | null;
-  opened_at: string | null;
-  snoozed_until: string | null;
-  saved: number;
-  feedback: string | null;
-  reading_status: string;
-  reading_note: string;
-  proposed_recommendation_tier: string;
-  recommendation_tier: string;
-  read_minutes: number;
-  read_depth: string;
-  problem_zh: string;
-  problem_en: string;
-  method_zh: string;
-  method_en: string;
-  contribution_zh: string;
-  contribution_en: string;
-  limitations_zh: string;
-  limitations_en: string;
-  reading_focus_zh: string;
-  reading_focus_en: string;
-  research_questions_zh: string;
-  research_questions_en: string;
-  research_problem_id: string;
-  problem_fit_score: number;
-  uncertainty_reduction_score: number;
-  actionability_score: number;
-  research_problem_impact_zh: string;
-  research_problem_impact_en: string;
-  research_decision_zh: string;
-  research_decision_en: string;
-  verification_status: EvidenceVerificationStatus;
-  verification_coverage_score: number;
-  verification_json: string;
-  track_id: string;
-  discovery_provider: string;
-  discovery_channels: string;
-  citation_origin?: string;
-  discovery_source_key: string;
-  discovery_route_id: string;
-  discovery_route_interaction: number;
-  discovery_track_title_zh: string;
-  discovery_track_title_en: string;
-  discovery_route_impact_zh: string;
-  discovery_route_impact_en: string;
-  quality_stage: "queued" | "discovered" | "reviewed" | "reviewing" | "recommended";
-};
-type Candidate = {
-  canonicalId: string;
-  doi: string | null;
-  title: string;
-  authors: string;
-  venue: string;
-  url: string;
-  publishedAt: string | null;
-  abstractText: string;
-  horizon: Horizon;
-  citationCount: number;
-  relevanceScore: number;
-  qualityScore: number;
-  priorityVenue: boolean;
-  source: "crossref" | "semantic_scholar" | "openalex" | "arxiv" | "datacite" | "research-route" | "research-synthesis" | "research-network";
-  discoveryChannel: "topic" | "journal" | "author" | "semantic" | "preprint" | "citation";
-  provenance: CandidateProvenance[];
-  qualityQueueLane?: "learning" | "gap" | "route" | "";
-  qualityQueueFirstSeenAt?: string | null;
-  verificationPending?: boolean;
-};
-type CandidateProvenance = {
-  sourceKey: string;
-  channel: Candidate["discoveryChannel"];
-  queryKey: string;
-  queryText?: string;
-  routeId?: string;
-  routeRevisionId?: string;
-  routeVersion?: number;
-  experimentArm?: ResearchRouteExperimentArm;
-  appearances?: number;
-};
-
-type RouteReviewTitle = { titleZh: string; titleEn: string };
-
-function routeReviewOrigins(candidate: Candidate, trackTitles: Map<string, RouteReviewTitle> = new Map()) {
-  return candidate.provenance
-    .filter(isMonitorRouteProvenance)
-    .slice(0, 6)
-    .map((entry) => {
-      const title = entry.routeId ? trackTitles.get(entry.routeId) : undefined;
-      return {
-        routeId: entry.routeId || null,
-        routeTitleZh: title?.titleZh || "",
-        routeTitleEn: title?.titleEn || "",
-        sourceKind: monitorRouteOriginKind(entry.sourceKey, entry.routeId) || entry.sourceKey,
-        queryContext: cleanText(entry.queryText || "").slice(0, 300),
-      };
-    });
-}
-
-async function loadRouteReviewTitles(database: D1Database, spaceId: string, candidates: Candidate[]) {
-  const routeIds = Array.from(new Set(candidates.flatMap((candidate) => candidate.provenance.map((entry) => entry.routeId || "")).filter(Boolean))).slice(0, 30);
-  if (!routeIds.length) return new Map<string, RouteReviewTitle>();
-  const rows = await database.prepare(
-    `SELECT id, title_zh, title_en FROM research_tracks WHERE space_id = ? AND id IN (${routeIds.map(() => "?").join(", ")})`,
-  ).bind(spaceId, ...routeIds).all<{ id: string; title_zh: string; title_en: string }>();
-  return new Map(rows.results.map((row) => [row.id, { titleZh: row.title_zh, titleEn: row.title_en }]));
-}
-type DiscoveryQuery = {
-  foundational?: boolean;
-  key: string;
-  query: string;
-  sort: "relevance" | "is-referenced-by-count" | "published";
-  rotating: boolean;
-  channel: Candidate["discoveryChannel"];
-  sourceKey: string;
-  venue?: string;
-  issn?: string;
-  author?: string;
-  routeId?: string;
-  routeRevisionId?: string;
-  routeVersion?: number;
-  experimentArm?: ResearchRouteExperimentArm;
-  explorationRole?: "core" | "adjacent" | "shadow";
-  maxAttempts?: number;
-  resultLimit?: number;
-  adaptiveScore?: number;
-  routeUrgency?: number;
-  routeTitleEn?: string;
-};
-type DiscoveryBranchScore = {
-  sourceKey: string;
-  queryKey: string;
-  papers: number;
-  accepted: number;
-  dismissed: number;
-  known: number;
-  wrongType: number;
-  engagedPapers: number;
-  engagementWeight: number;
-  attempts: number;
-  candidates: number;
-  newCandidates: number;
-  deepReviewed: number;
-  formalRecommended: number;
-  evidenceRejected: number;
-  score: number;
-};
-type PaperReview = {
-  canonicalId: string;
-  isPaper: boolean;
-  recommended: boolean;
-  relevanceScore: number;
-  qualityScore: number;
-  summaryZh: string;
-  summaryEn: string;
-  whyReadZh: string;
-  whyReadEn: string;
-  screeningReason: string;
-  trackId: string;
-  mapRole: "foundation" | "milestone" | "frontier";
-  mapRationaleZh: string;
-  mapRationaleEn: string;
-  recommendationTier: "must_read" | "browse" | "reserve";
-  readMinutes: number;
-  readDepth: "overview" | "focused" | "deep";
-  problemZh: string;
-  problemEn: string;
-  methodZh: string;
-  methodEn: string;
-  contributionZh: string;
-  contributionEn: string;
-  limitationsZh: string;
-  limitationsEn: string;
-  readingFocusZh: string;
-  readingFocusEn: string;
-  researchQuestionsZh: string[];
-  researchQuestionsEn: string[];
-  researchProblemId: string;
-  problemFitScore: number;
-  uncertaintyReductionScore: number;
-  actionabilityScore: number;
-  researchProblemImpactZh: string;
-  researchProblemImpactEn: string;
-  researchDecisionZh: string;
-  researchDecisionEn: string;
-  verificationStatus: EvidenceVerificationStatus;
-  verificationCoverageScore: number;
-  verificationReport: Record<string, unknown>;
-  verificationInputTokens: number;
-  verificationOutputTokens: number;
-  verificationRetryable: boolean;
-  proposedRecommendationTier: "must_read" | "browse" | "reserve";
-  evidenceLevel: "metadata" | "abstract" | "fulltext";
-  evidenceStatus: "unavailable" | "queued" | "fetching" | "ready" | "partial" | "error";
-  evidenceGroundedClaims: number;
-  evidenceUnsupportedClaims: number;
-  evidenceCoverageScore: number;
-};
-
-function paperReviewMapRole(value: unknown): PaperReview["mapRole"] {
-  return value === "foundation" || value === "milestone" ? value : "frontier";
-}
-type QuickScreen = {
-  canonicalId: string;
-  isPaper: boolean;
-  relevanceScore: number;
-  qualityScore: number;
-  screeningReason: string;
-  horizon?: Horizon;
-};
-type HorizonScanStats = {
-  rawCandidates: number;
-  candidates: number;
-  newCandidates: number;
-  queued: number;
-  completed: boolean;
-};
-type ScanWorkQueue = {
-  scanMode: "full" | "fresh_only" | "quality_queue";
-  discoveredCandidateIds: string[];
-  candidateIds: string[];
-  currentCandidateIds: string[];
-  freshLaneActive: boolean;
-  freshLaneCompleted: boolean;
-  freshLaneCandidateIds: string[];
-  freshLaneReviewedIds: string[];
-  freshLaneDeferredIds: string[];
-  screens: QuickScreen[];
-  deepIds: string[];
-  guardedFallbackIds: string[];
-  deepSelectionOrigins: Record<string, "fresh" | "route" | "backlog">;
-  selectionFailureReasons: Record<string, number>;
-  deepCompletedIds: string[];
-  deepDeferredIds: string[];
-  evidenceExcludedIds: string[];
-  retryDeepIds: string[];
-  verificationIds: string[];
-  verificationCompletedIds: string[];
-  verificationDeferredIds: string[];
-  verificationAttempts: Record<string, number>;
-  draftRegenerationAttempts: Record<string, number>;
-  evidenceIds: string[];
-  evidenceCompletedIds: string[];
-  rescueScreenIds: string[];
-  rescueScreened: boolean;
-  rawCandidateCount: number;
-  newCandidateCount: number;
-  screenFailureCount: number;
-  deepFailureCount: number;
-  verificationFailureCount: number;
-  pipelineVersion: string;
-  horizonStats: Record<Horizon, HorizonScanStats>;
-  frozenQueryPlan?: QueryPlan;
-  resumeCheckpoint?: string;
-};
-type StagedJobRow = ScanJobRow & { work_queue_json: string };
-type DirectionDiscoverySignal = {
-  opportunityEn: string;
-  watchSignalEn: string;
-  evidenceGapEn: string;
-  nextSearchQuery: string;
-  confidence: number;
-  evidenceCanonicalIds: string[];
-  updatedAt: string;
-};
-type MapTrackContext = {
-  id: string;
-  title_zh: string;
-  title_en: string;
-  summary_en: string;
-  search_queries: string;
-  intelligence_json: string;
-  intelligence_updated_at: string | null;
-};
 
 const CADENCE_MS = 24 * 60 * 60 * 1000;
 const MANUAL_COOLDOWN_MS = 60 * 60 * 1000;
 const ERROR_RETRY_MS = 15 * 60 * 1000;
 const STALE_RUN_MS = 20 * 60 * 1000;
 const DISCOVERY_OFFSET_LIMIT = 3000;
-const DIRECTION_INTELLIGENCE_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000;
 const REVIEW_BATCH_SIZE = 14;
 const QUICK_SCREEN_BATCH_SIZE = 14;
 const QUICK_SCREEN_CONCURRENCY = 2;
 const DEEP_REVIEW_BATCH_SIZE = 1;
 const DEEP_REVIEW_CONCURRENCY = 2;
-const FRESH_LANE_SCREEN_LIMIT = 8;
-const FRESH_LANE_DEEP_REVIEW_LIMIT = 2;
 const DEEP_REVIEW_LIMIT = 8;
 const DEEP_REVIEW_RESCUE_LIMIT = 6;
-const DEEP_REVIEW_MAX_LIMIT = DEEP_REVIEW_LIMIT + DEEP_REVIEW_RESCUE_LIMIT;
 const DAILY_RECOMMENDATION_MIN_TARGET = 3;
 const DAILY_RECOMMENDATION_MAX_TARGET = 6;
 const HIGH_POTENTIAL_DRAFT_TARGET = 5;
-const DEEP_REVIEW_CARRYOVER_LIMIT = 2;
-const RESCUE_SCREEN_LIMIT = 8;
 const HORIZON_REVIEW_LIMITS: Record<Horizon, number> = { days: 12, months: 16, years: 28 };
 const HORIZON_POOL_LIMITS: Record<Horizon, number> = { days: 80, months: 100, years: 140 };
-const CANDIDATE_WORK_QUEUE_LIMIT = Object.values(HORIZON_POOL_LIMITS).reduce((sum, value) => sum + value, 0);
 const HORIZONS = [
   { key: "days" as const, daysFrom: 14, daysUntil: 0, sort: "relevance" },
   { key: "months" as const, daysFrom: 180, daysUntil: 15, sort: "relevance" },
@@ -667,7 +196,6 @@ const HORIZONS = [
 const MONITOR_REVIEW_PIPELINE_RELEASED_AT = "2026-08-19T11:36:00.000Z";
 const MONITOR_LLM_REVIEW_RELEASED_AT = Date.parse(MONITOR_REVIEW_PIPELINE_RELEASED_AT);
 const MONITOR_QUERY_PLAN_RELEASED_AT = Date.parse("2026-09-01T08:20:00.000Z");
-const MONITOR_PIPELINE_VERSION = "continuous-recommendation-v17-core-evidence";
 const COMPATIBLE_MONITOR_PIPELINE_VERSIONS = new Set([
   MONITOR_PIPELINE_VERSION,
 ]);
@@ -682,9 +210,7 @@ const VERIFICATION_CORRECTION_TIMEOUT_MS = 32_000;
 // At most two completed content passes: one audit and one correction/final decision.
 // A third transport attempt is reserved only for a timeout or unusable response, so infrastructure latency cannot consume the correction pass.
 const VERIFICATION_CONTENT_PASS_LIMIT = 2;
-const VERIFICATION_ATTEMPT_LIMIT = 3;
 const VERIFICATION_BATCH_SIZE = 3;
-const INCOMPLETE_DRAFT_REGENERATION_LIMIT = 1;
 const VERIFICATION_CIRCUIT_FAILURE_LIMIT = 3;
 const BACKGROUND_VERIFICATION_RETRY_MS = 10 * 60 * 1000;
 const MONITOR_GLOBAL_DAILY_ANALYSIS_LIMIT = 600;
@@ -698,14 +224,6 @@ const MONITOR_MODEL = "deepseek-flash";
 const RECOMMENDATION_THRESHOLD = 72;
 const DEEPSEEK_BALANCE_ERROR = "deepseek_insufficient_balance";
 const DEEPSEEK_CREDENTIAL_ERROR = "deepseek_credential_invalid";
-const PAPER_TYPES = new Set(["journal-article", "proceedings-article", "posted-content"]);
-const GENERIC_TERMS = new Set([
-  "about", "after", "against", "analysis", "and", "applied", "are", "based", "between", "current", "for", "from", "into", "its", "modern",
-  "new", "paper", "research", "study", "theory", "through", "toward", "towards", "under", "using", "via", "with", "work", "方向", "研究", "理论", "问题",
-]);
-const NON_PAPER_TITLES = /^(introduction|editorial|preface|foreword|contents|index)$/i;
-const NON_PAPER_PHRASES = /(publication information|information for authors|instructions for authors|author information|table of contents|editorial board|front matter|back matter|issue information|journal masthead)/i;
-
 function developmentAnalysisUnbounded() {
   return developmentUnboundedEnabled(getRuntimeEnv().PI_DEVELOPMENT_UNBOUNDED);
 }
@@ -807,290 +325,6 @@ const PRIORITY_JOURNAL_ISSNS = new Map<string, string>([
   ["nature communications", "2041-1723"],
 ]);
 
-function isoDate(date: Date) {
-  return date.toISOString().slice(0, 10);
-}
-
-function dateBefore(now: Date, days: number) {
-  return new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-}
-
-function cleanText(value: string) {
-  return value.replace(/<[^>]*>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-}
-
-function directionDiscoverySignal(value: string, updatedAt: string | null = null): DirectionDiscoverySignal | null {
-  try {
-    const parsed = JSON.parse(value || "{}") as Record<string, unknown>;
-    const evidenceCanonicalIds = Array.isArray(parsed.evidenceCanonicalIds)
-      ? parsed.evidenceCanonicalIds.map((item) => cleanText(String(item))).filter(Boolean).slice(0, 12)
-      : [];
-    const confidence = Math.max(0, Math.min(100, Math.round(Number(parsed.confidence) || 0)));
-    const updatedAtMs = updatedAt ? databaseTime(updatedAt) : 0;
-    const isFresh = updatedAtMs > 0 && Date.now() - updatedAtMs <= DIRECTION_INTELLIGENCE_MAX_AGE_MS;
-    if (confidence < 60 || !evidenceCanonicalIds.length || !isFresh) return null;
-    const signal = {
-      opportunityEn: cleanText(String(parsed.opportunityEn || "")).slice(0, 700),
-      watchSignalEn: cleanText(String(parsed.watchSignalEn || "")).slice(0, 700),
-      evidenceGapEn: researchGapQuestion(parsed.evidenceGapEn, parsed.gapSubjectEn, "en"),
-      nextSearchQuery: cleanText(String(parsed.nextSearchQuery || "")).slice(0, 220),
-      confidence,
-      evidenceCanonicalIds,
-      updatedAt: updatedAt!,
-    };
-    return signal.nextSearchQuery || signal.evidenceGapEn || signal.watchSignalEn || signal.opportunityEn ? signal : null;
-  } catch {
-    return null;
-  }
-}
-
-function publicationDate(item: CrossrefItem) {
-  return crossrefPublicationDate(item);
-}
-
-function parseVenues(value: string) {
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function parseResearchProblemHypotheses(value: string) {
-  try {
-    const parsed = JSON.parse(value);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.flatMap((item) => item && typeof item === "object"
-      && typeof item.id === "string" && typeof item.statement === "string"
-      && typeof item.status === "string" && typeof item.updatedAt === "string"
-      ? [{ id: item.id, statement: item.statement, status: item.status, updatedAt: item.updatedAt }] : []);
-  } catch {
-    return [];
-  }
-}
-
-function sanitizeRetiredFulltextCopy(value: string) {
-  return value
-    .replace(/并为\s*\d+\s*篇高潜力论文补强原文证据，/g, "并完成书目与摘要证据核对，")
-    .replace(/全文证据门槛/g, "推荐证据核对门槛")
-    .replace(/全文证据/g, "书目与摘要证据")
-    .replace(/开放全文/g, "可核验来源")
-    .replace(/full[- ]text evidence/gi, "verifiable evidence")
-    .replace(/open full text/gi, "verifiable sources")
-    .replace(/full[- ]text bar/gi, "bibliographic and abstract evidence bar");
-}
-
-function parseSanitizedBriefList(value: string) {
-  return parseVenues(value).map(sanitizeRetiredFulltextCopy);
-}
-
-function normalizeVenue(value: string) {
-  return value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-}
-
-function focusTerms(space: SpaceRow) {
-  return cleanText(`${space.description || space.name} ${space.memoryContext || ""}`)
-    .toLocaleLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((term) => term.length >= 3 && !GENERIC_TERMS.has(term));
-}
-
-function normalizedResearchText(value: string) {
-  return ` ${cleanText(value).toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
-}
-
-function termMatchCount(haystack: string, terms: string[]) {
-  return new Set(terms.filter((term) => haystack.includes(` ${term} `))).size;
-}
-
-function relevanceSignals(title: string, space: SpaceRow, profileKey: string) {
-  const haystack = normalizedResearchText(title);
-  const focusedMatches = termMatchCount(haystack, focusTerms(space));
-  const matchedKeywords = getDomainProfile(profileKey).keywords.filter((keyword) => {
-    const normalized = normalizedResearchText(keyword).trim();
-    return normalized.length >= 3 && haystack.includes(` ${normalized} `);
-  });
-  const strongProfileMatches = matchedKeywords.filter((keyword) => /[\s-]/.test(keyword.trim())).length;
-  const singleProfileMatches = matchedKeywords.length - strongProfileMatches;
-  return {
-    focusedMatches,
-    strongProfileMatches,
-    singleProfileMatches,
-    score: focusedMatches + strongProfileMatches * 3 + singleProfileMatches,
-  };
-}
-
-function isResearchPaper(title: string) {
-  const normalized = cleanText(title);
-  return normalized.length >= 12 && !NON_PAPER_TITLES.test(normalized) && !NON_PAPER_PHRASES.test(normalized);
-}
-
-function isPriorityVenue(venue: string, priorityVenues: string[]) {
-  const normalized = normalizeVenue(venue);
-  if (!normalized) return false;
-  return priorityVenues.some((priority) => {
-    if (catalogSource(priority)) return normalizeSourceTitle(venue) === normalizeSourceTitle(priority);
-    const target = normalizeVenue(priority);
-    return target.length > 5 && (normalized.includes(target) || target.includes(normalized));
-  });
-}
-
-function scoreCandidate(candidate: Omit<Candidate, "qualityScore" | "priorityVenue">, priorityVenues: string[], now: Date) {
-  const priorityVenue = isPriorityVenue(candidate.venue, priorityVenues);
-  const published = candidate.publishedAt ? Date.parse(candidate.publishedAt) : now.getTime();
-  const ageDays = Math.max(0, Math.round((now.getTime() - published) / (24 * 60 * 60 * 1000)));
-  const relevance = Math.min(40, Math.log1p(candidate.relevanceScore) * 9);
-  const citations = Math.min(70, Math.log1p(candidate.citationCount) * 13);
-  let qualityScore: number;
-  if (candidate.horizon === "days") {
-    qualityScore = 115 - Math.min(55, ageDays * 3.5) + relevance * 0.45 + citations * 0.2 + (priorityVenue ? 18 : 0);
-  } else if (candidate.horizon === "months") {
-    qualityScore = 38 + Math.max(0, 28 - ageDays * 0.12) + relevance * 0.8 + citations * 0.65 + (priorityVenue ? 42 : 0);
-  } else {
-    qualityScore = 30 + relevance * 0.35 + citations + (priorityVenue ? 48 : 0) + (candidate.abstractText ? 8 : 0);
-  }
-  return { ...candidate, priorityVenue, qualityScore: Math.max(0, Math.round(qualityScore)) };
-}
-
-async function titleFingerprint(title: string) {
-  const normalized = title.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
-  return "title:" + Array.from(new Uint8Array(digest)).map((value) => value.toString(16).padStart(2, "0")).join("");
-}
-
-async function normalizeItem(item: CrossrefItem, horizon: Horizon): Promise<Omit<Candidate, "qualityScore" | "priorityVenue"> | null> {
-  const title = cleanText(item.title?.[0] || "");
-  if (!title || !PAPER_TYPES.has(item.type || "") || !isResearchPaper(title)) return null;
-  const doi = item.DOI?.trim().toLowerCase() || null;
-  const authors = (item.author || []).slice(0, 8).map((author) => {
-    return cleanText(author.name || [author.given, author.family].filter(Boolean).join(" "));
-  }).filter(Boolean).join(", ");
-  const venue = cleanText(item["container-title"]?.[0] || "");
-  return {
-    canonicalId: doi ? "doi:" + doi : await titleFingerprint(title),
-    doi,
-    title,
-    authors,
-    venue,
-    url: item.URL || (doi ? "https://doi.org/" + doi : ""),
-    publishedAt: publicationDate(item),
-    abstractText: cleanText(item.abstract || "").slice(0, 12000),
-    horizon,
-    citationCount: Math.max(0, Math.round(item["is-referenced-by-count"] || 0)),
-    relevanceScore: Math.max(0, Math.round(item.score || 0)),
-    source: "crossref",
-    discoveryChannel: "topic",
-    provenance: [],
-  };
-}
-
-async function normalizeSemanticScholarItem(item: SemanticScholarPaper, horizon: Horizon): Promise<Omit<Candidate, "qualityScore" | "priorityVenue"> | null> {
-  const title = cleanText(item.title || "");
-  if (!title || !isResearchPaper(title)) return null;
-  const doi = item.externalIds?.DOI?.trim().toLocaleLowerCase() || null;
-  const publishedAt = item.publicationDate || (item.year ? `${item.year}-01-01` : null);
-  return {
-    canonicalId: doi ? "doi:" + doi : await titleFingerprint(title),
-    doi,
-    title,
-    authors: (item.authors || []).slice(0, 8).map((author) => cleanText(author.name || "")).filter(Boolean).join(", "),
-    venue: cleanText(item.venue || ""),
-    url: item.externalIds?.ArXiv ? "https://arxiv.org/abs/" + item.externalIds.ArXiv
-      : item.url || (doi ? "https://doi.org/" + doi : ""),
-    publishedAt,
-    abstractText: cleanText(item.abstract || "").slice(0, 12000),
-    horizon,
-    citationCount: Math.max(0, Math.round(item.citationCount || 0)),
-    relevanceScore: 0,
-    source: "semantic_scholar",
-    discoveryChannel: "semantic",
-    provenance: [],
-  };
-}
-
-function openAlexAbstract(index: Record<string, number[]> | null | undefined) {
-  if (!index) return "";
-  const words: Array<[number, string]> = [];
-  for (const [word, positions] of Object.entries(index)) for (const position of positions) words.push([position, word]);
-  return cleanText(words.sort((left, right) => left[0] - right[0]).map((entry) => entry[1]).join(" ")).slice(0, 12000);
-}
-
-async function normalizeOpenAlexItem(item: OpenAlexWork, horizon: Horizon): Promise<Omit<Candidate, "qualityScore" | "priorityVenue"> | null> {
-  const title = cleanText(item.display_name || item.title || "");
-  if (!title || !isResearchPaper(title)) return null;
-  const doi = item.doi?.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "").trim().toLocaleLowerCase() || null;
-  return {
-    canonicalId: doi ? "doi:" + doi : await titleFingerprint(title),
-    doi,
-    title,
-    authors: (item.authorships || []).slice(0, 8).map((authorship) => cleanText(authorship.author?.display_name || "")).filter(Boolean).join(", "),
-    venue: cleanText(item.primary_location?.source?.display_name || ""),
-    url: item.primary_location?.landing_page_url || item.doi || item.id || "",
-    publishedAt: item.publication_date || null,
-    abstractText: openAlexAbstract(item.abstract_inverted_index),
-    horizon,
-    citationCount: Math.max(0, Math.round(item.cited_by_count || 0)),
-    relevanceScore: Math.max(0, Math.round(item.relevance_score || 0)),
-    source: "openalex",
-    discoveryChannel: "semantic",
-    provenance: [],
-  };
-}
-
-async function normalizeArxivItem(item: ReturnType<typeof parseArxivAtom>[number], horizon: Horizon): Promise<Omit<Candidate, "qualityScore" | "priorityVenue"> | null> {
-  const title = cleanText(item.title);
-  if (!title || !isResearchPaper(title)) return null;
-  const doi = item.doi?.trim().toLocaleLowerCase() || null;
-  return {
-    canonicalId: doi ? "doi:" + doi : "arxiv:" + item.arxivId.toLocaleLowerCase(),
-    doi,
-    title,
-    authors: item.authors.slice(0, 8).map(cleanText).filter(Boolean).join(", "),
-    venue: item.primaryCategory ? `arXiv · ${item.primaryCategory}` : "arXiv",
-    url: item.url || `https://arxiv.org/abs/${item.arxivId}`,
-    publishedAt: item.publishedAt,
-    abstractText: cleanText(item.abstract).slice(0, 12000),
-    horizon,
-    citationCount: 0,
-    relevanceScore: 0,
-    source: "arxiv",
-    discoveryChannel: "preprint",
-    provenance: [],
-  };
-}
-
-async function normalizeDataCiteArxivItem(item: ReturnType<typeof parseDataCiteArxivRecords>[number], horizon: Horizon): Promise<Omit<Candidate, "qualityScore" | "priorityVenue"> | null> {
-  const title = cleanText(item.title);
-  if (!title || !isResearchPaper(title) || !item.abstract.trim()) return null;
-  const doi = item.publishedDoi?.trim().toLocaleLowerCase() || null;
-  return {
-    canonicalId: doi ? "doi:" + doi : "arxiv:" + item.arxivId.toLocaleLowerCase(),
-    doi,
-    title,
-    authors: item.authors.slice(0, 8).map(cleanText).filter(Boolean).join(", "),
-    venue: item.primaryCategory ? `arXiv · ${item.primaryCategory}` : "arXiv",
-    url: item.url || `https://arxiv.org/abs/${item.arxivId}`,
-    publishedAt: item.publishedAt,
-    abstractText: cleanText(item.abstract).slice(0, 12000),
-    horizon,
-    citationCount: item.citationCount,
-    relevanceScore: 0,
-    source: "datacite",
-    discoveryChannel: "preprint",
-    provenance: [],
-  };
-}
-
-function asciiOnly(value: string) {
-  return Array.from(value).every((character) => (character.codePointAt(0) || 0) <= 127);
-}
-
-function rotatedSlice(items: string[], round: number, size: number) {
-  if (!items.length) return [];
-  const start = (round * size) % items.length;
-  return Array.from({ length: Math.min(size, items.length) }, (_, index) => items[(start + index) % items.length]);
-}
 
 function discoveryQueries(space: SpaceRow, horizon: typeof HORIZONS[number], profileKey: string, round: number, priorityVenues: string[], trackedAuthors: string[], queryPlan?: QueryPlan): DiscoveryQuery[] {
   const profile = getDomainProfile(profileKey);
@@ -2249,11 +1483,6 @@ function isNonRetryableDeepSeekError(error: unknown) {
   return isFatalModelFailure(normalizedMonitorError(error));
 }
 
-function normalizePlannedQueries(value: unknown, limit: number) {
-  if (!Array.isArray(value)) return [];
-  return Array.from(new Set(value.map((item) => cleanText(String(item))).filter((item) => item.length >= 4 && item.length <= 220)))
-    .slice(0, limit);
-}
 
 async function ensureDailyQueryPlan(
   database: D1Database,
@@ -2632,11 +1861,6 @@ function correctedRecommendationReview(review: PaperReview, value: unknown): Pap
   };
   // Required fields cannot disappear from the evidence gate after a correction.
   return hasCompleteRecommendationDraft(next) ? next : null;
-}
-
-function isPublishedRecommendation(review: PaperReview) {
-  return review.recommended && !review.verificationRetryable
-    && (review.verificationStatus === "verified" || review.verificationStatus === "revised");
 }
 
 function pendingRecommendationReview(review: PaperReview, reason = "Waiting for bibliographic and abstract evidence checks"): PaperReview {
@@ -4085,125 +3309,6 @@ async function generateDailyBrief(
   }
 }
 
-async function upsertResearchNotification(database: D1Database, input: {
-  spaceId: string;
-  dedupeKey: string;
-  kind: string;
-  priority?: "normal" | "high";
-  titleZh: string;
-  titleEn: string;
-  bodyZh: string;
-  bodyEn: string;
-  actionView: "today" | "library" | "threads" | "memory";
-  entityId?: string | null;
-}) {
-  await database.prepare(
-    `INSERT INTO research_notifications
-     (id, space_id, dedupe_key, kind, priority, title_zh, title_en, body_zh, body_en, action_view, entity_id, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+45 days'))
-     ON CONFLICT(space_id, dedupe_key) DO UPDATE SET priority = excluded.priority,
-      title_zh = excluded.title_zh, title_en = excluded.title_en, body_zh = excluded.body_zh,
-      body_en = excluded.body_en, action_view = excluded.action_view, entity_id = excluded.entity_id,
-      expires_at = excluded.expires_at, updated_at = CURRENT_TIMESTAMP`,
-  ).bind(
-    crypto.randomUUID(), input.spaceId, input.dedupeKey, input.kind, input.priority || "normal",
-    cleanText(input.titleZh).slice(0, 240), cleanText(input.titleEn).slice(0, 320),
-    cleanText(input.bodyZh).slice(0, 700), cleanText(input.bodyEn).slice(0, 900),
-    input.actionView, input.entityId || null,
-  ).run();
-}
-
-async function createScanNotifications(
-  database: D1Database,
-  spaceId: string,
-  briefDate: string,
-  reviews: PaperReview[],
-  metrics: { scanned: number; newCandidates: number; duplicates: number; reviewed: number; screened?: number; deepReviewed?: number; deepDeferred?: number; recommended: number; rejected: number },
-  resumed: boolean,
-) {
-  const brief = await database.prepare(
-    "SELECT headline_zh, headline_en, overview_zh, overview_en FROM monitor_daily_briefs WHERE space_id = ? AND brief_date = ? LIMIT 1",
-  ).bind(spaceId, briefDate).first<{ headline_zh: string; headline_en: string; overview_zh: string; overview_en: string }>();
-  await upsertResearchNotification(database, {
-    spaceId, dedupeKey: `daily:${briefDate}`, kind: "daily_brief", priority: metrics.recommended ? "high" : "normal",
-    titleZh: brief?.headline_zh || `今日扫描完成：${metrics.recommended} 篇入选`,
-    titleEn: brief?.headline_en || `Today's scan is complete: ${metrics.recommended} selected`,
-    bodyZh: brief?.overview_zh || `快速筛选 ${metrics.screened || metrics.reviewed} 篇，深度解读 ${metrics.deepReviewed || metrics.reviewed} 篇，避免 ${metrics.duplicates} 次重复分析。`,
-    bodyEn: brief?.overview_en || `${metrics.screened || metrics.reviewed} fast-screened, ${metrics.deepReviewed || metrics.reviewed} deeply reviewed, and ${metrics.duplicates} duplicate analyses avoided.`,
-    actionView: "today",
-  });
-  const mustRead = reviews.filter((review) => isPublishedRecommendation(review) && review.recommendationTier === "must_read");
-  if (mustRead.length) {
-    await upsertResearchNotification(database, {
-      spaceId, dedupeKey: `must-read:${briefDate}`, kind: "must_read", priority: "high",
-      titleZh: `${mustRead.length} 篇论文被列为今日必读`, titleEn: `${mustRead.length} papers are must-reads today`,
-      bodyZh: "这些论文与当前研究问题直接相关，Pi 已给出具体阅读重点和建议顺序。",
-      bodyEn: "These papers directly match the current research questions, with concrete reading priorities and order.",
-      actionView: "today",
-    });
-  }
-  const confirmedTrackRows = await database.prepare(
-    `SELECT DISTINCT ep.track_id FROM research_map_evidence_proposals ep
-     JOIN monitor_daily_briefs b ON b.space_id = ep.space_id AND b.scan_job_id = ep.scan_job_id
-     WHERE ep.space_id = ? AND b.brief_date = ? AND ep.status = 'confirmed'`,
-  ).bind(spaceId, briefDate).all<{ track_id: string }>();
-  const changedTracks = new Set(confirmedTrackRows.results.map((row) => row.track_id));
-  if (changedTracks.size) {
-    await upsertResearchNotification(database, {
-      spaceId, dedupeKey: `route-change:${briefDate}`, kind: "route_change", priority: "high",
-      titleZh: `${changedTracks.size} 条研究路线获得了新证据`, titleEn: `${changedTracks.size} research routes gained new evidence`,
-      bodyZh: "新入选论文已经补充到研究地图，可查看它们改变了哪些方向、节点和后续问题。",
-      bodyEn: "Newly selected papers have been added to the research map. See which directions, milestones, and next questions changed.",
-      actionView: "threads",
-    });
-  }
-  if (resumed) {
-    await upsertResearchNotification(database, {
-      spaceId, dedupeKey: `recovered:${briefDate}`, kind: "scan_recovered",
-      titleZh: "中断的扫描已经自动续跑完成", titleEn: "The interrupted scan resumed successfully",
-      bodyZh: "已复用保存的探索游标和待评审池，没有重新分析已经处理过的论文。",
-      bodyEn: "Saved exploration cursors and the pending review pool were reused without re-analyzing processed papers.",
-      actionView: "today",
-    });
-  }
-}
-
-async function saveWeeklyReview(database: D1Database, input: {
-  spaceId: string;
-  weekKey: string;
-  status: "ready" | "degraded";
-  titleZh: string;
-  titleEn: string;
-  overviewZh: string;
-  overviewEn: string;
-  gainsZh: string[];
-  gainsEn: string[];
-  gapsZh: string[];
-  gapsEn: string[];
-  nextStepsZh: string[];
-  nextStepsEn: string[];
-  sourceDays: number;
-  model: string;
-  error?: string | null;
-}) {
-  await database.prepare(
-    `INSERT INTO monitor_weekly_reviews
-     (id, space_id, week_key, status, title_zh, title_en, overview_zh, overview_en, gains_zh, gains_en,
-      gaps_zh, gaps_en, next_steps_zh, next_steps_en, source_days, model, error)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(space_id, week_key) DO UPDATE SET status = excluded.status, title_zh = excluded.title_zh,
-      title_en = excluded.title_en, overview_zh = excluded.overview_zh, overview_en = excluded.overview_en,
-      gains_zh = excluded.gains_zh, gains_en = excluded.gains_en, gaps_zh = excluded.gaps_zh,
-      gaps_en = excluded.gaps_en, next_steps_zh = excluded.next_steps_zh, next_steps_en = excluded.next_steps_en,
-      source_days = excluded.source_days, model = excluded.model, error = excluded.error, updated_at = CURRENT_TIMESTAMP`,
-  ).bind(
-    crypto.randomUUID(), input.spaceId, input.weekKey, input.status, input.titleZh, input.titleEn,
-    input.overviewZh, input.overviewEn, JSON.stringify(input.gainsZh), JSON.stringify(input.gainsEn),
-    JSON.stringify(input.gapsZh), JSON.stringify(input.gapsEn), JSON.stringify(input.nextStepsZh),
-    JSON.stringify(input.nextStepsEn), input.sourceDays, input.model, input.error || null,
-  ).run();
-}
-
 async function maybeGenerateWeeklyReview(database: D1Database, space: SpaceRow, userId: string, now: Date, apiKey: string) {
   const dateKey = shanghaiDateKey(now);
   const weekKey = mondayKey(dateKey);
@@ -4771,10 +3876,6 @@ function paperUserState(paper: PaperRow, now: number) {
   return paperUserStateView({feedback:paper.feedback,saved:paper.saved,readingStatus:paper.reading_status,snoozedUntil:paper.snoozed_until,openedAt:paper.opened_at,showCount:paper.show_count},now);
 }
 
-function databaseTime(value: string | null | undefined) {
-  if (!value) return 0;
-  return Date.parse(value.includes("T") ? value : value.replace(" ", "T") + "Z");
-}
 
 function isPaperDue(paper: PaperRow, now: number) {
   const state = paperUserState(paper, now);
@@ -5938,183 +5039,8 @@ export async function PATCH(request: Request) {
   }
 }
 
-function emptyHorizonScanStats(): Record<Horizon, HorizonScanStats> {
-  return {
-    days: { rawCandidates: 0, candidates: 0, newCandidates: 0, queued: 0, completed: false },
-    months: { rawCandidates: 0, candidates: 0, newCandidates: 0, queued: 0, completed: false },
-    years: { rawCandidates: 0, candidates: 0, newCandidates: 0, queued: 0, completed: false },
-  };
-}
-
-function parseFrozenQueryPlan(value: unknown): QueryPlan | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const parsed = value as Partial<QueryPlan>;
-  if (!parsed.queries || typeof parsed.queries !== "object") return undefined;
-  const explorationMode: ExplorationMode = ["focused", "balanced", "open"].includes(parsed.explorationMode || "")
-    ? parsed.explorationMode as ExplorationMode : "balanced";
-  return {
-    problemQueries: parseProblemQueries(parsed.problemQueries),
-    planDate: typeof parsed.planDate === "string" ? parsed.planDate : "",
-    explorationMode,
-    queries: {
-      days: normalizePlannedQueries(parsed.queries.days, 3),
-      months: normalizePlannedQueries(parsed.queries.months, 3),
-      years: normalizePlannedQueries(parsed.queries.years, 3),
-    },
-    rationaleZh: typeof parsed.rationaleZh === "string" ? parsed.rationaleZh : "",
-    rationaleEn: typeof parsed.rationaleEn === "string" ? parsed.rationaleEn : "",
-    model: typeof parsed.model === "string" ? parsed.model : "deterministic-fallback",
-    error: typeof parsed.error === "string" ? parsed.error : null,
-  };
-}
-
-function parseScanWorkQueue(value: string | null | undefined): ScanWorkQueue {
-  const fallback: ScanWorkQueue = {
-    scanMode: "full",
-    discoveredCandidateIds: [], candidateIds: [], currentCandidateIds: [],
-    freshLaneActive: false, freshLaneCompleted: false, freshLaneCandidateIds: [], freshLaneReviewedIds: [], freshLaneDeferredIds: [],
-    screens: [], deepIds: [], guardedFallbackIds: [], deepSelectionOrigins: {}, selectionFailureReasons: {},
-    deepCompletedIds: [], rawCandidateCount: 0, newCandidateCount: 0,
-    deepDeferredIds: [], evidenceExcludedIds: [], retryDeepIds: [],
-    verificationIds: [], verificationCompletedIds: [], verificationDeferredIds: [],
-    verificationAttempts: {}, draftRegenerationAttempts: {},
-    evidenceIds: [], evidenceCompletedIds: [],
-    rescueScreenIds: [], rescueScreened: false, screenFailureCount: 0, deepFailureCount: 0, verificationFailureCount: 0,
-    pipelineVersion: "", horizonStats: emptyHorizonScanStats(), resumeCheckpoint: "",
-  };
-  if (!value) return fallback;
-  try {
-    const parsed = JSON.parse(value) as Partial<ScanWorkQueue>;
-    const horizonStats = emptyHorizonScanStats();
-    for (const horizon of ["days", "months", "years"] as Horizon[]) {
-      const stored = parsed.horizonStats?.[horizon];
-      if (!stored) continue;
-      horizonStats[horizon] = {
-        rawCandidates: Math.max(0, Number(stored.rawCandidates) || 0),
-        candidates: Math.max(0, Number(stored.candidates) || 0),
-        newCandidates: Math.max(0, Number(stored.newCandidates) || 0),
-        queued: Math.max(0, Number(stored.queued) || 0),
-        completed: stored.completed === true,
-      };
-    }
-    return {
-      scanMode: parsed.scanMode === "fresh_only" || parsed.scanMode === "quality_queue" ? parsed.scanMode : "full",
-      discoveredCandidateIds: Array.isArray(parsed.discoveredCandidateIds)
-        ? parsed.discoveredCandidateIds.filter((id): id is string => typeof id === "string").slice(0, CANDIDATE_WORK_QUEUE_LIMIT)
-        : Array.isArray(parsed.candidateIds) ? parsed.candidateIds.filter((id): id is string => typeof id === "string").slice(0, CANDIDATE_WORK_QUEUE_LIMIT) : [],
-      candidateIds: Array.isArray(parsed.candidateIds) ? parsed.candidateIds.filter((id): id is string => typeof id === "string").slice(0, CANDIDATE_WORK_QUEUE_LIMIT) : [],
-      currentCandidateIds: Array.isArray(parsed.currentCandidateIds) ? parsed.currentCandidateIds.filter((id): id is string => typeof id === "string").slice(0, CANDIDATE_WORK_QUEUE_LIMIT) : [],
-      freshLaneActive: parsed.freshLaneActive === true,
-      freshLaneCompleted: parsed.freshLaneCompleted === true,
-      freshLaneCandidateIds: Array.isArray(parsed.freshLaneCandidateIds) ? parsed.freshLaneCandidateIds.filter((id): id is string => typeof id === "string").slice(0, FRESH_LANE_SCREEN_LIMIT) : [],
-      freshLaneReviewedIds: Array.isArray(parsed.freshLaneReviewedIds) ? parsed.freshLaneReviewedIds.filter((id): id is string => typeof id === "string").slice(0, FRESH_LANE_DEEP_REVIEW_LIMIT) : [],
-      freshLaneDeferredIds: Array.isArray(parsed.freshLaneDeferredIds) ? parsed.freshLaneDeferredIds.filter((id): id is string => typeof id === "string").slice(0, FRESH_LANE_DEEP_REVIEW_LIMIT) : [],
-      screens: Array.isArray(parsed.screens) ? parsed.screens.filter((screen): screen is QuickScreen => Boolean(screen && typeof screen.canonicalId === "string")).slice(0, CANDIDATE_WORK_QUEUE_LIMIT).map((screen) => ({
-        ...screen,
-        horizon: ["days", "months", "years"].includes(screen.horizon || "") ? screen.horizon : undefined,
-      })) : [],
-      deepIds: Array.isArray(parsed.deepIds) ? parsed.deepIds.filter((id): id is string => typeof id === "string").slice(0, DEEP_REVIEW_MAX_LIMIT) : [],
-      guardedFallbackIds: Array.isArray(parsed.guardedFallbackIds) ? parsed.guardedFallbackIds.filter((id): id is string => typeof id === "string").slice(0, 2) : [],
-      deepSelectionOrigins: parsed.deepSelectionOrigins && typeof parsed.deepSelectionOrigins === "object" && !Array.isArray(parsed.deepSelectionOrigins)
-        ? Object.fromEntries(Object.entries(parsed.deepSelectionOrigins).filter((entry): entry is [string, "fresh" | "route" | "backlog"] =>
-          Boolean(entry[0]) && ["fresh", "route", "backlog"].includes(String(entry[1]))).slice(0, DEEP_REVIEW_MAX_LIMIT))
-        : {},
-      selectionFailureReasons: parsed.selectionFailureReasons && typeof parsed.selectionFailureReasons === "object" && !Array.isArray(parsed.selectionFailureReasons)
-        ? Object.fromEntries(Object.entries(parsed.selectionFailureReasons).filter(([reason]) => Boolean(reason)).slice(0, 20)
-          .map(([reason, count]) => [reason, Math.max(0, Number(count) || 0)]))
-        : {},
-      deepCompletedIds: Array.isArray(parsed.deepCompletedIds) ? parsed.deepCompletedIds.filter((id): id is string => typeof id === "string").slice(0, DEEP_REVIEW_MAX_LIMIT) : [],
-      deepDeferredIds: Array.isArray(parsed.deepDeferredIds) ? parsed.deepDeferredIds.filter((id): id is string => typeof id === "string").slice(0, DEEP_REVIEW_MAX_LIMIT) : [],
-      evidenceExcludedIds: Array.isArray(parsed.evidenceExcludedIds) ? parsed.evidenceExcludedIds.filter((id): id is string => typeof id === "string").slice(0, CANDIDATE_WORK_QUEUE_LIMIT) : [],
-      retryDeepIds: Array.isArray(parsed.retryDeepIds) ? parsed.retryDeepIds.filter((id): id is string => typeof id === "string").slice(0, DEEP_REVIEW_CARRYOVER_LIMIT) : [],
-      verificationIds: Array.isArray(parsed.verificationIds) ? parsed.verificationIds.filter((id): id is string => typeof id === "string").slice(0, DEEP_REVIEW_MAX_LIMIT) : [],
-      verificationCompletedIds: Array.isArray(parsed.verificationCompletedIds) ? parsed.verificationCompletedIds.filter((id): id is string => typeof id === "string").slice(0, DEEP_REVIEW_MAX_LIMIT) : [],
-      verificationDeferredIds: Array.isArray(parsed.verificationDeferredIds) ? parsed.verificationDeferredIds.filter((id): id is string => typeof id === "string").slice(0, DEEP_REVIEW_MAX_LIMIT) : [],
-      verificationAttempts: parsed.verificationAttempts && typeof parsed.verificationAttempts === "object" && !Array.isArray(parsed.verificationAttempts)
-        ? Object.fromEntries(Object.entries(parsed.verificationAttempts).filter(([id]) => id).slice(0, DEEP_REVIEW_MAX_LIMIT)
-          .map(([id, count]) => [id, Math.max(0, Math.min(VERIFICATION_ATTEMPT_LIMIT, Number(count) || 0))]))
-        : {},
-      draftRegenerationAttempts: parsed.draftRegenerationAttempts && typeof parsed.draftRegenerationAttempts === "object" && !Array.isArray(parsed.draftRegenerationAttempts)
-        ? Object.fromEntries(Object.entries(parsed.draftRegenerationAttempts).filter(([id]) => id).slice(0, DEEP_REVIEW_MAX_LIMIT)
-          .map(([id, count]) => [id, Math.max(0, Math.min(INCOMPLETE_DRAFT_REGENERATION_LIMIT, Number(count) || 0))]))
-        : {},
-      evidenceIds: [],
-      evidenceCompletedIds: [],
-      rescueScreenIds: Array.isArray(parsed.rescueScreenIds) ? parsed.rescueScreenIds.filter((id): id is string => typeof id === "string").slice(0, RESCUE_SCREEN_LIMIT) : [],
-      rescueScreened: parsed.rescueScreened === true,
-      rawCandidateCount: Math.max(0, Number(parsed.rawCandidateCount) || 0),
-      newCandidateCount: Math.max(0, Number(parsed.newCandidateCount) || 0),
-      screenFailureCount: Math.max(0, Number(parsed.screenFailureCount) || 0),
-      deepFailureCount: Math.max(0, Number(parsed.deepFailureCount) || 0),
-      verificationFailureCount: Math.max(0, Number(parsed.verificationFailureCount) || 0),
-      pipelineVersion: typeof parsed.pipelineVersion === "string" ? parsed.pipelineVersion : "",
-      horizonStats,
-      frozenQueryPlan: parseFrozenQueryPlan(parsed.frozenQueryPlan),
-      resumeCheckpoint: typeof parsed.resumeCheckpoint === "string" ? parsed.resumeCheckpoint : "",
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-function newScanWorkQueue(): ScanWorkQueue {
-  return {
-    scanMode: "full",
-    discoveredCandidateIds: [], candidateIds: [], currentCandidateIds: [],
-    freshLaneActive: false, freshLaneCompleted: false, freshLaneCandidateIds: [], freshLaneReviewedIds: [], freshLaneDeferredIds: [],
-    screens: [], deepIds: [], guardedFallbackIds: [], deepSelectionOrigins: {}, selectionFailureReasons: {},
-    deepCompletedIds: [], rescueScreenIds: [], rescueScreened: false,
-    deepDeferredIds: [], evidenceExcludedIds: [], retryDeepIds: [],
-    verificationIds: [], verificationCompletedIds: [], verificationDeferredIds: [],
-    verificationAttempts: {}, draftRegenerationAttempts: {},
-    evidenceIds: [], evidenceCompletedIds: [],
-    rawCandidateCount: 0, newCandidateCount: 0, screenFailureCount: 0, deepFailureCount: 0, verificationFailureCount: 0,
-    pipelineVersion: MONITOR_PIPELINE_VERSION, horizonStats: emptyHorizonScanStats(), resumeCheckpoint: "",
-  };
-}
-
-const RESUMABLE_SCAN_CHECKPOINTS = new Set([
-  "planning", "discovering_days", "fresh_deduplicating", "discovering_months", "discovering_years", "deduplicating",
-  "enriching_screening_abstracts", "screening", "rescue_screening", "enriching_abstracts", "deep_reviewing", "verifying_recommendations", "evidence_deepening", "finalizing",
-]);
-
 function inferResumeCheckpoint(job: Pick<StagedJobRow, "checkpoint" | "current_source">, work: ScanWorkQueue) {
-  if (work.resumeCheckpoint && RESUMABLE_SCAN_CHECKPOINTS.has(work.resumeCheckpoint)) return work.resumeCheckpoint;
-  if (RESUMABLE_SCAN_CHECKPOINTS.has(job.checkpoint)) return job.checkpoint;
-  if (work.verificationIds.length && work.verificationCompletedIds.length + work.verificationDeferredIds.length < work.verificationIds.length) return "verifying_recommendations";
-  if (work.deepIds.length) {
-    return work.deepCompletedIds.length || work.deepDeferredIds.length ? "deep_reviewing" : "enriching_abstracts";
-  }
-  if (work.rescueScreenIds.length && !work.rescueScreened) return "rescue_screening";
-  if (work.screens.length || /筛选|screen/i.test(job.current_source)) return "screening";
-  if (work.candidateIds.length) return work.candidateIds.length <= Object.values(HORIZON_REVIEW_LIMITS).reduce((sum, value) => sum + value, 0)
-    ? "screening" : "deduplicating";
-  return "planning";
-}
-
-function statusForCheckpoint(checkpoint: string) {
-  if (["enriching_screening_abstracts", "screening", "rescue_screening"].includes(checkpoint)) return "screening";
-  if (["enriching_abstracts", "deep_reviewing", "verifying_recommendations", "evidence_deepening", "finalizing"].includes(checkpoint)) return "deep_reviewing";
-  if (checkpoint === "deduplicating" || checkpoint === "fresh_deduplicating") return "deduplicating";
-  if (checkpoint.startsWith("discovering_")) return checkpoint;
-  return "scanning";
-}
-
-function monitorProgressByCheckpoint(checkpoint: string) {
-  if (checkpoint === "enriching_screening_abstracts") return 54;
-  if (checkpoint === "screening") return 56;
-  if (checkpoint === "rescue_screening") return 72;
-  if (checkpoint === "enriching_abstracts") return 76;
-  if (checkpoint === "deep_reviewing") return 80;
-  if (checkpoint === "verifying_recommendations") return 94;
-  if (checkpoint === "evidence_deepening") return 95;
-  if (checkpoint === "finalizing") return 99;
-  if (checkpoint === "deduplicating") return 50;
-  if (checkpoint === "fresh_deduplicating") return 23;
-  if (checkpoint === "discovering_years") return 36;
-  if (checkpoint === "discovering_months") return 22;
-  if (checkpoint === "discovering_days") return 10;
-  return 3;
+  return inferResumeCheckpointWithLimit(job, work, Object.values(HORIZON_REVIEW_LIMITS).reduce((sum, value) => sum + value, 0));
 }
 
 async function saveScanWorkQueue(database: D1Database, jobId: string, work: ScanWorkQueue) {
