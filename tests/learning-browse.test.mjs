@@ -16,7 +16,7 @@ const source = await readFile(new URL('../app/components/learning-stage-navigati
 const component = {exports:{}};
 new Function('require','module','exports',ts.transpileModule(source,{
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
-}).outputText)(id => id === '../../lib/workspace-section-navigation' ? { focusWorkspaceSection } : createRequire(import.meta.url)(id),component,component.exports);
+}).outputText)(id => id === '../../lib/workspace-section-navigation' ? { focusWorkspaceSection } : id === './math-text' ? { MathText: ({ children }) => children } : createRequire(import.meta.url)(id),component,component.exports);
 
 test('Stage navigation opens existing materials without advancing progress',()=>{
   const before=JSON.stringify(steps);

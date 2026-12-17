@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
+import * as paperFigure from '../lib/paper-figure.ts';
 
 const require=createRequire(import.meta.url),settle=()=>new Promise(resolve=>setImmediate(resolve));
 function harness(file,name,props){
@@ -11,7 +12,7 @@ function harness(file,name,props){
  const compile=file=>ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
  const componentModule={exports:{}};
  const loadCalendar=()=>{const mod={exports:{}};new Function('exports',compile('lib/reading-calendar.ts'))(mod.exports);return mod.exports};
- new Function('require','exports',compile(file))(id=>id==='react'?hooks:id.includes('workspace-request')?{workspaceFetch:(url,init={})=>new Promise(resolve=>requests.push({url,init,resolve:(data,status=200)=>resolve({ok:status<400,status,json:async()=>data})}))}:id.endsWith('.css')?{}:id==='./math-text'?{MathText:({children})=>children}:id==='../../lib/reading-calendar'?loadCalendar():require(id),componentModule.exports);
+ new Function('require','exports',compile(file))(id=>id==='react'?hooks:id.includes('workspace-request')?{workspaceFetch:(url,init={})=>new Promise(resolve=>requests.push({url,init,resolve:(data,status=200)=>resolve({ok:status<400,status,json:async()=>data})}))}:id.endsWith('.css')?{}:id==='./math-text'?{MathText:({children})=>children}:id==='../../lib/math-text'?{plainMathText:value=>value}:id==='../../lib/reading-calendar'?loadCalendar():id==='../../lib/paper-figure'?paperFigure:require(id),componentModule.exports);
  const render=()=>{let passes=0;do{if(++passes>20)throw Error('Unstable render');index=0;dirty=false;tree=componentModule.exports[name](props);for(const effect of effects.splice(0))effect()}while(dirty);return tree};
  const nodes=()=>{const found=[],visit=node=>{if(Array.isArray(node))node.forEach(visit);else if(node&&typeof node==='object'){found.push(node);visit(node.props?.children)}};visit(tree);return found};
  render();return{props,requests,render,nodes,text:()=>JSON.stringify(tree),unmount(){for(const cell of cells)cell?.cleanup?.()}};
@@ -25,7 +26,7 @@ async function startWithSuggestion(onStart){
 }
 
 test('malformed first-figure data is never rendered as an image or modal',async()=>{
- for(const figure of [{url:12,caption:'Figure',sourceUrl:'https://example.test/paper'},{url:'https://example.test/figure',caption:{text:'wrong'},sourceUrl:'https://example.test/paper'}]){
+ for(const figure of [{url:12,caption:'Figure',sourceUrl:'https://example.test/paper'},{url:'https://example.test/figure',caption:{text:'wrong'},sourceUrl:'https://example.test/paper'},{url:'https://example.test/figure',caption:'Figure',sourceUrl:'https://example.test/paper',additionalUrls:[14]}]){
   const h=harness('app/components/paper-figure.tsx','PaperFigure',{spaceId:'owned',paperId:'paper-one',demo:false,locale:'en'});
   h.requests.shift().resolve({figure});await settle();h.render();assert.equal(h.nodes().length,0);h.unmount();
  }

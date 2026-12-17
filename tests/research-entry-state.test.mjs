@@ -15,7 +15,7 @@ function harness(){
   useRef(initial){const i=index++;cells[i]??={current:initial};return cells[i]},
   useEffect(fn,deps){const i=index++,old=cells[i];if(!old||deps.some((v,n)=>v!==old.deps[n])){effects.push(()=>{old?.cleanup?.();cells[i]={deps,cleanup:fn()}})}}};
  const mod={exports:{}};
- new Function('require','exports',code)(name=>name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./digest-overview'?{DigestOverview:()=>null}:name==='./task-brief-evidence'?{TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hooks:name==='./paper-figure'?{PaperFigure:()=>null}:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?{MathText:({children})=>children}:name.endsWith('.css')?{}:name.includes('workspace-request')?{workspaceFetch:(url,init)=>new Promise(resolve=>requests.push({url,init,resolve:(data,status=200)=>resolve({ok:status===200,status,json:async()=>data})}))}:require(name),mod.exports);
+ new Function('require','exports',code)(name=>name==='next/image'?{default:()=>null}:name==='../../lib/editorial-paper-figure'?require('../lib/editorial-paper-figure.ts'):name==='../../lib/quantum-experiment-preview.mjs'?require('../lib/quantum-experiment-preview.mjs'):name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./research-bulletin'?{ResearchBulletin:()=>null}:name==='./digest-overview'?{DigestOverview:()=>null}:name==='./task-brief-evidence'?{TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hooks:name==='./paper-figure'?{PaperFigure:()=>null}:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?{MathText:({children})=>children}:name.endsWith('.css')?{}:name.includes('workspace-request')?{workspaceFetch:(url,init)=>new Promise(resolve=>requests.push({url,init,resolve:(data,status=200)=>resolve({ok:status===200,status,json:async()=>data})}))}:require(name),mod.exports);
  const props={spaceId:'owned',spaceName:'Information theory',locale:'en',demo:false,refreshKey:'initial',scanStatus:'Restoring earlier scan',blocked:'An earlier scan is running',resume:null,onProgress(){},onRead(){},onRoute(){},onReadingList(){},onSaved(){saved++},onDiscover(){discovered++}};
  const nodes=()=>{const found=[];function visit(node){if(Array.isArray(node))node.forEach(visit);else if(node&&typeof node==='object'){found.push(node);visit(node.props?.children)}}visit(tree);return found};
  const render=()=>{index=0;tree=mod.exports.ResearchEntry(props);effects.splice(0).forEach(fn=>fn());return tree};
@@ -103,9 +103,11 @@ test('demo reset validates its response and preserves the current question if th
  assert.match(h.text(),/Open research route/);assert.deepEqual(h.counts(),{saved:0,discovered:0});
 });
 
-test('a fresh empty home opens a question draft without starting a scan',async()=>{
- const h=harness();h.props.mode='home';h.props.blocked='';h.props.scanStatus='';h.requests.shift().resolve({goal:null,papers:[]});await settle();h.render();
- h.nodes().find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Define a research question')).props.onClick();h.render();
+test('an empty field edition opens the library and offers an optional question draft',async()=>{
+ const h=harness();let browsed=0;h.props.mode='home';h.props.blocked='';h.props.scanStatus='';h.props.onLibrary=()=>{browsed++};h.requests.shift().resolve({goal:null,papers:[]});await settle();h.render();
+ h.nodes().find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Browse paper library')).props.onClick();
+ assert.equal(browsed,1);
+ h.nodes().find(n=>n.props?.field?.action).props.field.action.props.onClick();h.render();
  assert.equal(h.nodes().filter(n=>n.type==='textarea').length,1);
  assert.equal(h.requests.length,0);
  assert.equal(h.counts().discovered,0);

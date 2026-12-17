@@ -38,6 +38,11 @@ test('explicit candidate review resumes a restored backlog without discovery or 
   assert.equal((await call('/api/monitor',{...start,spaceId:'restored',trigger:'visit'})).status,400);
   assert.equal((await call('/api/monitor',{...start,spaceId:'restored',trigger:'scheduled'})).status,400);
   const visit=await(await call('/api/monitor',{spaceId:'restored',action:'start',trigger:'visit'})).json();assert.equal(visit.monitor.automation.paused,true);assert.equal(calls.length,0);
+  const idleVisit=await (await call('/api/monitor',{spaceId:'empty',action:'start',trigger:'visit'})).json();
+  assert.equal(idleVisit.monitor.scanJob.id,'old-empty','a legacy visit request only reads the previous run');
+  const unattended=await (await call('/api/monitor',{spaceId:'empty',action:'start',trigger:'scheduled'})).json();
+  assert.equal(unattended.monitor.manualScanRequired,true);
+  assert.equal(unattended.monitor.scanJob.id,'old-empty','scheduled work cannot start a new source scan');
   const empty=await call('/api/monitor',{...start,spaceId:'empty'});assert.equal(empty.status,200);assert.equal(calls.length,0,'empty review cannot fall back to discovery or model calls');
   for(const id of ['restored','ready','interrupted']){
    const r=await call('/api/monitor',{...start,spaceId:id});assert.equal(r.status,202,await r.clone().text());const m=(await r.json()).monitor;assert.equal(m.leaseOwner,true);
@@ -50,5 +55,45 @@ test('explicit candidate review resumes a restored backlog without discovery or 
   assert.equal(calls.length,6,'only one credential probe pair per claimed run');
   assert.deepEqual(await snapshot(),before,'admission preserves papers, notes and old checkpoints');
   assert.equal((await sql([{sql:"SELECT automation_pause_reason FROM monitor_runs WHERE space_id='restored'"}]))[0].results[0].automation_pause_reason,'');
+
+  const dailyVisit={spaceId:'empty',action:'start',trigger:'visit',dailyVisit:true};
+  const visits=await Promise.all([call('/api/monitor',dailyVisit),call('/api/monitor',dailyVisit)]);
+  const replies=await Promise.all(visits.map(r=>r.json()));
+  assert.equal(replies.filter(r=>r.monitor?.leaseOwner===true).length,1,'concurrent tabs share one daily scan');
+  const fresh=replies.find(r=>r.monitor?.leaseOwner===true).monitor.scanJob;
+  assert.equal(fresh.checkpoint,'planning');
+  assert.equal(fresh.scanMode,'full');
+  const jobs=async()=>(await sql([{sql:"SELECT id,request_key,checkpoint FROM monitor_scan_jobs WHERE space_id='empty' AND id<>'old-empty' ORDER BY rowid"}]))[0].results;
+  assert.equal((await jobs()).length,1);
+  assert.match((await jobs())[0].request_key,/^monitor:empty:visit:day:\d{4}-\d{2}-\d{2}$/);
+  const now=new Date().toISOString();
+  const checkpoint='deep_reviewing';
+  await sql([
+   {sql:"UPDATE monitor_scan_jobs SET status='error',checkpoint='retry_pending',completed_at=?,next_retry_at=?,work_queue_json=json_set(work_queue_json,'$.resumeCheckpoint',?) WHERE id=?",
+    values:[now,new Date(Date.parse(now)+60_000).toISOString(),checkpoint,fresh.id]},
+   {sql:"UPDATE monitor_runs SET status='error',active_job_id=NULL,lock_token=NULL,lock_expires_at=NULL WHERE space_id='empty'"},
+  ]);
+  assert.equal((await(await call('/api/monitor',dailyVisit)).json()).monitor.scanJob.id,fresh.id);
+  assert.equal((await jobs()).length,1,'returning during a retry delay preserves the saved job');
+  await sql([{sql:"UPDATE monitor_scan_jobs SET next_retry_at=? WHERE id=?",values:[now,fresh.id]}]);
+  const recovered=(await(await call('/api/monitor',dailyVisit)).json()).monitor.scanJob;
+  assert.equal(recovered.resumeOfJobId,fresh.id);
+  assert.equal(recovered.checkpoint,checkpoint);
+  await sql([
+   {sql:"UPDATE monitor_scan_jobs SET status='ready',checkpoint='main_complete',completed_at=? WHERE id=?",values:[now,recovered.id]},
+   {sql:"UPDATE monitor_runs SET status='ready',last_run_at=?,next_run_at=?,active_job_id=NULL,lock_token=NULL,lock_expires_at=NULL WHERE space_id='empty'",values:[now,now]},
+  ]);
+  const afterReload=await(await call('/api/monitor',dailyVisit)).json();
+  assert.equal(afterReload.monitor.status,'ready');
+  assert.equal((await jobs()).length,2,'a completed daily scan cannot be repeated on refresh');
+  await sql([
+   insert('monitored_papers',{id:'daily-backlog',space_id:'empty',canonical_id:'doi:daily-backlog',title:'Optical quantum storage',url:'https://example.org/backlog',horizon:'days'}),
+   insert('paper_insights',{paper_id:'daily-backlog',space_id:'empty',abstract_text:'Verifiable optical quantum storage. '.repeat(6),analysis_source:'metadata'}),
+  ]);
+  const resumed=await(await call('/api/monitor',dailyVisit)).json();
+  assert.equal(resumed.monitor.leaseOwner,true);
+  assert.equal(resumed.monitor.scanJob.scanMode,'quality_queue');
+  assert.equal(resumed.monitor.scanJob.checkpoint,'deduplicating','remaining reviews continue without retrieval');
+  assert.equal(resumed.monitor.lastRunAt,now);
  }finally{await mf.dispose()}
 });

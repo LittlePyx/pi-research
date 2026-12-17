@@ -23,17 +23,48 @@ test('task briefs retain independent immutable evidence, retry safely and isolat
   const migration=await readFile(new URL('../drizzle/0070_task_brief_snapshots.sql',import.meta.url),'utf8');await sql(migration.split('--> statement-breakpoint').map(sql=>({sql})));
   await sql([insert('research_spaces',{id:'s',owner_user_id:'anonymous:task-brief-fixture-owner',name:'Fixture',member_name:'Fixture'}),insert('research_spaces',{id:'other',owner_user_id:'anonymous:other-owner',name:'Other',member_name:'Other'}),...['old','new'].map((id,i)=>insert('monitor_scan_jobs',{id,space_id:'s',started_at:`2026-10-13 0${i+1}:00:00`,work_queue_json:JSON.stringify({frozenQueryPlan:{queries:{days:['recent coding'],months:['source assumptions'],years:['foundations']},problemQueries:{problemId:'problem-frozen'}}})})),insert('monitored_papers',{id:'p',space_id:'s',canonical_id:candidate.canonicalId,title:candidate.title,authors:'Fixture',venue:'Fixture',url:candidate.url,horizon:'years'}),insert('paper_insights',{paper_id:'p',space_id:'s',abstract_text:candidate.abstractText,llm_recommended:1,analysis_source:'deepseek'}),insert('paper_reading_progress',{id:'note',space_id:'s',paper_id:'p',status:'reading',note:'User note stays untouched'})]);
   assert.equal((await call('/capture',input)).status,200);
+  await sql([{sql:"INSERT INTO paper_thumbnails(paper_key,state,metadata_json,image) VALUES('doi:10.fixture/p','ready',?,X'01')",
+   values:[JSON.stringify({label:'1',caption:'System diagram',sourceUrl:'https://example.test/p#fig1'})]}]);
   const original=await get('jobId=old&evidence=1');assert.equal(original.job.id,'old');assert.equal(original.scope.problemId,'problem-frozen');assert.deepEqual(original.plan.years,['foundations']);assert.equal(original.records[0].abstractHash,createHash('sha256').update(candidate.abstractText).digest('hex'));
   await call('/capture',input);assert.equal((await sql([{sql:'SELECT COUNT(*) n FROM monitor_task_briefs'}]))[0].results[0].n,1,'repeated capture is idempotent');
   await sql([{sql:"UPDATE paper_insights SET abstract_text='Later source text',llm_recommended=0 WHERE paper_id='p'"}]);
   const unchanged=await get('snapshotId='+original.snapshotId+'&evidence=1');assert.equal(unchanged.records[0].abstractText,candidate.abstractText);assert.equal(unchanged.records[0].review.contributionEn,'Original finding');assert.equal(unchanged.currentStates[0].recommended,false);
   const zero={...input,jobId:'new',summary:{...summary,overviewEn:'No recommendation this run',signalsZh:[],signalsEn:[],readingPlanZh:[],readingPlanEn:[],metrics:{scanned:3,reviewed:1,recommended:0}},reviews:[{...review,recommended:false,verificationStatus:'degraded',screeningReason:'Evidence did not support the draft'}],selected:[]};await call('/capture',zero);
+  const archive=async id=>{
+   const response=await call('/api/task-brief?spaceId=s&archive=1'+(id?'&editionId='+id:''));
+   assert.equal(response.status,200,await response.clone().text());return response.json();
+  };
+  await sql([{sql:"UPDATE monitor_scan_jobs SET status='ready',completed_at='2026-10-13 01:30:00' WHERE id='old'"}]);
+  assert.equal((await archive()).brief.snapshotId,original.snapshotId,'an unfinished scan cannot replace the published issue');
+  await sql([{sql:"UPDATE monitor_scan_jobs SET status='ready',completed_at='2026-10-13 02:30:00' WHERE id='new'"}]);
+  const latest=await archive();
+  assert.equal(latest.brief.job.id,'new');
+  assert.deepEqual(latest.archive.changes,{added:0,removed:1});
+  const earlier=await archive(original.snapshotId);
+  assert.equal(earlier.brief.records[0].selected,true,'changed reading eligibility never removes a published paper');
+  assert.equal(earlier.brief.covers.p.url,'/api/library-thumbnail?spaceId=s&paperId=p');
+  assert.equal(earlier.brief.covers.p.caption,'System diagram');
+  assert.deepEqual(latest.brief.covers,{});
+  assert.equal(earlier.brief.records[0].review.whyReadEn,'Original rationale');
+  assert.equal(earlier.archive.editions.length,2,'same-day issues remain independent');
   assert.equal((await get('')).job.id,'new');assert.equal((await get('')).summary.metrics.recommended,0);assert.equal((await get('')).records[0].selected,false);
   assert.equal((await get('paperId=p&evidence=1')).job.id,'old','a saved recommendation links to the task that actually selected it, not the latest zero-selection run');
   assert.equal((await get('paperId=p&evidence=1')).records[0].abstractText,candidate.abstractText);
   assert.equal(await get('paperId=missing&evidence=1'),null,'a paper from another or absent snapshot is never substituted');
   await call('/capture',{...input,summary:{...summary,overviewEn:'Older task revised later'}});assert.equal((await get('')).job.id,'new','late old-task capture cannot replace the newer task');assert.equal((await get('snapshotId='+original.snapshotId+'&evidence=1')).summary.overviewEn,summary.overviewEn);
-  const failed=await call('/capture',{...zero,summary:{...zero.summary,overviewEn:'Must roll back'},before:[{sql:"INSERT INTO research_spaces(id,owner_user_id,name,member_name) VALUES('s','duplicate','duplicate','duplicate')"}]});assert.equal(failed.status,500);assert.equal((await get('')).summary.overviewEn,'No recommendation this run');
+  assert.equal((await archive(original.snapshotId)).brief.summary.overviewEn,summary.overviewEn,'later enhancement cannot edit a published issue');
+  await sql([
+   insert('monitor_scan_jobs',{id:'interrupted',space_id:'s',status:'error',trigger_source:'visit'}),
+   insert('monitor_scan_jobs',{id:'resumed',space_id:'s',status:'ready',trigger_source:'visit',resume_of_job_id:'interrupted',started_at:'2026-10-13 03:00:00',completed_at:'2026-10-13 03:30:00'}),
+   insert('monitor_scan_jobs',{id:'queue',space_id:'s',status:'ready',trigger_source:'visit',started_at:'2026-10-13 04:00:00',completed_at:'2026-10-13 04:30:00',work_queue_json:JSON.stringify({scanMode:'quality_queue'})}),
+  ]);
+  await call('/capture',{...input,jobId:'resumed'});
+  await call('/capture',{...input,jobId:'queue'});
+  const resumedEdition=await archive();
+  assert.equal(resumedEdition.brief.job.id,'resumed','a recovered source scan publishes its own issue');
+  assert.equal(resumedEdition.archive.editions.length,3,'a review-only pass does not replace the newly published issue');
+  assert.equal((await archive(original.snapshotId)).brief.records[0].selected,true);
+  const failed=await call('/capture',{...zero,summary:{...zero.summary,overviewEn:'Must roll back'},before:[{sql:"INSERT INTO research_spaces(id,owner_user_id,name,member_name) VALUES('s','duplicate','duplicate','duplicate')"}]});assert.equal(failed.status,500);assert.equal((await get('jobId=new')).summary.overviewEn,'No recommendation this run');
   assert.equal((await call('/api/task-brief?spaceId=other')).status,404);assert.equal((await call('/api/task-brief?spaceId=s',null,'other-owner-000000000000')).status,404);
   assert.equal((await get('')).records[0].abstractText,'','overview endpoint does not load full evidence by default');
   assert.equal((await sql([{sql:"SELECT note,status FROM paper_reading_progress WHERE paper_id='p'"}]))[0].results[0].note,'User note stays untouched');

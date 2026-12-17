@@ -41,9 +41,28 @@ test('dimension navigation stays inside its pinned comparison and survives readi
 test('workspace links preserve paper identity, route subpage, scope and return destination', () => {
   const location = {view:'paper-detail', id:'paper-1', space:'space-1', from:'thread-detail', track:'route-2', tab:'evidence'};
   assert.deepEqual(readWorkspaceLocation(workspaceHash(location)), {...location, graph:undefined, step:undefined, path:undefined});
-  assert.equal(readWorkspaceLocation('#thread/route-2/agenda').tab, 'agenda');
+  assert.equal(readWorkspaceLocation('#thread/route-2/agenda').tab, 'problem');
   assert.equal(readWorkspaceLocation('#workbook/route-2?from=learn').from, 'learn');
   assert.equal(readWorkspaceLocation('#threads?graph=paper-1').graph, 'paper-1');
+});
+
+test('legacy route links keep their intent and filters inside the two-panel workbench',()=>{
+  const base='#thread/route-2/';
+  const materials='?space=s&materialQuery=erasure&materialGroup=pending&materialPage=2&materialPaper=paper-1&materialSearch=1';
+  const legacy=readWorkspaceLocation(base+'start'+materials);
+  assert.equal(legacy.tab,'evidence');
+  assert.deepEqual(readWorkspaceLocation(workspaceHash(legacy)),legacy);
+  assert.equal(readWorkspaceLocation(base+'assessment?space=s').tab,'problem');
+  assert.equal(readWorkspaceLocation(base+'gaps?space=s').materialSearch,true);
+  const oldTasks=base+'agenda'+materials;
+  const tasks=readWorkspaceLocation(oldTasks);
+  assert.equal(tasks.routeFocus,'tasks');
+  assert.equal(readWorkspaceLocation(workspaceHash(tasks)).materialSearch,true);
+  const learn={view:'learn',track:'route-2',from:'thread-detail',space:'s'};
+  for(const returnTo of [oldTasks,workspaceHash(tasks),workspaceHash({...tasks,routeFocus:'reading'})]){
+    assert.equal(readWorkspaceLocation(workspaceHash({...learn,returnTo})).returnTo,returnTo);
+    assert.equal(readWorkspaceLocation(workspaceHash({...learn,track:'route-3',returnTo})).returnTo,undefined);
+  }
 });
 
 test('a research question remains attached to internal reading and the original task survives comparison refresh',()=>{
@@ -70,7 +89,7 @@ test('invalid detail identities and unknown destinations fail closed', () => {
     assert.deepEqual(readWorkspaceLocation(hash), {view:'today'});
   }
   const location = readWorkspaceLocation('#thread/route-2/invented?from=paper-detail&space=%3Cscript%3E');
-  assert.equal(location.tab, 'start'); assert.equal(location.from, undefined); assert.equal(location.space, undefined);
+  assert.equal(location.tab, 'evidence'); assert.equal(location.from, undefined); assert.equal(location.space, undefined);
 });
 
 test('section navigation reveals nested notes, focuses content and respects reduced motion', () => {

@@ -7,21 +7,26 @@ import React from 'react';
 import ts from 'typescript';
 
 const require=createRequire(import.meta.url);
-const code=ts.transpileModule(readFileSync(new URL('../app/components/research-entry.tsx',import.meta.url),'utf8'),{
+const compile=name=>ts.transpileModule(readFileSync(new URL('../app/components/'+name+'.tsx',import.meta.url),'utf8'),{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
 }).outputText;
+const code=compile('research-entry'), bulletin={};
+const mathText={MathText:({children})=>children};
+const readingTools={};
+new Function('require','exports',compile('bulletin-reading-tools'))(name=>name==='./interface-icon'?{InterfaceIcon:()=>null}:require(name),readingTools);
+new Function('require','exports',compile('research-bulletin'))(name=>name==='./math-text'?mathText:name==='./bulletin-reading-tools'?readingTools:name.endsWith('.css')?{}:require(name),bulletin);
 function render(result,resume,excludedReadingIds=[],demo=true,mode="reading",fallbackPapers=[],extra={}){
  let stateIndex=0;
  const mod={exports:{}};
  const hookReact={...React,useState:initial=>[stateIndex++===0?result:initial,()=>{}],useEffect:()=>{},useRef:value=>({current:value})};
- new Function('require','exports',code)(name=>name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./digest-overview'?{DigestOverview:()=>null}:name==='./task-brief-evidence'?{TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hookReact:name==='./paper-figure'?{PaperFigure:()=>null}:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?{MathText:({children})=>children}:name.endsWith('.css')?{}:name.includes('workspace-request')?{workspaceFetch:()=>{throw Error('Rendering must not fetch')}}:require(name),mod.exports);
+ new Function('require','exports',code)(name=>name==='next/image'?{default:()=>null}:name==='../../lib/editorial-paper-figure'?require('../lib/editorial-paper-figure.ts'):name==='../../lib/quantum-experiment-preview.mjs'?require('../lib/quantum-experiment-preview.mjs'):name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./digest-overview'?{DigestOverview:()=>null}:name==='./task-brief-evidence'?{TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hookReact:name==='./paper-figure'?{PaperFigure:()=>null}:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?mathText:name==='./research-bulletin'?bulletin:name.endsWith('.css')?{}:name.includes('workspace-request')?{workspaceFetch:()=>{throw Error('Rendering must not fetch')}}:require(name),mod.exports);
  return renderToStaticMarkup(React.createElement(mod.exports.ResearchEntry,{mode,fallbackPapers,spaceId:'test',locale:'en',demo,refreshKey:'',scanStatus:'',blocked:'',resume,excludedReadingIds,onRead:()=>{},onDiscover:()=>{},onRoute:()=>{},onSaved:()=>{},onReadingList:()=>{},onProgress:()=>{},...extra}));
 }
 const paper=id=>({id,title:id,whyEn:'Saved reason',focusEn:'Saved focus',checkEn:'Saved check'});
 const goal={id:'g',trackId:'t',question:'Current question',status:'active',monitoringStatus:'active'};
 test('home shows discovered reading even before a research question is supplied',()=>{
  const html=render({goal:null,papers:[]},null,[],false,'home',[paper('Discovered paper')]);
- assert.match(html,/Discovered paper/);assert.match(html,/Add a research question/);assert.match(html,/Read &amp; take notes/);assert.doesNotMatch(html,/<form/);
+ assert.match(html,/<h3><button type="button">[^<]*Discovered paper<\/button><\/h3>/);assert.match(html,/Add a research question/);assert.doesNotMatch(html,/<form|Read &amp; take notes/);
  const resumed=render({goal:null,papers:[]},{id:'resume',title:'Saved reading',readingNote:'Original note'},[],false,'home');
  assert.equal(resumed.split('Saved reading').length-1,1);assert.match(resumed,/Original note/);
  assert.doesNotMatch(render({goal:null,papers:[]},null,[],false,'home'),/<form/);
@@ -61,9 +66,10 @@ test('Live linked readings replace the waiting receipt without claiming new sear
  assert.doesNotMatch(inactive,/Related readings are available/);
 });
 
-test('home gives up to six readings equal weight without an oversized lead',()=>{
+test('home gives the first three linked papers a shared lead and retains additional reading',()=>{
  const html=render({goal,papers:[paper('First'),paper('Second'),paper('Third'),paper('Fourth'),paper('Fifth')]},null,[],false,'home',[paper('Unrelated')]);
- assert.match(html,/Fifth/);assert.match(html,/pi-digest-grid/);assert.doesNotMatch(html,/pi-reading-poster|Up next|Unrelated|Discovery record/);
+ assert.match(html,/data-edition="topic"/);assert.match(html,/data-count="3"/);
+ assert.match(html,/More recommendations[\s\S]*More in this edition[\s\S]*Fifth/);assert.doesNotMatch(html,/pi-reading-poster|Up next|Unrelated|Discovery record/);
  assert.equal(html.split('First').length-1,1);
  const resumed=render({goal,papers:[paper('First'),paper('Second')]},{id:'First',title:'First',readingNote:'User note'},[],false,'home');
  assert.equal(resumed.split('First').length-1,1);assert.match(resumed,/User note/);assert.match(resumed,/Continue reading:/);
@@ -71,24 +77,28 @@ test('home gives up to six readings equal weight without an oversized lead',()=>
 test('digest includes publication metadata and retains a useful empty edition',()=>{
  const extra={bibliography:[{id:'Paper',venue:'Verified Journal',authors:'Actual Author',publishedAt:'2024-01-01'}]};
  const selected=render({goal,papers:[paper('Paper')]},null,[],false,'home',[],extra);
- assert.match(selected,/Verified Journal · 2024/);assert.match(selected,/Actual Author/);assert.match(selected,/Discovery leads/);
+ assert.match(selected,/Verified Journal · <time dateTime="2024">2024<\/time>/);assert.match(selected,/Actual Author/);assert.doesNotMatch(selected,/Discovery leads/);
  const empty=render({goal:null,papers:[]},null,[],false,'home',[],extra);
  assert.match(empty,/pi-research-digest/);assert.doesNotMatch(empty,/<form/);assert.match(empty,/No published reading/);
 });
 
-test('every home paper explains relevance, a reading action and limits with a task-bound evidence entry',()=>{
+test('home papers show saved relevance, reading guidance and task-bound evidence when available',()=>{
  const records=[{paperId:'A',selected:true,title:'A',review:{whyReadEn:'Relevant to the actual question',readingFocusEn:'Check the channel assumptions',contributionEn:'A saved result',limitationsEn:'Abstract does not establish a common scale'}}];
  const taskBrief={snapshotId:'frozen',summary:{briefDate:'2026-10-16'},records,scope:{problemId:'g'},currentStates:[{paperId:'A',recommended:true,readingStatus:'unread',feedback:null}]};
  const html=render({goal,papers:[]},null,[],false,'home',[],{taskBrief});
- assert.match(html,/Why read/);assert.match(html,/Relevant to the actual question/);assert.match(html,/Start with/);assert.match(html,/Check the channel assumptions/);assert.match(html,/A saved result/);assert.match(html,/Abstract does not establish a common scale/);assert.match(html,/View abstract evidence/);
- assert.match(html,/<details class="pi-digest-boundaries"><summary>/);
+ assert.match(html,/Why read/);assert.match(html,/Relevant to the actual question/);assert.match(html,/Start with/);assert.match(html,/Check the channel assumptions/);assert.match(html,/A saved result/);assert.match(html,/Abstract does not establish a common scale/);
+ assert.match(html,/<button class="pi-bulletin-evidence"[^>]+aria-expanded="false">Abstract evidence<\/button>/);
+ assert.doesNotMatch(html,/View abstract evidence|pi-bulletin-actions/);
+ assert.match(html,/<div class="pi-bulletin-reading-tools"><button class="pi-bulletin-guide-toggle"/);
  const fallback=render({goal:null,papers:[]},null,[],false,'home',[{...paper('Legacy'),whyEn:'',focusEn:''}]);
- assert.match(fallback,/No saved reading rationale/);assert.doesNotMatch(fallback,/View abstract evidence/,'no snapshot means no invented citation');
+ assert.doesNotMatch(fallback,/Why read|No saved reading rationale/);
+ assert.match(fallback,/Saved check/);
+ assert.doesNotMatch(fallback,/>Abstract evidence</,'no snapshot means no invented citation');
 });
 
 test('without a question the field brief keeps multiple readings and a compact continuation, not an empty form',()=>{
  const html=render({goal:null,papers:[]},{id:'resume',title:'Earlier reading',readingNote:'User note'},[],false,'home',[paper('Field recommendation'),paper('Next field reading')],{fieldDescription:'Finite blocklength coding',homeBrief:React.createElement('p',null,'Empty placeholder')});
- assert.match(html,/YOUR RESEARCH FIELD/);assert.match(html,/Finite blocklength coding/);assert.match(html,/pi-digest-grid/);assert.match(html,/Field recommendation/);assert.match(html,/Next field reading/);assert.match(html,/Continue reading: /);
+ assert.match(html,/Field picks/);assert.match(html,/data-edition="independent"/);assert.match(html,/Finite blocklength coding/);assert.match(html,/Field recommendation/);assert.match(html,/Next field reading/);assert.match(html,/Continue reading: /);
  assert.doesNotMatch(html,/<form|Empty placeholder/);assert.equal(html.split('Field recommendation').length-1,1);
 });
 
@@ -105,37 +115,28 @@ test('question mode never borrows unrelated field recommendations to fill a miss
  assert.doesNotMatch(html,/Unrelated field paper|FIELD BRIEF/);
 });
 
-test('discovery leads retain provenance and status without becoming recommendations',()=>{
+test('Today keeps candidates with provenance out of recommended reading',()=>{
  const source={key:'crossref',labelZh:'Crossref',labelEn:'Crossref'};
- const extra={searchPapers:[{id:'candidate',title:'Search candidate',qualityStage:'queued',discoveredAt:'2026-10-01',discoverySources:[source]}, {id:'rejected',title:'Reviewed lead',qualityStage:'reviewed',screeningReason:'Different assumptions',discoverySources:[source]}, {id:'hidden',title:'Hidden feedback',qualityStage:'queued',discoverySources:[source]}]};
- const html=render({goal,papers:[paper('Selected')]},null,['hidden'],false,'home',[],extra);
- assert.match(html,/Search candidate/);assert.match(html,/Awaiting review/);assert.match(html,/Crossref · Found 2026-10-01/);assert.match(html,/Different assumptions/);assert.match(html,/Reviewed · not selected/);assert.doesNotMatch(html,/Hidden feedback/);
- assert.ok(html.indexOf('Search candidate')>html.indexOf('Discovery leads'));
- assert.match(html,/not necessarily new this run or recommended for this question/);
+ const searchPapers=[{id:'candidate',title:'Search candidate',qualityStage:'queued',discoverySources:[source]},
+  {id:'reviewed',title:'Reviewed lead',qualityStage:'reviewed',screeningReason:'Different assumptions'}];
+ const html=render({goal,papers:[paper('Selected')]},null,[],false,'home',[],{searchPapers});
+ assert.match(html,/Selected/);
+ assert.doesNotMatch(html,/Search candidate|Reviewed lead|Discovery leads/);
 });
 
-test('returning readers can resume before the brief without duplicate titles or notes',()=>{
+test('returning readers can resume just below the cover without duplicate titles or notes',()=>{
  const html=render({goal,papers:[paper('Reading now'),paper('Next reading')]},{id:'Reading now',title:'Reading now',readingNote:'Saved note'},[],false,'home');
- assert.ok(html.indexOf('pi-field-resume')<html.indexOf('pi-research-digest'));
+ assert.ok(html.indexOf('pi-field-resume')>html.indexOf('pi-bulletin-grid'));
  assert.equal(html.split('Reading now').length-1,1);
  assert.equal(html.split('Saved note').length-1,1);
  assert.match(html,/Next reading/);
 });
 
-test('unselected leads are closed by default while preserving sources and honest review status',()=>{
- const html=render({goal,papers:[paper('Selected')]},null,[],false,'home',[],{searchPapers:[{id:'candidate',title:'Candidate lead',qualityStage:'queued',discoveredAt:'2026-10-01',discoverySources:[{key:'crossref',labelEn:'Crossref',labelZh:'Crossref'}]}]});
- const summary=html.match(/<details class="pi-digest-leads"([^>]*)><summary>([\s\S]*?)<\/summary>/);
- assert.ok(summary);
- assert.doesNotMatch(summary[1],/\bopen\b/);
- assert.match(summary[2],/Discovery leads/);
- assert.match(summary[2],/1/);
- assert.match(html,/Candidate lead|Awaiting review/);
-});
-
 test('an empty home offers a concrete next action and waiting never starts another scan',()=>{
  const fresh=render({goal:null,papers:[]},null,[],false,'home');
  assert.match(fresh,/pi-home-next-action/);
- assert.match(fresh,/Define a research question/);
+ assert.match(fresh,/Browse paper library/);
+ assert.match(fresh,/Add a research question/);
  const saved=render({goal,papers:[]},null,[],false,'home');
  assert.match(saved,/Find related papers/);
  const waiting=render({goal,papers:[]},null,[],false,'home',[],{scanStatus:'Reviewing candidates',blocked:'Scan already running'});

@@ -48,7 +48,7 @@ test("citation exploration links directly to the route plan", async () => {
   const client=await readNetworkClient();
   assert.doesNotMatch(client,/function ReadingOrderWorkbench/);
   assert.match(client,/activeLearningState\.path\?\.steps\.find/);
-  assert.match(client,/onAgenda=\{\(\)=>openThread\(routeBrowseTrack,"agenda"\)\}/);
+  assert.match(client,/onAgenda=\{\(\)=>openThread\(routeBrowseTrack,"problem","tasks"\)\}/);
   assert.doesNotMatch(client,/<PaperNetworkGraph[^>]*mode="path"/);
   assert.doesNotMatch(client,/const needsLearningPath = .*paperNetworkMode/);
 });

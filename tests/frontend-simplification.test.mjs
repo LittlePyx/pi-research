@@ -10,13 +10,11 @@ const mapModelUrl = new URL("../lib/research-map.ts", import.meta.url);
 test("primary pages use progressive disclosure instead of repeating internal process detail", async () => {
   const [app, css] = await Promise.all([readFile(appUrl, "utf8"), readFile(cssUrl, "utf8")]);
   const routeCards = app.slice(app.indexOf('<section className="v2-route-groups">'), app.indexOf('<RouteReferenceViews key='));
-  const decisionPanel = app.slice(app.indexOf("function ResearchLeadDecisionPanel"), app.indexOf("function routeManagementNeedsAttention"));
 
   assert.doesNotMatch(app, /<section className="v2-library-overview"/);
   assert.match(app, /SHOW_INTERNAL_QUALITY_UI && monitor\?\.queryPlan/);
   assert.match(app, /<QualityReviewStatus monitor=\{monitor\}/);
   assert.doesNotMatch(routeCards, /RoutePipelineFunnel|RouteLearningNote|v2-route-review-policy|<label><span>\{locale === "zh" \? "定位"/);
-  assert.doesNotMatch(decisionPanel, /v2-research-decision-funnel|证据发生了什么变化/);
   assert.doesNotMatch(app, /<details className="v2-learning-guidance">/);
   assert.match(app, /<LearningStageWorkspace /);
   assert.match(app, /learningEvidenceLabel/);
@@ -27,14 +25,13 @@ test("primary pages use progressive disclosure instead of repeating internal pro
 
 test("route workspace keeps one decision surface and moves supporting context behind calm navigation", async () => {
   const [app, css] = await Promise.all([readFile(appUrl, "utf8"), readFile(cssUrl, "utf8")]);
-  const decisionPanel = app.slice(app.indexOf("function ResearchLeadDecisionPanel"), app.indexOf("function routeManagementNeedsAttention"));
   const workspace = app.slice(app.indexOf('{(view === "thread-detail"'), app.indexOf('{(view === "learn"'));
 
-  assert.match(decisionPanel, /v2-research-decision-focus/);
-  assert.match(decisionPanel, /v2-research-uncertainty/);
-  assert.match(decisionPanel, /v2-research-decision-next/);
-  assert.doesNotMatch(decisionPanel, /v2-research-decision-grid/);
-  assert.match(workspace, /<details className="v2-route-summary">/);
+  assert.doesNotMatch(workspace, /ResearchLeadDecisionPanel|v2-route-agenda-panel/);
+  assert.equal(workspace.match(/<RouteStart /g)?.length,1);
+  assert.match(workspace, /\(\["evidence","problem"\] as const\)\.map/);
+  assert.match(workspace, /<header className="v2-route-workspace-head">[\s\S]*?pi-route-scope/);
+  assert.doesNotMatch(workspace, /v2-route-summary/);
   assert.match(workspace, /<nav className="v2-route-workspace-tabs pi-route-navigation"/);
   assert.doesNotMatch(workspace, /String\(tabIndex \+ 1\)/);
   assert.match(app, /useState\(Boolean\(proposed \|\| track\.monitoringStatus === "paused"\)\)/);
@@ -47,25 +44,30 @@ test("route overview cards show one summary and one state-aware action", async (
   const routeCards = await readFile(new URL("../app/components/research-leads.tsx", import.meta.url), "utf8");
   assert.match(routeOverview, /ResearchLeads tracks=/);
   assert.match(routeCards, /routeMaterialState/);
-  assert.match(routeCards, /papers\.length/);
+  assert.match(routeCards, /material\.paperIds\.length/);
   assert.match(routeCards, /aria-label=\{`\$\{zh \? "进入研究："/);
-  assert.match(routeCards, /onOpen\(track\)/);
+  assert.equal(routeCards.match(/onOpen\(track\)/g)?.length,1);
   assert.doesNotMatch(routeCards, /onLearn\(track\)/);
   assert.doesNotMatch(routeCards, /intelligence\.assessment|heatLevel|<dl>/);
   assert.doesNotMatch(routeOverview, /<section className="v2-route-explorer-entry">/);
 });
 
-test("Today leads with selected reading while scan detail and secondary lists stay expandable", async () => {
-  const app = await readFile(appUrl, "utf8");
+test("Today groups recommended reading and keeps scan records expandable", async () => {
+  const [app, entry] = await Promise.all([readFile(appUrl, "utf8"), readFile(new URL("../app/components/research-entry.tsx", import.meta.url), "utf8")]);
   const today = app.slice(app.indexOf('{view === "today"'), app.indexOf('{(view === "threads"'));
   const scanDetails = today.slice(today.indexOf('<details className="v2-scan-details">'), today.indexOf('</details>', today.indexOf('<details className="v2-scan-details">')));
 
   assert.doesNotMatch(today, /v2-today-briefing|v2-daily-brief-metrics/);
-  assert.match(today, /v2-daily-paper-queue/);
+  assert.match(today, /pi-today-legacy-brief/);
   assert.match(today, /v2-monitor-run-funnel/);
   assert.match(scanDetails, /v2-monitor-run-funnel[\s\S]*v2-horizon-strip[\s\S]*v2-source-profile/);
   assert.match(today, /<details className="v2-route-changes v2-route-changes-compact">/);
-  assert.match(today, /<section className="v2-today-more pi-unread-recommendations">/);
+  assert.match(today, /<ResearchEntry unreadRecommendations=\{unreadRecommendations\}/);
+  assert.doesNotMatch(today, /today-more-reading|pi-today-reading-tools/);
+  assert.match(today, /discoveryBrief&&<TaskBriefEvidence/);
+  assert.match(entry, /<section id="today-recommendations"[\s\S]*?<section id="today-issue-reading"[\s\S]*?\{unreadRecommendations\}/);
+  assert.match(today, /!hasPublishedTodayBrief&&monitor\?\.dailyBrief&&remainingBrief.length>0/);
+  assert.doesNotMatch(entry, /pi-digest-leads|pi-digest-footer/);
 });
 
 test("library and paper detail keep reading primary while management and audit stay on demand", async () => {
@@ -80,19 +82,22 @@ test("library and paper detail keep reading primary while management and audit s
 
   assert.match(library, /<LibraryExport /);
   assert.match(app, /<PrimaryLibrary/);
-  assert.match(await readFile(new URL("../app/components/library-export.tsx",import.meta.url),"utf8"), /<details className="v2-library-export">/);
+  assert.match(await readFile(new URL("../app/components/library-export.tsx",import.meta.url),"utf8"), /<details className="v2-library-export"(?=[\s>])/);
   assert.match(library, /className="pi-library-manage-button" aria-expanded=\{managing\} aria-controls=\{managementId\}/);
   assert.match(library, /className="pi-library-management" id=\{managementId\} hidden=\{!managing\}/);
   assert.match(toolbar, /PaperPanelNavigation[\s\S]*v2-paper-primary-actions/);
-  assert.match(toolbar, /<details className="v2-paper-more-actions">/);
+  assert.match(toolbar, /<details className="v2-paper-more-actions"(?=[\s>])/);
   assert.doesNotMatch(paperHead, /askAboutMonitorPaper/);
-  assert.match(paperDetail, /pi-reading-brief[\s\S]*完整阅读说明[\s\S]*pi-reading-source-note[\s\S]*PaperReadingContent/);
+  assert.match(paperDetail, /论文速览[\s\S]*pi-reading-brief[\s\S]*阅读要点[\s\S]*适用边界[\s\S]*PaperReadingContent/);
+  assert.doesNotMatch(paperDetail, /pi-reading-source-note|v2-paper-analysis|为什么值得读/);
+  assert.match(paperDetail, /paperPanel==="record"[\s\S]*推荐依据[\s\S]*PaperEvidenceCitation/);
   assert.doesNotMatch(paperDetail, /<h2>\{isRecommendationQualityStage/);
   assert.match(paperDetail, /<PaperPanelNavigation/);
-  for(const panel of ['reading','notes','record'])assert.ok(paperDetail.includes(`hidden={paperPanel!=="${panel}"}`));
-  assert.match(paperDetail, /与路线的关联[\s\S]*<RouteImpactNote paper=\{selectedMonitorPaper\}/);
+  for(const panel of ['reading','notes'])assert.ok(paperDetail.includes(`hidden={paperPanel!=="${panel}"}`));
+  assert.match(paperDetail, /paperRouteImpact\?\.impact&&<RouteImpactNote paper=\{selectedMonitorPaper\}/);
   assert.match(paperDetail, /pi-paper-reading-tools/);
-  assert.match(paperDetail, /paperPanel!=="record"[\s\S]*来源与核验[\s\S]*书目信息/);
+  assert.match(paperDetail, /paperPanel==="record"[\s\S]*pi-paper-evidence-details[\s\S]*来源与书目信息/);
+  assert.doesNotMatch(paperDetail, /v2-real-signals|来源与核验|发现与评审记录/);
   assert.doesNotMatch(paperDetail, /RouteImpactNote paper=\{selectedMonitorPaper\} locale=\{locale\} detail/);
   assert.match(css, /@media \(max-width: 760px\)[\s\S]*\.v2-paper-top \{ align-items: flex-start; flex-wrap: wrap; \}/);
 });
@@ -131,13 +136,13 @@ test("learning, demo, share, and modal copy keep product facts ahead of interfac
 test("primary product copy states research content, status, and actions without interface narration", async () => {
   const app = await readFile(appUrl, "utf8");
 
-  assert.match(app, /home:"今日"/);
-  assert.match(app, /home:"Today"/);
+  assert.match(app, /home:"今日快报"/);
+  assert.match(app, /home:"Today’s brief"/);
   assert.match(app, /"论文扫描" : "Paper scan"/);
-  assert.match(app, /"部分路线待补充" : "Some routes need evidence"/);
-  assert.match(app, /"补充检索" : "Find more papers"/);
+  assert.doesNotMatch(app, /"部分路线待补充" : "Some routes need evidence"/);
+  assert.match(app, /"查找更多论文" : "Find more papers"/);
   assert.doesNotMatch(app, /待收录与待核对材料/);
-  assert.match(app, /"研究计划" : "Research plan"/);
+  assert.match(app, /"后续研究":"Follow-up work"/);
   assert.match(app, /"研究记忆" : "Research memory"/);
   assert.doesNotMatch(app, /今天先处理什么|为什么今天没有推荐|三个时间窗，持续向前挖掘/);
   assert.doesNotMatch(app, /看清当前研究到哪里|部分路线处于诚实降级状态|缺什么，就继续找什么/);

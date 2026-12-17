@@ -21,14 +21,27 @@ function harness(entry='hook',props={scope:'a',url:'/api/preference-signals?spac
  function load(file){
   if(modules.has(file))return modules.get(file);const mod={exports:{}};modules.set(file,mod.exports);
   const code=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-  new Function('require','exports','setTimeout','clearTimeout',code)(name=>name==='react'?hooks:name.includes('workspace-request')?{workspaceFetch:(url,options)=>new Promise((resolve,reject)=>requests.push({url,options,reject,resolve:(body,status=200)=>resolve({ok:status<400,status,json:async()=>body})}))}:name==='./math-text'?{MathText:({children})=>children}:files[name]?load(files[name]):require(name),mod.exports,timer,id=>timers.delete(id));return mod.exports;
+  new Function('require','exports','setTimeout','clearTimeout',code)(name=>name==='react'?hooks:name.includes('workspace-request')?{workspaceFetch:(url,options)=>new Promise((resolve,reject)=>requests.push({url,options,reject,resolve:(body,status=200,headers)=>resolve({ok:status<400,status,headers,json:async()=>body})}))}:name==='./math-text'?{MathText:({children})=>children}:name==='../../lib/math-text'?{plainMathText:value=>value}:files[name]?load(files[name]):require(name),mod.exports,timer,id=>timers.delete(id));return mod.exports;
  }
  const decoder=load('lib/saved-memory-response.ts').preferenceResponse;
  const component=entry==='hook'?p=>load('app/components/use-saved-read.ts').useSavedRead(p.scope,p.url,decoder):entry==='notes'?load('app/components/research-memory-notebook.tsx').ResearchMemoryNotebook:entry==='resume'?load('app/components/memory-resume.tsx').MemoryResume:load('app/components/research-preferences-panel.tsx').ResearchPreferencesPanel;
  const render=()=>{let passes=0;do{if(++passes>20)throw Error('Unstable render');dirty=false;index=0;tree=component(props);for(const effect of pending.splice(0))effect()}while(dirty);return tree};
  const nodes=()=>{const found=[],visit=node=>{if(Array.isArray(node))node.forEach(visit);else if(node&&typeof node==='object'){found.push(node);visit(node.props?.children)}};visit(tree);return found};
- render();return{props,requests,render,nodes,tree:()=>tree,text:()=>JSON.stringify(tree),advance(ms){clock+=ms;for(const[id,t]of [...timers])if(t.at<=clock){timers.delete(id);t.fn()}},unmount(){mounted=false;for(const cell of cells)cell?.cleanup?.()},timerCount:()=>timers.size};
+ render();return{read:load('lib/saved-read.ts').readSavedJson,props,requests,render,nodes,tree:()=>tree,text:()=>JSON.stringify(tree),advance(ms){clock+=ms;for(const[id,t]of [...timers])if(t.at<=clock){timers.delete(id);t.fn()}},unmount(){mounted=false;for(const cell of cells)cell?.cleanup?.()},timerCount:()=>timers.size};
 }
+
+test('Today saved reads respect Retry-After and cancel an unfinished retry on navigation',async()=>{
+ const h=harness(), controller=new AbortController();
+ h.unmount();h.requests.length=0;
+ const read=h.read('/api/monitor',value=>value,controller.signal,true);
+ h.requests.shift().resolve({},503,new Headers({'Retry-After':'2'}));await settle();
+ h.advance(1999);assert.equal(h.requests.length,0);
+ h.advance(1);await settle();assert.equal(h.requests.length,1);
+ h.requests.shift().reject(new TypeError('offline'));await settle();
+ controller.abort();
+ await assert.rejects(read,{kind:'cancelled'});
+ h.advance(20000);assert.equal(h.requests.length,0);assert.equal(h.timerCount(),0);
+});
 
 test('a saved read times out even when fetch ignores cancellation, releases loading, and permits one new retry',async()=>{
  const h=harness(),first=h.requests.shift();h.advance(20001);await settle();h.render();

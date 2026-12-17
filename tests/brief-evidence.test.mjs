@@ -13,12 +13,12 @@ function harness({paperId='p7',loaded=brief,response=brief,sourceBrief=brief}={}
  let index=0;const effects=[],requests=[],changes=[];
  const hooks={...React,useState:initial=>{const slot=index++;return [slot===0?loaded:initial,value=>changes.push({slot,value})]},useRef:initial=>({current:initial}),useEffect:callback=>effects.push(callback)};
  const mod={exports:{}};
- new Function('require','exports',code)(name=>name==='react'?hooks:name.includes('workspace-request')?{workspaceFetch:async url=>{requests.push(url);return {ok:true,json:async()=>({brief:response})}}}:require(name),mod.exports);
+ new Function('require','exports',code)(name=>name==='react'?hooks:name==='./math-text'?{MathText:({children})=>children}:name==='../../lib/math-text'?{plainMathText:value=>value}:name.includes('workspace-request')?{workspaceFetch:async url=>{requests.push(url);return {ok:true,json:async()=>({brief:response})}}}:require(name),mod.exports);
  const tree=mod.exports.TaskBriefEvidence({spaceId:'s',brief:sourceBrief,locale:'en',demo:false,paperId,onRead:()=>{}});
  return {tree,html:renderToStaticMarkup(tree),requests,changes,effects};
 }
 test('opening a paper citation shows its own frozen abstract even beyond the general six-record preview',()=>{
- const h=harness();assert.match(h.html,/Original abstract 7/);assert.doesNotMatch(h.html,/Original abstract [0-6]/);assert.match(h.html,/Scope 7/);assert.match(h.html,/not full-text verification/);assert.match(h.html,/Read this paper &amp; take notes/);assert.match(h.html,/saved/);assert.match(h.html,/open=""/);
+ const h=harness();assert.match(h.html,/Original abstract 7/);assert.doesNotMatch(h.html,/Original abstract [0-6]/);assert.match(h.html,/Scope 7/);assert.match(h.html,/not full-text verification/);assert.match(h.html,/Read this paper &amp; take notes/);assert.match(h.html,/Original abstract at capture/);assert.match(h.html,/<section[^>]+aria-label="Abstract evidence: Paper 7"/);assert.doesNotMatch(h.html,/<details/);
 });
 test('a missing paper citation never falls back to another paper or claims unavailable evidence',()=>{
  const h=harness({paperId:'missing'});assert.match(h.html,/No captured abstract is available/);assert.doesNotMatch(h.html,/Original abstract|Read this paper/);

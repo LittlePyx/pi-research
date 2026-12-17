@@ -30,9 +30,9 @@ test("library keeps reading progress and exports citation-manager formats", asyn
   assert.match(library, /paper_reading_progress/);
   assert.match(library, /application\/x-bibtex/);
   assert.match(library, /application\/x-research-info-systems/);
-  assert.match(client, /v2-daily-paper-queue/);
+  assert.match(client, /pi-today-legacy-brief/);
   assert.match(client, /pi-unread-recommendations/);
-  assert.match(client, /v2-paper-analysis/);
+  assert.match(client, /pi-reading-brief/);
   assert.match(await readFile(new URL("../app/components/library-export.tsx",import.meta.url),"utf8"), /RIS \/ Zotero/);
 });
 

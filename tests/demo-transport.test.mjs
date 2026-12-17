@@ -49,7 +49,7 @@ test('mathematics demo connects the same papers across reading, route, compariso
   assert.equal(workbook.artifact.revision,1);
   const client=await readFile(new URL('../app/research-app.tsx',import.meta.url),'utf8');
   assert.doesNotMatch(client,/Pi 策展代表作|让 Pi 解释位置/);
-  assert.match(client,/示例研究简报/);
+  assert.match(client,/pi-today-legacy-brief/);
   assert.match(client,/演示样例 · 未执行扫描/);
 });
 

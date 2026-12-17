@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { priorityJournalWindow } from "../lib/research-source-plan.ts";
 
 import {
   LATEST_AUDIT_ROUTE_ORIGIN_SUBQUERY,
@@ -70,6 +71,17 @@ test("focused mode protects core route and gap plans without admitting adjacent 
   assert.ok(selected.some((item) => item.key === "research-route-track-b"));
   assert.ok(selected.some((item) => item.key === "research-route-gap-track-b"));
   assert.equal(selected.some((item) => item.explorationRole === "adjacent"), false);
+});
+
+test("a crowded plan gives every followed journal a short-window turn, including when the list length divides the window size", () => {
+  const titles=["Nature Physics","Nature Communications","Optica","PRL","Science Advances","Optica Quantum","PRX Quantum","Nature Photonics"];
+  const generic=Array.from({length:16},(_,i)=>plan(`generic-${i}`,100-i));
+  const turns=titles.map((_,round)=>{
+    const venues=priorityJournalWindow(titles,round,4);
+    const journals=venues.map(venue=>plan("priority-journal",1,{sourceKey:`crossref:journal:${venue}`}));
+    return selectPrioritizedDiscoveryPlans([...generic,...journals],"focused").find(item=>item.key==="priority-journal")?.sourceKey;
+  });
+  assert.deepEqual(turns,titles.map(title=>`crossref:journal:${title==="PRL"?"Physical Review Letters":title}`));
 });
 
 test("a prior-version control is stable, recoverable, and limited to one selected plan", () => {

@@ -111,8 +111,8 @@ test('Coverage identity matches the database source and channel grouping', () =>
 
 test('Today renders actual entries and one-scope counts without replacing activity history', () => {
   const source = readFileSync(new URL('../app/research-app.tsx', import.meta.url), 'utf8');
-  assert.match(source, /visibleBriefEntries\.map\(\(\{ paper, briefIndex \}/);
-  assert.match(source, /dailySignals\[briefIndex\]/);
+  assert.match(source, /remainingBrief\.map\(\(\{paper,briefIndex\}/);
+  assert.match(source, /dailySignals\?\.\[briefIndex\]/);
   assert.match(source, /runFunnel\.recommended \?\? "—"/);
   assert.match(source, /key=\{coverageIdentity\(source\)\}/);
   assert.doesNotMatch(source, /index === 0 && monitor\?\.dailyBrief/);

@@ -14,7 +14,6 @@ function overviewHarness(){
   {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
  new Function('require','exports',code)(name=>{
   if(name==='react')return {useEffect:effect=>effect()};
-  if(name==='./use-comparison-task')return {useComparisonTask:(_user,_space,track)=>snapshots.get(track)||{overview:null}};
   if(name==='./math-text')return {MathText:({children})=>children};
   if(name.endsWith('.css'))return {};
   if(name.startsWith('../../lib/'))return require('../lib/'+name.split('/').at(-1)+'.ts');
@@ -23,7 +22,7 @@ function overviewHarness(){
  const props={userId:'user',spaceId:'s',trackId:'r',active:true,locale:'zh',selection:{value:{question:'',papers:[]},seedQuestion(){}},
   onResume:(...args)=>calls.push(args),onCompare:(...args)=>calls.push(args)};
  function render(){
-  const tree=exports.RouteStart(props),buttons=[];
+  const tree=exports.RouteStart({...props,task:snapshots.get(props.trackId)||{overview:null}}),buttons=[];
   function walk(node){if(Array.isArray(node))node.forEach(walk);else if(node&&typeof node==='object'){if(node.type==='button')buttons.push(node);walk(node.props?.children)}}
   walk(tree);
   return {buttons,text:JSON.stringify(tree)};
@@ -36,7 +35,7 @@ test('overview has one exact continuation and isolates saved judgments and local
  const overview={spaceId:'s',trackId:'r',question:'Route question',eligibleCount:2,routeEligibleCount:2,comparisons:[item],savedJudgment:item};
  h.snapshots.set('r',{overview,continuation:item});
  let view=h.render();
- assert.match(view.text,/Keep qualified judgment/);
+ assert.doesNotMatch(view.text,/Keep qualified judgment/);
  assert.match(view.text,/Check theorem 3 assumptions/);
  assert.equal(view.buttons.length,1);
  view.buttons[0].props.onClick();assert.deepEqual(h.calls,[['exact-saved',true]]);
@@ -49,6 +48,17 @@ test('overview has one exact continuation and isolates saved judgments and local
  assert.match(view.text,/Unsaved task/);
  assert.doesNotMatch(view.text,/Check theorem 3 assumptions/);
  view.buttons[0].props.onClick();assert.deepEqual(h.calls[1],[draft]);
+});
+
+test('an empty workbench points to materials and still presents one continuation',()=>{
+ const h=overviewHarness();
+ h.props.onMaterials=()=>h.calls.push('materials');
+ h.snapshots.set('r',{overview:{spaceId:'s',trackId:'r',question:'',comparisons:[]}});
+ const view=h.render();
+ assert.equal(view.buttons.length,1);
+ assert.equal(view.buttons[0].props.children,'阅读路线材料');
+ view.buttons[0].props.onClick();
+ assert.deepEqual(h.calls,['materials']);
 });
 
 test('the route action depends on eligible sources and exact saved comparison state',()=>{

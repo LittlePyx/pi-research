@@ -1,10 +1,16 @@
+import {expectCenteredDialog} from './assert-centered-dialog.mjs';
 import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 const sample=JSON.parse(await readFile(new URL('../fixtures/library-comparison.json',import.meta.url),'utf8'));
 const question='比较反馈擦除信道和通用编码的适用条件；不跨设定直接排序。';
-const controls='http://127.0.0.1:8147';
+const controls=`http://127.0.0.1:${process.env.PI_BROWSER_TEST_CONTROL_PORT||8147}`;
 const pageErrors=new WeakMap();
 const route=page=>page.getByRole('combobox',{name:'比较所属路线',exact:true});
+async function selectLibraryRoute(page,id){
+  const picker=route(page);
+  if(!await picker.isVisible())await page.getByRole('button',{name:'比较选材',exact:true}).click();
+  await picker.selectOption(id);
+}
 const query=page=>page.getByRole('textbox',{name:'搜索标题、作者、期刊或论文介绍',exact:true});
 const choose=(page,index)=>page.getByRole('checkbox',{name:'选择比较 '+sample.sources[index].title,exact:true});
 const tray=page=>page.getByRole('complementary',{name:'已选比较论文',exact:true});
@@ -39,8 +45,7 @@ async function primaryNavigation(page,name){
 }
 async function selectFromSearch(page){
   await page.goto('/__acceptance/start');
-  await page.locator('.pi-library-comparison summary').click();
-  await route(page).selectOption('acceptance-quantum');
+  await selectLibraryRoute(page,'acceptance-quantum');
   await setQuestion(page,question);
   await page.getByRole('button',{name:/^已接受/}).click();
   await page.getByRole('combobox',{name:'资料筛选',exact:true}).selectOption('notes');
@@ -50,7 +55,10 @@ async function selectFromSearch(page){
   await page.getByRole('button',{name:'下一页',exact:true}).click();
   await choose(page,1).check();
   await expect(tray(page)).toContainText('2/3');
-  await expect(tray(page).getByRole('button',{name:/^(开始新比较|继续这次比较) →$/})).toBeEnabled();
+  await expect(async()=>{
+    await expandTask(page);
+    await expect(tray(page).getByRole('button',{name:/^(开始新比较|继续这次比较) →$/})).toBeEnabled({timeout:1000});
+  }).toPass({timeout:15000});
 }
 async function enterComparison(page){
   await selectFromSearch(page);
@@ -73,7 +81,7 @@ async function assertSearchRestored(page){
 }
 test.beforeEach(async({page,request})=>{
   const errors=[];pageErrors.set(page,errors);page.on('pageerror',error=>errors.push(error.message));
-  await request.get('http://127.0.0.1:8146/__acceptance/reset');
+  await request.get('/__acceptance/reset');
   await request.get(controls+'/scenario');
   await page.route('**/*',async routed=>{const url=new URL(routed.request().url());if(['127.0.0.1','localhost'].includes(url.hostname))await routed.continue();else await routed.abort();});
 });
@@ -116,14 +124,14 @@ test('Today distinguishes discarding a draft, keeping a question and stopping tr
   await expect(card.getByText('已取消跟踪。论文和笔记可继续阅读。')).toBeVisible();
   await expect(card.getByText(savedQuestion,{exact:true})).toHaveCount(0);
   expect(deletes).toHaveLength(1);
-  await expect(page.getByRole('heading',{name:'推荐阅读',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'今日快报',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:sample.sources[0].title,exact:true})).toBeVisible();
   await page.screenshot({path:info.outputPath('today-reading-after-stop.png')});
   await page.goto('/#today?space='+spaceId+'&panel=reading');
-  await expect(page.getByRole('heading',{name:'今日',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'今日快报',exact:true})).toBeVisible();
   await expect(input).toHaveCount(0);
   await page.reload();
-  await expect(card.getByRole('button',{name:'提出研究问题',exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'领域精选',exact:true}).getByRole('button',{name:'提出研究问题',exact:true})).toBeVisible();
   await expect(card.getByText(savedQuestion,{exact:true})).toHaveCount(0);
   expect(await note()).toBe(savedNote);
   const removed=await page.request.get('/api/research-entry?'+new URLSearchParams({spaceId,goalId:goal.id}));
@@ -132,6 +140,7 @@ test('Today distinguishes discarding a draft, keeping a question and stopping tr
 test('a library paper opens its citation network first and keeps the starting point through reading and refresh',async({page},info)=>{
   await page.goto('/__acceptance/start');
   const origin=page.locator('[data-library-paper]').filter({has:page.getByRole('heading',{name:sample.sources[0].title,exact:true})});
+  await origin.getByRole('button',{name:'管理',exact:true}).click();
   await origin.getByRole('button',{name:'在图谱中探索',exact:true}).click();
   const network=page.getByRole('region',{name:'引用网络',exact:true});
   const references=network.locator('[data-kind="reference"]'),citations=network.locator('[data-kind="citation"]');
@@ -169,6 +178,7 @@ test('a library paper opens its citation network first and keeps the starting po
 test('graph comparison preserves two papers, the question and the selected similarity after returning',async({page},info)=>{
   await page.goto('/__acceptance/start');
   const origin=page.locator('[data-library-paper]').filter({has:page.getByRole('heading',{name:sample.sources[0].title,exact:true})});
+  await origin.getByRole('button',{name:'管理',exact:true}).click();
   await origin.getByRole('button',{name:'在图谱中探索',exact:true}).click();
   const controls=page.getByRole('region',{name:'从图谱开始比较',exact:true});
   await controls.getByRole('combobox',{name:'比较所属路线'}).selectOption('acceptance-quantum');
@@ -245,7 +255,7 @@ test('exploration offers two views and old reading links go to the focused citat
   await expect(focus).toHaveValue('acceptance-route-1');
   await expect(citations).toContainText('New external reference');
   await citations.getByRole('button',{name:'研究计划 →',exact:true}).click();
-  await expect(page).toHaveURL(/#thread\/acceptance-quantum\/agenda/);
+  await expect(page).toHaveURL(/#thread\/acceptance-quantum\/problem\?.*routeFocus=tasks/);
   await page.goBack();
   await expect(citations).toBeVisible();
   await expect(focus).toHaveValue('acceptance-route-1');
@@ -365,6 +375,59 @@ test('research memory finds an older saved comparison after a new draft and retu
   await expect(record).toHaveCount(0);
   await filter.selectOption('acceptance-quantum');await expect(record).toBeVisible();
 });
+test('library reuses saved thumbnails and automatically finds covers near the viewport',async({page})=>{
+ const requests=[];
+ let savedId='',missingId='',active=0,maxActive=0;
+ await page.route(url=>url.pathname==='/api/paper-figure',async route=>{
+  const query=new URL(route.request().url()).searchParams;
+  if(!query.has('thumbnail'))return route.fulfill({json:{status:'unavailable',figure:null}});
+  const paperId=query.get('paperId');
+  requests.push(paperId);
+  maxActive=Math.max(maxActive,++active);
+  try{
+   await new Promise(resolve=>setTimeout(resolve,100));
+   const figure=paperId===missingId?{url:'/brief-demo/fitzke-star-qkd-figure-1.png',
+    label:'1',sourceUrl:'https://doi.org/10.1103/PRXQuantum.3.020341',version:'published'}:null;
+   await route.fulfill({json:{status:figure?'available':'no_figure',figure}});
+  }finally{active--}
+ });
+ await page.route(url=>url.pathname==='/api/library/search',async route=>{
+  const response=await route.fetch();
+  const data=await response.json();
+  if(data.papers?.length){
+   savedId=data.papers[0].id;
+   missingId=data.papers[1]?.id;
+   data.papers[0].thumbnail={url:'/brief-demo/thumbs/fitzke-star-qkd-figure-1.webp',label:'1',
+    sourceUrl:'https://doi.org/10.1103/PRXQuantum.3.020341',version:'published'};
+  }
+  return route.fulfill({response,json:data});
+ });
+ await page.goto('/__acceptance/start');
+ await page.goto('/#library?space=acceptance-library');
+ const rows=page.locator('[data-library-paper]');
+ const first=rows.first(),second=rows.nth(1),third=rows.nth(2);
+ const thumbnail=first.getByRole('button',{name:'查看原文图 1',exact:true});
+ await expect(thumbnail).toBeVisible();
+ await expect.poll(()=>thumbnail.locator('img').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+ const recovered=second.getByRole('button',{name:'查看原文图 1',exact:true});
+ await second.scrollIntoViewIfNeeded();
+ await expect.poll(()=>recovered.locator('img').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+ await expect(third.locator('.pi-library-thumbnail')).toHaveCount(0);
+ const title=row=>row.getByRole('heading',{level:2}).boundingBox();
+ expect((await title(first)).x).toBeCloseTo((await title(third)).x);
+ expect(requests).toContain(missingId);
+ expect(requests).not.toContain(savedId);
+ expect(requests).not.toContain(await rows.last().getAttribute('data-library-paper'));
+ expect(maxActive).toBeLessThanOrEqual(2);
+ await page.reload();
+ await expect(thumbnail).toBeVisible();
+ await thumbnail.click();
+ await expect(page).toHaveURL(/#paper\//);
+ await page.goBack();
+ await expect(thumbnail).toBeVisible();
+ await page.unrouteAll({behavior:'wait'});
+});
+
 test('library management expands inside the paper card and every action is reachable',async({page})=>{
   await page.goto('/__acceptance/start');
   const cards=page.locator('[data-library-paper]');
@@ -392,6 +455,9 @@ test('library management expands inside the paper card and every action is reach
   await expect(actions(next)).toBeHidden();
 });
 test('search, filters, pagination, exact selections and drafts survive reading, refresh, save and route switches',async({page},info)=>{
+  const draftNote = '核对反馈与初始纠缠条件；全文中继续确认适用范围。' + info.project.name;
+  const decision = '不同信道和编码限制下的性能量不作直接排序。' + info.project.name;
+  const unresolved = '下一步核对全文中的编码器限制及定理编号。' + info.project.name;
   await selectFromSearch(page);
   const card=await page.locator('.v2-library-paper').first().evaluate(node=>({width:node.getBoundingClientRect().width,titleWidth:node.querySelector('.v2-library-paper-main').getBoundingClientRect().width}));
   expect(card.titleWidth).toBeGreaterThan(card.width*.55);
@@ -411,18 +477,18 @@ test('search, filters, pagination, exact selections and drafts survive reading, 
   await page.getByRole('button',{name:'准备有据的比较与任务',exact:true}).click();await ready(page);
   await page.locator('button[data-evidence-id]').first().click();
   const note=page.getByRole('textbox',{name:'这一项的核查笔记',exact:true});
-  await note.fill('核对反馈与初始纠缠条件；全文中继续确认适用范围。');
+  await note.fill(draftNote);
   await page.reload();
   await page.getByRole('button',{name:'恢复到编辑区',exact:true}).click();
-  await expect(note).toHaveValue('核对反馈与初始纠缠条件；全文中继续确认适用范围。');
+  await expect(note).toHaveValue(draftNote);
   await page.getByRole('button',{name:'关闭依据 ×',exact:true}).click();
   await expect(page.locator('button[data-evidence-id]').first()).toBeFocused();
-  await page.getByRole('textbox',{name:'目前的判断及依据',exact:true}).fill('不同信道和编码限制下的性能量不作直接排序。');
-  await page.getByRole('textbox',{name:'仍缺的条件或待解决问题',exact:true}).fill('下一步核对全文中的编码器限制及定理编号。');
+  await page.getByRole('textbox',{name:'目前的判断及依据',exact:true}).fill(decision);
+  await page.getByRole('textbox',{name:'仍缺的条件或待解决问题',exact:true}).fill(unresolved);
   await page.getByRole('button',{name:'保存并返回原任务',exact:true}).click();await assertSearchRestored(page);
   await expect(tray(page).getByRole('button',{name:'查看已保存判断 →',exact:true})).toBeVisible();
   await expect(tray(page).locator('.pi-selection-compare:visible')).toHaveCount(0);
-  await route(page).selectOption('acceptance-other');
+  await selectLibraryRoute(page,'acceptance-other');
   await expect(tray(page)).toHaveCount(0);
   await checkQuestion(page,'通用编码需要哪些信道未知条件？');
   await expect(choose(page,1)).not.toBeChecked();
@@ -430,12 +496,12 @@ test('search, filters, pagination, exact selections and drafts survive reading, 
   await page.reload();
   await checkQuestion(page,'');
   await setQuestion(page,'另一条路线的独立问题');
-  await route(page).selectOption('acceptance-quantum');await checkQuestion(page,question);
-  await route(page).selectOption('acceptance-other');await checkQuestion(page,'另一条路线的独立问题');
-  await route(page).selectOption('acceptance-quantum');
+  await selectLibraryRoute(page,'acceptance-quantum');await checkQuestion(page,question);
+  await selectLibraryRoute(page,'acceptance-other');await checkQuestion(page,'另一条路线的独立问题');
+  await selectLibraryRoute(page,'acceptance-quantum');
   await assertSearchRestored(page);await page.reload();await assertSearchRestored(page);
   await taskClick(page,{name:/^(开始新比较|继续这次比较) →$/});await ready(page);
-  await expect(page.getByRole('textbox',{name:'目前的判断及依据',exact:true})).toHaveValue('不同信道和编码限制下的性能量不作直接排序。');
+  await expect(page.getByRole('textbox',{name:'目前的判断及依据',exact:true})).toHaveValue(decision);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:info.outputPath('saved-comparison.png'),fullPage:true});
 });
@@ -461,9 +527,24 @@ test('task entries preserve local comparison drafts, distinguish saved records a
   await expect(tray(page)).toContainText(refined);
   await page.reload();
   await expect(tray(page).getByRole('button',{name:'继续本地比较草稿 →',exact:true})).toBeVisible();
-  await route(page).selectOption('acceptance-other');
+  await primaryNavigation(page,/^研究$/);
+  const openRoute=name=>page.getByRole('button',{name:'进入研究：'+name,exact:true}).click();
+  await openRoute('另一条研究路线');
+  const current=page.getByRole('region',{name:'当前任务',exact:true});
+  await expect(current).not.toContainText(refined);
+  await expect(current.getByRole('button',{name:'继续本地比较草稿',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'← 返回路线列表',exact:true}).click();
+  await openRoute('量子编码条件比较');
+  await page.reload();
+  await expect(current).toContainText(refined);
+  await current.getByRole('button',{name:'继续本地比较草稿',exact:true}).click();
+  await checkQuestion(page,refined);
+  await page.getByRole('button',{name:'← 返回原任务',exact:true}).click();
+  await expect(current).toContainText(refined);
+  await primaryNavigation(page,/^论文库/);
+  await selectLibraryRoute(page,'acceptance-other');
   await expect(page.getByRole('button',{name:'继续本地比较草稿 →',exact:true})).toHaveCount(0);
-  await route(page).selectOption('acceptance-quantum');
+  await selectLibraryRoute(page,'acceptance-quantum');
   await taskClick(page,{name:'继续本地比较草稿 →',exact:true});
   await checkQuestion(page,refined);
   await page.getByRole('button',{name:'准备有据的比较与任务',exact:true}).click();await ready(page);
@@ -491,14 +572,25 @@ test('task entries preserve local comparison drafts, distinguish saved records a
 
 test('compact library and paper position survive reading refresh, draft recovery and return',async({page},info)=>{
   await page.goto('/__acceptance/start');
-  await route(page).selectOption('acceptance-quantum');
+  await selectLibraryRoute(page,'acceptance-quantum');
   await expect(page.locator('.pi-library-comparison details')).not.toHaveAttribute('open','');
   await expect(page.locator('.pi-library-result-count')).toContainText('第 1–60 篇 / 共 63 篇');
   const paper=page.getByRole('button').filter({has:page.getByRole('heading',{name:sample.sources[0].title,exact:true})});
   await paper.scrollIntoViewIfNeeded();
-  const paperId=await paper.locator('..').getAttribute('data-library-paper');
-  const position=await paper.locator('..').evaluate(e=>e.getBoundingClientRect().top);
+  const row=paper.locator('xpath=ancestor::article[1]');
+  const paperId=await row.getAttribute('data-library-paper');
+  const position=await row.evaluate(e=>e.getBoundingClientRect().top);
   await paper.click();
+  const guide=page.locator('.pi-paper-reading-guide');
+  await expect(guide.getByRole('heading',{name:'阅读要点'})).toBeVisible();
+  await expect(guide.locator('.pi-paper-abstract')).toHaveCSS('padding-top','12px');
+  const excerpt=guide.locator('.pi-source-excerpt');
+  await expect(excerpt.locator('blockquote')).toContainText('optimal success probability is equal to');
+  await expect(excerpt.getByRole('link',{name:/摘要 · 结果/})).toHaveAttribute('href',sample.sources[0].url);
+  await expect(excerpt).toContainText('结果的等式');
+  const savedAbstract=guide.locator('.pi-paper-saved-description').filter({hasText:'展开已保存的摘要'});
+  await savedAbstract.locator('summary').click();
+  await expect(savedAbstract).toContainText('erasure channel');
   await page.getByRole('button',{name:'笔记',exact:true}).click();
   await page.getByRole('textbox',{name:'我的阅读笔记',exact:true}).fill('等待核对全文中的反馈与编码器限制。');
   await page.reload();
@@ -507,10 +599,10 @@ test('compact library and paper position survive reading refresh, draft recovery
   await page.getByRole('button',{name:'← 论文库',exact:true}).click();
   const returned=page.locator('[data-library-paper="'+paperId+'"] .v2-library-paper-main');
   await expect(returned).toBeFocused();
-  await expect.poll(async()=>Math.abs(await returned.locator('..').evaluate(e=>e.getBoundingClientRect().top)-position)).toBeLessThan(8);
+  await expect.poll(async()=>Math.abs(await returned.locator('xpath=ancestor::article[1]').evaluate(e=>e.getBoundingClientRect().top)-position)).toBeLessThan(8);
   await page.reload();
   await expect(returned).toBeFocused();
-  await expect.poll(async()=>Math.abs(await returned.locator('..').evaluate(e=>e.getBoundingClientRect().top)-position)).toBeLessThan(8);
+  await expect.poll(async()=>Math.abs(await returned.locator('xpath=ancestor::article[1]').evaluate(e=>e.getBoundingClientRect().top)-position)).toBeLessThan(8);
   await page.screenshot({path:info.outputPath('restored-library-position.png'),fullPage:false});
 });
 
@@ -522,17 +614,25 @@ test('library and route selection stay synchronized in both directions without m
   await expect(current.getByRole('button')).toHaveCount(1);
   await expect(current.getByRole('button',{name:'开始新比较',exact:true})).toBeEnabled();
   await expect(tray(page)).toHaveCount(0);
-  await page.getByRole('navigation',{name:'路线工作区'}).getByRole('button',{name:/^材料/}).click();
-  await expect(tray(page)).toContainText('2/3');
-  await taskClick(page,{name:'移除 '+sample.sources[0].title,exact:true});
-  await expect(tray(page)).toContainText('1/3');
+  const panels=page.getByRole('navigation',{name:'路线工作台'});
+  await expect(panels.getByRole('button')).toHaveText(['材料','结论']);
+  await expect(current).toContainText('已选 2/3 篇论文');
+  const selection=page.locator('.pi-route-picked');
+  await selection.locator('summary').click();
+  await selection.getByRole('button',{name:'移除 '+sample.sources[0].title,exact:true}).click();
+  await expect(current).toContainText('已选 1/3 篇论文');
+  await panels.getByRole('button',{name:'结论',exact:true}).click();
+  await expect(current.getByRole('button',{name:'继续选材',exact:true})).toBeVisible();
+  await current.getByRole('button',{name:'继续选材',exact:true}).click();
+  await expect(panels.getByRole('button',{name:'材料',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(page.getByRole('searchbox',{name:'搜索路线材料'})).toBeFocused();
   await primaryNavigation(page,/^论文库/);
   await expect(tray(page)).toContainText('1/3');
   await expect(tray(page)).not.toContainText(sample.sources[0].title);
-  await route(page).selectOption('acceptance-other');
+  await selectLibraryRoute(page,'acceptance-other');
   await expect(tray(page)).toHaveCount(0);
   await setQuestion(page,'另一条路线的独立草稿');
-  await route(page).selectOption('acceptance-quantum');
+  await selectLibraryRoute(page,'acceptance-quantum');
   await expect(tray(page)).toContainText('1/3');
   await checkQuestion(page,question);
   await taskClick(page,{name:'移除 '+sample.sources[1].title,exact:true});
@@ -540,13 +640,12 @@ test('library and route selection stay synchronized in both directions without m
   await primaryNavigation(page,/^研究$/);
   await page.getByRole('button',{name:'进入研究：量子编码条件比较',exact:true}).click();
   await expect(tray(page)).toHaveCount(0);
-  await page.getByRole('navigation',{name:'路线工作区'}).getByRole('button',{name:/^材料/}).click();
+  await expect(panels.getByRole('button',{name:'材料',exact:true})).toHaveAttribute('aria-current','page');
   await page.reload();
   await expect(page.getByRole('button',{name:'加入比较 '+sample.sources[0].title,exact:true})).toBeEnabled();
   await expect(tray(page)).toHaveCount(0);
   await primaryNavigation(page,/^论文库/);
-  await page.locator('.pi-library-comparison summary').click();
-  await route(page).selectOption('acceptance-other');
+  await selectLibraryRoute(page,'acceptance-other');
   await checkQuestion(page,'另一条路线的独立草稿');
 });
 test('a dropped review request refreshes the same checkpoint without regenerating the draft',async({page,request})=>{
@@ -605,8 +704,8 @@ test('compact task disclosure has one continuation and retains selections across
  await expandTask(page);await expect(tray(page).getByRole('button',{name:'移除 '+sample.sources[0].title,exact:true})).toBeVisible();
  await page.reload();await expect(tray(page).getByRole('button',{name:'展开任务',exact:true})).toBeVisible();
  await assertSearchRestored(page);
- await route(page).selectOption('acceptance-other');await expect(tray(page)).toHaveCount(0);
- await route(page).selectOption('acceptance-quantum');await expect(tray(page)).toContainText('2/3');
+ await selectLibraryRoute(page,'acceptance-other');await expect(tray(page)).toHaveCount(0);
+ await selectLibraryRoute(page,'acceptance-quantum');await expect(tray(page)).toContainText('2/3');
  await page.screenshot({path:info.outputPath('compact-task.png'),fullPage:false});
 });
 
@@ -917,6 +1016,7 @@ test('dimension cards and the wide table share exact notes, context and return a
  const origin=cells.first(),originId=await origin.getAttribute('data-evidence-id'),anchor=await origin.getAttribute('data-evidence-origin');
  const dimension=sample.content.dimensions.find(d=>d.cells.some(c=>`${d.id}:${c.paperId}`===originId)),source=sample.sources.find(s=>originId===`${dimension.id}:${s.id}`),other=sample.sources.find(s=>s.id!==source.id);
  await origin.click();const inspector=page.getByRole('dialog',{name:'证据与核查笔记',exact:true}),statement=inspector.getByRole('region',{name:'本项比较陈述',exact:true}),quotes=inspector.getByRole('region',{name:'对应摘要依据',exact:true}),note=inspector.getByRole('textbox',{name:'这一项的核查笔记',exact:true});
+ await expectCenteredDialog(inspector);
  const current=dimension.cells.find(c=>c.paperId===source.id);await expect(statement).toContainText(current.textZh);await expect(quotes).toContainText(current.quote);await expect(statement).toContainText(dimension.purposeZh);
  await note.fill('原论文、原维度的本地核查笔记。');
  const papers=inspector.getByRole('group',{name:'依据论文',exact:true}).getByRole('button');await papers.nth(1).click();await expect(statement).toContainText(dimension.cells.find(c=>c.paperId===other.id).textZh);await expect(note).toHaveValue('');await note.fill('另一篇论文的独立笔记。');

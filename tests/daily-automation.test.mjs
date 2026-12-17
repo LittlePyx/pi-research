@@ -38,10 +38,9 @@ test("each completed scan persists an evidence-grounded bilingual daily brief", 
   assert.match(monitor, /isCurrent: dailyBriefRow\.brief_date === shanghaiDateKey/);
   assert.match(monitor, /synthesize only the supplied paper analyses/);
   assert.match(monitor, /No paper cleared today's strict recommendation bar/);
-  assert.match(client, /v2-ai-daily-brief/);
-  assert.match(client, /最近研究简报/);
-  assert.match(client, /不计入今日数量/);
-  assert.match(client, /monitor\.dailyBrief\.isCurrent/);
+  assert.match(client, /pi-today-legacy-brief/);
+  assert.match(client, /<time dateTime=\{monitor\.dailyBrief\.date\}>\{monitor\.dailyBrief\.date\}/);
+  assert.doesNotMatch(client, /todayNavigationCount\s*=.*dailyBrief/);
   assert.match(client, /正在从已保存检查点续跑/);
   assert.match(client, /自动监控/);
 });
@@ -63,8 +62,8 @@ test("desktop and narrow layouts share one current-day count contract while stal
   ]);
   assert.match(client, /const todayNavigationCount = rankedMonitorPapers\.filter\(paper => !isReadReference\(paper\)\)\.length/);
   assert.doesNotMatch(client, /todayNavigationCount\s*=.*dailyBrief/);
-  assert.match(client, /dailyBriefEntryCount/);
-  assert.match(client, /今日入选/);
+  assert.match(client, /!hasPublishedTodayBrief&&monitor\?\.dailyBrief&&remainingBrief.length>0/);
+  assert.match(client, /其他入选论文/);
   assert.doesNotMatch(client, /v2-today-briefing/);
   assert.match(styles, /@media \(max-width: 820px\)[\s\S]*?\.v2-today \.v2-today-hero \{ grid-template-areas: "copy" "actions"; \}/);
   assert.doesNotMatch(styles, /\.v2-today\s*\{[^}]*display:\s*none/);

@@ -41,8 +41,7 @@ test("the daily workbench exposes research catch-up while keeping quality teleme
   assert.match(monitor, /targetDays: 7/);
   assert.match(monitor, /wrongTypeReports/);
   assert.match(monitor, /tokensPerRecommendation/);
-  assert.match(client, /v2-research-catchup/);
-  assert.match(client, /v2-action-inbox/);
+  assert.match(client, /todaySurface==="records"&&<section id="today-reminders"/);
   assert.match(client, /ACTION_NOTIFICATION_KINDS/);
   assert.match(client, /Pi 运行记录/);
   assert.match(client, /不计入待处理/);

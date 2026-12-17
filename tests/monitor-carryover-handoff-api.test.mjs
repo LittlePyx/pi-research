@@ -89,5 +89,22 @@ test("built Worker admits aged learning work without deleting old verification d
     ])).map((r) => r.results), before, "admission cannot approve papers, mutate drafts, erase feedback or reading history");
     assert.equal((await sql([{ sql: "SELECT last_run_at FROM monitor_runs WHERE space_id = 'space'" }]))[0].results[0].last_run_at, sourceScanAt);
     assert.equal(outboundCount, 0, "admission and cached screening reuse need no external calls");
+    // Start with the same durable state reached when a batch releases its lease.
+    // The only browser request finishes the publication; no view GET or start
+    // drives the next batch.
+    await sql([
+      {sql:"UPDATE monitor_scan_jobs SET status='ready', checkpoint='main_complete', completed_at=CURRENT_TIMESTAMP WHERE id=?",values:[next.id]},
+      {sql:"UPDATE monitor_runs SET status='ready', active_job_id=NULL, lock_token=NULL, lock_expires_at=NULL, next_run_at=? WHERE space_id='space'",
+       values:[new Date(Date.now()-1000).toISOString()]},
+    ]);
+    await request("/api/monitor",{spaceId:"space",action:"enhance",jobId:next.id});
+    let continued;
+    for(let attempt=0;attempt<40&&!continued;attempt++){
+      continued=(await sql([{sql:"SELECT id,trigger_source,work_queue_json FROM monitor_scan_jobs WHERE request_key=?",
+        values:["quality-continuation:"+next.id]}]))[0].results[0];
+      if(!continued)await new Promise(resolve=>setTimeout(resolve,200));
+    }
+    assert.equal(continued?.trigger_source,"scheduled","the Worker starts the next batch without a browser refresh");
+    assert.equal(JSON.parse(continued.work_queue_json).scanMode,"quality_queue");
   } finally { await mf.dispose(); }
 });

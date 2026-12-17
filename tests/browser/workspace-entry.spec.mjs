@@ -1,4 +1,73 @@
+import {expectCenteredDialog} from './assert-centered-dialog.mjs';
 import { test, expect } from '@playwright/test';
+
+test('workspace dialogs open centered and restore keyboard focus on dismissal',async({page})=>{
+ await page.route(url=>url.pathname==='/api/monitor',route=>route.request().method()==='POST'?route.abort():route.continue());
+ await page.goto('/__acceptance/start');
+ await page.goto('/#today?space=acceptance-library');
+ const openAndClose=async(trigger,id)=>{
+  await trigger.click();
+  const dialog=page.locator(`[data-pi-dialog="${id}"]`);
+  await expect(dialog).toHaveAttribute('aria-modal','true');
+  await expectCenteredDialog(dialog.locator(':scope > div'));
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+ };
+ const ask=page.getByRole('button',{name:'询问 Pi',exact:true});
+ await openAndClose(ask,'ask');
+ await expect(ask).toBeFocused();
+
+ const menu=page.getByRole('button',{name:'Menu',exact:true}),sidebar=page.locator('.v2-sidebar');
+ if(await menu.isVisible())await menu.click();
+ await openAndClose(sidebar.getByRole('button',{name:'打开 AI 模型设置',exact:true}),'model');
+ if(await menu.isVisible())await menu.click();
+ await openAndClose(sidebar.locator('.v2-space-switch'),'space');
+ if(await menu.isVisible())await menu.click();
+ await sidebar.getByRole('button',{name:'研究记忆',exact:true}).click();
+ await openAndClose(page.getByRole('button',{name:'补充资料',exact:true}),'import');
+ await openAndClose(page.getByRole('button',{name:'关注来源',exact:true}),'sources');
+
+ const paper=await (await page.request.get('/api/monitor?spaceId=acceptance-library')).json();
+ await page.goto('/#paper/'+paper.monitor.historyPapers[0].id+'?space=acceptance-library&from=library');
+ await page.getByLabel('更多操作',{exact:true}).click();
+ const feedback=page.getByRole('button',{name:'标记与我相关',exact:true});
+ await openAndClose(feedback,'feedback');
+});
+
+test('an owned deep link takes priority over the browser default and a foreign link offers recovery',async({page})=>{
+  const own='acceptance-second-space',other='acceptance-unavailable-space';
+  await page.goto('/__acceptance/start');
+  await page.evaluate(()=>localStorage.setItem('pi-active-space','acceptance-library'));
+  await page.route('**/api/spaces',async route=>{
+    if(route.request().method()!=='GET')return route.continue();
+    const response=await route.fetch(),body=await response.json();
+    return route.fulfill({response,json:{...body,spaces:[...body.spaces,{...body.spaces[0],id:own,name:'链接指定的空间'}]}});
+  });
+  await page.goto('/?acceptance=linked#today?space='+own);
+  await expect(page.locator('.v2-space-switch')).toContainText('链接指定的空间');
+  await expect(page.locator('.pi-navigation-notice')).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp('space='+own+'$'));
+
+  await page.goto('/?acceptance=unavailable#today?space='+other);
+  const notice=page.getByRole('alert').filter({hasText:'当前工作区无法访问这个链接'});
+  await expect(notice).toBeVisible();
+  await expect(page.locator('main.v2-today')).toBeHidden();
+  await notice.getByRole('button',{name:'访问与恢复',exact:true}).click();
+  const signIn=page.getByRole('link',{name:'登录 ChatGPT',exact:true});
+  const url=new URL(await signIn.getAttribute('href'),page.url());
+  expect(url.searchParams.get('return_to')).toBe('/?workspace-access=1#today?space='+other+'&tab=start');
+  await expect(page).toHaveURL(new RegExp('space='+other+'$'));
+});
+
+test('a fresh browser opening a Today link reaches account recovery with the original link',async({page})=>{
+  const foreign='acceptance-unavailable-space';
+  await page.goto('/#today?space='+foreign);
+  await expect(page.getByRole('heading',{name:'回到你的研究',exact:true})).toBeVisible();
+  const signIn=page.getByRole('link',{name:'登录 ChatGPT',exact:true});
+  const url=new URL(await signIn.getAttribute('href'),page.url());
+  expect(url.searchParams.get('return_to')).toBe('/?workspace-access=1#today?space='+foreign+'&tab=start');
+  await expect(page.getByRole('textbox',{name:'空间名称'})).toBeHidden();
+});
 
 async function research(page) {
   await page.locator('.v2-app.pi-workspace').waitFor();
@@ -33,6 +102,7 @@ test('a new visitor can enter Research with an empty space and recover from busy
 test('a missing old research script reloads once while preserving the selected library context',async({page})=>{
   await page.goto('/__acceptance/start');
   const initialUrl=page.url();
+  await page.getByRole('button',{name:'比较选材',exact:true}).click();
   const compareRoute=page.getByRole('combobox',{name:'比较所属路线',exact:true});
   await compareRoute.selectOption('acceptance-quantum');
   const choice=page.getByRole('checkbox',{name:/^选择比较 Finite-blocklength/});
@@ -62,19 +132,24 @@ test('legacy search and Today links reach the consolidated screens',async({page}
   await expect(page.getByRole('textbox',{name:/搜索标题、作者/})).toHaveValue('erasure');
   await expect(page.getByRole('combobox',{name:'比较所属路线',exact:true})).toHaveValue('acceptance-quantum');
   await page.goto('/demo#today?space=demo-mathematics&panel=reading');
-  await expect(page.getByRole('heading',{name:'今日',exact:true})).toBeVisible();
-  await expect(page.locator('#today-more-reading')).toHaveAttribute('open','');
+  await expect(page.getByRole('heading',{name:'今日快报',exact:true})).toBeVisible();
+  await expect(page.locator('main.pi-today-home').getByRole('link',{name:'阅读记录',exact:true})).toHaveCount(0);
   const utilities=page.getByRole('navigation',{name:'今日工具'});
   await expect(utilities.getByRole('link',{name:'全部阅读'})).toHaveCount(0);
   await expect(utilities.getByRole('link',{name:'研究记录'})).toHaveCount(0);
   await page.goto('/demo#today?space=demo-mathematics&panel=records');
-  await expect(page.getByRole('button',{name:'回看阅读记录'})).toBeVisible();
-  await page.getByRole('button',{name:'回看阅读记录'}).click();
+  await expect(page.getByRole('heading',{name:'研究提醒',exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'本期主推'})).toHaveCount(0);
+  await page.getByRole('link',{name:'返回今日',exact:true}).click();
+  const menu=page.getByRole('button',{name:'Menu',exact:true});
+  if(await menu.isVisible())await menu.click();
+  await page.locator('.v2-sidebar').getByRole('button',{name:'研究记忆',exact:true}).click();
+  await page.getByRole('navigation',{name:'研究记忆分类'}).getByRole('button',{name:'阅读笔记',exact:true}).click();
   await expect(page).toHaveURL(/#memory\?.*section=reading/);
   await expect(page.getByText('按日期回看阅读')).toBeVisible();
 });
 
-test('the route task is the only route learning entry and restores its origin after refresh',async({page})=>{
+test('the route workbench has two panels and restores a legacy task link after learning',async({page})=>{
   await page.goto('/__acceptance/start');
   await research(page);
   const leads=page.getByRole('region',{name:'研究线索',exact:true});
@@ -86,18 +161,111 @@ test('the route task is the only route learning entry and restores its origin af
   await page.locator('.v2-route-management > summary').click();
   await expect(page.locator('.v2-route-management')).toHaveAttribute('open','');
   await expect(page.locator('.v2-research-decision-next')).toHaveCount(0);
-  await page.getByRole('navigation',{name:'路线工作区'}).getByRole('button',{name:'任务',exact:true}).click();
-  await expect(page).toHaveURL(/#thread\/acceptance-quantum\/agenda/);
-  const origin=new URL(page.url()).hash;
-  await page.getByRole('button',{name:'补充基础阅读',exact:true}).click();
+  const panels=page.getByRole('navigation',{name:'路线工作台'});
+  await expect(panels.getByRole('button')).toHaveText(['材料','结论']);
+  await current.getByRole('button',{name:'查看当前研究任务',exact:true}).click();
+  await expect(page).toHaveURL(/#thread\/acceptance-quantum\/problem\?.*routeFocus=tasks/);
+  const action=page.locator('#route-current-research-action');
+  await expect(action).toContainText('核对反馈约束');
+  await expect(action).toBeFocused();
+  await expect(current.getByRole('button')).toHaveCount(1);
+  await page.goto('/#thread/acceptance-quantum/agenda?space=acceptance-library');
+  await expect(panels.getByRole('button',{name:'结论',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(action).toBeFocused();
+  const reading=page.getByRole('button',{name:'补充基础阅读',exact:true});
+  await reading.click();
   await expect(page).toHaveURL(/#learn\?.*track=acceptance-quantum/);
+  const origin=new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('returnTo');
+  expect(origin).toMatch(/#thread\/acceptance-quantum\/problem\?.*routeFocus=reading/);
   await page.reload();
   const target=page.locator('#learning-goal-fields select').first();
   await expect(target).toHaveValue('acceptance-quantum');
   await expect(target.locator('option:checked')).toHaveText('量子编码条件比较');
-  await page.getByRole('link',{name:'返回路线任务',exact:true}).click();
+  await page.getByRole('link',{name:'返回路线工作台',exact:true}).click();
   await expect.poll(()=>new URL(page.url()).hash).toBe(origin);
-  await expect(page.getByRole('button',{name:'补充基础阅读',exact:true})).toBeVisible();
+  await expect(reading).toBeFocused();
+  await expect(reading).toBeInViewport();
+});
+
+test('the next research action is styled on first visit and keeps route maintenance secondary',async({page})=>{
+  const title='量子存储与量子互联';
+  let structureRequests=0,finishStructure,routeState;
+  const organizing=new Promise(resolve=>{finishStructure=resolve});
+  await page.route('**/api/research-map',async route=>{
+    const input=route.request().method()==='POST'?route.request().postDataJSON():null;
+    if(input?.action==='structure'){
+      expect(input.spaceId).toBe('acceptance-library');
+      structureRequests++;
+      await organizing;
+      return route.fulfill({json:{...routeState,needsStructure:false}});
+    }
+    const response=await route.fetch(),body=await response.json();
+    if(!response.ok()||!body.tracks)return route.fulfill({response});
+    routeState={...body,needsStructure:true,tracks:body.tracks.map(prepareTrack)};
+    return route.fulfill({response,json:routeState});
+  });
+  function prepareTrack(track){
+    return {...track,recommendedCandidateCount:track.id==='acceptance-quantum'?12:0,
+      ...(track.id==='acceptance-quantum'?{titleZh:title}:{}),automaticEvidencePendingCount:0};
+  }
+  await page.goto('/__acceptance/start');
+  await page.goto('/#threads?space=acceptance-library');
+  const next=page.getByRole('region',{name:'下一步研究',exact:true});
+  const heading=next.getByRole('heading',{name:title,exact:true});
+  const primary=next.getByRole('button',{name:'查看推荐',exact:true});
+  const secondary=next.getByRole('button',{name:'整理路线关系',exact:true});
+  await expect(heading).toBeVisible();
+  await expect(next).toHaveCSS('display','grid');
+  await expect(primary).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(secondary).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  const [card,label,action]=await Promise.all([next.boundingBox(),heading.boundingBox(),primary.boundingBox()]);
+  expect(action.x+action.width).toBeLessThanOrEqual(card.x+card.width);
+  if(page.viewportSize().width<=700){
+    expect(action.y).toBeGreaterThan(label.y+label.height);
+    expect(action.width).toBeGreaterThan(card.width-36);
+  }else{
+    expect(action.x).toBeGreaterThanOrEqual(label.x+label.width);
+  }
+  await secondary.press('Enter');
+  await expect(next.getByRole('button',{name:'正在整理…',exact:true})).toBeDisabled();
+  expect(structureRequests).toBe(1);
+  finishStructure();
+  await expect(secondary).toHaveCount(0);
+  await primary.press('Enter');
+  await expect(page).toHaveURL(/#today/);
+});
+
+test('opening Research starts a candidate review and refreshes the route counts',async({page})=>{
+  let completed=false,runs=0;
+  await page.route('**/api/research-map',async route=>{
+    const response=await route.fetch(),body=await response.json();
+    if(!response.ok()||!body.tracks)return route.fulfill({response});
+    const tracks=body.tracks.map(track=>track.id==="acceptance-quantum"?{
+      ...track,pendingEvidenceCount:completed?1:2,automaticEvidencePendingCount:completed?0:1,
+      automaticEvidenceConfirmedCount:completed?1:0,
+    }:track);
+    return route.fulfill({response,json:{...body,tracks}});
+  });
+  let finish;
+  const modelResult=new Promise(resolve=>{finish=resolve});
+  await page.route('**/api/research-maintenance',async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    expect(route.request().postDataJSON()).toEqual({spaceId:'acceptance-library'});
+    runs++;
+    await modelResult;
+    completed=true;
+    return route.fulfill({json:{reviewed:1,confirmed:1,nextAt:Date.now()+120000}});
+  });
+  await page.goto('/__acceptance/start');
+  await page.goto('/#threads?space=acceptance-library');
+  const lead=page.getByRole('region',{name:'研究线索'}).getByRole('article')
+    .filter({has:page.getByRole('heading',{name:'量子编码条件比较',exact:true})});
+  await expect(lead.getByText('1 篇待后台复核',{exact:true})).toBeVisible();
+  await expect(lead.getByText('1 篇候选可手动选用',{exact:true})).toBeVisible();
+  await expect.poll(()=>runs).toBe(1);
+  finish();
+  await expect(lead.getByText('1 篇已自动收录',{exact:true})).toBeVisible();
+  await expect(lead.getByText('1 篇待后台复核',{exact:true})).toHaveCount(0);
 });
 
 test('route materials show the exact pending papers and keep old search links usable',async({page})=>{
@@ -122,9 +290,93 @@ test('route materials show the exact pending papers and keep old search links us
   await expect(list.getByRole('searchbox')).toHaveValue('intake fixture');
   await expect(list.getByRole('button',{name:/^待确认\s*1$/})).toHaveAttribute('aria-pressed','true');
   await expect(paper).toBeVisible();
+  await expect(page).toHaveURL(/materialPaper=acceptance-intake-alpha/);
+  const panels=page.getByRole('navigation',{name:'路线工作台'});
+  await panels.getByRole('button',{name:'结论',exact:true}).click();
+  await page.reload();
+  await panels.getByRole('button',{name:'材料',exact:true}).click();
+  await expect(list.getByRole('searchbox')).toHaveValue('intake fixture');
+  await expect(list.getByRole('button',{name:/^待确认\s*1$/})).toHaveAttribute('aria-pressed','true');
+  await expect(paper).toBeInViewport();
+
+  const back=page.getByRole('button',{name:'← 返回路线列表',exact:true});
+  const search=page.getByRole('textbox',{name:'查找研究线索',exact:true});
+  const quantum=page.getByRole('button',{name:'进入研究：量子编码条件比较',exact:true});
+  await back.click();
+  await expect(page.getByText('1 篇候选可手动选用',{exact:true}).first()).toBeVisible();
+  await search.fill('量子编码');
+  await quantum.click();
+  await page.reload();
+  await back.click();
+  await expect(search).toHaveValue('量子编码');
+  await search.fill('');
+  await page.getByRole('button',{name:'进入研究：另一条研究路线',exact:true}).click();
+  await expect(page).toHaveURL(/#thread\/acceptance-other\/evidence/);
+  await expect(list.getByRole('searchbox')).toHaveValue('');
+  await list.getByRole('searchbox').fill('only on second route');
+  await back.click();
+  await quantum.click();
+  await expect(list.getByRole('searchbox')).toHaveValue('intake fixture');
+  await expect(paper).toBeInViewport();
   await page.goto(route+'gaps?space=acceptance-library');
   await expect(supplement).toHaveAttribute('open','');
   await supplement.locator(':scope > summary').click();
   await expect(supplement).not.toHaveAttribute('open','');
   await expect(page).toHaveURL(/#thread\/acceptance-quantum\/evidence/);
+});
+
+test('Today groups papers around one question and preserves the reading links',async({page})=>{
+  await page.goto('/demo#today?space=demo-mathematics');
+  await expect(page.getByRole('heading',{name:'今日快报'})).toBeVisible();
+  const feature=page.getByRole('region',{name:'本期主推'});
+  await expect(feature).toHaveAttribute('data-edition','topic');
+  await expect(feature.getByRole('article')).toHaveCount(2);
+  await expect(feature.getByText('Annals of Mathematics',{exact:false})).toBeVisible();
+  const read=feature.getByRole('article').first().getByRole('heading').getByRole('button');
+  await read.click();
+  await expect(page).toHaveURL(/#paper\//);
+  await page.getByRole('button',{name:'← 返回今日',exact:true}).click();
+  await expect(feature).toBeVisible();
+});
+
+test('the engineering sample has a legible real figure and supports peers of equal priority',async({page})=>{
+  await page.goto('/demo/brief');
+  const feature=page.getByRole('region',{name:'本期主推'});
+  await expect(feature).toHaveAttribute('data-edition','single');
+  const figure=feature.getByRole('img');
+  await expect(figure).toBeVisible();
+  await expect.poll(()=>figure.evaluate(image=>image.naturalWidth)).toBeGreaterThan(0);
+  await expect(feature.getByRole('link',{name:'CC BY 4.0'})).toBeVisible();
+  await page.getByRole('link',{name:'并列主推'}).click();
+  await expect(feature).toHaveAttribute('data-edition','independent');
+  await expect(feature.getByRole('article')).toHaveCount(2);
+  await expect(feature.getByRole('link',{name:'查看依据 ↗'})).toHaveCount(2);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(await page.evaluate(()=>document.documentElement.clientWidth));
+});
+
+test('Today has field picks without a question and the optional editor preserves them',async({page})=>{
+  await page.goto('/demo?preview=field#today?space=demo-mathematics');
+  const field=page.getByRole('region',{name:'领域精选',exact:true});
+  const feature=page.getByRole('region',{name:'本期主推',exact:true});
+  const scope=field.locator('summary');
+  const action=field.getByRole('button',{name:'提出研究问题',exact:true});
+  await expect(field).toContainText('KLS 猜想、函数不等式与随机局部化');
+  await expect(scope).toBeVisible();
+  await expect(action).toBeVisible();
+  const [scopeBox,actionBox]=await Promise.all([scope.boundingBox(),action.boundingBox()]);
+  expect(actionBox.y).toBe(scopeBox.y);
+  expect(actionBox.height).toBe(scopeBox.height);
+  await scope.click();
+  await expect(field.getByText(/KLS 猜想、函数不等式与随机局部化/)).toBeVisible();
+  expect(await action.boundingBox()).toEqual(actionBox);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(await page.evaluate(()=>document.documentElement.clientWidth));
+  await scope.click();
+  await expect(feature).toHaveAttribute('data-edition','independent');
+  await expect(feature.getByRole('article')).toHaveCount(3);
+  await expect(page.getByRole('textbox',{name:'你想弄清什么问题？'})).toHaveCount(0);
+  await action.click();
+  await expect(page.getByRole('textbox',{name:'你想弄清什么问题？'})).toBeFocused();
+  await page.getByRole('button',{name:'放弃输入',exact:true}).click();
+  await expect(action).toBeFocused();
+  await expect(feature.getByRole('article')).toHaveCount(3);
 });

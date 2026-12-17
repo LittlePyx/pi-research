@@ -9,7 +9,7 @@ const root=ts.createSourceFile('research-app.tsx',readFileSync('app/research-app
 let attributes,reload;
 function find(node){
  if(ts.isJsxSelfClosingElement(node)&&node.tagName.getText(root)==='ResearchPreferencesPanel')attributes=node.attributes.properties;
- if(ts.isVariableDeclaration(node)&&node.name.getText(root)==='reloadSavedMonitor')reload=node.initializer;
+ if(ts.isVariableDeclaration(node)&&node.name.getText(root)==='reloadSavedMonitor')reload=node.initializer.arguments[0];
  ts.forEachChild(node,find);
 }
 find(root);

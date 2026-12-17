@@ -9,12 +9,23 @@ function harness(){
  const cells=[],effects=[],requests=[];let index=0,state;
  const hooks={useState(initial){const i=index++;cells[i]??={value:initial};return[cells[i].value,v=>{cells[i].value=typeof v==='function'?v(cells[i].value):v}]},useRef(initial){const i=index++;cells[i]??={current:initial};return cells[i]},useEffect(fn,deps){const i=index++,old=cells[i];if(!old||deps.some((v,n)=>v!==old.deps[n]))effects.push(()=>{old?.cleanup?.();cells[i]={deps,cleanup:fn()}})}};
  const mod={exports:{}};
- new Function('require','exports',code)(name=>name==='react'?hooks:{workspaceFetch:(url,init)=>new Promise(resolve=>requests.push({url,init,resolve:(brief,ok=true)=>resolve({ok,json:async()=>({brief})})}))},mod.exports);
+ class SavedReadError extends Error{constructor(kind){super(kind);this.kind=kind}}
+ const savedRead={
+  SavedReadError,
+  savedReadFailure:error=>error instanceof SavedReadError?error.kind:'network',
+  readSavedJson:(url,decode,signal)=>new Promise((resolve,reject)=>requests.push({url,signal,resolve:(brief,ok=true)=>{
+   if(!ok){reject(new SavedReadError('network'));return}
+   try{resolve(decode({brief}))}catch(error){reject(error)}
+  }})),
+ };
+ const stubWindow={addEventListener:()=>{},removeEventListener:()=>{}};
+ const stubDocument={visibilityState:'visible',addEventListener:()=>{},removeEventListener:()=>{}};
+ new Function('require','exports','window','document',code)(name=>name==='react'?hooks:name.includes('saved-read')?savedRead:{},mod.exports,stubWindow,stubDocument);
  const props={spaceId:'s',enabled:true,refresh:'initial'};
  const render=()=>{index=0;state=mod.exports.useTaskBrief(props.spaceId,props.enabled,props.refresh);effects.splice(0).forEach(fn=>fn());return state};
  render();return{props,requests,render,state:()=>state};
 }
-const brief=id=>({snapshotId:id,records:[{paperId:'p',abstractText:'Frozen evidence'}],currentStates:[{paperId:'p',readingStatus:'unread',feedback:null,saved:false,recommended:true,snoozed:false}]});
+const brief=id=>({snapshotId:id,summary:{headlineZh:'',headlineEn:'',overviewZh:'',overviewEn:''},job:{id:'j',startedAt:'2026-10-13T00:00:00Z'},scope:{kind:'space'},records:[{paperId:'p',abstractText:'Frozen evidence'}],currentStates:[{paperId:'p',readingStatus:'unread',feedback:null,saved:false,recommended:true,snoozed:false}]});
 
 test('saved feedback prevents a late task response from restoring old reading eligibility',async()=>{
  const h=harness();h.requests.shift().resolve(brief('original'));await settle();h.render();
