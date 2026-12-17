@@ -12,6 +12,7 @@ import { missingMatrixGuarantee, missingDeliveryBound } from "./discovery/result
 import { methodConflict } from "./discovery/method-attribution.ts";
 import { requestsTrackingResult, supportsTrackingResult, trackingFactRules } from "./discovery/gradient-tracking.ts";
 import { requestsForestMeasurement, supportsForestMeasurement } from "./discovery/forest-measurement.ts";
+import { pulsarRequirement, supportsPulsarResult } from "./discovery/pulsar-observation.ts";
 import { referenceOnly } from "./discovery/evidence-locator.ts";
 import { measurementConflict } from "./discovery/measurement-attribution.ts";
 import { requestedBound, requestsBothBounds } from "./discovery/bound-direction.ts";
@@ -301,6 +302,9 @@ export function resultFactRules(scopes:string[]) {
   if (questions.some(requestsForestMeasurement)) rules.push(
     "For Lyman alpha forest BAO measurements, quote the forest sample and this study's distance or expansion result. Cite both statements, using additionalEvidence when needed. A correlation, BAO scale precision alone, a simulation, a forecast or a value from a different sample cannot answer that measurement question."
   );
+  if (questions.some(pulsarRequirement)) rules.push(
+    "For Hellings-Downs correlations or a confident background detection, cite the pulsar timing data and the measured result. Use additionalEvidence for the sample if needed. An assumed pattern, synthetic recovery or a previous report cannot establish an observational finding. An angular match alone does not establish a confident detection."
+  );
   return rules;
 }
 
@@ -328,7 +332,7 @@ export function prepareScopeEvidence(scope:string,question=false) {
     const criterion=clauses.length>1 ? comparableScopeText(requested) : "";
     const estimate=requestsUniformEstimate(requested) || uniformEstimate && estimateCriterion(requested);
     const directional=needsBound && (requestedBound(boundQuestion(requested)) || requestsBothBounds(boundQuestion(requested)));
-    return {clause,requested,estimate,directional,forest:requestsForestMeasurement(requested),tracking:requestsTrackingResult(requested),
+    return {clause,requested,estimate,directional,pulsar:pulsarRequirement(requested),forest:requestsForestMeasurement(requested),tracking:requestsTrackingResult(requested),
       matching:matchingCondition(focus,requested),coverage:coverageTarget(requested),excluded:excluded[index],finding:findingRequirement(requested),
       plan:criterion ? planGaps(positive,criterion) : undefined} as const;
   });
@@ -336,6 +340,7 @@ export function prepareScopeEvidence(scope:string,question=false) {
   // one check. When a clause already asks for that result, only citations
   // assigned to that clause can satisfy it.
   const forestResult=clauses.length>0 && !requests.some(r=>r.forest) && requestsForestMeasurement(focus);
+  const pulsarResult=clauses.length && !requests.some(r=>r.pulsar) ? pulsarRequirement(focus) : undefined;
   const trackResult=clauses.length>0 && !requests.some(r=>r.tracking) && requestsTrackingResult(focus);
   function check(data:unknown,units:EvidenceUnit[],title="") {
     const checks=Array.isArray(data)?data:[];
@@ -378,7 +383,7 @@ export function prepareScopeEvidence(scope:string,question=false) {
     };
     for (const condition of accepted) {
       const excerpts = [condition, ...(condition.additionalEvidence || [])].map(c => citedSentence(c,units));
-      const {clause,requested,excluded,estimate,directional,finding,forest,tracking}=requests[condition.criterion-1];
+      const {clause,requested,excluded,estimate,directional,finding,forest,tracking,pulsar}=requests[condition.criterion-1];
       if (excluded || directional) {
         const [result,...extra]=passages(condition);
         const support=extra.filter(c=>!result.body && !c.body && established(c.row)).map(c=>c.quote);
@@ -408,6 +413,8 @@ export function prepareScopeEvidence(scope:string,question=false) {
         failures.push("Criterion "+condition.criterion+": the estimator and its independence of diffusion must be documented");
       if (missingLifetimeResult(requested,excerpts))
         failures.push("Criterion "+condition.criterion+": The stated logical lifetime or relative improvement is not supported");
+      if (pulsar && !supportsPulsarResult(pulsar,passages(condition),abstract))
+        failures.push("Criterion "+condition.criterion+": cite the pulsar timing observations and the reported result at the requested level of confidence");
       if (forest && !supportsForestMeasurement(requested,passages(condition),abstract))
         failures.push("Criterion "+condition.criterion+": the forest sample or measured distance or expansion result is unsupported");
       if (tracking && !supportsTrackingResult(requested,passages(condition)))
@@ -425,6 +432,9 @@ export function prepareScopeEvidence(scope:string,question=false) {
       if (reversesFinding(finding, excerpts))
         failures.push("Criterion "+condition.criterion+": the cited result does not establish the requested detection or non-detection");
     }
+    if (pulsarResult && !accepted.some(c=>requests[c.criterion-1].requested &&
+        supportsPulsarResult(pulsarResult,passages(c),abstract)))
+      failures.push("The citations do not establish the requested pulsar timing observation");
     if (forestResult && !accepted.some(c=>requests[c.criterion-1].requested &&
         supportsForestMeasurement(focus,passages(c),abstract)))
       failures.push("The citations do not link a Lyman alpha forest BAO measurement to a distance or expansion result");

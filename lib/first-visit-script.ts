@@ -316,8 +316,7 @@ export const firstVisitScript = `(async () => {
     };
     // Count the navigation and runtime download toward the delay. A slow
     // first response should not start a second wait before typing is possible.
-    // Use the existing response, never fetch a list or post
-    // a draft here. These exact two DOM nodes survive client hydration.
+    // No form or submission here. These exact two DOM nodes survive hydration.
     let draft, markup, expired = false;
     let panel = claim ? document.getElementById('pi-first-draft') : undefined;
     const current = () => window.__piFirstVisit === visit;
@@ -368,6 +367,50 @@ export const firstVisitScript = `(async () => {
         if (!document.getElementById('pi-bootstrap-retry')?.dataset.ready) offer();
       });
     }, delay);
+    // A genuinely new browser can have a verified session and an edited
+    // field for seconds while the main module is in flight. Start the same
+    // protected GET only after this delay. Leave the response untouched for
+    // the normal directory reader, including its error and retry policy.
+    let directoryTimer;
+    const overlap = (session, card, pending) => {
+      const check = session.draftCheck;
+      if (!local || !draft || typeof session.accountAvailable !== 'boolean' || session.accountLabel !== null ||
+          typeof check !== 'string' || !/^[a-f0-9]{32}[.][a-f0-9]{64}$/.test(check)) return;
+      directoryTimer = setTimeout(() => {
+        try {
+          if (!pending() || !card.isConnected || card.hidden || broken() || document.cookie ||
+              !navigator.onLine || navigator.connection?.saveData || window.__piStartupClaimed ||
+              !card.contains(document.activeElement) ||
+              !document.activeElement.matches('input,textarea')) return;
+          const stop = new AbortController();
+          visit.listStarted = performance.now();
+          const list = fetch('/api/spaces', {
+            mode:'same-origin', cache:'no-store', redirect:'error',
+            headers:{'X-Pi-Draft-Check':check, 'X-Pi-Empty-Only':'1'}, signal:stop.signal
+          });
+          // The current load may fail, be cancelled or change owners before
+          // anything has a chance to adopt the result.
+          void list.catch(() => {});
+          const detachList = () => {
+            clearTimeout(timeout);
+            document.removeEventListener('visibilitychange',discardList);
+            abort.signal.removeEventListener('abort',discardList);
+            delete visit.takeList;
+          };
+          const discardList = () => { detachList(); stop.abort(); };
+          const timeout = setTimeout(discardList,4000);
+          document.addEventListener('visibilitychange',discardList,{once:true});
+          abort.signal.addEventListener('abort',discardList,{once:true});
+          visit.takeList = (stamp,signal) => {
+            detachList();
+            if (!valid() || document.hidden || document.cookie || signal.aborted ||
+                stamp !== check || performance.now() - visit.listStarted > 4000) return stop.abort();
+            signal.addEventListener('abort',() => stop.abort(),{once:true});
+            return list;
+          };
+        } catch { /* The mounted page always has the regular GET. */ }
+      }, 700);
+    };
     const reveal = setTimeout(async () => {
       const pending = () => current() && valid() && !document.hidden &&
         !document.prerendering && !window.__piBootFailed && !document.getElementById('pi-bootstrap-retry')?.dataset.ready;
@@ -388,6 +431,7 @@ export const firstVisitScript = `(async () => {
           if (typeof piMountFirstDraft === "function" && !draft)
             draft = piMountFirstDraft(card, valid, current,
               tab => tab.localStorage.getItem(key) === id);
+          overlap(s, card, pending);
         });
       } catch { unavailable(); }
     }, remainingPause());
@@ -396,6 +440,7 @@ export const firstVisitScript = `(async () => {
       draft?.detach();
       clearTimeout(slow);
       clearTimeout(reveal);
+      clearTimeout(directoryTimer);
       clearTimeout(expiry);
       removeEventListener('focus', recheck);
       removeEventListener('hashchange', recheck);
@@ -446,7 +491,65 @@ export const firstVisitScript = `(async () => {
 // state is created by loading it. Only a verified visit can offer recovery.
 // Keeping user-initiated recovery separate lets the parser start a check
 // while the rest of the document, including these controls, is in flight.
-export const firstVisitDraftScript = `function piMountFirstDraft(draft, valid, current, sameBrowser) {
+export const firstVisitDraftScript = `// A touch keyboard can reduce the visible viewport after focus. Some
+// engines leave the caret below it while modules are still loading.
+// Recheck on actual typing too. Do not track scroll or move a visible
+// field, and cancel a pending adjustment if the reader scrolls manually.
+(() => {
+  const view = window.visualViewport;
+  const height = () => view?.height ?? innerHeight;
+  let last = height(), timer, check, watching = false;
+  const cancel = () => {
+    watching = false;
+    clearTimeout(timer);
+    clearTimeout(check);
+  };
+  const follow = event => {
+    cancel();
+    const field = document.activeElement;
+    if (!field?.matches('.pi-create-fields input,.pi-create-fields textarea')) return;
+    watching = true;
+    // During startup even the resize events may wait for a script.
+    // Check for an actual shrink briefly after focus or typing, including
+    // when a touch screen has no reported touch points.
+    if (event && document.readyState !== 'complete' && (innerWidth <= 520 || navigator.maxTouchPoints)) {
+      let remaining = 5;
+      const inspect = () => {
+        if (!watching || document.activeElement !== field || document.hidden) return;
+        if (height() < last) return resize();
+        if (--remaining) check = setTimeout(inspect, 130);
+      };
+      check = setTimeout(inspect, 96);
+    }
+    if (height() > 560 && !navigator.maxTouchPoints) return;
+    const reveal = retry => {
+      if (document.hidden || document.activeElement !== field || field.readOnly ||
+          view && view.scale !== 1) return;
+      const h = height(), box = field.getBoundingClientRect();
+      if (!box.height || box.height+16 > h) return;
+      const top = box.top - (view?.offsetTop || 0);
+      const bottom = top + box.height;
+      if (top < 0 || bottom > h) {
+        scrollBy({top:top < 0 ? top-8 : bottom-h+8, behavior:'instant'});
+        // The browser may still be scrolling to the caret. Check once
+        // after it settles unless the user has moved on.
+        if (retry) timer = setTimeout(() => reveal(false), 96);
+      }
+    };
+    timer = setTimeout(() => reveal(true), 50);
+  };
+  const resize = () => {
+    const h = height();
+    if (h < last && watching) follow();
+    last = h;
+  };
+  document.addEventListener('focusin', follow);
+  document.addEventListener('input', follow);
+  addEventListener('resize', resize);
+  view?.addEventListener('resize', resize);
+  for (const name of ['pointerdown','touchmove','wheel','keydown']) addEventListener(name, cancel, {passive:true});
+})();
+function piMountFirstDraft(draft, valid, current, sameBrowser) {
   let lost;
   // Only an explicit click can open a replacement. Nothing is written
   // to storage, the URL, the clipboard or an API. The old page retains

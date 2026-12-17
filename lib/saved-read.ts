@@ -42,6 +42,8 @@ declare global {
       retainDraft?(target: HTMLElement, lost: () => void): boolean;
       startedAt?: number;
       listGraceMs?: number;
+      listStarted?: number;
+      takeList?(stamp: string,signal:AbortSignal): Promise<Response> | undefined;
       take(id: string | undefined, signal: AbortSignal): Promise<Response> | undefined;
     };
   }
@@ -209,8 +211,15 @@ export function readWorkspaceInitialization<T>(legacyWorkspaceId:string|undefine
 }
 // A manual list retry consumes the same retry slot. It never repeats the
 // session request or an action such as creating or restoring a space.
-export function readWorkspaceList<T>(decode:(value:unknown)=>T,signal:AbortSignal,slowList?:SlowWorkspaceRead,listGraceMs=0,draftCheck?:string){
-  return readWithRetry('/api/spaces',decode,signal,true,{method:'GET',...(draftCheck ? {headers:{'X-Pi-Draft-Check':draftCheck}} : {})},undefined,undefined,{onSlow:slowList,listGraceMs});
+export function readWorkspaceList<T>(decode:(value:unknown)=>T,signal:AbortSignal,slowList?:SlowWorkspaceRead,listGraceMs=0,draftCheck?:string,visit?:Window["__piFirstVisit"]){
+  const first = draftCheck && visit?.takeList ? (signal:AbortSignal)=>{
+    const early=visit.takeList?.(draftCheck,signal);
+    // A new space in another tab requires a fresh, fully mounted read.
+    return early?.then(response=>response.status===204 && !signal.aborted
+      ? workspaceFetch('/api/spaces',{method:'GET',headers:{'X-Pi-Draft-Check':draftCheck},cache:'no-store',signal})
+      : response);
+  } : undefined;
+  return readWithRetry('/api/spaces',decode,signal,true,{method:'GET',...(draftCheck ? {headers:{'X-Pi-Draft-Check':draftCheck}} : {})},undefined,first,{onSlow:slowList,listGraceMs,startedAt:visit?.listStarted});
 }
 export function savedReadFailure(error:unknown):SavedReadFailure{return error instanceof SavedReadError?error.kind:'unavailable'}
 

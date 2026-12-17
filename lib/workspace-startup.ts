@@ -29,7 +29,8 @@ export type WorkspaceStartup = {
 
 // Only a hydrated visit with an existing browser ID can ask to receive
 // its directory together with the normal session check. The early access
-// probe never fetches space names. Discard a result if the browser changed.
+// check for a new guest accepts an empty directory only. Discard a result
+// if the browser changed.
 function returningGuest() {
   try {
     if (typeof window==="undefined" || window!==window.top || document.hidden ||
@@ -85,6 +86,7 @@ export async function readWorkspaceStartup(
   }
   if (session?.spaceCount) onExisting?.();
   if (guest && session.spaceCount===0) onEmptyGuest?.(session);
-  const data = verified ?? await readWorkspaceList(directory, signal, slowList, !demo && session?.mode === "browser" && session.spaceCount ? visit?.listGraceMs : 0, session?.draftCheck);
+  const data = verified ?? await readWorkspaceList(directory, signal, slowList, !demo && session?.mode === "browser" && session.spaceCount ? visit?.listGraceMs : 0, session?.draftCheck,
+    !demo && guest && session.spaceCount===0 ? visit : undefined);
   return {session, data};
 }

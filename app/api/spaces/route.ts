@@ -35,6 +35,13 @@ export async function GET(request: Request) {
     if (changed) return changed;
     const {result,deletionAvailable}=await readSpaces(getDatabase(),user.userId);
 
+    // The welcome page may overlap this check with a late startup script.
+    // Another tab can create a space after initialization. Return no names
+    // or model settings until the application requests its full directory.
+    if (request.headers.get('X-Pi-Empty-Only')==='1' &&
+        (!request.headers.has('X-Pi-Draft-Check') || result.results.length)) {
+      return new Response(null,{status:204,headers:{'Cache-Control':'private, no-store'}});
+    }
     const list=spaceListFor(request,result.results,deletionAvailable,user.displayName);
     return Response.json(list,{headers:{'Cache-Control':'private, no-store'}});
   } catch (error) {
