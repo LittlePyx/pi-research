@@ -150,6 +150,7 @@ test('legacy search and Today links reach the consolidated screens',async({page}
 });
 
 test('the route workbench has two panels and restores a legacy task link after learning',async({page})=>{
+  await page.request.post('/__acceptance/reset');
   await page.goto('/__acceptance/start');
   await research(page);
   const leads=page.getByRole('region',{name:'研究线索',exact:true});

@@ -2,6 +2,7 @@ import {expectCenteredDialog} from './assert-centered-dialog.mjs';
 import {test,expect} from '@playwright/test';
 
 test('shares a historical edition in order and opens it in a new visitor session',async({page,browser,baseURL})=>{
+  await page.request.post('/__acceptance/reset');
   await page.route(url=>url.pathname==='/api/monitor',route=>route.request().method()==='POST'?route.abort():route.continue());
   await page.goto('/__acceptance/start');
   await page.goto('/#today?space=acceptance-share');

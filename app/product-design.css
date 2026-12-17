@@ -450,3 +450,4 @@
  .v2-app.pi-workspace.pi-product:has(.pi-route-selection-bar.is-expanded) .v2-main,
  .v2-app.pi-workspace.pi-product:has(.pi-route-selection-bar.is-expanded) .v2-library-page { padding-bottom:65vh; }
 }
+.v2-app.pi-workspace.pi-product .pi-selection-details[hidden] { display:none; }

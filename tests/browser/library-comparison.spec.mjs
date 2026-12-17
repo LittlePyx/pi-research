@@ -56,7 +56,6 @@ async function selectFromSearch(page){
   await choose(page,1).check();
   await expect(tray(page)).toContainText('2/3');
   await expect(async()=>{
-    await expandTask(page);
     await expect(tray(page).getByRole('button',{name:/^(开始新比较|继续这次比较) →$/})).toBeEnabled({timeout:1000});
   }).toPass({timeout:15000});
 }
@@ -309,7 +308,7 @@ test('route paper list filters, reads and compares without choosing the route tw
   await page.getByRole('button',{name:'← 返回原路线',exact:true}).click();
   await expect(search).toHaveValue('universality');
   await expect(result).toBeInViewport();
-  await expect(tray(page)).toContainText('2/3');
+  await expect(page.locator('.pi-route-picked')).toContainText('2/3');
   const questionEditor=page.locator('.pi-materials-edit-question');
   await questionEditor.locator('summary').click();
   const editor=questionEditor.getByRole('textbox',{name:'本次比较问题'});
@@ -317,17 +316,17 @@ test('route paper list filters, reads and compares without choosing the route tw
   await editor.pressSequentially('Compare both');
   await expect(editor).toHaveValue('Compare both');
   await editor.fill(sample.content.questionZh);
-  await taskClick(page,{name:/^(开始新比较|继续这次比较) →$/});
+  await page.getByRole('region',{name:'当前任务',exact:true}).getByRole('button',{name:/^(开始新比较|继续这次比较)$/}).click();
   await expect(page).toHaveURL(/#workbook\/acceptance-quantum/);
   await checkQuestion(page,sample.content.questionZh);
   await page.getByRole('button',{name:'← 返回原任务',exact:true}).click();
   await expect(search).toHaveValue('universality');
   await page.goto('/#thread/acceptance-other/evidence?space='+space);
   await expect(search).toHaveValue('');
-  await expect(tray(page)).toHaveCount(0);
+  await expect(page.locator('.pi-route-picked')).toHaveCount(0);
   await expect(list.getByText('这条路线还没有材料')).toBeVisible();
   await page.goto('/#thread/acceptance-quantum/evidence?space='+space);
-  await expect(tray(page)).toContainText('2/3');
+  await expect(page.locator('.pi-route-picked')).toContainText('2/3');
 });
 test('research memory finds an older saved comparison after a new draft and returns to that exact record',async({page})=>{
   test.setTimeout(90000);
