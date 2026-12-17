@@ -8,7 +8,7 @@ const root = resolve('dist/client/_next/static');
 if (!archives.length || !existsSync(root)) throw new Error('Build the site and pass one or more previous deployment archives');
 
 const prefix = 'dist/client/_next/static/';
-const allowed = /^(?:[\w.-]+\/)*[\w.-]+\.(?:js|css|wasm|woff2?|ttf|svg|png|webp|jpg|avif)$/;
+const allowed = /^(?:[\w.-]+\/)*[\w.-]+\.(?:m?js|css|wasm|woff2?|ttf|svg|png|webp|jpg|avif)$/;
 const tempRoot = realpathSync(tmpdir());
 const staging = mkdtempSync(join(tempRoot, 'pi-previous-assets-'));
 let retained = 0;
