@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { archiveQualityStagePresentation, isRecommendationQualityStage } from "../../lib/discovery-archive-semantics.mjs";
 import { LibraryAdd } from "./library-add";
 import { LibraryExport } from "./library-export";
@@ -174,6 +174,13 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
   const comparisonPanelId=useId();
   const comparisonOpen=comparisonPanel?.spaceId===props.spaceId?comparisonPanel.open:comparing;
   const [openManagement, setOpenManagement] = useState('');
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const deadlines = props.papers.map(p => Date.parse(p.snoozedUntil || "")).filter(time => time > now);
+    if (!deadlines.length) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(2_147_483_647, Math.max(1, Math.min(...deadlines) - Date.now())));
+    return () => clearTimeout(timer);
+  }, [props.papers, now]);
   // The library endpoint resolves editorial covers for saved papers.
   // Only the demo builds its page entirely from local records.
   const artwork=usePaperArtwork(props.demo && props.visible);
@@ -232,7 +239,7 @@ export function PrimaryLibrary<Paper extends LibraryPaper>(props: PrimaryLibrary
       {props.papers.map((paper) => {
         const managementId = `library-management-${props.spaceId}-${paper.id}`;
         const managing = openManagement === managementId;
-        const snoozed = paper.userState === "snoozed" || Date.parse(paper.snoozedUntil || "") > Date.now();
+        const snoozed = paper.userState === "snoozed" || Date.parse(paper.snoozedUntil || "") > now;
         const savedThumbnail = paper.thumbnail || (props.demo ? artwork?.curatedPaperThumbnail(paper) : undefined);
         const foundThumbnail = thumbnails?.get(paper.id);
         const thumbnail = !savedThumbnail || foundThumbnail?.replaces === savedThumbnail.url

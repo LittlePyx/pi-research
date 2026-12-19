@@ -49,7 +49,7 @@ type MeasuredReview = {
 function singleReading(value: string) {
   const text=normalize(value).normalize("NFKC");
   const number=[...text.matchAll(/\d+(?:\.\d+)?/gu)];
-  if (number.length!==1 || /(?:[±−+\-]|\\pm)\s*$|\.$/u.test(text.slice(0,number[0].index))) return;
+  if (number.length!==1 || /(?:[±−+-]|\\pm)\s*$|\.$/u.test(text.slice(0,number[0].index))) return;
   const lower=/\b(?:below|less than|lower than|under)\b|低于|小于|不到|</iu.test(text);
   const higher=/\b(?:above|more than|higher than|over)\b|高于|大于|超过|>/iu.test(text);
   if (lower && higher) return;

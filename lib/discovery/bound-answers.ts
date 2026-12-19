@@ -8,7 +8,7 @@ const capacity=/\bcapacit(?:y|ies)\b|容量/iu;
 const binaryDeletion=/(?<!non[- ])(?<!non)\bbinary(?: random)? deletion channels?\b|\bbinary channels? with (?:random |independent )?deletions?\b|\bBDC\b|(?<!非)二元(?:随机)?删除信道/iu;
 const differentChannel=/\b(?:non[- ]?binary|(?:\d+[a-z]+|[3-9]|\d{2,}|[qkm])[- ]ary|erasure|(?:insertion|substitution)[- /]+deletion|deletions? channels? with (?:additional )?(?:insertions?|substitutions?)|deletion[- /]+(?:insertion|substitution))\b|非二元|(?:擦除|删除[与/和]?(?:插入|替代|替换))信道/iu;
 const declared=/\b(?:show|prove|achieve|establish|obtain|deriv\w*|giv\w*|yield\w*|improve\w*|demonstrate|find|provide|imply|theorem|proposition|corollary|report|compute|present)\b|证明|获得|推出|表明|导出|得到|给出|建立|改进|推导|定理|命题|推论/iu;
-const capacityFormula=/(?:\\mathcal\{C\}|\\mathrm\{C\}|\x24C)\s*[(\[{]/u;
+const capacityFormula=/(?:\\mathcal\{C\}|\\mathrm\{C\}|\x24C)\s*[([{]/u;
 // “Bounds on the cost of estimating capacity” concern a different
 // quantity. Require the result itself to refer to capacity in this claim.
 const capacityResult=/\bbounds? (?:of \x24?\d+(?:\.\d+)?\x24? )?(?:on|for|of|to) (?:the )?(?:(?:[a-z-]+ ){0,6})capacit(?:y|ies)\b|\bcapacity (?:upper|lower)[- ]bounds?\b|\bcapacity\b[^.;!?]{0,140}?\b(?:is|can be) (?:at (?:most|least)|(?:upper|lower)[- ]bounded|bounded|no (?:more|less|larger|smaller) than|(?:less|greater) than)\b|容量(?:的|新|改进的|可达到的|理论|最优|值)?(?:上[、和与及]?下|下[、和与及]?上|[上下])界|容量(?:的值|值)?(?:至多|至少|最多|不超过|不低于)|(?:上界|下界)(?:适用于|约束|限制)(?:信道)?容量/iu;
@@ -91,7 +91,7 @@ export function requestsBoundResult(target:string) {
     (graphMatching(target)&&memory.test(target) || capacity.test(target)&&binaryDeletion.test(target)&&!differentChannel.test(target));
 }
 
-const attributed=/\b(?:(?:prov(?:ed|en)|obtained|established|shown|reported|derived|given|published|demonstrated) by|due to) [A-Z][\p{L}'’\-]+|\bof [A-Z][\p{L}'’\-]+(?: et al\.)? \(\d{4}\)|\bfrom (?:the )?literature\b|\bas (?:a |an )?(?:working )?hypothesis\b|归功于|他人给出|作为(?:假设|前提)/u;
+const attributed=/\b(?:(?:prov(?:ed|en)|obtained|established|shown|reported|derived|given|published|demonstrated) by|due to) [A-Z][\p{L}'’-]+|\bof [A-Z][\p{L}'’-]+(?: et al\.)? \(\d{4}\)|\bfrom (?:the )?literature\b|\bas (?:a |an )?(?:working )?hypothesis\b|归功于|他人给出|作为(?:假设|前提)/u;
 const specificNumber=/\b(?:numerical|numeric|explicit (?:number|value)|concrete (?:number|value))\b|数值|具体数字/iu;
 const numericResult=/\b(?:bounds? (?:is |of |at |to |equals? )?|at most |at least |no (?:more|larger|less) than |(?:upper|lower)[- ]bounded by )[\x24(]*\d+(?:\.\d+)?(?![\da-z])|[上下]界(?:为|是|等于|达到|不超过|不低于)?\s*\x24?\d|(?:C\([^)]{1,60}\)|capacity|容量)\s*(?:[≤<>≥]|\\[lg]eq?\b)\s*\d/iu;
 const unproved=/\b(?:possible|purported|supposed|putative|conjectur\w*|cites?|citing|speculat\w*|guess\w*|hypothesiz\w*|restat\w*|expect(?:ed)?|retract\w*|disprov\w*|refut\w*|false|invalid|discuss(?:es|ing)? only|future (?:study|work))\b|猜测|猜想|推测|提议|预期|尚待|假定|否定|可能|不成立|错误/iu;

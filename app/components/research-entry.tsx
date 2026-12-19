@@ -40,7 +40,7 @@ function checkedResult(value:unknown, requireGoal=false):Result {
  if(data.papers.some(p=>!p||typeof p.id!=='string'||typeof p.title!=='string'))throw Error('Invalid reading response');
  return data;
 }
-export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],searchPapers=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations,todayCovers,livePapers=[],liveJobId,scanState,pendingFullReviews=0,firstScanPrompt}: {
+export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,refreshKey,scanStatus,blocked,resume,onProgress,onDiscover,onRead,onRoute,onSaved,onReadingList,excludedReadingIds=[],mode="reading",fallbackPapers=[],onFeaturedReadings,bibliography=[],onLibrary,overview,taskBrief,taskBriefError,retryTaskBrief,discoveryNoticeVisible=false,published=false,archived=false,briefLoading=false,unreadRecommendations,todayCovers,livePapers=[],liveJobId,scanState,pendingFullReviews=0,firstScanPrompt}: {
  scanState?:"idle"|"running"|"error";
  pendingFullReviews?:number;
  firstScanPrompt?:{actions?:ReactNode;notice?:ReactNode;manualPapers?:{id:string;title:string}[]}|null;
@@ -236,7 +236,8 @@ export function ResearchEntry({spaceId,spaceName,fieldDescription,locale,demo,re
    (!!emptyReview||scanState==="running"||scanState==="error"));
  const [leadingQuestion,setLeadingQuestion]=useState<string>();
  const questionFirst=tracked&&(!reviewAction||leadingQuestion===spaceId);
- useEffect(()=>setLeadingQuestion(questionFirst?spaceId:undefined),[questionFirst,spaceId]);
+ const nextLeadingQuestion=questionFirst?spaceId:undefined;
+ if(nextLeadingQuestion!==leadingQuestion)setLeadingQuestion(nextLeadingQuestion);
  if(mode==="discovery")return goal&&!demo?<ProblemDiscovery key={spaceId+goal.id} spaceId={spaceId} problemId={goal.id} locale={locale} onRead={readPaper} expanded/>:null;
  const questionControls=<div className="pi-today-question">
     <header><div><h2 ref={questionHeading} tabIndex={-1}>{zh?'研究问题':'Research question'}</h2>

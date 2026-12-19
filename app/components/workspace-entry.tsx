@@ -135,7 +135,7 @@ function guestDraftOwner(active?: () => boolean) {
 
 export function WorkspaceEntry() {
   useEffect(watchChunkPreloads, []);
-  const [start, setStart] = useState<WorkspaceStartup>();
+  const [start, setStart] = useState<WorkspaceStartup & {draftOwned?:boolean}>();
   const [draft, setDraft] = useState<NonNullable<WorkspaceStartup["session"]>>();
   const [attempt, setAttempt] = useState(0);
   const draftOwner = useRef<(() => boolean) | undefined>(undefined);
@@ -156,14 +156,15 @@ export function WorkspaceEntry() {
   useEffect(() => hasSpaces ? watchWorkspaceReads() : undefined, [hasSpaces]);
   const [retrySession, setRetrySession] = useState<() => void>();
   const [retryList, setRetryList] = useState<() => void>();
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<"local" | "remote">();
+  const failed = !!failure;
   const [locale, setLocale] = useState<Language>("zh");
   useEffect(() => {
     if (leaveIfSignedOut()) return;
     // An early local draft may already have been removed by the
     // ownership check. Do not start a second session or load a directory.
     if (document.getElementById("pi-first-changed")?.hidden === false) {
-      setOwnerLost(true);
+      queueMicrotask(() => setOwnerLost(true));
       return;
     }
     const abort = new AbortController();
@@ -173,7 +174,7 @@ export function WorkspaceEntry() {
     // these fields once, with the same strict empty-guest proof.
     const claim = !visit && window.__piClaimFields;
     const id = claim && claim();
-    if (claim && !id) { setOwnerLost(true); return; }
+    if (claim && !id) { queueMicrotask(() => setOwnerLost(true)); return; }
     const sameVisit = visit?.active;
     const firstDraft = document.getElementById("pi-first-draft");
     if (!draftOwner.current && firstDraft && !firstDraft.hidden) {
@@ -266,12 +267,12 @@ export function WorkspaceEntry() {
         void loadPaperArtwork();
       }
       const invitation = recoveredInvitation(snapshot.data.spaces);
-      setStart(invitation ? {...snapshot, invitation} : snapshot);
+      setStart({...snapshot, ...(invitation ? {invitation} : {}), draftOwned: !!draftOwner.current});
     }).catch(error => {
       clearTimeout(offer);
       if (abort.signal.aborted) return;
       if (error instanceof WorkspaceDraftChanged) setOwnerLost(true);
-      else setFailed(true);
+      else setFailure(localDraft.current ? "local" : "remote");
     });
     // Start the access check first so it never waits for a script slot.
     if (returningBrowser()) {
@@ -334,12 +335,12 @@ export function WorkspaceEntry() {
   return <WorkspaceWelcome locale={hold ? "zh" : locale} session={hold ? null : draft ?? start?.session ?? null} returnHash={returnHash}
     waiting={waiting ? failed && !hold ? "failed" : "loading" : undefined} checkOwner={checkOwner}
     accessCheck={draft ? start ? "changed" : failed ? "failed" : "pending" : undefined}
-    emptyGuest={!!start && !!draftOwner.current && !draft && !start.data.spaces.length && start.data.modelConfigured === false &&
+    emptyGuest={!!start?.draftOwned && !draft && !start.data.spaces.length && start.data.modelConfigured === false &&
       start.data.deletedSpaces?.length === 0 && start.data.deletionAvailable === true}
     retrySession={!hold && retrySession ? () => { if (checkOwner()) retrySession(); } : undefined}
     retryList={retryList && (() => { if (checkOwner()) retryList(); })}
-    retryLocal={localDraft.current} onOwnerLost={() => setOwnerLost(true)}
-    retryAccess={() => { setFailed(false); setAttempt(value => value + 1); }}
+    retryLocal={failure === "local"} onOwnerLost={() => setOwnerLost(true)}
+    retryAccess={() => { setFailure(undefined); setAttempt(value => value + 1); }}
     onLocale={next => {
       setLocale(next);
       saveGuestLanguage(next);

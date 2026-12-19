@@ -1,4 +1,5 @@
 'use client';
+import { WorkspaceDocumentLink } from "./workspace-document-link";
 import {useLayoutEffect, useRef, useState, type FormEvent} from 'react';
 import {WorkspaceLoadingHeading} from './workspace-loading';
 import {workspaceFetch} from '../../lib/workspace-request';
@@ -66,7 +67,7 @@ export function WorkspaceWelcome({locale,onLocale,session,waiting,checkOwner,acc
   <div className="pi-welcome-layout">
    {waiting==="loading"&&<div id="pi-first-changed" role="alert" hidden suppressHydrationWarning>
     <p>未能确认当前工作区。本页填写的内容已清除，未提交。</p>
-    <a href="/">重新核对工作区</a>
+    <WorkspaceDocumentLink>重新核对工作区</WorkspaceDocumentLink>
    </div>}
    <WorkspaceLoadingHeading locale={locale} failed={waiting==="failed"} retryLocal={retryLocal ? retryAccess : undefined} retrySession={waiting==='loading'?retrySession:undefined}
      preview={waiting==="loading"||showPreview ? previewLink : undefined}

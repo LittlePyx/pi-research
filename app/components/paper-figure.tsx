@@ -1,6 +1,5 @@
 'use client';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {workspaceFetch} from '../../lib/workspace-request';
 import {requestPaperFigures} from '../../lib/paper-figure-request';
 import {MathText,usePlainMathText} from './math-text';
 import {currentFigureView,readPrivateCrop,removePrivateCrop,savePrivateCrop,type LocalCrop} from '../../lib/private-figure-store';

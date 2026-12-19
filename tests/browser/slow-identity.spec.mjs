@@ -229,9 +229,9 @@ for (const blocked of ['hidden cookie','local identity','exit','query','no hint'
 });
 
 for(const reason of ["missing","locked","account"])test("a local draft rejected before hydration stays closed for "+reason,async({page})=>{
-  const module=Promise.withResolvers(),arrived=Promise.withResolvers();
+  const shellRelease=Promise.withResolvers(),arrived=Promise.withResolvers();
   await page.route(shell,async r=>{
-    await module.promise;
+    await shellRelease.promise;
     await r.continue().catch(()=>{});
     arrived.resolve();
   });
@@ -250,7 +250,7 @@ for(const reason of ["missing","locked","account"])test("a local draft rejected 
     await expect(page.locator("#pi-first-draft")).toBeHidden();
     expect(await page.locator("#pi-first-draft input,#pi-first-draft textarea").evaluateAll(xs=>xs.map(x=>x.value))).toEqual(["",""]);
     expect(seen).toEqual(["POST /api/workspace-session"]);
-  }finally{release();module.resolve()}
+  }finally{release();shellRelease.resolve()}
   await arrived.promise;
   await expect(page.getByRole("heading",{name:"浏览器中的工作区已变化"})).toBeVisible();
   await expect(page.locator("input,textarea,form")).toHaveCount(0);

@@ -1,3 +1,4 @@
+import { WorkspaceDocumentLink } from "../../components/workspace-document-link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cache } from "react";
@@ -106,7 +107,7 @@ export default async function SharePage({ params }: SharePageProps) {
   return <main className="share-page" lang={zh ? "zh-CN" : "en"}>
     <div className="share-shell">
       <header className="share-header">
-        <a className="share-brand" href="/"><img src="/pi-research-mark.png" width="29" height="25" alt="" /> Pi Research</a>
+        <WorkspaceDocumentLink className="share-brand"><img src="/pi-research-mark.png" width="29" height="25" alt="" /> Pi Research</WorkspaceDocumentLink>
         <ShareActions locale={locale} />
       </header>
       <section className="share-intro">
@@ -124,7 +125,7 @@ export default async function SharePage({ params }: SharePageProps) {
       </div>
       <footer className="share-page-footer">
         <img src="/pi-lab-logo.png" width="88" height="28" alt="P&I Lab" />
-        <a href="/">{zh ? "打开研究工作区" : "Open research workspace"}</a>
+        <WorkspaceDocumentLink>{zh ? "打开研究工作区" : "Open research workspace"}</WorkspaceDocumentLink>
       </footer>
     </div>
   </main>;

@@ -5,7 +5,7 @@ const identifiers = [
   /^(?:\d+,\s*)?(?:(?:https?:\/\/)?(?:dx\.)?doi\.org\/|doi\s*:?\s*)?10\.\d{4,9}\/[\x21-\x7e]+(?:\/ [a-z]*\d+)?(?: \(\d{4}\))?$/iu,
   /^arxiv\s*:\s*(?:\d{4}\.\d{4,5}|[a-z.-]+\/\d{7})(?:v\d+)?(?: \[[\w.-]+\])?(?: \(\d{4}\))?$/iu,
   /^pmc?id\s*:?\s*(?:pmc)?\d{5,}$/iu,
-  /^\\cite[tp]?\{[\w.\/:,-]+\}$/iu,
+  /^\\cite[tp]?\{[\w./:,-]+\}$/iu,
 ];
 const pages = String.raw`(?:pp?\.? *)?[A-Z]?\d+(?: *- *[A-Z]?\d+)?`;
 const volume = String.raw`(?:vol\.? *)?\d{1,5}(?:\(\d{1,4}\))?`;

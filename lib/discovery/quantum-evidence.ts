@@ -128,7 +128,7 @@ function chshValues(s:string) {
   let withUncertainty=false;
   for (const raw of assignments) {
     const value=/^([+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)(?![\d\w]|\.\d|,\d)(?:\s*(?:±|\\pm|\+\s*\/\s*-)\s*((?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)(?![\d\w]|\.\d|,\d))?/u.exec(raw);
-    if (!value || /^\s*(?:[±+]|\\pm|[(\[]\s*(?:[\d±+]|\\pm)|[×*]\s*10)/u.test(raw.slice(value[0].length))) return 'conflict';
+    if (!value || /^\s*(?:[±+]|\\pm|[([]\s*(?:[\d±+]|\\pm)|[×*]\s*10)/u.test(raw.slice(value[0].length))) return 'conflict';
     const estimate=Number(value[1]),error=Number(value[2]||0);
     if (!Number.isFinite(estimate) || !Number.isFinite(error) || estimate-error<=2) return 'conflict';
     if (value[2]) withUncertainty=true;

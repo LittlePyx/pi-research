@@ -32,21 +32,19 @@ export function useLibrarySearch<T>({spaceId,enabled,q,filter,stage,inbox,sort,t
  // The monitor and the library open independently. Record the first
  // snapshot without repeating the same search. If the totals disagree,
  // recheck once, even when the monitor was the faster response.
- const observed=useRef<{spaceId:string;version:string;checking:boolean}|null>(null);
+ const [observed,setObserved]=useState<{spaceId:string;version:string;checking:boolean}|null>(null);
  const total=data?.counts?.total;
- useEffect(()=>{
-  if(!enabled||catalogVersion===undefined){observed.current=null;return}
-  const before=observed.current?.spaceId===spaceId?observed.current:null;
-  if(before && before.version!==catalogVersion){
-   observed.current={spaceId,version:catalogVersion,checking:false};
-   setRetry(n=>n+1);
-   return;
+ if(!enabled||catalogVersion===undefined){
+  if(observed)setObserved(null);
+ }else{
+  const before=observed?.spaceId===spaceId?observed:null;
+  const changed=!!before && before.version!==catalogVersion;
+  const checking=!changed && (before?.checking??true) && (countsPending||(!error&&total===undefined));
+  if(!before||changed||checking!==before.checking){
+   setObserved({spaceId,version:catalogVersion,checking});
+   if(changed||(!checking&&!error&&catalogTotal!==undefined&&total!==catalogTotal))setRetry(n=>n+1);
   }
-  const snapshot=observed.current=before??{spaceId,version:catalogVersion,checking:true};
-  if(!snapshot.checking||countsPending||(!error&&total===undefined))return;
-  snapshot.checking=false;
-  if(!error && catalogTotal!==undefined && total!==catalogTotal)setRetry(n=>n+1);
- },[enabled,spaceId,catalogVersion,catalogTotal,total,countsPending,error]);
+ }
  function confirmEntry(){
   // A confirmed paper can already exist or fall outside the current filters.
   // Keep readable rows, but retire totals and reads from before confirmation.
