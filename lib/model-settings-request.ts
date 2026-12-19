@@ -1,6 +1,18 @@
 import { workspaceFetch } from "./workspace-request";
 
-type ModelSettings = { configured?: boolean; source?: "browser" | "server" | null; model?: string | null; error?: string };
+export type ModelSettingsResponse = {
+  configured?: boolean;
+  source?: "browser" | "server" | null;
+  provider?: "deepseek" | "openai" | "anthropic" | "gemini" | "ollama" | "openai_compatible" | null;
+  model?: string | null;
+  baseUrl?: string | null;
+  verifierProvider?: "deepseek" | "openai" | "anthropic" | "gemini" | "ollama" | "openai_compatible" | null;
+  verifierModel?: string | null;
+  independentVerification?: boolean;
+  error?: string;
+};
+
+type ModelSettings = ModelSettingsResponse;
 
 /** Bound both response headers and body, so a stalled request cannot lock the dialog. */
 export async function modelSettingsRequest(url: string, init?: RequestInit) {

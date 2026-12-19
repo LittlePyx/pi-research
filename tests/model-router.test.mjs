@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
+import ts from "typescript";
 import {
   callRoutedChatCompletion,
   isIndependentVerification,
@@ -8,6 +11,8 @@ import {
   resolveProviderUrl,
   resolveStageRoute,
 } from "../lib/model-router.ts";
+
+const require = createRequire(import.meta.url);
 
 test("parseProviderRouterEnv defaults to DeepSeek and supports multi-provider stage routing", () => {
   const defaultCfg = parseProviderRouterEnv({ DEEPSEEK_API_KEY: "sk-deepseek-test" });
@@ -92,4 +97,85 @@ test("callRoutedChatCompletion returns structured secret-free errors on auth, ra
     ),
     (error) => error instanceof ModelRouterError && error.code === "provider_rate_limited" && error.httpStatus === 429 && !error.message.includes("secret-key-xyz"),
   );
+});
+
+test("model-settings route supports multi-provider BYOK, Ollama without key, independent verifier, and SSRF guard", async () => {
+  const calls = [];
+  const fetchMock = async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes("anthropic.com")) {
+      return Response.json({ content: [{ type: "text", text: "OK" }] });
+    }
+    return Response.json({ choices: [{ message: { content: "OK" } }] });
+  };
+
+  function load(file, deps) {
+    const exports = {};
+    const code = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    new Function("require", "exports", "fetch", code)((name) => deps[name] ?? require(name), exports, fetchMock);
+    return exports;
+  }
+
+  const credentials = load("lib/model-credentials.ts", { "../db/repository": { getRuntimeEnv: () => ({}) } });
+  const route = load("app/api/model-settings/route.ts", {
+    "../../../db/repository": { getApiUser: () => ({ id: "user-1" }) },
+    "../../../lib/model-credentials": credentials,
+  });
+
+  // 1. Anthropic with independent verifier model
+  const claudeReq = new Request("https://pi.example/api/model-settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider: "anthropic",
+      model: "claude-sonnet-4-20250514",
+      apiKey: "sk-ant-valid-byok-key-123456",
+      verifierModel: "gpt-4.1-mini",
+    }),
+  });
+  const claudeRes = await route.POST(claudeReq);
+  assert.equal(claudeRes.status, 200);
+  const claudeBody = await claudeRes.json();
+  assert.equal(claudeBody.provider, "anthropic");
+  assert.equal(claudeBody.model, "claude-sonnet-4-20250514");
+  assert.equal(claudeBody.verifierModel, "gpt-4.1-mini");
+  assert.equal(claudeBody.independentVerification, true);
+  assert.equal(JSON.stringify(claudeBody).includes("sk-ant-valid-byok-key-123456"), false);
+  const setCookie = claudeRes.headers.get("set-cookie") || "";
+  assert.match(setCookie, /pi_model_profile=/);
+  assert.match(setCookie, /pi_model_api_key=/);
+
+  // 2. Local Ollama works without an API key
+  const ollamaReq = new Request("https://pi.example/api/model-settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider: "ollama",
+      model: "qwen2.5:14b",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "",
+    }),
+  });
+  const ollamaRes = await route.POST(ollamaReq);
+  assert.equal(ollamaRes.status, 200);
+  const ollamaBody = await ollamaRes.json();
+  assert.equal(ollamaBody.provider, "ollama");
+  assert.equal(ollamaBody.baseUrl, "http://127.0.0.1:11434/v1");
+  assert.equal(calls.at(-1).url, "http://127.0.0.1:11434/v1/chat/completions");
+
+  // 3. SSRF guard rejects non-HTTPS custom base URL for non-ollama providers
+  const badUrlReq = new Request("https://pi.example/api/model-settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider: "openai_compatible",
+      model: "custom-model",
+      baseUrl: "http://169.254.169.254/latest/meta-data",
+      apiKey: "sk-valid-key-1234567890",
+    }),
+  });
+  const badUrlRes = await route.POST(badUrlReq);
+  assert.equal(badUrlRes.status, 400);
 });

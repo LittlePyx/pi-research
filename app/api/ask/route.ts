@@ -1,7 +1,8 @@
 import { currentReadingMemories } from "../../../lib/current-reading-memories";
 import { recoverPaperAbstract } from "../../../lib/abstract-recovery";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
-import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
+import { resolveModelProfile } from "../../../lib/model-credentials";
+import { callRoutedChatCompletion, ModelRouterError } from "../../../lib/model-router";
 
 type DeepSeekResponse = {
   choices?: Array<{ message?: { content?: string | null } }>;
@@ -67,15 +68,16 @@ export async function POST(request: Request) {
       .first<{ id: string; name: string; member_name: string; description: string }>();
     if (!space) return Response.json({ error: "Research space not found" }, { status: 404 });
 
-    const credential = resolveDeepSeekCredential(request);
+    const credential = resolveModelProfile(request);
     const model = credential.model;
-    if (!credential.apiKey) return fail("model_unconfigured", 503);
+    const configured = credential.source !== null;
+    if (!configured) return fail("model_unconfigured", 503);
     phase = "context";
     let answer: string;
     let mode: "deepseek" | "preview" = "preview";
     let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
-    if (credential.apiKey) {
+    if (configured) {
       let focusedContext = "";
       if(payload.routePaperId && !payload.trackId) return fail("invalid_input",400);
       const recoveryTarget = payload.routePaperId ? await database.prepare(`SELECT p.id FROM research_track_papers tp JOIN monitored_papers p ON p.space_id=tp.space_id AND p.canonical_id=tp.canonical_id WHERE tp.id=? AND tp.track_id=? AND tp.space_id=? AND tp.curation_status='active'`).bind(payload.routePaperId,payload.trackId,space.id).first<{id:string}>()
@@ -152,37 +154,69 @@ export async function POST(request: Request) {
       ].join("\n");
 
       phase = "model";
-      const response = await fetch("https://api.deepseek.com/chat/completions", {
-        method: "POST",
-        headers: {
-          "Authorization": "Bearer " + credential.apiKey,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: "system", content: systemText },
-            { role: "user", content: question },
-          ],
-          thinking: { type: "disabled" },
-          max_tokens: 4096,
-          stream: false,
-          user_id: "space-" + space.id,
-        }),
-        signal: AbortSignal.timeout(45000),
-      });
-      if (!response.ok) return fail(response.status === 401 || response.status === 403 ? "credential_invalid" : response.status === 402 ? "insufficient_balance" : response.status === 429 ? "provider_busy" : "provider_error", response.status === 401 || response.status === 403 ? 502 : 503);
-      const data = await response.json().catch(() => null) as DeepSeekResponse | null;
-      if (!data) return fail("invalid_response",502);
-
-      answer = data.choices?.[0]?.message?.content?.trim() ?? "";
-      if (!answer) return fail("empty_response",502);
+      if (credential.provider === "deepseek" && !credential.baseUrl) {
+        const response = await fetch("https://api.deepseek.com/chat/completions", {
+          method: "POST",
+          headers: {
+            "Authorization": "Bearer " + credential.apiKey,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: systemText },
+              { role: "user", content: question },
+            ],
+            thinking: { type: "disabled" },
+            max_tokens: 4096,
+            stream: false,
+            user_id: "space-" + space.id,
+          }),
+          signal: AbortSignal.timeout(45000),
+        });
+        if (!response.ok) return fail(response.status === 401 || response.status === 403 ? "credential_invalid" : response.status === 402 ? "insufficient_balance" : response.status === 429 ? "provider_busy" : "provider_error", response.status === 401 || response.status === 403 ? 502 : 503);
+        const data = await response.json().catch(() => null) as DeepSeekResponse | null;
+        if (!data) return fail("invalid_response", 502);
+        answer = data.choices?.[0]?.message?.content?.trim() ?? "";
+        if (!answer) return fail("empty_response", 502);
+        usage = {
+          inputTokens: data.usage?.prompt_tokens ?? 0,
+          outputTokens: data.usage?.completion_tokens ?? 0,
+          totalTokens: data.usage?.total_tokens ?? 0,
+        };
+      } else {
+        try {
+          const routed = await callRoutedChatCompletion(
+            { provider: credential.provider, model, apiKey: credential.apiKey, baseUrl: credential.baseUrl },
+            {
+              messages: [
+                { role: "system", content: systemText },
+                { role: "user", content: question },
+              ],
+              maxTokens: 4096,
+              thinking: false,
+              timeoutMs: 45_000,
+            },
+          );
+          answer = routed.content.trim();
+          if (!answer) return fail("empty_response", 502);
+          usage = {
+            inputTokens: routed.inputTokens,
+            outputTokens: routed.outputTokens,
+            totalTokens: routed.inputTokens + routed.outputTokens,
+          };
+        } catch (error) {
+          if (error instanceof ModelRouterError) {
+            if (error.code === "provider_auth_failed") return fail("credential_invalid", 502);
+            if (error.code === "provider_rate_limited") return fail("provider_busy", 503);
+            if (error.code === "provider_timeout") return fail("timeout", 503);
+            if (error.code === "invalid_provider_response") return fail("invalid_response", 502);
+            if (error.code === "missing_provider_credential") return fail("model_unconfigured", 503);
+          }
+          return fail("provider_error", 503);
+        }
+      }
       phase = "usage";
-      usage = {
-        inputTokens: data.usage?.prompt_tokens ?? 0,
-        outputTokens: data.usage?.completion_tokens ?? 0,
-        totalTokens: data.usage?.total_tokens ?? 0,
-      };
       await Promise.all([
         recordUsage(database, "global", usageDate, usage.inputTokens, usage.outputTokens),
         recordUsage(database, workspaceScope, usageDate, usage.inputTokens, usage.outputTokens),
@@ -190,8 +224,8 @@ export async function POST(request: Request) {
       mode = "deepseek";
     } else {
       answer = locale === "zh"
-        ? "这是“" + space.name + "”研究空间的安全预览回答。Pi 已把问题限定在「" + space.description + "」的上下文中；配置 DeepSeek API Key 后，这里会返回实时分析，并继续保持与其他研究空间隔离。"
-        : "This is a safe preview answer for the “" + space.name + "” space. Pi has scoped the question to “" + space.description + "”. Once a DeepSeek API key is configured, this will return live analysis while remaining isolated from every other research space.";
+        ? "这是“" + space.name + "”研究空间的安全预览回答。Pi 已把问题限定在「" + space.description + "」的上下文中；配置 AI 模型后，这里会返回实时分析，并继续保持与其他研究空间隔离。"
+        : "This is a safe preview answer for the “" + space.name + "” space. Pi has scoped the question to “" + space.description + "”. Once an AI model is configured, this will return live analysis while remaining isolated from every other research space.";
     }
 
     phase = "save";
@@ -199,7 +233,7 @@ export async function POST(request: Request) {
       .bind(crypto.randomUUID(), space.id, question, answer, locale, mode === "deepseek" ? model : null)
       .run();
 
-    return Response.json({ answer, mode, model: mode === "deepseek" ? model : null, provider: mode === "deepseek" ? "deepseek" : null, usage, spaceId: space.id });
+    return Response.json({ answer, mode, model: mode === "deepseek" ? model : null, provider: mode === "deepseek" ? credential.provider : null, usage, spaceId: space.id });
   } catch (error) {
     return fail(error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name) ? "timeout" : phase === "model" ? "provider_error" : "internal_error", phase === "model" ? 503 : 500);
   }

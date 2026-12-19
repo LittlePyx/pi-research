@@ -1,4 +1,5 @@
 "use client";
+import { DEFAULT_PROVIDER_MODELS, type ModelProvider } from "../../lib/model-router";
 import { type ManagedSpace } from "./space-management-list";
 import { paperOverview } from "../../lib/paper-overview";
 import { editorialPaperFigure, isMetropolitanFibrePaper } from "../../lib/editorial-paper-figure";
@@ -205,10 +206,16 @@ export function useResearchAppController(user: User, demo = false) {
   const learningIntentRef = useRef<{ spaceId: string; trackId: string; target: string } | null>(null);
   const [modelConnectionState, setModelConnectionState] = useState<ModelConnectionState>("checking");
   const [connectedModel, setConnectedModel] = useState<string | null>(null);
+  const [connectedProvider, setConnectedProvider] = useState<ModelProvider>("deepseek");
+  const [independentVerificationActive, setIndependentVerificationActive] = useState(false);
   const [modelCredentialSource, setModelCredentialSource] = useState<"browser" | "server" | null>(null);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const [checkingModel, setCheckingModel] = useState(false);
   const [modelApiKey, setModelApiKey] = useState("");
+  const [modelDraftProvider, setModelDraftProvider] = useState<ModelProvider>("deepseek");
+  const [modelDraftName, setModelDraftName] = useState(DEFAULT_PROVIDER_MODELS.deepseek);
+  const [modelDraftBaseUrl, setModelDraftBaseUrl] = useState("");
+  const [modelDraftVerifier, setModelDraftVerifier] = useState("");
   const [modelSettingsError, setModelSettingsError] = useState("");
   const [askOpen, setAskOpen] = useState(false);
   const paperActions=useActionDisclosure();
@@ -957,6 +964,14 @@ export function useResearchAppController(user: User, demo = false) {
               if (!response.ok || !status.configured) throw new Error(status.error || "model status unavailable");
               setModelConnectionState("connected");
               setConnectedModel(status.model || null);
+              if (status.provider) {
+                setConnectedProvider(status.provider);
+                setModelDraftProvider(status.provider);
+              }
+              if (status.model) setModelDraftName(status.model);
+              setModelDraftBaseUrl(status.baseUrl || "");
+              setModelDraftVerifier(status.verifierModel || "");
+              setIndependentVerificationActive(Boolean(status.independentVerification));
               setModelCredentialSource(status.source || null);
             })
             .catch((error) => {
@@ -3187,9 +3202,17 @@ export function useResearchAppController(user: User, demo = false) {
       if (!response.ok) throw new Error(data.error || "model status unavailable");
       setModelConnectionState(data.configured ? "connected" : "unconfigured");
       setConnectedModel(data.model || null);
+      if (data.provider) {
+        setConnectedProvider(data.provider);
+        setModelDraftProvider(data.provider);
+      }
+      if (data.model) setModelDraftName(data.model);
+      setModelDraftBaseUrl(data.baseUrl || "");
+      setModelDraftVerifier(data.verifierModel || "");
+      setIndependentVerificationActive(Boolean(data.independentVerification));
       setModelCredentialSource(data.source || null);
       setToast(data.configured
-        ? (locale === "zh" ? "DeepSeek 已连接" : "DeepSeek is connected")
+        ? (locale === "zh" ? `${data.model || "模型"} 已连接` : `${data.model || "Model"} is connected`)
         : (locale === "zh" ? "当前浏览器还没有可用的 API Key" : "This browser does not have a usable API key yet"));
     } catch (error) {
       const problem = modelConnectionProblemCopy(modelConnectionFailureState(error), locale);
@@ -3201,28 +3224,44 @@ export function useResearchAppController(user: User, demo = false) {
     }
   };
 
+  const changeModelDraftProvider = (provider: ModelProvider) => {
+    setModelDraftProvider(provider);
+    setModelDraftName(DEFAULT_PROVIDER_MODELS[provider]);
+    setModelDraftBaseUrl(provider === "ollama" ? "http://127.0.0.1:11434/v1" : "");
+    setModelSettingsError("");
+  };
+
   const saveModelCredential = async () => {
     const apiKey = modelApiKey.trim();
-    if (!apiKey || checkingModel) return;
+    if ((modelDraftProvider !== "ollama" && !apiKey) || checkingModel) return;
     setCheckingModel(true);
     setModelConnectionState("checking");
     setModelSettingsError("");
     try {
+      const payload: Record<string, string> = { apiKey };
+      if (modelDraftProvider !== "deepseek" || modelDraftName.trim() !== DEFAULT_PROVIDER_MODELS.deepseek || modelDraftBaseUrl.trim() || modelDraftVerifier.trim()) {
+        payload.provider = modelDraftProvider;
+        if (modelDraftName.trim()) payload.model = modelDraftName.trim();
+        if (modelDraftBaseUrl.trim()) payload.baseUrl = modelDraftBaseUrl.trim();
+        if (modelDraftVerifier.trim()) payload.verifierModel = modelDraftVerifier.trim();
+      }
       const { response, data } = await modelSettingsRequest("/api/model-settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apiKey }),
+        body: JSON.stringify(payload),
       });
-      if (!response.ok) throw new Error(data.error || "DeepSeek connection failed");
+      if (!response.ok) throw new Error(data.error || "Model connection failed");
       setModelConnectionState("connected");
-      setConnectedModel(data.model || "deepseek-flash");
+      setConnectedProvider(data.provider || modelDraftProvider);
+      setConnectedModel(data.model || modelDraftName || "deepseek-flash");
+      setIndependentVerificationActive(Boolean(data.independentVerification));
       setModelCredentialSource("browser");
       setModelApiKey("");
-        setToast(locale === "zh" ? "API Key 已验证并保存到当前浏览器" : "The API key was verified and saved in this browser");
+      setToast(locale === "zh" ? "模型连接已验证并保存到当前浏览器" : "Model connection verified and saved in this browser");
     } catch (error) {
       setModelConnectionState(modelConnectionFailureState(error));
       const problem = modelConnectionProblemCopy(modelConnectionFailureState(error), locale);
-      setModelSettingsError(problem ? `${problem.title}。${problem.detail}` : (locale === "zh" ? "模型认证失败，请检查输入的 Key。" : "Model authentication failed. Check the entered key."));
+      setModelSettingsError(problem ? `${problem.title}。${problem.detail}` : (locale === "zh" ? "模型认证失败，请检查输入的配置。" : "Model authentication failed. Check the entered settings."));
     } finally {
       setCheckingModel(false);
     }
@@ -3239,10 +3278,18 @@ export function useResearchAppController(user: User, demo = false) {
       setModelApiKey("");
       setModelCredentialSource(null);
       setConnectedModel(null);
+      setConnectedProvider("deepseek");
+      setModelDraftProvider("deepseek");
+      setModelDraftName(DEFAULT_PROVIDER_MODELS.deepseek);
+      setModelDraftBaseUrl("");
+      setModelDraftVerifier("");
+      setIndependentVerificationActive(false);
       const { response: statusResponse, data: status } = await modelSettingsRequest("/api/model-settings?verify=1");
       if (!statusResponse.ok) throw new Error(status.error || "model status unavailable");
       setModelConnectionState(status.configured ? "connected" : "unconfigured");
       setConnectedModel(status.model || null);
+      if (status.provider) setConnectedProvider(status.provider);
+      setIndependentVerificationActive(Boolean(status.independentVerification));
       setModelCredentialSource(status.source || null);
       setToast(locale === "zh" ? "当前浏览器保存的 API Key 已删除" : "The browser-stored API key was removed");
     } catch (error) {
@@ -3368,6 +3415,16 @@ export function useResearchAppController(user: User, demo = false) {
     confirmResearchProblem,
     confirmedProfile,
     connectedModel,
+    connectedProvider,
+    independentVerificationActive,
+    modelDraftProvider,
+    modelDraftName,
+    modelDraftBaseUrl,
+    modelDraftVerifier,
+    changeModelDraftProvider,
+    setModelDraftName,
+    setModelDraftBaseUrl,
+    setModelDraftVerifier,
     creatingSpace,
     credentialFailureRecovered,
     curateResearchTrackPaperNode,
