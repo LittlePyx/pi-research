@@ -12,6 +12,7 @@ async function loadModule(path) {
 }
 const integrity = await loadModule('lib/abstract-integrity.ts');
 const {abstractEvidenceUnits} = await loadModule('lib/evidence-verification.ts');
+const {enrichMonitorVerificationUnits} = await loadModule('lib/monitor-evidence-enrichment.ts');
 async function loadFunction(path,name,deps) {
   const source = path === 'app/api/monitor/route.ts' ? await readMonitorSource({ stripExports: true }) : await readFile(path,'utf8');
   const ast = ts.createSourceFile(path,source,ts.ScriptTarget.Latest,true);
@@ -74,7 +75,7 @@ test('legacy recovery is bounded, preserves review and notes, and retains longer
 
 test('verification uses the full current abstract even when old claim snippets exist',async()=>{
  const full='A source coding abstract. '.repeat(110)+'Tail scope: sources with memory.';
- const evidence=await loadFunction('app/api/monitor/route.ts','recommendationVerificationEvidence',{cleanText:s=>s.trim(),abstractEvidenceUnits});
+ const evidence=await loadFunction('app/api/monitor/route.ts','recommendationVerificationEvidence',{cleanText:s=>s.trim(),abstractEvidenceUnits,enrichMonitorVerificationUnits});
  const database={prepare:()=>({bind:()=>({all:async()=>({results:[{id:'old',evidence_quote:'An earlier narrow excerpt without the closing scope statement.'}]})})})};
  const result=await evidence(database,'s',{canonicalId:'a',abstractText:full});
  assert.equal(result.source,'abstract');

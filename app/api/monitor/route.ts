@@ -137,6 +137,7 @@ import {
 } from "./work-queue";
 import { candidateDirectionKey, candidateScreeningPriority, researchLeadLane, selectCurrentAndBacklogReviewBatch, selectFreshLaneScreeningCandidates, selectUnseenReviewBatch } from "./candidate-selection";
 import { enrichDeepReviewAbstracts } from "./abstract-enrichment";
+import { enrichMonitorVerificationUnits } from "../../../lib/monitor-evidence-enrichment";
 import { LIBRARY_PAPER_SELECT, isPaperDue, toPaper } from "./paper-projection";
 
 
@@ -1860,8 +1861,9 @@ function degradedRecommendationReview(review: PaperReview, report: ReturnType<ty
 }
 
 type RecommendationVerificationEvidence = {
-  source: "stored_claims" | "abstract";
+  source: "stored_claims" | "abstract" | "abstract_and_arxiv_html";
   units: VerificationEvidenceUnit[];
+  sectionAnchors?: string[];
 };
 
 async function recommendationVerificationEvidence(
@@ -1894,15 +1896,18 @@ async function recommendationVerificationEvidence(
   } catch {
     // Existing stored evidence is an optimization. Abstract sentence evidence remains a safe fallback.
   }
-  return {
-    source: "abstract",
-    units: abstractEvidenceUnits(candidate.abstractText, {
-      prefix: candidate.canonicalId,
-      maxUnits: 24,
-      maxChars: 900,
-      complete: true,
-    }),
-  };
+  const baseUnits = abstractEvidenceUnits(candidate.abstractText, {
+    prefix: candidate.canonicalId,
+    maxUnits: 24,
+    maxChars: 900,
+    complete: true,
+  });
+  return enrichMonitorVerificationUnits({
+    baseUnits,
+    url: candidate.url,
+    doi: candidate.doi,
+    canonicalId: candidate.canonicalId,
+  });
 }
 
 async function verifyRecommendationBatch(input: {
