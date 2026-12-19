@@ -15,6 +15,7 @@
     "test:live": "node scripts/verify-live-sources.mjs",
     "test:discovery": "node scripts/run-discovery-benchmark.mjs",
     "test:discovery:live": "node scripts/run-discovery-benchmark.mjs --live",
+    "test:ranking-diff": "node scripts/run-ranking-dry-run.mjs",
     "test:release": "npm run lint && npm run test:live && npm run test:discovery:live && npm test",
     "lint": "node scripts/lint-workspace.mjs",
     "db:generate": "drizzle-kit generate",
