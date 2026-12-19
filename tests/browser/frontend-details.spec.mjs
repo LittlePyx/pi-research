@@ -171,7 +171,8 @@ test('quick actions dismiss on Escape and outside click and fit a narrow viewpor
  const exported=library.locator('.v2-library-export'),exportTrigger=exported.locator('summary');
  await exportTrigger.click();
  await expect(exported).toHaveAttribute('open','');
- await exported.getByRole('button',{name:/全库文献与笔记/}).focus();
+ await expect(exported.getByRole('button',{name:/Markdown \/ Obsidian/})).toBeVisible();
+ await exported.getByRole('button',{name:'全库文献与笔记 · JSON',exact:true}).focus();
  await page.keyboard.press('Escape');
  await expect(exported).not.toHaveAttribute('open','');
  await expect(exportTrigger).toBeFocused();

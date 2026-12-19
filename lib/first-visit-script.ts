@@ -522,6 +522,7 @@ export const firstVisitDraftScript = `// A touch keyboard can reduce the visible
       check = setTimeout(inspect, 96);
     }
     if (height() > 560 && !navigator.maxTouchPoints) return;
+    let anchorY = window.scrollY;
     const reveal = retry => {
       if (document.hidden || document.activeElement !== field || field.readOnly ||
           view && view.scale !== 1) return;
@@ -530,7 +531,12 @@ export const firstVisitDraftScript = `// A touch keyboard can reduce the visible
       const top = box.top - (view?.offsetTop || 0);
       const bottom = top + box.height;
       if (top < 0 || bottom > h) {
+        // A pending timer must not reverse scrolling that moved an already
+        // visible field out of view. Still handle a real keyboard shrink.
+        const previousTop = top + window.scrollY - anchorY;
+        if (window.scrollY !== anchorY && previousTop >= -1 && previousTop + box.height <= h + 1) return;
         scrollBy({top:top < 0 ? top-8 : bottom-h+8, behavior:'instant'});
+        anchorY = window.scrollY;
         // The browser may still be scrolling to the caret. Check once
         // after it settles unless the user has moved on.
         if (retry) timer = setTimeout(() => reveal(false), 96);
