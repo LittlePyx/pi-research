@@ -1,0 +1,2 @@
+# Keep versioned migrations byte-identical on Windows and the Site builder.
+drizzle/*.sql text eol=lf

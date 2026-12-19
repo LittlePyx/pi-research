@@ -39,6 +39,9 @@ async function firstFailure(page,scenario,beforeResume){
     await page.goto('/',{waitUntil:'commit'});
     await held.promise;
     await expect(title(page)).toBeVisible();
+    // These scenarios interrupt an initialization already received by the
+    // session service. Local typing alone does not imply a request was sent.
+    await expect.poll(()=>observed.checks).toBe(1);
     if(edited){
       await title(page).fill('图的匹配');
       await subject(page).fill('何时允许删除？');
@@ -132,4 +135,62 @@ test('a second interruption waits for the foreground without repeating the same 
   await expect(page.locator('#pi-create-space button[type=submit]')).toBeDisabled({timeout:7800});
   expect(seen).toEqual({documents:2,checks:2,lists:1,writes:0});
   expect(checks()).toBeLessThanOrEqual(1);
+});
+
+// A slow runtime may expose both local fields before any request reaches
+// the session service. Interrupt that precise interval independently.
+for(const edited of [false,true]) test("offline before the first identity check "+(edited?"keeps the unbound text":"recovers once without creating a space"),async({page})=>{
+  const release=Promise.withResolvers();
+  const observed={documents:0,checks:0,lists:0,writes:0};
+  const held=new Set();
+  page.on("request",r=>{
+    if(r.isNavigationRequest() && new URL(r.url()).pathname==="/") observed.documents++;
+  });
+  await page.route("**/api/**",r=>{
+    const req=r.request(),path=new URL(req.url()).pathname;
+    if(path==="/api/workspace-session" && req.method()==="POST" && req.postDataJSON().action==="initialize"){
+      observed.checks++;
+      return r.fulfill({json:emptyBrowserSession(req)});
+    }
+    if(path==="/api/spaces" && req.method()==="GET"){
+      observed.lists++;
+      return r.fulfill({json:{spaces:[],deletedSpaces:[],deletionAvailable:true,modelConfigured:false}});
+    }
+    observed.writes++;
+    return r.fulfill({status:403,json:{}});
+  });
+  await page.route(/\/(index|rolldown-runtime)-[\w-]+\.js(?:\?.*)?$/,async r=>{
+    if(observed.documents!==1 || r.request().method()!=="GET")return r.continue();
+    held.add(r.request().url().includes("rolldown-runtime-")?"runtime":"entry");
+    await release.promise;
+    await r.fulfill({status:502,body:"temporarily unavailable",contentType:"text/plain"});
+  });
+  try {
+    await page.goto("/",{waitUntil:"commit"});
+    await expect(title(page)).toBeVisible();
+    await expect.poll(()=>held.size).toBe(2);
+    if (edited) {
+      await title(page).fill("引力波");
+      await subject(page).fill("哪份观测数据？");
+    }
+    expect(await page.evaluate(()=>localStorage.getItem("pi-anonymous-workspace"))).toBeNull();
+    await page.context().setOffline(true);
+  } finally { release.resolve(); }
+  await expect(retry(page)).toBeVisible({timeout:6200});
+  expect(observed).toEqual({documents:1,checks:0,lists:0,writes:0});
+  await page.context().setOffline(false);
+  if (edited) {
+    await expect(page.getByRole("button",{name:"放弃输入并刷新",exact:true})).toBeVisible();
+    await page.waitForTimeout(1450);
+    await expect(title(page)).toHaveValue("引力波");
+    await expect(subject(page)).toHaveValue("哪份观测数据？");
+    expect(observed).toEqual({documents:1,checks:0,lists:0,writes:0});
+    expect(await page.evaluate(()=>localStorage.getItem("pi-anonymous-workspace"))).toBeNull();
+  } else {
+    const submit=page.locator("#pi-create-space button[type=submit]");
+    await expect(submit).toBeDisabled({timeout:7800});
+    await title(page).fill("恢复后的输入");
+    await expect(submit).toBeEnabled();
+    expect(observed).toEqual({documents:2,checks:1,lists:1,writes:0});
+  }
 });
