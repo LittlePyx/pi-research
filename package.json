@@ -19,7 +19,8 @@
     "lint": "node scripts/lint-workspace.mjs",
     "db:generate": "drizzle-kit generate",
     "test:agent": "node scripts/run-agent-evaluation.mjs",
-    "eval:personalization": "node scripts/run-personalization-pilot.mjs"
+    "eval:personalization": "node scripts/run-personalization-pilot.mjs",
+    "mcp": "node scripts/pi-mcp-server.mjs"
   },
   "dependencies": {
     "@langchain/core": "1.2.17",
