@@ -387,7 +387,7 @@ test('library reuses saved thumbnails and automatically finds covers near the vi
    await new Promise(resolve=>setTimeout(resolve,100));
    const figure=paperId===missingId?{url:'/brief-demo/fitzke-star-qkd-figure-1.png',
     label:'1',sourceUrl:'https://doi.org/10.1103/PRXQuantum.3.020341',version:'published'}:null;
-   await route.fulfill({json:{status:figure?'available':'no_figure',figure}});
+   await route.fulfill({json:{status:figure?'available':'no_figure',figure}}).catch(error=>{if(!(error instanceof Error)||!/already handled|has been closed/i.test(error.message))throw error;});
   }finally{active--}
  });
  await page.route(url=>url.pathname==='/api/library/search',async route=>{
