@@ -1,9 +1,11 @@
-import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { crossrefPublicationDate } from "../lib/discovery/crossref.ts";
+import { completeSourceAbstract, openAlexTokens } from "../lib/discovery/source-abstract.ts";
+import { publicationNotice } from "../lib/discovery/publication-notice.ts";
+import {createCrossrefReader} from "../lib/discovery/crossref-reader.ts";
 import { hasNamedResearchClassicQuery, learningClassicSearchQuery, matchesResearchClassicRecord, selectResearchClassicSeeds } from "../lib/research-classic-seeds.ts";
 
 const shannon = selectResearchClassicSeeds({ titleEn: "Shannon maximum entropy theorem Gaussian distribution covariance constraint", searchQueries: [] })[0];
@@ -11,18 +13,20 @@ const kls = selectResearchClassicSeeds({ titleEn: "Foundations of the KLS Conjec
 
 test("Crossref digitization dates cannot turn Shannon 1948 into a 2013 work", async () => {
   const metadata = { published: { "date-parts": [[1948, 7]] }, "published-print": { "date-parts": [[1948, 7]] }, "published-online": { "date-parts": [[2013, 7, 29]] } };
-  assert.equal(crossrefPublicationDate(metadata), "1948-07-01");
+  assert.equal(crossrefPublicationDate(metadata), "1948-07");
   assert.equal(matchesResearchClassicRecord(shannon, { title: shannon.title, authors: "C. E. Shannon", publishedAt: crossrefPublicationDate(metadata) }), true);
   assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026, 9]] }, "published-online": { "date-parts": [[2026, 8, 3]] } }), "2026-08-03");
-  assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026]] } }), "2026-01-01");
+  assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026]] } }), "2026");
+  assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026,1,1]] } }), "2026-01-01");
+  assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026]] }, "published-online": { "date-parts": [[2026, 3, 9]] } }), "2026-03-09");
   assert.equal(crossrefPublicationDate({ published: { "date-parts": [[2026, 2, 30]] } }), null);
   assert.equal(crossrefPublicationDate({}), null);
   for (const api of ["research-map", "monitor"]) {
-    const source = api === "monitor" ? await readMonitorSource({ stripExports: true }) : await readFile(new URL(`../app/api/${api}/route.ts`, import.meta.url), "utf8");
+    const source = await readFile(new URL(`../app/api/${api}/route.ts`, import.meta.url), "utf8");
     const section = source.slice(source.indexOf("function publicationDate("), source.indexOf("\n}", source.indexOf("function publicationDate(")) + 2);
     const compiled = ts.transpileModule(section, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const date = new Function("crossrefPublicationDate", `${compiled}; return publicationDate;`)(crossrefPublicationDate);
-    assert.equal(date(metadata), "1948-07-01", `${api} must use the shared first-publication rule`);
+    assert.equal(date(metadata), "1948-07", `${api} must use the shared first-publication rule`);
   }
 });
 
@@ -60,8 +64,9 @@ async function routeFunctions(dependencies = {}) {
   const section = source.slice(source.indexOf("function roleDates("), source.indexOf("async function discoverCandidates("));
   const compiled = ts.transpileModule(section, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
   const injected = {
+    createCrossrefReader: request=>createCrossrefReader(request),
     cleanText: (value) => String(value || "").replace(/\s+/g, " ").trim(),
-    selectResearchClassicSeeds, matchesResearchClassicRecord,
+    selectResearchClassicSeeds, matchesResearchClassicRecord, completeSourceAbstract, openAlexTokens, publicationNotice,
     NON_PAPER_PHRASES: /^(?:erratum|correction)\b/i,
     normalizeItem: async (item, directionKey, proposedRole) => ({ ...item, directionKey, proposedRole, source: "crossref" }),
     ...dependencies,
@@ -74,7 +79,7 @@ test("real classic URL builders never apply rolling role dates to 1948 or old mi
   const capture = async (url) => { urls.push(url); return Response.json({ message: { items: [] }, results: [] }); };
   const functions = await routeFunctions({ fetch: capture, fetchExternalSource: capture });
   assert.ok(functions.roleDates("foundation").from < "1948-01-01");
-  await functions.fetchCrossrefClassic(shannon.title);
+  await functions.fetchCrossrefClassic({}, shannon.title);
   await functions.fetchOpenAlexClassic({}, "Mutual Information and Minimum Mean-Square Error in Gaussian Channels");
   assert.equal(urls[0].searchParams.get("query.title"), shannon.title);
   assert.equal(urls[0].searchParams.has("filter"), false);

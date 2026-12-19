@@ -1,3 +1,22 @@
+import {coverageGuard} from "./discovery/coverage-evidence.ts";
+import {splitsNumber} from "./discovery/evidence-numbers.ts";
+import {missingScalingResult} from "./discovery/scaling-evidence.ts";
+import {missingQuantumResult} from "./discovery/quantum-evidence.ts";
+import {driftClaimConflict} from "./discovery/observed-drift.ts";
+import {eclipseClaimConflict} from "./discovery/secondary-eclipse.ts";
+import {expansionMeasurementConflict,collectionConflict} from "./discovery/expansion-measurement.ts";
+import {observationConfidence} from "./discovery/observation-confidence.ts";
+import { ambiguousMethodQuote, methodConflict } from "./discovery/method-attribution.ts";
+import { referenceOnly } from "./discovery/evidence-locator.ts";
+import { ambiguousMeasurementQuote, measurementConflict } from "./discovery/measurement-attribution.ts";
+import { ambiguousBoundQuote } from "./discovery/bound-direction.ts";
+import { droppedBoundQualification } from "./discovery/qualified-bounds.ts";
+import { boundConflict } from "./discovery/algorithm-bounds.ts";
+import { observationConflict } from "./discovery/observation-source.ts";
+import { nullFindingGuard } from "./discovery/null-finding.ts";
+import {isAbstractPlaceholder, isPossiblyTruncatedAbstract} from "./abstract-integrity.ts";
+import {citedResult, supportedMeasurements, supportedBilingualMeasurements, supportedErrorBars, ambiguousErrorQuote, measurementExcerpt} from "./discovery/claim-measurements.ts";
+
 export type EvidenceVerificationVerdict = "verified" | "revise" | "insufficient";
 export type EvidenceVerificationStatus = "not_required" | "pending" | "verified" | "revised" | "degraded";
 
@@ -65,7 +84,7 @@ export function abstractEvidenceUnits(
   options: { prefix?: string; maxUnits?: number; maxChars?: number; complete?: boolean } = {},
 ): VerificationEvidenceUnit[] {
   const text = cleanText(value, 12_000);
-  if (!text) return [];
+  if (!text || isAbstractPlaceholder(text) || isPossiblyTruncatedAbstract(text)) return [];
   const maxUnits = Math.max(1, Math.min(24, Math.round(options.maxUnits || 12)));
   const maxChars = Math.max(160, Math.min(900, Math.round(options.maxChars || 480)));
   const prefix = cleanText(options.prefix || "abstract", 80).replace(/[^a-zA-Z0-9:_-]+/g, "-") || "abstract";
@@ -75,14 +94,17 @@ export function abstractEvidenceUnits(
     const units: VerificationEvidenceUnit[] = [];
     let remaining = text;
     while (remaining) {
-      const boundary = remaining.slice(0, 901).lastIndexOf(" ");
-      const cut = remaining.length <= 900 ? remaining.length : boundary >= 450 ? boundary : 900;
+      // Avoid separating a finding from its qualifiers in the next audit chunk.
+      const window = remaining.slice(0, 901);
+      const sentence = [...window.matchAll(/[.!?。！？](?=\s)/gu)].at(-1)?.index ?? -1;
+      const boundary = window.lastIndexOf(" ");
+      const cut = remaining.length <= 900 ? remaining.length : sentence >= 450 ? sentence + 1 : boundary >= 450 ? boundary : 900;
       units.push({ id: `${prefix}:${units.length + 1}`, text: remaining.slice(0, cut) });
       remaining = remaining.slice(cut).trimStart();
     }
     return units;
   }
-  const sentences = text.match(/[^.!?。！？]+[.!?。！？]+|[^.!?。！？]+$/g) || [text];
+  const sentences = text.split(/(?<=[!?。！？])\s*|(?<!\b(?:e\.g|i\.e|et al|Fig|Eq|Dr)\.)(?<=\.)\s+/iu);
   const chunks: string[] = [];
   for (const sentence of sentences) {
     let remaining = cleanText(sentence, 4_000);
@@ -101,6 +123,9 @@ export function abstractEvidenceUnits(
   return chunks.filter(Boolean).map((unit, index) => ({ id: `${prefix}:${index + 1}`, text: unit }));
 }
 
+const factFields = ["summary","problem","method","contribution","limitations"] as const;
+type FactDraft = Partial<Record<`${typeof factFields[number]}${"Zh"|"En"}`,string>>;
+
 export function sanitizeEvidenceVerificationDraft(
   value: unknown,
   options: {
@@ -111,6 +136,7 @@ export function sanitizeEvidenceVerificationDraft(
     requireAllFields?: boolean;
     requiredFields?: readonly string[];
     minimumCoverageScore?: number;
+    factDraft?: FactDraft;
   } = {},
 ) {
   const draft = value && typeof value === "object" ? value as Record<string, unknown> : {};
@@ -123,8 +149,23 @@ export function sanitizeEvidenceVerificationDraft(
   const overstatements = textList(draft.overstatements, 12);
   const contradictionRisks = textList(draft.contradictionRisks, 12);
   const supportedEvidenceIds = allowedList(draft.supportedEvidenceIds, allowedEvidenceIds, 30);
-  const normalizedEvidenceTexts = (options.evidenceTexts || []).map((item) => cleanText(item, 12_000).toLowerCase()).filter(Boolean);
-  const claimChecks = (Array.isArray(draft.claimChecks) ? draft.claimChecks : []).slice(0, 40).flatMap((raw) => {
+  const evidenceTexts = (options.evidenceTexts || []).map(item => cleanText(item, 12_000)).filter(Boolean);
+  // A recommendation's units belong to one paper and may be numbered by
+  // canonical ID. Never apply a different paper's negative result across a set.
+  const abstractText = options.factDraft ? (options.evidenceTexts || []).join(" ") : "";
+  const reversesFinding = nullFindingGuard(abstractText);
+  const overstates = observationConfidence(abstractText);
+  const coverageConflict = options.factDraft ? coverageGuard(evidenceTexts) : undefined;
+  const numberedEvidence = options.evidenceById !== undefined || options.allowedEvidenceIds !== undefined;
+  const submitted = Array.isArray(draft.claimChecks) ? draft.claimChecks : [];
+  const citedByField = new Map<string,string[]>();
+  const physicalConflict = (statement:string, sources:string[]) =>
+    measurementConflict(statement,sources) || collectionConflict(statement,sources) ||
+    eclipseClaimConflict(statement,sources) || driftClaimConflict(statement,sources);
+  const quotesByField = new Map<string,{text:string;quote:string}[]>();
+  const contextsByField = new Map<string,string[]>();
+  const measurementsByField = new Map<string,string[]>();
+  const claimChecks = submitted.slice(0, 40).flatMap((raw) => {
     if (!raw || typeof raw !== "object") return [];
     const item = raw as Record<string, unknown>;
     const field = cleanText(item.field, 80);
@@ -137,9 +178,55 @@ export function sanitizeEvidenceVerificationDraft(
     const rawIdEvidence = evidenceId && allowedEvidenceIds.has(evidenceId)
       ? cleanText(options.evidenceById?.get(evidenceId) || "", 12_000) : "";
     const idEvidence = rawIdEvidence.toLowerCase();
-    const quoteVerified = idEvidence
-      ? (!normalizedQuote || idEvidence.includes(normalizedQuote))
-      : Boolean(normalizedQuote) && normalizedEvidenceTexts.some((text) => text.includes(normalizedQuote));
+    // A bad/missing id must not silently borrow a matching quote from another
+    // source. Keep quote-only matching for unnumbered historical inputs.
+    const passage = citedResult(rawIdEvidence,evidenceQuote);
+    // A legacy quote can lack a unit ID. Check its containing sentence
+    // independently in each matching source, never as one combined text.
+    const documents = !numberedEvidence && normalizedQuote
+      ? evidenceTexts.filter(text => text.toLowerCase().includes(normalizedQuote)) : [rawIdEvidence];
+    const contexts = numberedEvidence ? [passage] : documents.map(text=>citedResult(text,evidenceQuote));
+    const excerpt = measurementExcerpt(passage,evidenceQuote);
+    const fact = factFields.find(name=>name===field);
+    const statements = fact && options.factDraft
+      ? [claimExcerpt, options.factDraft[`${fact}Zh`] || "", options.factDraft[`${fact}En`] || ""] : [claimExcerpt];
+    const linked = contexts.map(text=>({text,quote:evidenceQuote || rawIdEvidence}));
+    const checkCoverage = options.factDraft ? coverageConflict : coverageGuard(documents);
+    const quoteVerified = (numberedEvidence
+      ? Boolean(idEvidence) && (!normalizedQuote || (normalizedQuote.length >= 8 || idEvidence === normalizedQuote) && idEvidence.includes(normalizedQuote))
+      : !evidenceId && normalizedQuote.length >= 8 && contexts.length > 0)
+      && !documents.some(text=>splitsNumber(text.toLowerCase(),normalizedQuote))
+      && !referenceOnly(evidenceQuote || rawIdEvidence)
+      && supportedMeasurements(claimExcerpt,[passage]) && !contexts.some(text => reversesFinding(claimExcerpt,[text]))
+      && !checkCoverage?.(
+        claimExcerpt,linked.map(p=>({row:p.text,quote:p.quote})),options.factDraft?"excerpt":"field")
+      && !documents.some(text=>ambiguousErrorQuote(text,evidenceQuote))
+      && (excerpt===passage || supportedErrorBars(claimExcerpt,[excerpt]))
+      && (numberedEvidence || contexts.every(text=>supportedErrorBars(claimExcerpt,[text])))
+      && !documents.some(text=>ambiguousBoundQuote(text,evidenceQuote,statements,documents.length>1))
+      && !documents.some(text=>ambiguousMethodQuote(text,evidenceQuote,statements,documents.length>1))
+      && !documents.some(text=>ambiguousMeasurementQuote(text,evidenceQuote,statements,documents.length>1))
+      && !boundConflict(abstractText,claimExcerpt,contexts) && (Boolean(options.factDraft) || !droppedBoundQualification(claimExcerpt,contexts))
+      && !observationConflict(abstractText,claimExcerpt,contexts)
+      && !methodConflict(abstractText || documents.join(" "),claimExcerpt,contexts)
+      && !overstates(claimExcerpt,contexts)
+      && !physicalConflict(claimExcerpt,contexts)
+      && linked.every(p=>!expansionMeasurementConflict(claimExcerpt,[p],abstractText));
+    if(quoteVerified && verdict!=="unsupported") {
+      const verified=quotesByField.get(field)||[];
+      verified.push(...linked);
+      quotesByField.set(field,verified);
+      const passages=citedByField.get(field)||[];
+      if(!passages.includes(passage))passages.push(passage);
+      citedByField.set(field,passages);
+      const readings=measurementsByField.get(field)||[];
+      if(!readings.includes(excerpt))readings.push(excerpt);
+      measurementsByField.set(field,readings);
+      // Keep the original sentence even for unnumbered historical claims.
+      const sources=contextsByField.get(field) || [];
+      for (const text of contexts) if (!sources.includes(text)) sources.push(text);
+      contextsByField.set(field,sources);
+    }
     return [{
       field,
       claimExcerpt,
@@ -150,6 +237,19 @@ export function sanitizeEvidenceVerificationDraft(
       grounded: quoteVerified && verdict !== "unsupported",
     }];
   });
+  // A compound experimental claim may require two neighbouring citations.
+  // Each checked quote still has to supply one of the facts itself. A valid
+  // citation elsewhere in the field cannot rescue an unrelated excerpt.
+  const resultCitations = (field:string) => (quotesByField.get(field) || []).map(p=>({row:p.text,quote:p.quote}));
+  for (const check of claimChecks) {
+    if (check.grounded && (missingQuantumResult(check.claimExcerpt,resultCitations(check.field),
+        abstractText,true,evidenceTexts,check.evidenceQuote) ||
+        missingScalingResult(check.claimExcerpt,resultCitations(check.field),evidenceTexts,true,check.evidenceQuote))) {
+      check.grounded=false;
+      check.verdict="unsupported";
+      check.evidenceQuote="";
+    }
+  }
   const reason = cleanText(draft.reason, 900);
   const coverageScore = boundedScore(draft.coverageScore);
   const minimumCoverageScore = Math.max(0, Math.min(100, Math.round(options.minimumCoverageScore ?? 90)));
@@ -157,13 +257,83 @@ export function sanitizeEvidenceVerificationDraft(
   const requiredFields = options.requiredFields?.length
     ? options.requiredFields.filter((field) => allowedFields.has(field))
     : Array.from(allowedFields);
-  const allFieldsCovered = !options.requireAllFields || requiredFields.every((field) => supportedFields.includes(field) && groundedFields.has(field));
-  const clean = unsupportedFields.length === 0 && overstatements.length === 0 && contradictionRisks.length === 0
+  const uncoveredFields = options.requireAllFields
+    ? requiredFields.filter(field => !supportedFields.includes(field) || !groundedFields.has(field))
+    : [];
+  // The audit can paraphrase or omit a number. Verify the bilingual
+  // text that will actually be published, including preserved fields of
+  // sparse corrections. Personal reading advice is not a paper fact.
+  const ungroundedNumbers = options.factDraft ? factFields.filter(field=>{
+    if (!requiredFields.includes(field)) return false;
+    const zh=options.factDraft?.[`${field}Zh`] || "", en=options.factDraft?.[`${field}En`] || "";
+    const sentences=contextsByField.get(field) || [];
+    const passages=citedByField.get(field)||[];
+    const readings=numberedEvidence?measurementsByField.get(field)||[]:sentences;
+    return !supportedBilingualMeasurements(zh,en,passages) ||
+      ((!numberedEvidence || readings.some(t=>!passages.includes(t))) &&
+        (!supportedErrorBars(zh,readings) || !supportedErrorBars(en,readings)));
+  }) : [];
+  const reversed = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      reversesFinding(options.factDraft?.[`${field}${lang}`] || "", citedByField.get(field) || []))
+  ) : [];
+  const overstated = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      overstates(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
+  ) : [];
+  const simulated = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      observationConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", citedByField.get(field) || []))
+  ) : [];
+  const misattributed = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      physicalConflict(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []) ||
+      missingScalingResult(options.factDraft?.[`${field}${lang}`] || "",resultCitations(field),evidenceTexts,true) ||
+      missingQuantumResult(options.factDraft?.[`${field}${lang}`] || "",
+        resultCitations(field),abstractText,true,evidenceTexts) ||
+      expansionMeasurementConflict(options.factDraft?.[`${field}${lang}`] || "", quotesByField.get(field) || [], abstractText))
+  ) : [];
+  const confusedMethods = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      methodConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
+  ) : [];
+  const confusedBounds = options.factDraft ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      boundConflict(abstractText,options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []) ||
+      droppedBoundQualification(options.factDraft?.[`${field}${lang}`] || "", contextsByField.get(field) || []))
+  ) : [];
+  const unsupportedCoverage = options.factDraft && coverageConflict ? factFields.filter(field =>
+    requiredFields.includes(field) && (["Zh","En"] as const).some(lang =>
+      coverageConflict(options.factDraft?.[`${field}${lang}`] || "",resultCitations(field)))
+  ) : [];
+  const allFieldsCovered = !unsupportedCoverage.length && !overstated.length && !confusedMethods.length && !confusedBounds.length && uncoveredFields.length === 0 && ungroundedNumbers.length === 0 && !reversed.length && !simulated.length && !misattributed.length;
+  // One grounded item never cancels an unsupported or malformed sibling,
+  // even if both checks concern the same field or the list was oversized.
+  const invalidChecks = submitted.length !== claimChecks.length || claimChecks.some(item => !item.grounded);
+  const clean = !invalidChecks && unsupportedFields.length === 0 && overstatements.length === 0 && contradictionRisks.length === 0
     && claimChecks.some((item) => item.grounded) && allFieldsCovered;
   const verdict: EvidenceVerificationVerdict = requestedVerdict === "verified" && (!clean || coverageScore < minimumCoverageScore)
     ? "revise" : requestedVerdict;
   return {
     verdict,
+    gateFailures: [
+      ...(requestedVerdict !== "verified" ? [`verifier verdict: ${requestedVerdict}`] : []),
+      ...(coverageScore < minimumCoverageScore ? [`coverage ${coverageScore} below ${minimumCoverageScore}`] : []),
+      ...(uncoveredFields.length ? ["missing grounded coverage: " + uncoveredFields.join(", ")] : []),
+      ...(ungroundedNumbers.length ? ["unsupported or inconsistent measurements in: " + ungroundedNumbers.join(", ")] : []),
+      ...(unsupportedCoverage.length ? ["unsupported coverage or density ratio assumption in: " + unsupportedCoverage.join(", ")] : []),
+      ...(confusedMethods.length ? ["unsupported use of method or convergence result in: " + confusedMethods.join(", ")] : []),
+      ...(confusedBounds.length ? ["unsupported algorithm or bound in: " + confusedBounds.join(", ")] : []),
+      ...(reversed.length ? ["unsupported detection or non-detection in: " + reversed.join(", ")] : []),
+      ...(misattributed.length ? ["unsupported measurement or attribution in: " + misattributed.join(", ")] : []),
+      ...(overstated.length ? ["uncertain observation presented as established in: " + overstated.join(", ")] : []),
+      ...(simulated.length ? ["simulated evidence or measurement capability presented as observed data in: " + simulated.join(", ")] : []),
+      ...(!groundedFields.size ? ["no grounded claim checks"] : []),
+      ...(invalidChecks ? ["unsupported, unlinked or incomplete claim checks"] : []),
+      ...(unsupportedFields.length ? ["unsupported fields: " + unsupportedFields.join(", ")] : []),
+      ...(overstatements.length ? ["unresolved overstatement"] : []),
+      ...(contradictionRisks.length ? ["unresolved contradiction risk"] : []),
+    ],
     coverageScore,
     supportedFields,
     unsupportedFields,
@@ -190,7 +360,7 @@ export function evidenceVerificationReport(input: {
   revised?: ReturnType<typeof sanitizeEvidenceVerificationDraft> | null;
 }) {
   const status = resolvedEvidenceVerificationStatus(input);
-  const final = status === "revised" ? input.revised! : input.initial;
+  const final = input.revised ?? input.initial;
   return {
     status,
     coverageScore: final.coverageScore,

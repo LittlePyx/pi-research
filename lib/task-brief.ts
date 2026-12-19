@@ -1,8 +1,11 @@
+import {hasCitedMeasurement,publicationBlocked} from "./verified-abstract-claims.ts";
+import {validatedSources,type SourceCounts} from "./discovery/query-coverage.ts";
 type Candidate={canonicalId:string;title:string;authors:string;venue:string;doi:string|null;url:string;publishedAt:string|null;abstractText:string;source:string;horizon:string;provenance?:{channel:string;queryText?:string;sourceKey:string}[]};
-type Review={canonicalId:string;recommended:boolean;isPaper:boolean;verificationStatus:string;verificationRetryable?:boolean;verificationCoverageScore:number;screeningReason:string;researchProblemId:string;summaryZh:string;summaryEn:string;contributionZh:string;contributionEn:string;whyReadZh:string;whyReadEn:string;readingFocusZh:string;readingFocusEn:string;limitationsZh:string;limitationsEn:string};
+type Review={citedMeasurement?:true;canonicalId:string;recommended:boolean;isPaper:boolean;verificationStatus:string;verificationRetryable?:boolean;verificationCoverageScore:number;screeningReason:string;researchProblemId:string;summaryZh:string;summaryEn:string;contributionZh:string;contributionEn:string;whyReadZh:string;whyReadEn:string;readingFocusZh:string;readingFocusEn:string;limitationsZh:string;limitationsEn:string};
 export type TaskBriefSummary={briefDate:string;status:string;headlineZh:string;headlineEn:string;overviewZh:string;overviewEn:string;signalsZh:string[];signalsEn:string[];readingPlanZh:string[];readingPlanEn:string[];metrics:Record<string,number>;model:string;error?:string|null};
-export type TaskBriefRecord={paperId:string|null;canonicalId:string;title:string;authors:string;venue:string;doi:string|null;url:string;publishedAt:string|null;discoveredAt:string|null;source:string;horizon:string;queries:{channel:string;query:string}[];abstractText:string;abstractHash:string|null;abstractTruncated:boolean;selected:boolean;signalZh:string;signalEn:string;actionZh:string;actionEn:string;review:Review|null};
-export type TaskBriefPayload={version:1;job:{id:string;startedAt:string;trigger:string;resumeOfJobId:string|null};scope:{description:string;problemId:string|null};plan:{days:string[];months:string[];years:string[]}|null;summary:TaskBriefSummary;records:TaskBriefRecord[];coverage:{candidateCount:number;reviewCount:number;capturedCount:number;bounded:boolean}};
+export type TaskBriefRecord={paperId:string|null;canonicalId:string;title:string;authors:string;venue:string;doi:string|null;url:string;publishedAt:string|null;journalDoi?:string;journalPublishedOnline?:string;preprintUrl?:string;preprintPublishedAt?:string;discoveredAt:string|null;source:string;horizon:string;queries:{channel:string;query:string}[];abstractText:string;abstractHash:string|null;abstractTruncated:boolean;selected:boolean;signalZh:string;signalEn:string;actionZh:string;actionEn:string;review:Review|null};
+type SearchWindow={horizon:'days'|'months'|'years';returned:number;examined?:number;eligible?:number;retained:number;failedQueries?:number;sources?:SourceCounts[]};
+export type TaskBriefPayload={version:1;job:{id:string;startedAt:string;trigger:string;resumeOfJobId:string|null};scope:{description:string;problemId:string|null};plan:{days:string[];months:string[];years:string[]}|null;searchWindows?:SearchWindow[];summary:TaskBriefSummary;records:TaskBriefRecord[];coverage:{candidateCount:number;reviewCount:number;capturedCount:number;bounded:boolean}};
 export type TaskBriefView=TaskBriefPayload & {snapshotId:string;capturedAt:string;covers?:Record<string,import('./paper-figure').PaperFigure>;currentStates:{paperId:string;readingStatus:string;feedback:string|null;saved:boolean;recommended:boolean;snoozed:boolean}[]};
 export type TodayEdition={id:string;date:string;publishedAt:string;trigger:string};
 export type TodayArchive={editions:TodayEdition[];currentId:string|null;issue:TaskBriefView|null;changes:{added:number;removed:number}|null};
@@ -10,8 +13,30 @@ async function storageAvailable(db:D1Database){return Boolean(await db.prepare("
 function object(text:string):Record<string,unknown>{try{const v=JSON.parse(text);return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch{return {}}}
 async function hash(text:string){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));return Array.from(new Uint8Array(bytes)).map(b=>b.toString(16).padStart(2,'0')).join('');}
 
+// This belongs to one immutable edition. Never substitute the latest run's
+// counts or copy provider payloads, author details or queue identifiers.
+export function briefSearchWindows(work:Record<string,unknown>) {
+ const saved=work.horizonStats as Record<string,{completed?:boolean;rawCandidates?:number;candidates?:number;
+   sourceTiming?:{admissionExamined?:number;admissionEligible?:number}}>|undefined;
+ const receipts=work.receipts as Record<string,{total?:number;failedQueries?:number;checkedQueries?:number;sources?:unknown}>|undefined;
+ const count=(n?:number)=>typeof n==="number" && Number.isSafeInteger(n) && n>=0?n:undefined;
+ const windows:SearchWindow[]=[];
+ if (work.scanMode==="quality_queue") return windows;
+ for(const horizon of ['days','months','years'] as const) {
+  const h=saved?.[horizon], receipt=receipts?.[horizon];
+  if(h?.completed!==true || work.scanMode==="fresh_only"&&horizon!=="days")continue;
+  const returned=count(h.rawCandidates),retained=count(h.candidates);
+  if(returned===undefined || retained===undefined)continue;
+  windows.push({horizon,returned,retained,
+   examined:count(receipt?.total)??count(h.sourceTiming?.admissionExamined),
+   ...validatedSources(receipt?.sources,receipt?.checkedQueries,receipt?.failedQueries),
+   eligible:count(h.sourceTiming?.admissionEligible),failedQueries:count(receipt?.failedQueries)});
+ }
+ return windows;
+}
+
 /** Captures the actual candidates/reviews supplied to this task's brief, before daily merging. */
-export async function prepareTaskBriefCapture(db:D1Database,spaceId:string,jobId:string,description:string,summary:TaskBriefSummary,candidates:Candidate[],reviews:Review[],selectedCanonicalIds:string[]) {
+export async function prepareTaskBriefCapture(db:D1Database,spaceId:string,jobId:string,description:string,summary:TaskBriefSummary,candidates:Candidate[],reviews:(Review & {verificationReport?:unknown})[],selectedCanonicalIds:string[]) {
  const job=await db.prepare('SELECT id,started_at,trigger_source,resume_of_job_id,work_queue_json FROM monitor_scan_jobs WHERE id=? AND space_id=?').bind(jobId,spaceId).first<{id:string;started_at:string;trigger_source:string;resume_of_job_id:string|null;work_queue_json:string}>();
  if(!job)return null;
  if(!await storageAvailable(db))await db.batch([
@@ -31,10 +56,16 @@ export async function prepareTaskBriefCapture(db:D1Database,spaceId:string,jobId
   const c=candidateById.get(canonicalId)!,r=reviewById.get(canonicalId),row=rows.find(p=>p.canonical_id===canonicalId),index=selectedCanonicalIds.indexOf(canonicalId);
   // Abstract text is the task's supplied evidence, not a later paper_insights value.
   const abstractText=r?c.abstractText.slice(0,12000):'';
-  const review=r?{canonicalId:r.canonicalId,recommended:r.recommended,isPaper:r.isPaper,verificationStatus:r.verificationStatus,verificationRetryable:r.verificationRetryable||false,verificationCoverageScore:r.verificationCoverageScore,screeningReason:r.screeningReason,researchProblemId:r.researchProblemId,summaryZh:r.summaryZh,summaryEn:r.summaryEn,contributionZh:r.contributionZh,contributionEn:r.contributionEn,whyReadZh:r.whyReadZh,whyReadEn:r.whyReadEn,readingFocusZh:r.readingFocusZh,readingFocusEn:r.readingFocusEn,limitationsZh:r.limitationsZh,limitationsEn:r.limitationsEn}:null;
+  // Preserve this edition's evidence decision without serializing the audit.
+  const measured=r && index>=0 && r.recommended && !r.verificationRetryable &&
+    c.abstractText.length===abstractText.length && hasCitedMeasurement(r,abstractText);
+  const review=r?{...(measured?{citedMeasurement:true as const}:{}),canonicalId:r.canonicalId,recommended:r.recommended,isPaper:r.isPaper,verificationStatus:r.verificationStatus,verificationRetryable:r.verificationRetryable||false,verificationCoverageScore:r.verificationCoverageScore,screeningReason:r.screeningReason,researchProblemId:r.researchProblemId,summaryZh:r.summaryZh,summaryEn:r.summaryEn,contributionZh:r.contributionZh,contributionEn:r.contributionEn,whyReadZh:r.whyReadZh,whyReadEn:r.whyReadEn,readingFocusZh:r.readingFocusZh,readingFocusEn:r.readingFocusEn,limitationsZh:r.limitationsZh,limitationsEn:r.limitationsEn}:null;
   return {paperId:row?.id||null,canonicalId,title:c.title,authors:c.authors,venue:c.venue,doi:c.doi,url:c.url,publishedAt:c.publishedAt,discoveredAt:row?.discovered_at||null,source:c.source,horizon:c.horizon,queries:(c.provenance||[]).filter(p=>p.queryText).map(p=>({channel:p.channel,query:p.queryText!})),abstractText,abstractHash:abstractText?await hash(abstractText):null,abstractTruncated:Boolean(r&&c.abstractText.length>abstractText.length),selected:index>=0&&Boolean(r?.recommended&&!r.verificationRetryable&&['verified','revised'].includes(r.verificationStatus)),signalZh:index>=0?summary.signalsZh[index]||'':'',signalEn:index>=0?summary.signalsEn[index]||'':'',actionZh:index>=0?summary.readingPlanZh[index]||'':'',actionEn:index>=0?summary.readingPlanEn[index]||'':'',review};
  }));
  const payload:TaskBriefPayload={version:1,job:{id:job.id,startedAt:job.started_at,trigger:job.trigger_source,resumeOfJobId:job.resume_of_job_id},scope:{description,problemId:typeof frozen?.problemQueries?.problemId==='string'?frozen.problemQueries.problemId:null},plan,summary,records,coverage:{candidateCount:candidates.length,reviewCount:reviews.length,capturedCount:records.length,bounded:order.length>records.length}};
+ const windows=briefSearchWindows(work);
+ if(windows.length)payload.searchWindows=windows;
+ if(work.scanMode==="quality_queue")payload.plan=null;
  let json=JSON.stringify(payload);
  while(new TextEncoder().encode(json).byteLength>1200000&&payload.records.length>6){payload.records.pop();payload.coverage.capturedCount=payload.records.length;payload.coverage.bounded=true;json=JSON.stringify(payload)}
  if(new TextEncoder().encode(json).byteLength>1200000)throw Error('Task brief evidence exceeds the capture bound');
@@ -55,6 +86,53 @@ export async function readTaskBrief(db:D1Database,spaceId:string,jobId='',snapsh
 const strings=(value:string):string[]=>{
  try{const items=JSON.parse(value);return Array.isArray(items)?items.filter(item=>typeof item==='string'):[]}catch{return []}
 };
+
+// Combined prose may depend on a withheld paper even when it is not named.
+export const withheldBriefText = {
+  headlineZh:"本期有论文需复核", headlineEn:"Some papers need review",
+  overviewZh:"因出版或核验状态有变化，已暂停展示相关推荐和本期综合结论。原始记录仍可在文献库查阅。",
+  overviewEn:"Publication or review status has changed. Affected recommendations and the combined conclusions are on hold. The original records remain in the library.",
+};
+
+/** Only the display copy changes. Capture, audit and edition history keep their original records. */
+export async function projectBriefPublicationVersions(db:D1Database,spaceId:string,issue:TaskBriefView|null) {
+ if(!issue)return null;
+ const ids=[...new Set(issue.records.flatMap(r=>r.paperId?[r.paperId]:[]))];
+ if(!ids.length)return issue;
+ const versions=await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_publication_versions'").first();
+ type Current={id:string;title:string;abstractText:string;report:string;journalDoi?:string;venue?:string;url?:string;journalPublishedOnline?:string;preprintUrl?:string;preprintPublishedAt?:string};
+ const fields=versions?`,v.journal_doi AS journalDoi,v.journal_venue AS venue,v.journal_url AS url,
+   v.journal_published_online AS journalPublishedOnline,v.preprint_url AS preprintUrl,v.preprint_published_at AS preprintPublishedAt`:"";
+ const join=versions?"LEFT JOIN paper_publication_versions v ON v.space_id=p.space_id AND v.paper_id=p.id":"";
+ const current=await db.prepare(`SELECT p.id,p.title,i.abstract_text AS abstractText,i.verification_json AS report ${fields}
+   FROM monitored_papers p LEFT JOIN paper_insights i ON i.space_id=p.space_id AND i.paper_id=p.id ${join}
+   WHERE p.space_id=? AND p.id IN (SELECT value FROM json_each(?))`).bind(spaceId,JSON.stringify(ids)).all<Current>();
+ const byPaper=new Map(current.results.map(row=>[row.id,row]));
+ const withheld=new Set<string>();
+ for(const r of issue.records){
+   if(!r.paperId)continue;
+   const now=byPaper.get(r.paperId);
+   if(publicationBlocked(r.title,r.abstractText,"") || now && publicationBlocked(now.title,now.abstractText,now.report)){
+     withheld.add(r.paperId);
+   }
+ }
+ const selected=issue.records.filter(r=>r.selected);
+ const affected=selected.some(r=>r.paperId&&withheld.has(r.paperId));
+ const keep=(r:TaskBriefRecord)=>!r.paperId||!withheld.has(r.paperId);
+ const records=issue.records.filter(keep).map(record=>{
+   const v=record.paperId&&byPaper.get(record.paperId);
+   return v&&v.journalDoi&&v.journalPublishedOnline?{...record,journalDoi:v.journalDoi,doi:v.journalDoi,venue:v.venue||record.venue,url:v.url||record.url,
+     publishedAt:v.journalPublishedOnline,journalPublishedOnline:v.journalPublishedOnline,preprintUrl:v.preprintUrl,preprintPublishedAt:v.preprintPublishedAt}:record;
+ });
+ if (!withheld.size) return {...issue,records};
+ // Use the surviving records' own signals. Positional arrays can drift after removing a paper.
+ const published=records.filter(r=>r.selected);
+ const summary=affected?{...issue.summary,...withheldBriefText,
+   signalsZh:published.map(r=>r.signalZh),signalsEn:published.map(r=>r.signalEn),
+   readingPlanZh:published.map(r=>r.actionZh),readingPlanEn:published.map(r=>r.actionEn),
+ }:issue.summary;
+ return {...issue,records,summary,currentStates:issue.currentStates.filter(s=>!withheld.has(s.paperId))};
+}
 
 async function readLegacyEdition(db:D1Database,spaceId:string,id:string):Promise<TaskBriefView|null>{
  const row=await db.prepare(`SELECT id,brief_date,updated_at,headline_zh,headline_en,overview_zh,overview_en,
@@ -89,7 +167,7 @@ export async function prepareLegacyEditionPreservation(db:D1Database,spaceId:str
   VALUES(?,?,?,?,?)`).bind(issue.snapshotId,spaceId,jobId,JSON.stringify({...issue,job:{...issue.job,id:jobId}}),issue.capturedAt);
 }
 
-export async function readTodayArchive(db:D1Database,spaceId:string,editionId:string):Promise<TodayArchive>{
+export async function readTodayArchive(db:D1Database,spaceId:string,editionId:string,display=true):Promise<TodayArchive>{
  const snapshotStorage=await storageAvailable(db);
  // Pin the first saved edition of a completed scan. Later enrichment may add evidence snapshots for the same job.
  const snapshots=snapshotStorage?(await db.prepare(`SELECT b.id, json_extract(b.payload_json,'$.summary.briefDate') AS date,
@@ -124,7 +202,7 @@ export async function readTodayArchive(db:D1Database,spaceId:string,editionId:st
  const prev=issue&&editions[selectedIndex+1]?await read(editions[selectedIndex+1].id):null;
  const keys=(brief:TaskBriefView)=>new Set(brief.records.filter(r=>r.selected).map(r=>r.paperId||r.canonicalId));
  const before=prev?keys(prev):null,after=issue?keys(issue):null;
- return {editions,currentId:editions[0]?.id||null,issue,changes:before&&after?{
+ return {editions,currentId:editions[0]?.id||null,issue:display?await projectBriefPublicationVersions(db,spaceId,issue):issue,changes:before&&after?{
   added:[...after].filter(id=>!before.has(id)).length,removed:[...before].filter(id=>!after.has(id)).length,
  }:null};
 }

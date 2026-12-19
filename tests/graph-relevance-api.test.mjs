@@ -6,17 +6,20 @@ import { Miniflare } from 'miniflare';
 test('graph review verifies sources and the route visit automatically confirms eligible evidence',{timeout:60000},async()=>{
   const root=fileURLToPath(new URL('../dist/server/',import.meta.url));const modules=[];
   for await(const path of glob('**/*.js',{cwd:root}))modules.push({type:'ESModule',path:root+path});
-  let calls=0,reject=false;let beforeReview=async()=>{};
+  let calls=0,reject=false,modelStatus=200,emptyJson=false;let beforeReview=async()=>{};
   let expectedQuestion='Which covariance assumptions are required?';
   const quote='The construction in this isolated fixture assumes a positive definite covariance matrix throughout.';
   const mf=new Miniflare({cf:false,d1Databases:['DB'],compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat'],bindings:{DEEPSEEK_API_KEY:'sk-isolated-fixture-not-real'},modulesRoot:root,
     modules:[{type:'ESModule',path:root+'graph-fixture.js',contents:`import app from './index.js';export default{async fetch(r,e,c){if(new URL(r.url).pathname==='/fixture')return Response.json(await e.DB.batch((await r.json()).map(x=>e.DB.prepare(x.sql).bind(...(x.values||[])))));return app.fetch(r,e,c)}}`},...modules],
-    outboundService:async req=>{calls++;const body=await req.json();assert.equal(body.model,'deepseek-flash');const input=JSON.parse(body.messages[1].content);assert.match(input.question,new RegExp(expectedQuestion));
+    outboundService:async req=>{calls++;const body=await req.json();assert.equal(body.model,'deepseek-flash');assert.equal(body.thinking.type,'disabled');
+      assert.match(body.messages[0].content,/JSON/);const input=JSON.parse(body.messages[1].content);assert.match(input.question,new RegExp(expectedQuestion));
+      if(modelStatus!==200)return new Response('private upstream error', {status:modelStatus});
+      if(emptyJson){emptyJson=false;return Response.json({choices:[{finish_reason:'stop',message:{content:' '}}]});}
       const audit=body.messages[0].content.startsWith('Independently');if(audit)await beforeReview();
       const result=audit?{checks:[{canonicalId:'doi:fixture',supported:!reject}]}:{assessments:[{canonicalId:'doi:fixture',relevance:'direct',quote,reasonZh:'隔离测试需要正定条件。',reasonEn:'The fixture requires positive definiteness.',limitationZh:'未核对全文。',limitationEn:'Full text not checked.'}]};
       return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:1,completion_tokens:1}});
     }});
-  const request=async(path,body,status=200,owner='graph-fixture-owner-00001')=>{const r=await mf.dispatchFetch('http://localhost'+path,{method:body?'POST':'GET',headers:{cookie:`pi_anonymous_workspace=${owner}`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const raw=await r.text();assert.equal(r.status,status,raw.slice(0,1000));return JSON.parse(raw);};
+  const request=async(path,body,status=200,owner='graph-fixture-owner-00001')=>{const r=await mf.dispatchFetch('http://localhost'+path,{method:body?'POST':'GET',headers:{cookie:`pi_anonymous_workspace=${owner}; pi_deepseek_api_key=sk-isolated-fixture-not-real`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const raw=await r.text();assert.equal(r.status,status,raw.slice(0,1000));return JSON.parse(raw);};
   const sql=rows=>request('/fixture',rows);const insert=(table,v)=>({sql:`INSERT INTO ${table} (${Object.keys(v).join(',')}) VALUES (${Object.keys(v).map(()=>'?').join(',')})`,values:Object.values(v)});
   const body={spaceId:'graph',question:'Which covariance assumptions are required?',canonicalIds:['doi:fixture']};
   try{
@@ -45,17 +48,32 @@ test('graph review verifies sources and the route visit automatically confirms e
     const before=calls;
     await request('/api/research-maintenance',{spaceId:'graph'},404,'graph-other-owner-000002');
     assert.equal(calls,before);
-    const run=await request('/api/research-maintenance',{spaceId:'graph'});
+    await sql([{sql:`INSERT INTO research_maintenance(space_id,lane,status,next_at,last_attempt_at) VALUES
+      ('graph','route','retryable',unixepoch('now')*1000+1800000,unixepoch('now')*1000-120000)`}]);
+    modelStatus=429;
+    const failed=await request('/api/research-maintenance',{spaceId:'graph'});
+    assert.equal(failed.status,'retryable');
+    assert.equal(failed.lastFailure.stage,'route_review');
+    assert.equal(failed.lastFailure.phase,'draft');
+    assert.equal(failed.lastFailure.upstreamStatus,429);
+    assert.doesNotMatch(JSON.stringify(failed),/private upstream error/);
+    assert.equal(calls,before+1);
+    assert.equal((await request('/api/research-maintenance',{spaceId:'graph',retry:true})).status,'idle');
+    await sql([{sql:"UPDATE research_maintenance SET last_attempt_at=unixepoch('now')*1000-120000 WHERE space_id='graph'"}]);
+    assert.equal((await request('/api/research-maintenance',{spaceId:'graph'})).status,'idle');
+    modelStatus=200;emptyJson=true;
+    const run=await request('/api/research-maintenance',{spaceId:'graph',retry:true});
     assert.equal(run.reviewed,1);
     assert.equal(run.confirmed,1);
-    assert.equal(calls,before+2);
+    assert.equal(run.lastFailure.upstreamStatus,429);
+    assert.equal(calls,before+4);
     const confirmed=await readMap();
     assert.equal(confirmed.automaticEvidencePendingCount,0);
     assert.equal(confirmed.automaticEvidenceConfirmedCount,1);
     assert.equal(confirmed.pendingEvidenceCount,0);
     assert.equal(confirmed.papers.length,1);
     assert.equal((await request('/api/research-maintenance',{spaceId:'graph'})).status,'idle');
-    assert.equal(calls,before+2);
+    assert.equal(calls,before+4);
     const feedback=await sql([{sql:'SELECT COUNT(*) n FROM paper_feedback'},{sql:'SELECT COUNT(*) n FROM paper_reading_progress'}]);
     assert.deepEqual(feedback.map(row=>row.results[0].n),[0,0]);
   }finally{await mf.dispose();}

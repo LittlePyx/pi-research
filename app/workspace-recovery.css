@@ -1,0 +1,65 @@
+/* Account, language, tabs and submission controls are mounted after access is checked. */
+.pi-welcome-account,.pi-welcome-language{display:flex;align-items:center;white-space:nowrap}
+.pi-welcome-account{gap:10px;margin-inline-start:auto}
+.pi-welcome-account:empty{display:none}
+.pi-welcome-account a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;color:#21569a;font-size:14px;font-weight:600;text-decoration:none}
+.pi-welcome-account a:hover{text-decoration:underline}
+.pi-workspace-welcome>header .pi-welcome-language button{min-width:44px}
+.pi-workspace-welcome>header .pi-welcome-account button{color:#52637a}
+.pi-workspace-welcome>header button{min-height:44px;padding:0 12px;color:#57677c;border:0;background:transparent;border-bottom:2px solid transparent;font-family:inherit;font-size:14px;cursor:pointer}
+.pi-workspace-welcome>header button[aria-pressed=true]{border-color:#355d85;color:#243f60;font-weight:600}
+.pi-welcome-intent{display:flex;gap:16px;border-bottom:1px solid #e5e9ef;margin-bottom:28px}
+.pi-welcome-intent button{flex:1;min-width:0;min-height:44px;padding:0 0 14px;margin-bottom:-1px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:#57677c;font-size:15px;line-height:1.5;cursor:pointer}
+.pi-welcome-intent button[aria-pressed=true]{color:#234b76;border-bottom-color:#355d85;font-weight:600}
+.pi-workspace-welcome button[type=submit],.pi-workspace-access :is(.pi-access-actions,.pi-access-confirm,.pi-access-secondary) :is(a,button){display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box;padding:11px 18px;border:1px solid #cdd7e3;border-radius:6px;background:#fff;color:#3d5471;font-family:inherit;font-size:14px!important;line-height:1.5;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s}
+.pi-workspace-welcome button[type=submit],.pi-workspace-access :is(.pi-access-actions,.pi-access-confirm) .pi-access-primary{background:#2f547f;border-color:#2f547f;color:#fff}
+.pi-workspace-welcome button[type=submit]{font-size:15px!important;min-height:48px;margin-top:2px}
+.pi-workspace-welcome button[type=submit]:hover:not(:disabled),.pi-workspace-access :is(.pi-access-actions,.pi-access-confirm) .pi-access-primary:hover:not(:disabled){background:#244367;border-color:#244367}
+.pi-workspace-access :is(.pi-access-actions,.pi-access-confirm,.pi-access-secondary) :is(a,button):hover:not(:disabled):not(.pi-access-primary){background:#f4f7fb;border-color:#abbcd1}
+.pi-workspace-welcome [role=alert],.pi-workspace-access [role=alert]{padding:12px 14px;border-left:2px solid #b3595d;background:#fcf5f5;color:#9b4248;font-size:13px!important;line-height:1.8;margin-top:16px}
+@media(max-width:800px){
+ .pi-welcome-language{grid-area:1/2}
+ .pi-welcome-account{grid-area:2/1/3/3;justify-content:space-between;flex-wrap:wrap;margin:0;border-top:1px solid #dfe5ed;gap:0 8px}
+ .pi-workspace-welcome>header .pi-welcome-account button{padding:0}
+ .pi-workspace-welcome>header .pi-welcome-account :is(a,button){font-size:13px}
+}
+@media(max-width:620px){
+ .pi-workspace-welcome>header button{padding:0 8px}
+ .pi-welcome-intent{gap:16px;margin-bottom:18px}
+ .pi-welcome-intent button{font-size:14px}
+}
+.pi-quantum-template{margin:12px 0;padding:12px 14px;border:1px solid #dce5ef;border-radius:8px;background:#f6f9fc}
+.pi-quantum-template p{margin:0 0 8px;color:#51647a;font-size:14px;line-height:1.55}
+.pi-quantum-template button{min-height:38px;padding:6px 0;color:#245dc1;font-weight:600;text-align:left}
+.pi-workspace-access{color:#273c55}
+.pi-access-status{display:flex;align-items:center;gap:14px;margin-bottom:16px}
+.pi-access-symbol{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:10px;background:#eff4fa;color:#355c87}
+.pi-access-symbol svg{width:24px;height:24px}
+.pi-workspace-access h3{font-size:18px!important;line-height:1.5;font-weight:600;color:#263d59;margin:0}
+.pi-workspace-access p{font-size:14px!important;line-height:1.8;color:#57677c;margin:0}
+.pi-workspace-access .pi-access-account{margin-top:3px;font-size:13px!important;color:#57677c;overflow-wrap:anywhere}
+.pi-access-actions,.pi-access-confirm>div{display:flex;gap:10px;flex-wrap:wrap;margin-top:24px}
+.pi-access-actions:empty{display:none}
+.pi-exit-card .pi-access-actions{flex-direction:column}
+.pi-workspace-welcome .pi-exit-card h1{font-size:clamp(24px,4vw,30px);text-wrap:balance}
+.pi-exit-card a{display:inline-flex;align-items:center;min-height:44px;color:#245989;text-decoration:underline;text-underline-offset:.22em}
+.pi-exit-card button[type=submit]:not(.pi-access-primary){background:#fff;color:#285079;border:1px solid #bdcde0;white-space:normal}
+.pi-exit-card button[type=submit]:not(.pi-access-primary):hover{background:#f4f7fb}
+.pi-access-confirm{margin-top:22px;padding:20px;background:#f6f8fb;border:1px solid #dce4ef;border-radius:8px}
+.pi-access-confirm h4{font-size:15px!important;font-weight:600;margin:0 0 8px;color:#304d70}
+.pi-workspace-access .pi-access-note{font-size:12px!important;color:#57677c;margin-top:22px;line-height:1.7}
+.pi-access-help{margin-top:10px;border:0!important;padding:0!important;background:none!important}
+.pi-access-help summary{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px;font-size:13px!important;color:#57708f;cursor:pointer;list-style:none;border-bottom:1px solid #e6ebf1}
+.pi-access-help summary::-webkit-details-marker{display:none}
+.pi-access-help summary::after{content:'+';font-size:18px;color:#57677c}
+.pi-access-help[open] summary::after{content:'−'}
+.pi-workspace-access .pi-access-help p{padding:14px 0 0;font-size:13px!important}
+.pi-access-secondary{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.v2-app.pi-workspace .pi-dialog-workspace .v2-space-modal{width:min(680px,100%)}
+.v2-app.pi-workspace .v2-space-modal>.pi-workspace-access{margin:4px 28px 28px;padding:8px 0 0}
+@media(max-width:620px){
+ .pi-access-actions>*{width:100%}
+ .pi-access-secondary{flex-direction:column}
+ .pi-access-confirm{padding:16px}.pi-access-confirm>div>*{flex:1}
+ .v2-app.pi-workspace .v2-space-modal>.pi-workspace-access{margin:0 18px 22px;padding:0}
+}

@@ -45,12 +45,36 @@ function toSharePaper(row: PaperRow): SharePaper {
   };
 }
 
+const privateHeaders = {"Cache-Control":"private, no-store"};
+function sameOrigin(request:Request) {
+  const origin=request.headers.get("origin");
+  return request.headers.get("sec-fetch-site")!=="cross-site" && (!origin || origin===new URL(request.url).origin);
+}
+export async function GET(request:Request) {
+  const user=getApiUser(request);
+  if(!user)return Response.json({error:"Sign in required"},{status:401,headers:privateHeaders});
+  const db=getDatabase(); await ensureSchema(db);
+  const result=await db.prepare(`SELECT snap.token,snap.title,snap.created_at AS createdAt,s.name AS spaceName,
+    json_extract(snap.payload,'$.expiresAt') AS expiresAt FROM share_snapshots snap
+    JOIN research_spaces s ON s.id=snap.space_id WHERE s.owner_user_id=? ORDER BY snap.created_at DESC,snap.id`).bind(user.userId).all();
+  return Response.json({links:result.results},{headers:privateHeaders});
+}
+export async function DELETE(request:Request) {
+  if(!sameOrigin(request))return new Response(null,{status:403});
+  const user=getApiUser(request);
+  if(!user)return new Response(null,{status:401});
+  const token=new URL(request.url).searchParams.get("token")||"";
+  const result=await getDatabase().prepare("DELETE FROM share_snapshots WHERE token=? AND space_id IN (SELECT id FROM research_spaces WHERE owner_user_id=?)").bind(token,user.userId).run();
+  return new Response(null,{status:result.meta.changes?204:404,headers:privateHeaders});
+}
+
 export async function POST(request: Request) {
+  if(!sameOrigin(request))return new Response(null,{status:403});
   const user = getApiUser(request);
   if (!user) return Response.json({ error: "Anonymous workspace is not initialized" }, { status: 401 });
 
   try {
-    const input = await request.json() as { spaceId?: string; kind?: ShareKind; paperIds?: string[]; locale?: ShareLocale; editionId?: string };
+    const input = await request.json() as { spaceId?: string; kind?: ShareKind; paperIds?: string[]; locale?: ShareLocale; editionId?: string; showSpaceName?: boolean; validDays?: number; preview?: boolean; fingerprint?: string };
     const spaceId = input.spaceId?.trim() ?? "";
     const kind: ShareKind | null = input.kind === "daily" || input.kind === "paper" ? input.kind : null;
     const locale: ShareLocale = input.locale === "en" ? "en" : "zh";
@@ -106,10 +130,19 @@ export async function POST(request: Request) {
       papers = paperIds.map((id) => toSharePaper(rowById.get(id)!));
     }
     const createdAt = new Date().toISOString();
+    const spaceName=input.showSpaceName===true?space.name:"Pi Research";
+    const days=input.validDays??7;
+    if(![1,7,30].includes(days))return Response.json({error:"Invalid validity period"},{status:400});
+    const expiresAt=new Date(Date.now()+days*86400000).toISOString();
     const title = kind === "daily"
-      ? locale === "zh" ? `Pi Research 今日推荐 · ${space.name}` : `Pi Research Today's Picks · ${space.name}`
+      ? locale === "zh" ? `Pi Research 今日推荐 · ${spaceName}` : `Pi Research Today's Picks · ${spaceName}`
       : `${papers[0].title} · Pi Research`;
-    const payload: ShareSnapshotPayload = { version: 1, kind, locale, spaceName: space.name, createdAt, editionPublishedAt, papers };
+    const payload: ShareSnapshotPayload = { version: 1, kind, locale, spaceName, createdAt, expiresAt, editionPublishedAt, papers };
+    const bytes=new TextEncoder().encode(JSON.stringify([title,spaceName,kind,locale,days,editionPublishedAt,papers]));
+    const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+    const fingerprint=Array.from(digest,b=>b.toString(16).padStart(2,"0")).join("");
+    if(input.preview)return Response.json({title,payload,fingerprint},{headers:privateHeaders});
+    if(input.fingerprint && input.fingerprint!==fingerprint)return Response.json({error:"Preview changed"},{status:409,headers:privateHeaders});
     const token = crypto.randomUUID().replaceAll("-", "");
 
     await database.prepare("INSERT INTO share_snapshots (id, token, space_id, kind, locale, title, payload) VALUES (?, ?, ?, ?, ?, ?, ?)")

@@ -1,10 +1,7 @@
-import { readMonitorSourceSync } from "./helpers/source-bundles.mjs";
 import assert from 'node:assert/strict';
+import {libraryPaperSourceSql, libraryQualityStageSql} from '../lib/library-search.mjs';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-const source = readMonitorSourceSync({ stripExports: true });
-const expression = source.match(/CASE\s+WHEN i\.llm_recommended = 1[\s\S]+?END AS quality_stage/)?.[0];
-assert.ok(expression);
 test('library SQL displays the latest final verdict instead of a historical pending audit', () => {
   const db = new DatabaseSync(':memory:');
   try {
@@ -12,7 +9,16 @@ test('library SQL displays the latest final verdict instead of a historical pend
     db.exec("CREATE TABLE paper_insights(paper_id TEXT,analysis_source TEXT,llm_recommended INTEGER,verification_status TEXT,screening_reason TEXT,ever_recommended INTEGER DEFAULT 0); INSERT INTO paper_insights (paper_id,analysis_source,llm_recommended,verification_status,screening_reason) VALUES ('paper','deepseek_rejected',0,'degraded','Final evidence gate did not pass');");
     db.exec("CREATE TABLE recommendation_audit_events(id TEXT,space_id TEXT,paper_id TEXT,relevance_score INTEGER,quality_score INTEGER,decision TEXT,verification_status TEXT,screening_reason TEXT,is_paper INTEGER,reviewed_at TEXT);");
     const insert = db.prepare("INSERT INTO recommendation_audit_events VALUES (?,'space','paper',78,85,?,?,?,1,?)");
-    const stage = () => db.prepare('SELECT ' + expression + ' FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id').get().quality_stage;
+    const query = restricted => db.prepare('SELECT ' + libraryQualityStageSql + ' FROM ' +
+      libraryPaperSourceSql(restricted) + ' p JOIN paper_insights i ON i.paper_id=p.id');
+    const archive = query(false);
+    const page = query(true);
+    const stage = () => {
+      const verdict = archive.get().quality_stage;
+      for (const allowed of ['[]','["other"]']) assert.equal(page.get(allowed).quality_stage, verdict);
+      assert.equal(page.get('["paper"]').quality_stage, 'reviewed', 'a current publication hold takes precedence');
+      return verdict;
+    };
     insert.run('older-pending','verification_pending','pending','Waiting','2026-09-10 07:00:00');
     assert.equal(stage(), 'reviewing');
     insert.run('final','evidence_rejected','degraded','Final evidence gate did not pass','2026-09-10 07:01:00');
@@ -21,6 +27,10 @@ test('library SQL displays the latest final verdict instead of a historical pend
     assert.equal(stage(), 'reviewing');
     insert.run('final-same-second','evidence_rejected','degraded','Final evidence gate did not pass','2026-09-10 07:01:00');
     assert.equal(stage(), 'reviewed');
+    db.exec("UPDATE paper_insights SET analysis_source='deepseek_screened'");
+    assert.equal(stage(), 'queued');
+    db.exec("UPDATE paper_insights SET analysis_source='deepseek_rejected', screening_reason='temporarily unavailable'");
+    assert.equal(stage(), 'queued');
     db.exec("UPDATE paper_insights SET analysis_source='deepseek_verification_pending'");
     assert.equal(stage(), 'reviewing');
     db.exec("UPDATE paper_insights SET analysis_source='deepseek',llm_recommended=1");

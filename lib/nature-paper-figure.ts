@@ -1,9 +1,8 @@
 import {boundedFigureHtml,hasThirdPartyFigureCredit,MAX_PAPER_FIGURES,paperFigureLabel,selectPaperFigures,type PaperFigure} from "./paper-figure.ts";
 import {publicationText} from "./publication-text.ts";
 
-export function natureArticleUrl(doi:string) {
- return /^10\.1038\/s\d{5}-\d{2,4}-\d{4,6}-[\da-z]$/i.test(doi)?'https://www.nature.com/articles/'+doi.slice(8):'';
-}
+import {natureArticleUrl} from "./paper-source-identity.ts";
+export {natureArticleUrl} from "./paper-source-identity.ts";
 
 export async function naturePaperFigures(doi:string,fetchSource:(url:string)=>Promise<Response>) {
  const article=natureArticleUrl(doi);

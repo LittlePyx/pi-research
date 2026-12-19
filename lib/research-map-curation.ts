@@ -170,7 +170,7 @@ export async function curateResearchTrackPaper(database: D1Database, input: {
        updated_at = CURRENT_TIMESTAMP
        WHERE id = ? AND space_id = ?`,
     ).bind(input.status, input.status, input.status, row.track_id, input.spaceId),
-    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date >= date('now')").bind(input.spaceId),
+    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date >= date('now','+8 hours')").bind(input.spaceId),
     database.prepare(
       `INSERT INTO research_paper_network_states (space_id, status, built_paper_count, model, sources_json, error, updated_at)
        VALUES (?, 'idle', 0, '', '[]', NULL, CURRENT_TIMESTAMP)

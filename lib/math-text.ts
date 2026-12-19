@@ -22,7 +22,10 @@ export function renderMathText(text: string, options: { inline?: boolean } = {})
     if (escaped(text, start)) continue;
     if (open.startsWith("`")) {
       const end = text.indexOf(open, start + open.length);
-      openings.lastIndex = end < 0 ? text.length : end + open.length;
+      // A lone inline backtick can be an apostrophe in a citation year.
+      // Only a paired code span or an open fence hides subsequent math.
+      if (end >= 0) openings.lastIndex = end + open.length;
+      else if (open.length >= 3) break;
       continue;
     }
     const environment = open.startsWith("\\begin");

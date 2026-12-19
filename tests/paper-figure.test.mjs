@@ -5,7 +5,10 @@ import vm from 'node:vm';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from '../lib/editorial-paper-figure.ts';
+import {figureDoiFromTitle} from '../lib/paper-figure.ts';
 import {naturePaperFigures} from '../lib/nature-paper-figure.ts';
+import {guideFigureLabels,guideFigureSource,guideOriginals} from '../lib/route-guide-figures.ts';
+import {quantumWorkspaceRoutes} from '../lib/quantum-workspace.ts';
 import {quantumEditorial,quantumPapers} from '../lib/quantum-experiment-preview.mjs';
 import {quantumCommunicationPapers,quantumMemoryPapers,quantumTimingPapers} from '../lib/quantum-experiment-additions.mjs';
 const built=await build({entryPoints:['lib/paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
@@ -94,6 +97,13 @@ test('the DataCite search chooses a unique arXiv record using the exact title an
  assert.equal(result.id,'2606.09805');
  assert.equal(result.confirmed,true);
  assert.equal(resolve(linked('Earlier title'),{...linked('Another version'),id:'10.48550/arxiv.2606.09806'}),null);
+ const conflict=dataCiteMatch({relatedIdentifiers:[transatlanticDoi,'10.1234/other'].map(relatedIdentifier=>({
+   relationType:'IsVersionOf',relatedIdentifierType:'DOI',relatedIdentifier
+ }))});
+ assert.equal(resolve(conflict),null);
+ assert.equal(resolve(conflict,dataCiteMatch()),null);
+ const partial={...dataCiteResponse(dataCiteMatch()),meta:{total:2}};
+ assert.equal(dataCiteFigurePreprint(partial,transatlanticDoi,transatlanticTitle,'Kimia Mohammadi'),null);
  assert.equal(resolve(dataCiteMatch()).id,'2606.09805');
  assert.equal(resolve(dataCiteMatch({creators:[{name:'K. Mohammadi'}]})).id,'2606.09805');
  assert.equal(resolve(dataCiteMatch({creators:[{name:'R. Mohammadi'}]})),null);
@@ -378,6 +388,18 @@ test('publisher figure discovery requires the canonical DOI, an open license and
  });
  assert.equal(cloudResult.figure.url,'https://pmc-oa-opendata.s3.amazonaws.com/PMC1234567.1/overview.jpg');
  assert.equal(cloudResult.figure.sourceUrl,archived.figure.sourceUrl);
+ // The same article can be indexed only in a later archive version, with extensionless JATS hrefs.
+ const versioned=await publisherPaperFigure(archiveDoi,async url=>{
+  if(url.includes('/idconv/'))return Response.json({records:[{doi:archiveDoi,pmcid:'PMC1234567',
+   versions:[{current:true,pmcid:'PMC1234567.2',doi:archiveDoi}]}]});
+  if(url.endsWith('.2.json'))return Response.json({...cloudMetadata,version:2,media_urls:['s3://pmc-oa-opendata/PMC1234567.2/overview.jpg'],
+   pdf_url:'s3://pmc-oa-opendata/PMC1234567.2/PMC1234567.2.pdf?md5=abc'});
+  if(url.endsWith('.2.xml'))return new Response(archive.replace(/<\?cloudpmc-path[^>]+>/,'').replace('href="overview.jpg"','href="overview"'),
+   {headers:{'Content-Type':'binary/octet-stream'}});
+  return new Response(null,{status:503});
+ });
+ assert.equal(versioned.figure.url,'https://pmc-oa-opendata.s3.amazonaws.com/PMC1234567.2/overview.jpg');
+ assert.equal(versioned.pdf.url,'https://pmc-oa-opendata.s3.amazonaws.com/PMC1234567.2/PMC1234567.2.pdf');
 });
 test('APS resolves the article, prefers full-size official artwork, and checks reuse per figure',async()=>{
  const compiled=await build({entryPoints:['lib/aps-paper-figure.ts'],bundle:true,write:false,format:'cjs',platform:'node'});
@@ -561,6 +583,12 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const editorial=quantumPapers[0];
  const opticaTitle='High-dimensional Hong–Ou–Mandel interference of twisted photons in a photonic chip';
  const opticaDoi='10.1364/prj.601824';
+ const timeTransferDoi='10.1364/oe.536691';
+ const opticaPdf='https://opg.optica.org/viewmedia.cfm?URI=oe-32-25-43805&seq=0';
+ const opticaFixture='10.1364/oe.fixture';
+ for(const doi of [timeTransferDoi,opticaFixture,opticaFixture+'-closed',opticaFixture+'-wrong-host',opticaFixture+'-reachable',opticaFixture+'-deposited'])
+  sqlite.prepare("INSERT INTO monitored_papers VALUES (?,'s','Time transfer',?,?)").run(doi,'https://doi.org/'+doi,doi);
+
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('curated','s',?,?,?)").run(editorial.title,'https://doi.org/'+editorial.doi,editorial.doi);
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('theory','s',?,?,?)").run(theoryTitle,'https://doi.org/'+theoryDoi,theoryDoi);
  sqlite.prepare("INSERT INTO monitored_papers VALUES ('text-only','s','A real paper','https://doi.org/10.1103/text-only-test','10.1103/text-only-test')").run();
@@ -603,6 +631,7 @@ test('owned paper lookup gates external fetching, caches known images, and block
   'Creation of memory–memory entanglement in a metropolitan quantum network','https://doi.org/'+metropolisDoi,metropolisDoi,
  );
  sqlite.exec("ALTER TABLE monitored_papers ADD COLUMN authors TEXT NOT NULL DEFAULT ''");
+ sqlite.prepare("UPDATE monitored_papers SET authors='B. Shi et al.' WHERE doi LIKE ?").run(opticaFixture+'%');
  sqlite.prepare("INSERT INTO monitored_papers (id,space_id,title,url,doi,authors) VALUES ('transatlantic','s',?,?,?,?)").run(
   transatlanticTitle,'https://doi.org/'+transatlanticDoi,transatlanticDoi,'Kimia Mohammadi, Paul J. Godin, Thomas Jennewein',
  );
@@ -615,7 +644,7 @@ test('owned paper lookup gates external fetching, caches known images, and block
   async run(){return {meta:statement.run(...args)}},
  }}}},async batch(statements){return Promise.all(statements.map(statement=>statement.run()))}};
  let calls=0,galleryCalls=0,manualCalls=0,outageCalls=0,opticaLookups=0;
- const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export class ExternalSourceCooldownError extends Error {}; export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
+ const result=await build({entryPoints:['app/api/paper-figure/route.ts'],bundle:true,write:false,format:'cjs',platform:'node',plugins:[{name:'services',setup(b){b.onResolve({filter:/db\/repository$/},()=>({path:'db',namespace:'mock'}));b.onResolve({filter:/external-source-throttle$/},()=>({path:'source',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},args=>({contents:args.path==='db'?'export const getApiUser=r=>r.headers.has("x-user")?{userId:r.headers.get("x-user")}:null;export const getDatabase=()=>testDb;export const ensureSchema=async()=>{};':'export class ExternalSourceCooldownError extends Error {}; export const retryAfterMilliseconds=()=>2000; export const fetchExternalSource=(...args)=>testFetch(...args);'}))}}]});
  const ctx={module:{exports:{}},exports:{},testDb,URL,URLSearchParams,Response,AbortSignal,TextDecoder,TextEncoder,TypeError,crypto,Uint8Array,testFetch:async (url,init,options)=>{
   calls++;
   assert.ok(options.maxInlineWaitMs>=400,'figure requests can wait for normal provider spacing');
@@ -650,6 +679,21 @@ test('owned paper lookup gates external fetching, caches known images, and block
   );
   if(url.startsWith('https://www.ebi.ac.uk/'))return new Response(null,{status:503});
   if(url.startsWith('https://link.aps.org/')&&url.endsWith('130.090803'))return new Response(null,{status:503});
+  if(url.startsWith('https://api.figshare.com/v2/articles')){
+   const deposited={id:34,doi:'10.6084/m9.figshare.34',resource_doi:opticaFixture+'-deposited',defined_type_name:'figure',
+    title:'Figure 3: Test setup',authors:[{full_name:'B. Shi'}],license:{url:'https://creativecommons.org/licenses/by/4.0/'},
+    files:[{id:12,name:'Figure 3.png',mimetype:'image/png',size:900,download_url:'https://ndownloader.figshare.com/files/12'}]};
+   if(url.endsWith('/34'))return Response.json(deposited);
+   return Response.json(new URL(url).searchParams.get('resource_doi')===deposited.resource_doi?[deposited]:[]);
+  }
+  if(url===opticaPdf.replace('43805','43806'))return new Response('%PDF-1.7 fixture',{headers:{'Content-Type':'application/pdf'}});
+  if(url===opticaPdf)return new Response('<html>Verification required</html>',{headers:{'Content-Type':'text/html'}});
+  if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).includes(opticaFixture)){
+   const doi=decodeURIComponent(url).split('/works/')[1];
+   return Response.json({message:{DOI:doi,
+    license:doi.endsWith('-closed')?[]:[{'content-version':'vor',URL:'https://doi.org/10.1364/OA_License_v2#VOR-OA'}],
+    link:[{'content-version':'vor',URL:doi.endsWith('-wrong-host')?opticaPdf.replace('opg.optica.org','example.org'):doi.endsWith('-reachable')?opticaPdf.replace('43805','43806'):opticaPdf}]}});
+  }
   if(url.startsWith('https://api.crossref.org/')&&decodeURIComponent(url).endsWith(opticaDoi)){
    opticaLookups++;
    return Response.json({message:{DOI:opticaDoi,relation:{'has-preprint':[{'id-type':'doi',id:'10.48550/arXiv.2401.54327'}]}}});
@@ -740,6 +784,9 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(thumbnail.figure.url,'/api/library-thumbnail?spaceId=s&paperId=p');
  assert.equal(calls,1,'today previews prefer saved bytes without opening the source again');
  assert.equal((await (await get(request('owner','s','p2'))).json()).status,'unavailable');assert.equal(calls,2);
+ assert.equal((await (await get(request('owner','s','p2',true))).json()).status,'unavailable');
+ assert.equal((await (await coldGet(request('owner','s','p2',true))).json()).status,'unavailable');
+ assert.equal(calls,2,'a just-completed empty lookup is shared across the list and reading view');
  const read=async gallery=>(await get(request('owner','s','recover-gallery',gallery))).json();
  assert.equal((await read(false)).status,'unavailable');
  assert.equal((await read(false)).status,'unavailable');
@@ -749,6 +796,15 @@ test('owned paper lookup gates external fetching, caches known images, and block
  assert.equal(galleryCalls,2);
  assert.equal(calls,5,'a failed HTML lookup also checks arXiv metadata, and concurrent gallery lookups share work');
  const detail=(paper,retry=false)=>get(request('owner','s',paper,true,retry)).then(response=>response.json());
+ const beforeRetry=calls;
+ assert.equal((await detail('p2',true)).status,'unavailable');
+ assert.equal(calls,beforeRetry+1,'a user can check an empty lookup immediately');
+ const now=Date.now();
+ const later={...ctx,Date:class extends Date{static now(){return now+20_001}},module:{exports:{}},exports:{}};
+ vm.runInNewContext(result.outputFiles[0].text,later);
+ const expired=await later.module.exports.GET(request('owner','s','p2',true));
+ assert.equal((await expired.json()).status,'unavailable');
+ assert.equal(calls,beforeRetry+2,'a new worker can check again once the short miss expires');
  const transient=await detail('manual-retry');
  assert.equal(transient.status,'unavailable');
  assert.equal(transient.retryAfterMs,3000);
@@ -816,12 +872,16 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const original=readFileSync(new URL('../public/brief-demo/caldwell-time-transfer-figure-1b.png',import.meta.url));
  sqlite.prepare("INSERT INTO paper_thumbnails(paper_key,state,metadata_json) VALUES(?,'ready','{}')")
   .run(JSON.stringify(['pdf-thumbnail','s','arxiv:2401.54328']));
- const writeCrop=(user,pdfSource=pdfOnly.pdf.url)=>ctx.module.exports.POST(new Request(
-  'https://site/api/paper-figure?'+new URLSearchParams({spaceId:'s',paperId:'pdf-only',label:'1',page:'1',thumbBytes:String(preview.length),pdfSource}),
+ const writeCrop=(user,pdfSource=pdfOnly.pdf.url,pdfRevision)=>ctx.module.exports.POST(new Request(
+  'https://site/api/paper-figure?'+new URLSearchParams({spaceId:'s',paperId:'pdf-only',label:'1',page:'1',thumbBytes:String(preview.length),pdfSource,...(pdfRevision?{pdfRevision}:{})}),
   {method:'POST',headers:{'x-user':user,Origin:'https://site','Content-Type':'application/octet-stream'},body:Buffer.concat([preview,original])},
  ));
  assert.equal((await writeCrop('other')).status,404);
  assert.equal((await writeCrop('owner','https://example.test/incorrect.pdf')).status,409);
+ const stale=await writeCrop('owner',pdfOnly.pdf.url,'b'.repeat(64));
+ assert.equal(stale.status,409,'same URL but different catalogue');
+ assert.match(stale.headers.get('cache-control'),/private, no-store/);
+ assert.deepEqual(await stale.json(),{code:'source_changed'});
  assert.equal((await writeCrop('owner')).status,204);
  assert.equal((await writeCrop('owner')).status,204,'revisiting a saved PDF is idempotent');
  const beforeSavedRead=calls;
@@ -838,5 +898,98 @@ test('owned paper lookup gates external fetching, caches known images, and block
  const downloaded=await get(new Request('https://site/api/paper-figure?spaceId=s&paperId=pdf-only&pdf=1',{headers:{'x-user':'owner'}}));
  assert.equal(downloaded.status,200);
  assert.match(await downloaded.text(),/^%PDF-/);
+ const timeTransfer=await (await get(request('owner','s',timeTransferDoi,true))).json();
+ assert.equal(timeTransfer.status,'available');
+ assert.deepEqual([timeTransfer.figure,...timeTransfer.moreFigures].map(fig=>[fig.label,fig.license]),[['4','optica-vor-oa'],['6','optica-vor-oa']]);
+ assert.equal(timeTransfer.sourceUrl,opticaPdf);
+ assert.deepEqual(timeTransfer.linkedFigures.map(item=>[item.label,new URL(item.sourceUrl).hash]),
+  ['3','4','6','6','8','8'].map((page,i)=>[String(i+1),'#page='+page]));
+ const generic=await (await get(request('owner','s',opticaFixture,true))).json();
+ assert.equal(generic.sourceNote,'public_pdf');
+ assert.equal(generic.sourceUrl,opticaPdf);
+ assert.equal(generic.pdf,undefined);
+ const accessible=await (await get(request('owner','s',opticaFixture+'-reachable',true))).json();
+ assert.equal(accessible.pdf.license,'optica-vor-oa');
+ assert.equal(accessible.pdf.url,opticaPdf.replace('43805','43806'));
+ const file=await get(new Request(request('owner','s',opticaFixture+'-reachable').url+'&pdf=1',{headers:{'x-user':'owner'}}));
+ assert.equal(file.status,200);
+ assert.match(await file.text(),/^%PDF-/);
+ const deposited=await (await get(request('owner','s',opticaFixture+'-deposited',true))).json();
+ assert.equal(deposited.figure.label,'3');
+ assert.equal(deposited.figure.url,'https://ndownloader.figshare.com/files/12');
+ for(const suffix of ['-closed','-wrong-host']){
+  const other=await (await get(request('owner','s',opticaFixture+suffix,true))).json();
+  assert.notEqual(other.sourceNote,'public_pdf');
+ }
  sqlite.close();
+});
+
+test('reading guides cover each cited figure in both languages across the seeded routes',()=>{
+  assert.deepEqual(guideFigureLabels('图 2A、图 2B–D 和图 3–5'),['2','3','4','5']);
+  assert.deepEqual(guideFigureLabels('Figs. 2–4 and Supplementary Fig. S2'),['2','3','4','S2']);
+  assert.deepEqual(guideFigureLabels('图 1 看 129 公里和 119 公里'),['1']);
+  for(const route of quantumWorkspaceRoutes){
+    let cited=0;
+    for(const paper of route.papers){
+      const labels=guideFigureLabels(paper.focus);
+      assert.deepEqual(guideFigureLabels(paper.focusEn),labels,paper.title);
+      const entry=editorialPaperFigure(paper.doi);
+      for(const label of labels){
+        cited++;
+        const original=guideOriginals(entry).find(item=>item.label===label);
+        if(original?.url.startsWith('/brief-demo/')){
+          assert.ok(readFileSync(new URL('../public'+original.url,import.meta.url)).length>1000,paper.title+' Figure '+label);
+        }else{
+          const link=original?.sourceUrl||guideFigureSource(label,paper.doi,'https://doi.org/'+paper.doi,entry?.linkedFigures?.find(item=>item.label===label));
+          assert.match(link,/\/figures\/\d+$|#(?:[A-Za-z0-9_]\S*)$/i,paper.title+' Figure '+label);
+        }
+      }
+    }
+    assert.ok(cited>=2,route.titleEn);
+  }
+});
+
+test('Crossref identifies the licensed published PDF across publisher platforms',async()=>{
+ const {registeredPublicationPdf}=await import('../lib/registered-publication-pdf.ts');
+ for(const [doi,primary,url] of [
+  ['10.3762/bjnano.14.92','https://www.beilstein-journals.org/bjnano/articles/14/92','https://www.beilstein-journals.org/bjnano/content/pdf/2190-4286-14-92.pdf'],
+  ['10.1088/1367-2630/adc0b4','https://iopscience.iop.org/article/10.1088/1367-2630/adc0b4','https://iopscience.iop.org/article/10.1088/1367-2630/adc0b4/pdf'],
+ ]){
+  const work={DOI:doi,resource:{primary:{URL:primary}},license:[{'content-version':'vor',URL:'https://creativecommons.org/licenses/by/4.0/'}],
+   link:[{'content-version':'vor','content-type':'application/pdf',URL:url}]};
+  assert.equal(registeredPublicationPdf(doi,work,'A. Smith').url,url);
+  for(const patch of [{DOI:doi+'0'},{license:[]},{license:[{...work.license[0],start:{'date-time':'2199-01-01'}}]},
+   {link:[{...work.link[0],URL:'https://example.org/foreign.pdf'}]},{link:[{...work.link[0],'content-version':'am'}]}])
+   assert.equal(registeredPublicationPdf(doi,{...work,...patch},'A. Smith'),undefined);
+ }
+});
+
+test('verified historical PDF crops keep their own version, license, complete image and preview',()=>{
+ const keys=['10.3390/sym18061063','10.3390/cryst16110736','10.48550/arxiv.2607.10704','10.1103/physrevapplied.19.034011','10.3390/eng7090464',
+  '10.1103/physrevapplied.20.044030','10.1140/epjqt/s40507-026-00596-7','10.48550/arxiv.2607.16276','10.3390/polym18222918',
+  '10.48550/arxiv.2603.24778','10.1145/3839338.3857253','10.1088/2058-9565/aebdc3'];
+ for(const key of keys){
+  const entry=editorialPaperFigure(key);
+  assert.equal(entry?.status,'available',key);
+  for(const figure of [entry.figure,...entry.moreFigures]){
+   assert.match(figure.sourceUrl,/#page=\d+$/);
+   assert.ok(figure.label&&figure.caption&&figure.credit);
+   for(const file of [figure.url,figure.url.replace('/brief-demo/','/brief-demo/thumbs/')]){
+    const bytes=readFileSync('public'+file);
+    assert.equal(bytes.toString('ascii',8,12),'WEBP');
+   }
+  }
+ }
+ assert.equal(editorialPaperFigure('10.1103/physrevapplied.19.034011').figure.license,'cc0/1.0');
+ assert.equal(editorialPaperFigure('10.1145/3839338.3857253').figure.version,'preprint');
+ assert.equal(editorialPaperFigure(null,'https://arxiv.org/abs/2603.24778v1')?.figure?.sourceUrl?.includes('2603.24778v2'),undefined);
+});
+
+test('unidentified papers require an exact title, matching first author and one distinct DOI',()=>{
+ const row={DOI:'10.1234/abc',title:['Long-distance optical clocks'],type:'journal-article',author:[{family:'Jones',given:'Clara'}]};
+ const match=(rows,title=row.title[0],author='Clara Jones')=>figureDoiFromTitle({message:{items:rows}},title,author);
+ assert.equal(match([row,row]),row.DOI);
+ assert.equal(match([row],'Optical clocks'),null);
+ assert.equal(match([row],row.title[0],'Michael Singh'),null);
+ assert.equal(match([row,{...row,DOI:'10.1234/efg'}]),null);
 });

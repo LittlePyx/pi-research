@@ -3,30 +3,23 @@ import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
 import {routeReviewCurrentSql,routeReviewEligibleSql} from '../../../lib/research-maintenance-policy';
 import {autoConfirmReviewedRouteEvidence} from '../../../lib/research-map-evidence';
 import {runResearchMaintenance} from '../../../lib/research-maintenance';
-import {POST as reviewRelevance} from '../graph-relevance/route';
-import type {GraphRelevance} from '../../../lib/graph-task';
+import {reviewGraphEvidence} from '../../../lib/graph-relevance-review';
+import {resolveDeepSeekCredential} from '../../../lib/model-credentials';
 
 export async function POST(request:Request) {
   const origin=request.headers.get('origin');
   if(origin&&origin!==new URL(request.url).origin)return Response.json({error:'Origin mismatch'},{status:403});
   const user=getApiUser(request);if(!user)return Response.json({error:'Authentication required'},{status:401});
-  const body=await request.json().catch(()=>null) as {spaceId?:unknown}|null;
+  const body=await request.json().catch(()=>null) as {spaceId?:unknown;retry?:unknown}|null;
   const spaceId=typeof body?.spaceId==='string'?body.spaceId.trim():'';
   if(!spaceId||spaceId.length>100)return Response.json({error:'spaceId is required'},{status:400});
   const db=getDatabase();await ensureSchema(db);
   if(!await db.prepare('SELECT id FROM research_spaces WHERE id=? AND owner_user_id=?').bind(spaceId,user.userId).first())
     return Response.json({error:'Space not found'},{status:404});
   await ensureRouteMaintenanceSchema(db);
-  const result=await runResearchMaintenance(db,async ({question,canonicalIds})=>{
-    const headers=new Headers(request.headers);
-    headers.delete('content-length');
-    headers.set('Content-Type','application/json');
-    const response=await reviewRelevance(new Request(new URL('/api/graph-relevance',request.url),{
-      method:'POST',headers,body:JSON.stringify({spaceId,question,canonicalIds}),
-    }));
-    if(!response.ok)throw new Error(`relevance_unavailable:${response.status}`);
-    return ((await response.json()) as {assessments:GraphRelevance[]}).assessments;
-  },Date.now(),undefined,undefined,id=>autoConfirmReviewedRouteEvidence(db,id),{spaceId,ownerId:user.userId});
+  const {apiKey}=resolveDeepSeekCredential(request);
+  const result=await runResearchMaintenance(db,({question,papers})=>reviewGraphEvidence(db,spaceId,question,papers,apiKey),
+    Date.now(),undefined,undefined,id=>autoConfirmReviewedRouteEvidence(db,id),{spaceId,ownerId:user.userId,retry:body?.retry===true});
   const scheduling=await db.prepare('SELECT next_at AS nextAt,lease_until AS leaseUntil FROM research_maintenance WHERE space_id=?')
     .bind(spaceId).first<{nextAt:number;leaseUntil:number}>();
   return Response.json({...result,nextAt:Math.max(scheduling?.nextAt||0,scheduling?.leaseUntil||0)},

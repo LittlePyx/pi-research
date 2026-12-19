@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { learningBrowseStep, canChangeLearningStep } from '../lib/learning-browse.ts';
 import { focusWorkspaceSection } from '../lib/workspace-section-navigation.ts';
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 const steps = [
   {id:'foundation',titleZh:'基础文献',titleEn:'Foundations',status:'active',resources:[]},
@@ -53,7 +52,7 @@ test('Selections cannot leak to another space or replacement path, and stale ste
 });
 
 test('Main learning page binds browse state separately from completion and paper opening',async()=>{
-  const app=await readResearchAppSource();
+  const app=await readFile(new URL('../app/research-app.tsx',import.meta.url),'utf8');
   assert.match(app,/LearningStageNavigation steps=\{activeLearningState.path.steps\}/);
   assert.match(app,/onSelect=\{\(stepId\) => \{ setLearningBrowseSelection/);
   assert.match(app,/canComplete=\{canChangeLearningStep\(activeLearningStep, currentLearningStep\)\}/);

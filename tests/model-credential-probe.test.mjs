@@ -1,3 +1,4 @@
+import * as transport from "../lib/deepseek-transport.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -28,7 +29,7 @@ function harness(plan = []) {
     );
     return exports;
   }
-  const credentials = load("lib/model-credentials.ts", { "../db/repository": { getRuntimeEnv: () => ({}) } });
+  const credentials = load("lib/model-credentials.ts", {"./deepseek-transport.mjs":transport, "../db/repository": { getRuntimeEnv: () => ({}) } });
   const route = load("app/api/model-settings/route.ts", { "../../../db/repository": { getApiUser: () => authenticated ? { id: "test" } : null }, "../../../lib/model-credentials": credentials });
   const client = load("lib/model-settings-request.ts", { "./workspace-request": { workspaceFetch: fetch } });
   const request = (method = "POST", body = { apiKey: key }) => new Request("https://test.invalid/api/model-settings?verify=1", {
@@ -51,12 +52,62 @@ test("the saved key is verified with a real non-thinking completion, then stored
   assert.equal(h.timers.size, 0);
 });
 
+test("cold, repeated and legacy startup reads never contact the provider",async()=>{
+  const h=harness([models,chat]);
+  const saved=h.request("GET");
+  for (const query of ["", "?reuse=1", "?verify=1&reuse=1", "?verify=1&reuse=1"]) {
+    const url=new URL(saved.url);
+    url.search=query;
+    const response=await h.route.GET(new Request(url,{headers:saved.headers}));
+    assert.equal(response.status,200);
+    const instance=await response.json();
+    assert.equal(instance.configured,true);
+    assert.equal(instance.verified,false);
+    assert.equal(instance.provider,"deepseek");
+    assert.equal(response.headers.get("set-cookie"),null);
+    assert.equal(JSON.stringify(instance).includes(key),false);
+    assert.equal(h.calls.length,0);
+  }
+  const checked=await h.route.GET(saved);
+  assert.equal((await checked.json()).verified,true);
+  assert.equal(h.calls.length,2);
+});
+
+test("only explicit retries recheck a saved connection after a balance failure",async()=>{
+  const h=harness([models,chat,()=>new Response(null,{status:402}),models,chat]);
+  const automatic=()=>new Request(h.request("GET").url+"&reuse=1",{headers:h.request("GET").headers});
+  assert.equal((await h.route.POST(h.request())).status,200);
+  assert.equal((await h.route.GET(automatic())).status,200);
+  assert.equal(h.calls.length,2);
+  const manual=await h.route.GET(h.request("GET"));
+  assert.equal((await manual.json()).error,"deepseek_insufficient_balance");
+  assert.equal((await (await h.route.GET(automatic())).json()).verified,false);
+  assert.equal(h.calls.length,3);
+  assert.equal((await (await h.route.GET(h.request("GET"))).json()).verified,true);
+  assert.equal(h.calls.length,5);
+  assert.doesNotMatch(JSON.stringify(h.logs),new RegExp(key));
+});
+
+test("removing the key and a stale tab reading status cannot run inference",async()=>{
+  const h=harness([models,chat,()=>new Response(null,{status:401})]);
+  await h.route.POST(h.request());
+  const removal=await h.route.DELETE(h.request("DELETE"));
+  assert.match(removal.headers.get("set-cookie"),/Max-Age=0/);
+  const delayedTab=new Request(h.request("GET").url+"&reuse=1",{headers:h.request("GET").headers});
+  const result=await h.route.GET(delayedTab);
+  assert.equal((await result.json()).verified,false);
+  assert.equal(h.calls.length,2);
+  const explicit=await h.route.GET(h.request("GET"));
+  assert.equal((await explicit.json()).error,"deepseek_credential_invalid");
+  assert.equal(h.calls.length,3);
+});
+
 for (const [status, code] of [[401, "deepseek_credential_invalid"], [402, "deepseek_insufficient_balance"], [429, "deepseek_rate_limited"], [403, "deepseek_access_denied"], [500, "deepseek_unavailable"], [503, "deepseek_unavailable"]]) {
   for (const phase of ["models", "chat"]) test(`${phase} HTTP ${status} is classified without leaking provider text or saving a key`, async () => {
     const failure = () => new Response(`provider echoed ${key}`, { status });
     const h = harness(phase === "chat" ? [models, failure] : [failure]);
     const response = await h.route.POST(h.request());
-    assert.equal(response.status, status === 429 ? 429 : 502);
+    assert.equal(response.status, ({401:422, 402:402, 403:422, 429:429})[status] || 502);
     assert.deepEqual(await response.json(), { error: code, phase });
     assert.equal(response.headers.get("set-cookie"), null);
     assert.equal(response.headers.get("cache-control"), "private, no-store");

@@ -1,4 +1,3 @@
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -15,6 +14,7 @@ import {
   safeAutomaticResearchGapQuery,
   supersedeResearchGapDiscovery,
 } from "../lib/research-gap-discovery.ts";
+import { researchSynthesisInputRevision } from "../lib/research-synthesis.ts";
 import { researchProblemInputRevision } from "../lib/research-problem.ts";
 import { advanceLearningDiscovery } from "../lib/learning-discovery.ts";
 import { learningDiscoveryDelay } from "../lib/learning-path.ts";
@@ -49,7 +49,7 @@ async function fixture() {
       intelligence_updated_at TEXT, intelligence_status TEXT NOT NULL DEFAULT 'pending'
     );
     CREATE TABLE monitor_runs (
-      space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT
+      space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT, auto_search_enabled INTEGER
     );
     CREATE TABLE monitor_query_plans (space_id TEXT, plan_date TEXT);
     CREATE TABLE monitor_candidate_sources (
@@ -73,15 +73,15 @@ async function fixture() {
     CREATE TABLE research_problem_assessments (
       id TEXT PRIMARY KEY, problem_id TEXT, input_revision TEXT, next_search_query TEXT, created_at TEXT
     );
-    CREATE TABLE research_syntheses (space_id TEXT, track_id TEXT, input_revision TEXT);
+    CREATE TABLE research_syntheses (space_id TEXT, track_id TEXT, input_revision TEXT, id TEXT, status TEXT);
     INSERT INTO research_spaces VALUES ('space-a', 'anonymous:workspace-a');
     INSERT INTO research_tracks VALUES (
       'track-a', 'space-a', 'ready', 'active',
       '{"nextSearchQuery":"KLS conjecture stochastic localization Cheeger inequality","confidence":88}',
       datetime('now'), 'ready'
     );
-    INSERT INTO monitor_runs VALUES ('space-a', NULL, datetime('now'));
-    INSERT INTO monitor_query_plans VALUES ('space-a', date('now'));
+    INSERT INTO monitor_runs (space_id, automation_paused_at, last_user_activity_at) VALUES ('space-a', NULL, datetime('now'));
+    INSERT INTO monitor_query_plans VALUES ('space-a', date('now','+8 hours'));
   `);
   sqlite.exec((await readFile(new URL("../drizzle/0053_aberrant_sandman.sql", import.meta.url), "utf8"))
     .replaceAll("--> statement-breakpoint", ""));
@@ -182,6 +182,8 @@ test("learning continuation polling stops for completed work and respects retry 
 test("a new gap revision supersedes pending work without deleting history", async () => {
   const { sqlite, database } = await fixture();
   try {
+    sqlite.exec(`INSERT INTO monitor_query_plans VALUES ('space-a',date('now','+8 hours','-1 day')),
+      ('space-b',date('now','+8 hours'))`);
     const first = await enqueueResearchGapDiscovery(database, {
       spaceId: "space-a", trackId: "track-a", origin: "direction", sourceRevision: "direction-v1",
       queryText: "KLS conjecture stochastic localization",
@@ -202,7 +204,8 @@ test("a new gap revision supersedes pending work without deleting history", asyn
       { origin: "direction", status: "superseded" },
       { origin: "synthesis", status: "pending" },
     ]);
-    assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM monitor_query_plans").get().count, 0);
+    const plans=sqlite.prepare("SELECT space_id, plan_date=date('now','+8 hours') AS is_today FROM monitor_query_plans ORDER BY space_id").all();
+    assert.deepEqual(plans.map(r=>[r.space_id,r.is_today]),[["space-a",0],["space-b",1]]);
   } finally {
     sqlite.close();
   }
@@ -524,13 +527,38 @@ test("a fresh saved research problem is materialized before the broader directio
   const { sqlite, database } = await fixture();
   try {
     const hypotheses = [{ id: "hypothesis-a", statement: "The classical KLS bound is the missing baseline.", status: "confirmed", updatedAt: "2026-09-01 10:00:00" }];
+    const synthesisRevision = await researchSynthesisInputRevision(["a","b"].map(id => ({
+      claimId: id, paperId: id, evidenceLevel: "fulltext", textHash: "hash-"+id,
+    })));
     const assessmentRevision = await researchProblemInputRevision({
-      problemUpdatedAt: "2026-09-01 10:00:00", synthesisRevision: "synthesis-current", hypotheses,
+      problemUpdatedAt: "2026-09-01 10:00:00", synthesisRevision, hypotheses,
     });
     sqlite.exec(`
       INSERT INTO research_problems VALUES ('problem-a', 'space-a', 'track-a', 'active', '2026-09-01 10:00:00');
       INSERT INTO research_problem_hypotheses VALUES ('hypothesis-a', 'problem-a', 'The classical KLS bound is the missing baseline.', 'confirmed', '2026-09-01 10:00:00', 0);
-      INSERT INTO research_syntheses VALUES ('space-a', 'track-a', 'synthesis-current');
+      ALTER TABLE monitored_papers ADD venue TEXT;
+      ALTER TABLE monitored_papers ADD url TEXT;
+      ALTER TABLE paper_insights ADD abstract_text TEXT;
+      ALTER TABLE paper_insights ADD verification_status TEXT;
+      ALTER TABLE paper_insights ADD verification_coverage_score INTEGER;
+      ALTER TABLE paper_insights ADD verification_json TEXT;
+      CREATE TABLE paper_feedback(space_id, paper_id, feedback, saved);
+      CREATE TABLE paper_reading_progress(space_id, paper_id, status);
+      CREATE TABLE research_track_papers(space_id, track_id, curation_status, canonical_id, doi);
+      CREATE TABLE research_map_evidence_proposals(space_id, track_id, paper_id, status);
+      CREATE TABLE paper_evidence_documents(id,space_id,paper_id,evidence_level,text_hash,status);
+      CREATE TABLE paper_evidence_claims(id,space_id,paper_id,document_id,kind,grounded,evidence_quote,position,
+        claim_zh,claim_en,section_label,locator,source_url,confidence);
+      CREATE TABLE research_synthesis_statements(id,space_id,track_id,synthesis_id,kind,source_claim_ids,source_paper_ids,
+        title_zh,title_en,text_zh,text_en,confidence,position);
+      INSERT INTO research_syntheses VALUES ('space-a', 'track-a', '${synthesisRevision}', 's', 'ready');
+      INSERT INTO monitored_papers(id,space_id,canonical_id,title) VALUES ('a','space-a','fixture-a','A'),('b','space-a','fixture-b','B');
+      INSERT INTO research_map_evidence_proposals VALUES ('space-a','track-a','a','confirmed'),('space-a','track-a','b','confirmed');
+      INSERT INTO paper_evidence_documents VALUES ('a','space-a','a','fulltext','hash-a','ready'),('b','space-a','b','fulltext','hash-b','ready');
+      INSERT INTO paper_evidence_claims(id,space_id,paper_id,document_id,kind,grounded,evidence_quote,position)
+        VALUES ('a','space-a','a','a','method',1,'Isolated first evidence quote',0),('b','space-a','b','b','method',1,'Isolated second evidence quote',0);
+      INSERT INTO research_synthesis_statements(id,space_id,track_id,synthesis_id,kind,source_claim_ids,source_paper_ids,position)
+        VALUES ('f1','space-a','track-a','s','qualification','["a"]','["a"]',0),('f2','space-a','track-a','s','qualification','["b"]','["b"]',1);
     `);
     sqlite.prepare("INSERT INTO research_problem_assessments VALUES ('assessment-a', 'problem-a', ?, 'KLS conjecture original paper Cheeger inequality', '2026-09-01 10:01:00')")
       .run(assessmentRevision);
@@ -541,6 +569,10 @@ test("a fresh saved research problem is materialized before the broader directio
     ).get() }, {
       origin: "problem", query_text: "KLS conjecture original paper Cheeger inequality", status: "pending",
     });
+    sqlite.exec("DELETE FROM research_gap_discovery_jobs; UPDATE paper_evidence_documents SET text_hash='changed' WHERE id='a';");
+    await materializeStoredDirectionGapDiscovery(database);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM research_gap_discovery_jobs WHERE origin='problem'").get().n,0);
+    assert.equal(sqlite.prepare("SELECT origin FROM research_gap_discovery_jobs").get().origin,"direction");
   } finally {
     sqlite.close();
   }
@@ -553,7 +585,7 @@ test("scheduler and API keep automatic gap discovery bounded and inside the shar
     readFile(new URL("../app/api/research-synthesis/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/research-problem/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
-    readResearchAppSource(),
+    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(worker, /runScheduledResearchGapDiscovery/);
   assert.match(worker, /x-pi-scheduled-gap-discovery/);

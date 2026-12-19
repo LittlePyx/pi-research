@@ -4,14 +4,30 @@ import { paperThumbnailKey, rasterImageContentType } from "../../../lib/paper-th
 import { resolveSharePaperFigure } from "../../../lib/share-paper-figures";
 
 export async function GET(request: Request) {
+  try {
+    return await readFigure(request);
+  } catch {
+    return busy(3000);
+  }
+}
+
+function busy(delayMs: number) {
+  return new Response(null, { status: 503, headers: {
+    "Retry-After": String(Math.max(1, Math.ceil(delayMs / 1000))),
+    "Cache-Control": "private, no-store",
+  } });
+}
+
+async function readFigure(request: Request) {
   const params = new URL(request.url).searchParams;
   const snapshot = await getShareSnapshot(params.get("token") || "");
   const paper = snapshot?.payload.papers.find(item => item.id === params.get("paperId"));
   if (!snapshot || !paper) return new Response(null, { status: 404 });
   const db = getDatabase();
   if (params.get("resolve") === "1") {
-    const image = await resolveSharePaperFigure(db, paper).catch(() => null);
-    return Response.json(image, { headers: { "Cache-Control": image ? "private, max-age=300" : "private, no-store" } });
+    const { image, retryAfterMs } = await resolveSharePaperFigure(db, paper);
+    if (!image && retryAfterMs > 0) return busy(retryAfterMs);
+    return Response.json(image, { headers: { "Cache-Control": "private, no-store" } });
   }
   const row = await db.prepare(`SELECT image FROM paper_thumbnails WHERE paper_key=? AND state='ready'
     AND CASE WHEN json_valid(metadata_json)

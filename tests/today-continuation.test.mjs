@@ -5,7 +5,6 @@ import {createRequire} from 'node:module';
 import ts from 'typescript';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {workspaceHash,readWorkspaceLocation} from '../lib/workspace-navigation.ts';
-import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 const require=createRequire(import.meta.url);
 const code=ts.transpileModule(readFileSync(new URL('../app/components/today-continuation.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const hash=workspaceHash({view:'workbook',space:'s',id:'r',workbookId:'v1',workbookPanel:'task'});
@@ -43,7 +42,7 @@ test('incomplete practice resumes inside its comparison; completed practice disa
 });
 
 test('the reading brief and papers precede the optional comparison continuation on Today',()=>{
- const ast=ts.createSourceFile('app.tsx',readResearchAppSourceSync(),ts.ScriptTarget.Latest,true);const elements=[];
+ const ast=ts.createSourceFile('app.tsx',readFileSync(new URL('../app/research-app.tsx',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true);const elements=[];
  function visit(node){if(ts.isJsxSelfClosingElement(node)&&['ResearchEntry','TodayContinuation'].includes(node.tagName.getText(ast)))elements.push({name:node.tagName.getText(ast),position:node.pos});ts.forEachChild(node,visit)}visit(ast);
  const brief=elements.find(e=>e.name==='ResearchEntry'),continuation=elements.find(e=>e.name==='TodayContinuation');assert.ok(brief&&continuation);assert.ok(brief.position<continuation.position);
 });

@@ -11,7 +11,7 @@ test('ask isolates selected evidence and separates provider errors from configur
   const mf=new Miniflare({host:'127.0.0.1',cf:false,d1Databases:['DB'],compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat'],bindings:{DEEPSEEK_API_KEY:'sk-isolated-ask-not-a-real-key'},modulesRoot:root,
     modules:[{type:'ESModule',path:root+'ask-test-entry.js',contents:`import app from './index.js'; export default {async fetch(r,e,c){if(new URL(r.url).pathname==='/fixture')return Response.json(await e.DB.batch((await r.json()).map(({sql,values=[]})=>e.DB.prepare(sql).bind(...values))));return app.fetch(r,e,c);}};`},...modules],
     outboundService:async r=>{assert.equal(new URL(r.url).hostname,'api.deepseek.com');calls++;input=await r.json();if(reply==='busy')return Response.json({error:{message:'sensitive-provider-details'}},{status:429});return Response.json({choices:[{message:{content:reply==='empty'?'':'Isolated sourced answer'}}],usage:{prompt_tokens:2,completion_tokens:3}});}});
-  const request=async(path,body)=>mf.dispatchFetch('http://localhost'+path,{method:'POST',headers:{cookie:'pi_anonymous_workspace=ask-fixture-owner-00001','Content-Type':'application/json'},body:JSON.stringify(body)});
+  const request=async(path,body)=>mf.dispatchFetch('http://localhost'+path,{method:'POST',headers:{cookie:'pi_anonymous_workspace=ask-fixture-owner-00001; pi_deepseek_api_key=sk-isolated-ask-not-a-real-key','Content-Type':'application/json'},body:JSON.stringify(body)});
   const sql=async rows=>{const r=await request('/fixture',rows);assert.equal(r.status,200);return r.json();};
   const ins=(table,v)=>({sql:`INSERT INTO ${table}(${Object.keys(v)}) VALUES(${Object.keys(v).map(()=>'?')})`,values:Object.values(v)});
   try {

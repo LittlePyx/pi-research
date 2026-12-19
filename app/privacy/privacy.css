@@ -1,0 +1,17 @@
+.pi-privacy {
+  max-width: 43rem;
+  margin: auto;
+  padding: clamp(18px,4vw,40px) 22px 64px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  color: #22344a;
+  font-family: Arial, "Microsoft YaHei", sans-serif;
+}
+.pi-privacy nav { display: flex; gap: 1rem; justify-content: space-between; align-items: center; border-bottom: 1px solid #d7dfe6; padding-bottom: 8px; }
+.pi-privacy a { color: #245989; text-decoration: underline; text-underline-offset: .22em; }
+.pi-privacy a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.pi-privacy nav a { display: flex; align-items: center; min-height: 44px; font-size: .93rem; }
+.pi-privacy h1 { font-size: clamp(1.75rem,4vw,2.2rem); line-height: 1.35; margin: 1.6rem 0 1rem; font-weight: 650; }
+.pi-privacy h2 { margin: 1.5rem 0 .35rem; font-size: 1.13rem; font-weight: 650; line-height: 1.5; }
+.pi-privacy p { color: #435265; }
+.pi-privacy > h2 { margin-top: 2rem; border-top: 1px solid #d7dfe6; padding-top: 1.5rem; }

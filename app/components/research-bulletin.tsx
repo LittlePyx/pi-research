@@ -16,7 +16,8 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
   onRead?:(id:string)=>void; onEvidence?:(id:string)=>void;
 }) {
   const zh=locale==='zh';
-  const PaperHeading=topic?'h4':'h3';
+  const SectionHeading=compact?'h2':'h3';
+  const PaperHeading=topic?(compact?'h3':'h4'):SectionHeading;
   const sentences=new Intl.Segmenter(locale,{granularity:'sentence'});
   return <div className={compact?"pi-bulletin pi-bulletin-compact":"pi-bulletin"}>
     {!compact&&<header className="pi-bulletin-masthead">
@@ -28,7 +29,7 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
         <summary>{zh?'领域精选':'Field picks'}</summary>
         <div className="pi-bulletin-scope-copy"><p><MathText inline>{field.scope}</MathText></p></div>
       </details>:<div>
-        <h3>{zh?'领域精选':'Field picks'}</h3>
+        <SectionHeading>{zh?'领域精选':'Field picks'}</SectionHeading>
         {field.scope&&<p><MathText inline>{field.scope}</MathText></p>}
       </div>}
       {field.action}
@@ -36,7 +37,7 @@ export function ResearchBulletin({locale,papers,topic,deck,date,edition,field,co
     {papers.length>0&&<section className="pi-bulletin-feature" data-edition={topic?'topic':papers.length===1?'single':'independent'} data-layout={field?'field':undefined}
       aria-label={zh?'本期主推':'Featured papers'}>
       {topic&&<header className="pi-bulletin-lead">
-        <h3><MathText inline>{topic}</MathText></h3>
+        <SectionHeading><MathText inline>{topic}</MathText></SectionHeading>
         {deck&&<p><MathText inline>{deck}</MathText></p>}
       </header>}
       <div className="pi-bulletin-grid" data-count={papers.length}>

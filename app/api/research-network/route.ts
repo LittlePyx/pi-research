@@ -1,3 +1,6 @@
+import { publicationText } from "../../../lib/publication-text";
+import { completeSourceAbstract, openAlexTokens } from "../../../lib/discovery/source-abstract";
+import { publicationNotice } from "../../../lib/discovery/publication-notice";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import type {
   ResearchNetworkCandidate,
@@ -23,6 +26,7 @@ import {
   relationOffsetsForExpansion,
   shouldUseOpenAlexFallback,
   similarityStatusForEdgeCount,
+  scholarlyReferenceProfiles, sharedReferenceEvidence, type ScholarlyReference,
   verifiedRelationFallbackEdge,
   verifiedSeedCoverage,
 } from "../../../lib/research-network";
@@ -115,7 +119,7 @@ type SemanticScholarPaper = {
   year?: number | null;
   citationCount?: number | null;
   publicationTypes?: string[] | null;
-  references?: Array<{ paperId?: string; externalIds?: { DOI?: string; ArXiv?: string } | null }> | null;
+  references?: ScholarlyReference[] | null;
 };
 type SemanticScholarRelation = {
   citedPaper?: SemanticScholarPaper | null;
@@ -181,7 +185,7 @@ type ExternalCallBudget = { database: D1Database; spaceId: string };
 type OpenAlexCallBudget = { remaining: number; database: D1Database };
 
 function cleanText(value: unknown) {
-  return String(value || "").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  return publicationText(String(value || ""));
 }
 
 function isSemanticScholarCircuitError(error: unknown): error is SemanticScholarRateLimitError | SemanticScholarQuotaError {
@@ -257,13 +261,18 @@ function canonicalId(paper: SemanticScholarPaper) {
   return s2 ? `s2:${s2}` : "";
 }
 
-function normalizePaper(paper: SemanticScholarPaper): InternalCandidate | null {
+function normalizePaper(paper: SemanticScholarPaper, held?: Set<string>): InternalCandidate | null {
   const title = cleanText(paper.title);
   const s2PaperId = cleanText(paper.paperId);
   const canonical = canonicalId(paper);
+  const abstractText = completeSourceAbstract(paper.abstract);
+  if (canonical && publicationNotice(title,abstractText)) {
+    held?.add(canonical);
+    return null;
+  }
   if (!s2PaperId || !canonical || title.length < 8 || NON_PAPER.test(title)) return null;
   const doi = cleanText(paper.externalIds?.DOI).toLocaleLowerCase() || undefined;
-  const publishedAt = cleanText(paper.publicationDate) || (paper.year ? `${paper.year}-01-01` : null);
+  const publishedAt = cleanText(paper.publicationDate) || (paper.year ? String(paper.year) : null);
   return {
     canonicalId: canonical,
     s2PaperId,
@@ -274,7 +283,7 @@ function normalizePaper(paper: SemanticScholarPaper): InternalCandidate | null {
     url: cleanText(paper.url) || (doi ? `https://doi.org/${doi}` : `https://www.semanticscholar.org/paper/${s2PaperId}`),
     publishedAt,
     citationCount: Math.max(0, Math.round(paper.citationCount || 0)),
-    abstractText: cleanText(paper.abstract).slice(0, 3000),
+    abstractText,
     metadataSource: "semantic-scholar",
     relations: new Map(),
   };
@@ -289,21 +298,17 @@ function openAlexDoi(value: unknown) {
   return cleanText(value).replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "").toLocaleLowerCase();
 }
 
-function openAlexAbstract(index: OpenAlexWork["abstract_inverted_index"]) {
-  if (!index) return "";
-  const positioned: Array<[number, string]> = [];
-  for (const [word, positions] of Object.entries(index)) {
-    for (const position of positions || []) if (Number.isFinite(position)) positioned.push([position, word]);
-  }
-  return positioned.sort((left, right) => left[0] - right[0]).map((entry) => entry[1]).join(" ").slice(0, 3000);
-}
-
-function normalizeOpenAlexWork(work: OpenAlexWork): InternalCandidate | null {
+function normalizeOpenAlexWork(work: OpenAlexWork, held?: Set<string>): InternalCandidate | null {
   const title = cleanText(work.display_name || work.title);
   const identifier = openAlexId(work.id);
   const doi = openAlexDoi(work.doi) || undefined;
-  if (!identifier || title.length < 8 || NON_PAPER.test(title) || work.is_retracted) return null;
   const canonical = doi ? `doi:${doi}` : `openalex:${identifier.toLocaleLowerCase()}`;
+  const abstractText = completeSourceAbstract(openAlexTokens(work.abstract_inverted_index));
+  if (work.is_retracted || publicationNotice(title,abstractText)) {
+    if (doi || identifier) held?.add(canonical);
+    return null;
+  }
+  if (!identifier || title.length < 8 || NON_PAPER.test(title)) return null;
   return {
     canonicalId: canonical,
     openAlexId: identifier,
@@ -312,9 +317,9 @@ function normalizeOpenAlexWork(work: OpenAlexWork): InternalCandidate | null {
     authors: (work.authorships || []).slice(0, 8).map((authorship) => cleanText(authorship.author?.display_name)).filter(Boolean).join(", "),
     venue: cleanText(work.primary_location?.source?.display_name),
     url: cleanText(work.primary_location?.landing_page_url) || (doi ? `https://doi.org/${doi}` : `https://openalex.org/${identifier}`),
-    publishedAt: cleanText(work.publication_date) || (work.publication_year ? `${work.publication_year}-01-01` : null),
+    publishedAt: cleanText(work.publication_date) || (work.publication_year ? String(work.publication_year) : null),
     citationCount: Math.max(0, Math.round(work.cited_by_count || 0)),
-    abstractText: openAlexAbstract(work.abstract_inverted_index),
+    abstractText,
     metadataSource: "openalex",
     relations: new Map(),
   };
@@ -397,6 +402,7 @@ async function fetchOpenAlexExpansion(
   expansionKey: string,
   seedStates: Map<string, SeedExpansionStateRow>,
   budget: OpenAlexCallBudget,
+  held: Set<string>,
 ) {
   const rawResults: Array<{ candidate: InternalCandidate; relation: InternalRelation }> = [];
   const errors: string[] = [];
@@ -446,7 +452,7 @@ async function fetchOpenAlexExpansion(
       neighborSucceeded = true;
       for (const candidateWork of works) {
         const relationType = relationById.get(openAlexId(candidateWork.id));
-        const candidate = normalizeOpenAlexWork(candidateWork);
+        const candidate = normalizeOpenAlexWork(candidateWork,held);
         if (!candidate || !relationType) continue;
         rawResults.push({ candidate, relation: openAlexRelation(row, relationType.kind, relationType.direction, expansionKey) });
       }
@@ -470,7 +476,7 @@ async function fetchOpenAlexExpansion(
       citationSucceeded = true;
       citationResultCount = items.length;
       for (const candidateWork of items) {
-        const candidate = normalizeOpenAlexWork(candidateWork);
+        const candidate = normalizeOpenAlexWork(candidateWork,held);
         if (!candidate) continue;
         rawResults.push({ candidate, relation: openAlexRelation(row, "citation", "candidate_cites_seed", expansionKey) });
       }
@@ -488,7 +494,7 @@ async function fetchOpenAlexExpansion(
     }
   }
   const results = fairRoundRobinRelations(
-    rawResults,
+    rawResults.filter(entry=>!held.has(entry.candidate.canonicalId)),
     seedRows.map((seed) => seed.id),
     (entry) => entry.candidate.canonicalId,
     (entry) => entry.relation.seedPaperId,
@@ -692,6 +698,7 @@ async function fetchSeedRelations(
   state: SeedExpansionStateRow | undefined,
   budget: ExternalCallBudget,
   recheckCitations: boolean,
+  held: Set<string>,
 ) {
   const results: Array<{ paper: SemanticScholarPaper; relation: InternalRelation }> = [];
   const errors: string[] = [];
@@ -724,7 +731,7 @@ async function fetchSeedRelations(
       let usableCount = 0;
       for (const item of items) {
         const paper = relationKind === "references" ? item.citedPaper : item.citingPaper;
-        if (!paper || !normalizePaper(paper)) continue;
+        if (!paper || !normalizePaper(paper,held)) continue;
         usableCount += 1;
         const direction: ResearchNetworkRelationDirection = relationKind === "references" ? "seed_cites_candidate" : "candidate_cites_seed";
         results.push({
@@ -995,30 +1002,17 @@ async function buildSimilarityEdges(seeds: ResearchNetworkSeed[], candidates: Re
   const uniqueNodes = Array.from(new Map(nodes.map((node) => [node.canonicalId, node])).values());
   if (uniqueNodes.length < 2) return [] as ResearchNetworkSimilarityEdge[];
   const endpoint = new URL("https://api.semanticscholar.org/graph/v1/paper/batch");
-  endpoint.searchParams.set("fields", "paperId,externalIds,references.paperId,references.externalIds");
+  endpoint.searchParams.set("fields", "paperId,externalIds,references.paperId,references.externalIds,references.title,references.url,references.year");
   const response = await semanticScholarFetch(endpoint, { method: "POST", body: JSON.stringify({ ids: uniqueNodes.map((node) => node.identifier) }) }, budget,
     `similarity:${uniqueNodes.map((node) => node.canonicalId).sort().join(",")}`);
   if (!response.ok) throw new Error(`Semantic Scholar similarity lookup returned ${response.status}`);
   const records = await response.json() as Array<SemanticScholarPaper | null>;
-  const references = new Map<string, Set<string>>();
-  records.forEach((record, index) => {
-    const node = uniqueNodes[index];
-    if (!node) return;
-    const keys = new Set<string>();
-    for (const reference of record?.references || []) {
-      const doi = cleanText(reference.externalIds?.DOI).toLocaleLowerCase();
-      const key = doi ? `doi:${doi}` : reference.paperId ? `s2:${reference.paperId}` : "";
-      if (key) keys.add(key);
-    }
-    references.set(node.canonicalId, keys);
-  });
+  const references = scholarlyReferenceProfiles(records);
   const ranked: Array<ResearchNetworkSimilarityEdge & { rank: number }> = [];
   for (let left = 0; left < uniqueNodes.length; left += 1) for (let right = left + 1; right < uniqueNodes.length; right += 1) {
-    const leftReferences = references.get(uniqueNodes[left].canonicalId) || new Set<string>();
-    const rightReferences = references.get(uniqueNodes[right].canonicalId) || new Set<string>();
-    if (!leftReferences.size || !rightReferences.size) continue;
-    let shared = 0;
-    for (const key of leftReferences) if (rightReferences.has(key)) shared += 1;
+    const leftReferences=references[left], rightReferences=references[right];
+    if (!leftReferences?.size || !rightReferences?.size) continue;
+    const {shared,evidence}=sharedReferenceEvidence(leftReferences,rightReferences);
     if (!shared) continue;
     const coupling = shared / Math.sqrt(leftReferences.size * rightReferences.size);
     if (coupling < 0.02) continue;
@@ -1027,6 +1021,7 @@ async function buildSimilarityEdges(seeds: ResearchNetworkSeed[], candidates: Re
       targetCanonicalId: uniqueNodes[right].canonicalId,
       weight: Math.max(18, Math.min(100, Math.round(coupling * 100))),
       sharedReferences: shared,
+      evidence,
       kind: "bibliographic_coupling",
       renderAs: "similarity",
       fallback: false,
@@ -1043,6 +1038,7 @@ async function buildSimilarityEdges(seeds: ResearchNetworkSeed[], candidates: Re
       targetCanonicalId: edge.targetCanonicalId,
       weight: edge.weight,
       sharedReferences: edge.sharedReferences,
+      evidence:edge.evidence,
       kind: edge.kind,
       renderAs: edge.renderAs,
       fallback: edge.fallback,
@@ -1359,6 +1355,7 @@ export async function POST(request: Request) {
   const resolvedToExpand = rowsToExpand.map((seed) => resolvedByPaperId.get(seed.id)).filter((seed): seed is { row: SeedRow; paper: SemanticScholarPaper } => Boolean(seed));
   const recommendationOffset = Math.max(0, expansionState?.recommendation_offset || 0);
   const directRelationResults: Awaited<ReturnType<typeof fetchSeedRelations>>[] = [];
+  const held = new Set<string>();
   let recommendationResult = {
     results: [] as Array<{ paper: SemanticScholarPaper; relation: InternalRelation }>,
     errors: [] as string[],
@@ -1375,6 +1372,7 @@ export async function POST(request: Request) {
         previousSeedState,
         budget,
         force || (previousSeedState?.citation_offset ?? 0) < 0,
+        held,
       );
       directRelationResults.push(relationResult);
       await renewExpansionLock(database, spaceId, expansionKey, expansionLockToken);
@@ -1416,7 +1414,7 @@ export async function POST(request: Request) {
     const targetById = new Map((shouldExpandRecommendation ? seedRows : rowsToExpand).map((seed) => [seed.id, seed]));
     openAlexTargetRows = Array.from(targetById.values());
     if (openAlexTargetRows.length) {
-      openAlexResult = await fetchOpenAlexExpansion(openAlexTargetRows, expansionKey, seedStates, { remaining: OPENALEX_CALL_LIMIT, database });
+      openAlexResult = await fetchOpenAlexExpansion(openAlexTargetRows, expansionKey, seedStates, { remaining: OPENALEX_CALL_LIMIT, database },held);
     }
     errors.push(...openAlexResult.errors);
     await renewExpansionLock(database, spaceId, expansionKey, expansionLockToken);
@@ -1461,7 +1459,7 @@ export async function POST(request: Request) {
     aggregated.set(identity, current);
   };
   for (const entry of relationResults.flatMap((result) => result.results)) {
-    const normalized = normalizePaper(entry.paper);
+    const normalized = normalizePaper(entry.paper,held);
     if (normalized) mergeCandidate(normalized, entry.relation);
   }
   const allowedOpenAlexCanonicalIds = new Set<string>();
@@ -1470,7 +1468,7 @@ export async function POST(request: Request) {
     allowedOpenAlexCanonicalIds.add(entry.candidate.canonicalId);
     mergeCandidate(entry.candidate, entry.relation);
   }
-  const ranked = Array.from(aggregated.values()).sort((left, right) => {
+  const ranked = Array.from(aggregated.values()).filter(candidate=>!held.has(candidate.canonicalId)).sort((left, right) => {
     const leftCoverage = new Set(Array.from(left.relations.values()).filter((relation) => relation.kind !== "recommendation").map((relation) => relation.seedCanonicalId)).size;
     const rightCoverage = new Set(Array.from(right.relations.values()).filter((relation) => relation.kind !== "recommendation").map((relation) => relation.seedCanonicalId)).size;
     return rightCoverage - leftCoverage || scoreCandidate(right) - scoreCandidate(left) || right.citationCount - left.citationCount;

@@ -39,7 +39,7 @@ test('reading-note edits, clears and overlapping analysis preserve only current 
   await sql([
    insert('paper_reading_memories',{id:'old-attempt',space_id:'s',paper_id:'p',note_hash:hashA,analysis_status:'ready',takeaway_en:'Old'}),
    ...[['old','reading_note',`p:${hashA}:reading_topic:0`],['disabled','reading_note',`p:${hashA}:reading_method:0`],['explicit','paper_feedback','p:method_fit'],['other','paper_feedback','other:method_fit']].map(([id,type,source])=>insert('research_preference_signals',{id,space_id:'s',layer:type==='reading_note'?'inferred':'explicit',kind:'method',label_zh:id,label_en:id,source_type:type,source_id:source,active:id==='disabled'?0:1})),
-   insert('monitor_query_plans',{id:'cache',space_id:'s',plan_date:new Date().toISOString().slice(0,10),exploration_mode:'balanced'}),
+   {sql:"INSERT INTO monitor_query_plans (id,space_id,plan_date,exploration_mode) VALUES ('cache','s',date('now','+8 hours'),'balanced')"},
   ]);
   await patch(noteA);
   let rows=await sql([{sql:'SELECT id,active FROM research_preference_signals ORDER BY id'},{sql:'SELECT COUNT(*) n FROM monitor_query_plans'}]);

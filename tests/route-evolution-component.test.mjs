@@ -16,12 +16,12 @@ const iconSource = await readFile(new URL("../app/components/interface-icon.tsx"
 new Function("require", "module", "exports", ts.transpileModule(iconSource, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText)(require, icons, icons.exports);
-new Function("require", "module", "exports", compiled)((name) => name === "./interface-icon" ? icons.exports : name === './math-text' ? { MathText: ({ children }) => children } : require(name), componentModule, componentModule.exports);
+new Function("require", "module", "exports", compiled)((name) => name.endsWith(".css") ? {} : name === "./interface-icon" ? icons.exports : name === './math-text' ? { MathText: ({ children }) => children } : name.endsWith("/research-route-evolution") ? require("../lib/research-route-evolution.ts") : require(name), componentModule, componentModule.exports);
 const { RouteEvolutionWorkbench } = componentModule.exports;
 
 function revision(status, version) {
   return {
-    id: `revision-${version}`, status, version, model: "test-model", confidence: 80,
+    id: `revision-${version}`, status, version, model: "test-model", inputRevision: "route-evolution-v3:test", confidence: 80,
     titleZh: "研究方向", titleEn: "Research direction", summaryZh: "摘要", summaryEn: "Summary",
     previousTitleZh: "原方向", previousTitleEn: "Previous direction", previousSummaryZh: "原摘要", previousSummaryEn: "Previous summary",
     searchQueries: ["query"], previousSearchQueries: ["previous"], rationaleZh: "理由", rationaleEn: "Reason",
@@ -75,7 +75,17 @@ test("English rendering retains the same confirmation boundary and history", () 
   assert.match(html, /Confirmed paper evidence/);
   assert.match(html, /Pi cross-paper synthesis \(inferred\)/);
   assert.match(html, /Route version history/);
-  assert.match(html, /Only confirmation replaces the formal route definition/);
+  assert.match(html, /Apply suggestion/);
   assert.equal(buttons.length, 3);
   assert.doesNotMatch(source, /\bfetch\(|localStorage|useEffect/);
+});
+
+test("earlier suggestions can be reassessed or dismissed before adoption",()=>{
+  const old={...revision("proposed",2),inputRevision:"route-evolution-v2:old",titleZh:"物质节点与光子源方案对比"};
+  const {html,buttons}=render({track:{id:"track",confirmedEvidenceCount:2,titleZh:"量子通信与纠缠分发",routeRevisions:[old]}});
+  assert.match(html,/重新评估范围/);
+  assert.match(html,/<h3>量子通信与纠缠分发<\/h3>/);
+  assert.match(html,/<details><summary>查看旧建议[^<]*<\/summary><h4>物质节点与光子源方案对比<\/h4>/);
+  assert.doesNotMatch(html,/采用这项调整|提案置信度/);
+  assert.equal(buttons.length,2);
 });

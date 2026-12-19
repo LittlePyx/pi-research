@@ -21,6 +21,11 @@ export function QualityReviewStatus({ monitor, locale, failureMessage, phase, fo
   const zh = locale === "zh";
   const outcomes: Record<string, string> = zh ? { not_found: "未找到匹配摘要", too_short: "摘要太短", rate_limited: "来源限流", cooldown: "来源暂不可用", timeout: "请求超时", source_error: "来源请求失败", related_version: "其他版本待核对", found: "已取得摘要", unknown: "旧记录未保存具体原因", searching: "正在补找" } : { not_found: "No matching abstract", too_short: "Abstract too short", rate_limited: "Rate limited", cooldown: "Source temporarily unavailable", timeout: "Request timed out", source_error: "Source request failed", related_version: "Other version needs checking", found: "Abstract found", unknown: "Legacy record: details unavailable", searching: "Searching" };
   const abstractPapers = monitor?.qualityQueue?.abstractPapers || [];
+  Object.assign(outcomes,zh?{
+    truncated:"摘要可能截断",short_abstract:"已取得短摘要",placeholder:"仅有占位说明",ambiguous:"版本尚未确认",identity_mismatch:"论文身份不符",deferred:"待补查",quota:"当天查询额度已用完",
+  }:{
+    truncated:"Possibly truncated",short_abstract:"Short abstract retrieved",placeholder:"Placeholder only",ambiguous:"Ambiguous versions",identity_mismatch:"Paper identity mismatch",deferred:"Lookup deferred",quota:"Daily lookup limit reached",
+  });
   const labels: Record<string, string> = zh ? {
     active: "正在处理候选", scheduled: "候选已排队", paused: "候选评审已暂停", retry: "评审中断，等待重试",
     evidence: "部分候选待补摘要", overdue: "候选评审接续延迟", unscheduled: "候选尚未安排接续",

@@ -1,8 +1,8 @@
+import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import ts from "typescript";
-import { workspaceChatCompletion } from "../lib/workspace-llm.ts";
 import { groundedGuidanceReview, guidanceReviewIsCurrent, learningGuidanceText, presentLearningGuidance } from "../lib/learning-guidance.ts";
 import { groundedStageEvidence, learningStageAccepts, learningStageSearchQuery } from "../lib/learning-stage-match.ts";
 import { LEARNING_STAGE_ORDER } from "../lib/learning-path.ts";
@@ -65,21 +65,21 @@ test("real generation parser reviews accepted materials independently and fails 
   const candidate = { resource_id: "monitor:chen", canonical_id: source.canonicalId, source: "daily-scan", selection_role: "target-direction", title: source.title, authors: source.authors, abstract_text: source.abstractText, paper_role: "unclassified", quality_score: 90 };
   let verdict = "unsupported", failure = false, draftEmpty = false;
   const calls = [];
-  const mockFetch = async (_url, options) => {
-    const body = JSON.parse(options.body);
-    calls.push({ body, signal: options.signal });
-    if (body.messages[0].content.startsWith("Independently")) {
-      if (failure) throw new Error("Fixture network failure");
-      return Response.json({ choices: [{ message: { content: JSON.stringify({ reviews: [{ kind: "milestone", ...review(verdict) }] }) } }] });
-    }
-    return Response.json({ choices: [{ message: { content: JSON.stringify({ steps: [{ ...step, resourceIds: draftEmpty ? [] : [candidate.resource_id], resourceEvidence: { [candidate.resource_id]: { role: "primary", quote: source.abstractText, reason: "The supplied original paper establishes the named isoperimetric lower bound." } }, guidanceReview: review() }] }) } }] });
-  };
   const dependencies = {
+    deepSeekFetch,
     LEARNING_STAGE_ORDER, groundedStageEvidence, learningStageAccepts, learningStageSearchQuery, groundedGuidanceReview, learningGuidanceText,
     safeAutomaticResearchGapQuery: (value) => typeof value === "string" ? value : "", baseLearningQuery: () => step.evidenceQuery,
     cleanText: (value, max = 900) => String(value || "").trim().slice(0, max), boundedMinutes: () => 90,
     unboundedDevelopmentRetries: () => true, MODEL: "fixture-model", GLOBAL_DAILY_LIMIT: 120, WORKSPACE_DAILY_LIMIT: 8,
-    workspaceChatCompletion: (stage, apiKey, payload, options) => workspaceChatCompletion(stage, apiKey, payload, { ...options, fetchImpl: mockFetch }),
+    fetch: async (_url, options) => {
+      const body = JSON.parse(options.body);
+      calls.push({ body, signal: options.signal });
+      if (body.messages[0].content.startsWith("Independently")) {
+        if (failure) throw new Error("Fixture network failure");
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ reviews: [{ kind: "milestone", ...review(verdict) }] }) } }] });
+      }
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ steps: [{ ...step, resourceIds: draftEmpty ? [] : [candidate.resource_id], resourceEvidence: { [candidate.resource_id]: { role: "primary", quote: source.abstractText, reason: "The supplied original paper establishes the named isoperimetric lower bound." } }, guidanceReview: review() }] }) } }] });
+    },
   };
   const compiled = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const build = new Function(...Object.keys(dependencies), compiled + "\nreturn buildDraft;")(...Object.values(dependencies));

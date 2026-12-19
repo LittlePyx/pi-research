@@ -1,9 +1,9 @@
+import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { learningPathResultMessage } from "../lib/learning-path.ts";
-import { workspaceChatCompletion } from "../lib/workspace-llm.ts";
 
 test("generation messages count attached unique papers, not considered or supplementary candidates", () => {
   const path = { model: "deepseek-v4-pro", steps: [{ resources: [{ id: "a", canonicalId: "doi:a" }], supplementaryResources: [{ id: "b" }] }, { resources: [{ id: "a2", canonicalId: "doi:a" }] }] };
@@ -20,15 +20,14 @@ test("model planning sets a finite request deadline even during unbounded develo
   const code = ts.transpileModule(source.slice(start, source.indexOf("async function queueRouteLearningCandidates", start)), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const controller = new AbortController();
   let requestedTimeout = 0;
-  const mockFetch = async (_url, options) => {
-    assert.equal(options.signal, controller.signal);
-    controller.abort(new DOMException("Fixture deadline", "TimeoutError"));
-    options.signal.throwIfAborted();
-  };
-  const build = new Function("usageCount", "unboundedDevelopmentRetries", "MODEL", "AbortSignal", "workspaceChatCompletion", code + "\nreturn buildDraft;")(
-    async () => 999, () => true, "fixture-model",
+  const build = new Function("deepSeekFetch","usageCount", "unboundedDevelopmentRetries", "MODEL", "AbortSignal", "fetch", code + "\nreturn buildDraft;")(
+    deepSeekFetch,    async () => 999, () => true, "fixture-model",
     { timeout: (ms) => { requestedTimeout = ms; return controller.signal; } },
-    (stage, apiKey, payload, options) => workspaceChatCompletion(stage, apiKey, payload, { ...options, fetchImpl: mockFetch }),
+    async (_url, options) => {
+      assert.equal(options.signal, controller.signal);
+      controller.abort(new DOMException("Fixture deadline", "TimeoutError"));
+      options.signal.throwIfAborted();
+    },
   );
   await assert.rejects(build({}, "fixture", {}, "KLS", { candidates: [] }, "mock-only"), { name: "TimeoutError" });
   assert.equal(requestedTimeout, 240_000);

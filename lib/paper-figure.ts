@@ -1,29 +1,38 @@
 import {normalizeWorkTitle} from './discovery/arxiv.ts';
 import {parseDataCiteArxivRecords} from './discovery/datacite.ts';
 import {publicationText} from './publication-text.ts';
-export type PaperFigure={url:string;originalUrl?:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'by-nc-nd/4.0';method?:'pdf_crop'};
+import { figureArxivId, INLINE_FIGURE_PREFIX, MAX_INLINE_FIGURE_URL } from './paper-source-identity.ts';
+export { figureArxivId, INLINE_FIGURE_PREFIX, MAX_INLINE_FIGURE_URL, localFigureThumbnailUrl } from './paper-source-identity.ts';
+export type PaperFigure={url:string;originalUrl?:string;additionalUrls?:string[];caption:string;captionEn?:string;sourceUrl:string;label?:string;credit?:string;creditUrl?:string;version?:'published'|'preprint'|'accepted';license?:'by/4.0'|'cc0/1.0'|'by-nc-nd/4.0'|'optica-vor-oa';method?:'pdf_crop'};
 export type PaperFigureLink={label:string;sourceUrl:string;caption?:string;captionEn?:string};
-export type PaperFigurePdf={url:string;sourceUrl?:string;version:'published'|'preprint';credit:string;figures:{label:string;caption:string}[]};
+export type PaperFigurePdf={license?:'by/4.0'|'optica-vor-oa';url:string;sourceUrl?:string;version:'published'|'preprint'|'accepted';credit:string;figures:{label:string;caption:string}[]};
 export type PaperFigureResult={
  status:'available'|'no_figure'|'unavailable'|'source_only';
  figure:PaperFigure|null;
  moreFigures?:PaperFigure[];
  sourceUrl?:string;
  linkedFigures?:PaperFigureLink[];
+ alternateFullTextUrl?:string;
  sourceNote?:'subscription'|'reuse'|'public_pdf';
  retryAfterMs?:number;
  pdf?:PaperFigurePdf;
+ alternatePdfs?:PaperFigurePdf[];
 };
 export const MAX_PAPER_FIGURES=12;
-export const MAX_INLINE_FIGURE_URL=260_000;
-export const INLINE_FIGURE_PREFIX='data:image/svg+xml,';
-
-export function localFigureThumbnailUrl(url:string) {
- return /^\/brief-demo\/[\w.-]+\.(?:png|jpe?g|webp)$/i.test(url)
-  ?url.replace('/brief-demo/','/brief-demo/thumbs/').replace(/\.[^.]+$/,'.webp'):undefined;
+// Match the public catalogue at download and save time, even when an
+// archive keeps the same URL while the edition or permission changes.
+// This is a consistency check only. The route verifies ownership and
+// resolves the authorised PDF independently for both requests.
+export async function figurePdfRevision(pdf:PaperFigurePdf){
+  const bytes=new TextEncoder().encode(JSON.stringify([pdf.url,pdf.sourceUrl,pdf.version,pdf.credit,pdf.license,
+    pdf.figures.map(({label,caption})=>[label,caption])]));
+  const digest=await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
 }
 
-const numberedFigure=/^(?:(Supplementary|Extended Data)\s+)?Fig(?:ure)?\.?\s*((?:ED|S)?[1-9]\d*)\b/i;
+export const MAX_FIGURE_PDF_PAGES=48;
+export const pdfFigureLabel=/^(?:ED|[A-Z])?[1-9]\d{0,2}(?:\.[1-9]\d?)?$/;
+const numberedFigure=/^(?:(Supplementary|Extended Data)\s+)?Fig(?:ure)?\.?\s*((?:ED|[A-Z])?[1-9]\d{0,2}(?:\.[1-9]\d?)?)\b/i;
 export function paperFigureLabel(text:string) {
  const match=text.match(numberedFigure);
  if(!match)return '';
@@ -36,6 +45,7 @@ export function hasThirdPartyFigureCredit(caption:string) {
 }
 
 function figurePriority(figure:PaperFigure) {
+ if(figure.label==='GA')return 5;
  const opening=figure.caption.replace(numberedFigure,'').replace(/^\s*[:.—–-]?\s*/,'').split(/[.:;!?](?:\s|$)/,1)[0];
  const methods=/\b(?:schematic|illustration|concept(?:ual)? diagram|flow\s*chart|work\s*flow|scheme (?:for|of)|protocol|architecture|apparatus|set[ -]?up|(?:chip|device|system) layout|network topology|(?:families|family) of [\w -]*codes|code tilings?)\b/i;
  const result=/\b(?:results?|measurements?|performance|data|distributions?|histograms?|curves?|autocorrelation)\b/i;
@@ -55,18 +65,12 @@ export function selectPaperFigures(figures:PaperFigure[],preserveLead=false):Pap
  const moreFigures=unique.filter(item=>chosen.has(item));
  return {status:'available',figure,moreFigures};
 }
-export function figureArxivId(url:string,doi:string|null) {
- let path='';
- try {const u=new URL(url);if(u.protocol==='https:'&&u.hostname==='arxiv.org')path=u.pathname.replace(/^\/(?:abs|pdf|html)\//,'').replace(/\.pdf$/,'')}catch{ /* A DOI can still identify an arXiv paper when its URL is absent or invalid. */ }
- if(!path&&doi?.toLowerCase().startsWith('10.48550/arxiv.'))path=doi.slice(15);
- return /^(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7})(?:v\d+)?$/.test(path)?path:'';
-}
 function plain(value:string) {
  return value.replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&nbsp;/g,' ').replace(/&#(\d+);/g,(_,n)=>Number(n)<=0x10ffff?String.fromCodePoint(Number(n)):'').replace(/\s+/g,' ').trim();
 }
 function attribute(tag:string,name:string) {return tag.match(new RegExp('\\b'+name+'\\s*=\\s*["\']([^"\']*)["\']','i'))?.[1]||''}
 
-function sameFigureTitle(left:string,right:string){
+export function sameFigureTitle(left:string,right:string){
  const a=normalizeWorkTitle(left),b=normalizeWorkTitle(right);
  if(!a||!b)return false;
  if(a===b)return true;
@@ -89,7 +93,7 @@ function figureAuthorTokens(author:string) {
  return normalizeWorkTitle(author.normalize('NFKD').replace(/\p{M}/gu,'')).split(' ').filter(Boolean);
 }
 
-function sameFigureAuthor(candidate:string,expected:string) {
+export function sameFigureAuthor(candidate:string,expected:string) {
  const [family,given]=candidate.includes(',')?candidate.split(',',2).map(figureAuthorTokens):
   [figureAuthorTokens(candidate).slice(-1),figureAuthorTokens(candidate).slice(0,-1)];
  const familyName=family.join(' ');
@@ -101,12 +105,27 @@ function sameFigureAuthor(candidate:string,expected:string) {
   || (first.join(' ')===familyName&&sameGiven(second?.[0]));
 }
 
+export function figureDoiFromTitle(payload:unknown,title:string,authors:string):string|null {
+ const response=payload as {message?:{items?:{DOI?:string;title?:string[];type?:string;author?:{given?:string;family?:string}[]}[]}}|null;
+ if(!Array.isArray(response?.message?.items))return null;
+ const matches=new Set<string>();
+ for(const row of response.message.items){
+  const first=row?.author?.[0];
+  if(!['journal-article','proceedings-article','posted-content'].includes(row?.type||'')||
+    typeof row.DOI!=='string'||!/^10\.\d{4,9}\/[a-z0-9][a-z0-9._;():/+-]*$/i.test(row.DOI)||
+    typeof row.title?.[0]!=='string'||!sameFigureTitle(plain(row.title[0]),title)||!first?.given||!first.family)continue;
+  if(sameFigureAuthor(first.family+', '+first.given,authors))matches.add(row.DOI.toLowerCase());
+ }
+ return matches.size===1?[...matches][0]:null;
+}
+
 export function dataCiteFigurePreprint(payload:unknown,doi:string,title:string,firstAuthor:string) {
  if(figureAuthorTokens(firstAuthor).length<2||!normalizeWorkTitle(title))return null;
  const result=payload as {data?:unknown;meta?:{total?:number}}|null;
- if(!Array.isArray(result?.data)||result.meta?.total===undefined||result.meta.total>5)return null;
+ if(!Array.isArray(result?.data)||result.meta?.total===undefined||result.meta.total!==result.data.length||result.meta.total>5)return null;
  const matches=new Map<string,boolean>();
- for(const record of parseDataCiteArxivRecords(payload)){
+ for(const record of parseDataCiteArxivRecords(payload,false,{includeNotices:true,bibliographyOnly:true})){
+  if(record.conflictingJournalDois?.length||record.preprintNotice)return null;
   const id=figureArxivId('',record.dataCiteDoi);
   const confirmed=record.publishedDoi===doi;
   if(!id||record.publishedDoi&&!confirmed||!confirmed&&!sameFigureTitle(record.title,title))continue;

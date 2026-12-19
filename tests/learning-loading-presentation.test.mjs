@@ -4,9 +4,8 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
-const source = await readResearchAppSource();
+const source = await readFile(new URL('../app/research-app.tsx', import.meta.url), 'utf8');
 function render(expression, props) {
   const mod = { exports: {} };
   const code = ts.transpileModule(`export default function Fixture({${Object.keys(props).join(',')}}) { return (${expression}); }`, {

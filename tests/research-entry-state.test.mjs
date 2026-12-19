@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
-const require=createRequire(import.meta.url);
+const load=createRequire(import.meta.url);
+const require=name=>name==='../../lib/paper-source-identity'?load('../lib/paper-source-identity.ts')
+ :name==='../../lib/discovery-archive-semantics.mjs'?load('../lib/discovery-archive-semantics.mjs')
+ :name==='./use-paper-artwork'?{usePaperArtwork:enabled=>enabled?{
+   ...load('../lib/editorial-paper-figure.ts'),...load('../lib/quantum-experiment-preview.mjs'),PaperFigure:()=>null,
+ }:null}
+ :load(name==='../../lib/discovery/review-summary'?'../lib/discovery/review-summary.ts':name);
 const code=ts.transpileModule(readFileSync(new URL('../app/components/research-entry.tsx',import.meta.url),'utf8'),{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
 }).outputText;
@@ -11,11 +17,17 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const goal={id:'question-one',trackId:'entry-one',question:'What assumptions govern finite blocklength compression?',status:'active',monitoringStatus:'active'};
 function harness(){
  const cells=[],requests=[],effects=[];let index=0,tree,saved=0,discovered=0;
- const hooks={useState(initial){const i=index++;cells[i]??={value:initial};return[cells[i].value,v=>{cells[i].value=typeof v==='function'?v(cells[i].value):v}]},
+ const hooks={lazy:()=>()=>null,useState(initial){const i=index++;cells[i]??={value:initial};return[cells[i].value,v=>{cells[i].value=typeof v==='function'?v(cells[i].value):v}]},
   useRef(initial){const i=index++;cells[i]??={current:initial};return cells[i]},
   useEffect(fn,deps){const i=index++,old=cells[i];if(!old||deps.some((v,n)=>v!==old.deps[n])){effects.push(()=>{old?.cleanup?.();cells[i]={deps,cleanup:fn()}})}}};
+ const transport={workspaceFetch:(url,init)=>new Promise(resolve=>requests.push({url,init,resolve:(data,status=200)=>resolve({ok:status===200,status,json:async()=>data})}))};
+ const savedRead={};
+ const savedCode=ts.transpileModule(readFileSync(new URL('../lib/saved-read.ts',import.meta.url),'utf8'),{
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+ }).outputText;
+ new Function('require','exports',savedCode)(()=>transport,savedRead);
  const mod={exports:{}};
- new Function('require','exports',code)(name=>name==='next/image'?{default:()=>null}:name==='../../lib/editorial-paper-figure'?require('../lib/editorial-paper-figure.ts'):name==='../../lib/quantum-experiment-preview.mjs'?require('../lib/quantum-experiment-preview.mjs'):name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./research-bulletin'?{ResearchBulletin:()=>null}:name==='./digest-overview'?{DigestOverview:()=>null}:name==='./task-brief-evidence'?{TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hooks:name==='./paper-figure'?{PaperFigure:()=>null}:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?{MathText:({children})=>children}:name.endsWith('.css')?{}:name.includes('workspace-request')?{workspaceFetch:(url,init)=>new Promise(resolve=>requests.push({url,init,resolve:(data,status=200)=>resolve({ok:status===200,status,json:async()=>data})}))}:require(name),mod.exports);
+ new Function('require','exports',code)(name=>name==='../../lib/saved-read'?savedRead:name==='next/image'?{default:()=>null}:name==='../../lib/bulletin-freshness'?require('../lib/bulletin-freshness.ts'):name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./research-bulletin'?{ResearchBulletin:()=>null}:name==='./digest-overview'?{DigestOverview:()=>null}:name==='./brief-evidence-panel'?{prepareBriefEvidence:()=>{},TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hooks:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?{MathText:({children})=>children}:name.endsWith('.css')?{}:name.includes('workspace-request')?transport:require(name),mod.exports);
  const props={spaceId:'owned',spaceName:'Information theory',locale:'en',demo:false,refreshKey:'initial',scanStatus:'Restoring earlier scan',blocked:'An earlier scan is running',resume:null,onProgress(){},onRead(){},onRoute(){},onReadingList(){},onSaved(){saved++},onDiscover(){discovered++}};
  const nodes=()=>{const found=[];function visit(node){if(Array.isArray(node))node.forEach(visit);else if(node&&typeof node==='object'){found.push(node);visit(node.props?.children)}}visit(tree);return found};
  const render=()=>{index=0;tree=mod.exports.ResearchEntry(props);effects.splice(0).forEach(fn=>fn());return tree};
@@ -118,4 +130,18 @@ test('the empty waiting home opens progress instead of launching a duplicate sca
  h.requests.shift().resolve({goal,papers:[]});await settle();h.render();
  h.nodes().find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('View progress & recovery')).props.onClick();
  assert.equal(progress,1);assert.equal(h.counts().discovered,0);assert.equal(h.requests.length,0);
+});
+test('opening a published paper carries only its confirmed live question, never a snapshot or search hint',async()=>{
+ const h=harness(),opened=[];
+ const papers=['confirmed','other','older'].map(id=>({id,title:id,whyEn:'Verified paper',focusEn:'Check scope'}));
+ const brief={snapshotId:'saved',job:{trigger:'automatic'},summary:{briefDate:'2026-12-10'},
+  scope:{problemId:goal.id},currentStates:[],records:papers.map(p=>({paperId:p.id,title:p.title,selected:true,
+   review:{researchProblemId:p.id==='other'?'different':goal.id}}))};
+ Object.assign(h.props,{mode:'home',published:true,taskBrief:brief,
+   searchPapers:[{...papers[2],researchProblemId:goal.id}],onRead:(...args)=>opened.push(args)});
+ h.requests.shift().resolve({goal,papers:papers.slice(0,1)});await settle();h.render();
+ const bulletin=h.nodes().find(n=>n.props?.onRead&&n.props?.papers);
+ assert.ok(bulletin);
+ for(const p of papers)bulletin.props.onRead(p.id);
+ assert.deepEqual(opened,[['confirmed',{trackId:goal.trackId,question:goal.question}],['other',undefined],['older',undefined]]);
 });

@@ -6,14 +6,15 @@ import {
   researchRouteEvolutionDecisionAllowed,
   researchRouteEvolutionInputRevision,
   safeResearchRouteQuery,
+  supportsScopeChange,
   SCHEDULED_RESEARCH_ROUTE_EVOLUTION_SQL,
   sanitizeResearchRouteEvolution,
 } from "../lib/research-route-evolution.ts";
 import { researchRouteRevisionBootstrapSql } from "../db/schema.ts";
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 const migrationUrl = new URL("../drizzle/0051_tricky_wither.sql", import.meta.url);
 const apiUrl = new URL("../app/api/research-map/route.ts", import.meta.url);
+const uiUrl = new URL("../app/research-app.tsx", import.meta.url);
 const cssUrl = new URL("../app/globals.css", import.meta.url);
 
 function basis() {
@@ -90,7 +91,7 @@ test("confirmed evidence schedules one provisional route assessment after intell
   try {
     sqlite.exec(`
       CREATE TABLE research_spaces (id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL);
-      CREATE TABLE monitor_runs (space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT);
+      CREATE TABLE monitor_runs (space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT, auto_search_enabled INTEGER);
       CREATE TABLE research_tracks (
         id TEXT PRIMARY KEY, space_id TEXT NOT NULL, build_status TEXT NOT NULL,
         monitoring_status TEXT NOT NULL, intelligence_status TEXT NOT NULL,
@@ -113,7 +114,7 @@ test("confirmed evidence schedules one provisional route assessment after intell
         outcome TEXT NOT NULL, metadata_json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
       INSERT INTO research_spaces VALUES ('space-a', 'anonymous:workspace-a');
-      INSERT INTO monitor_runs VALUES ('space-a', NULL, datetime('now'));
+      INSERT INTO monitor_runs (space_id, automation_paused_at, last_user_activity_at) VALUES ('space-a', NULL, datetime('now'));
       INSERT INTO research_tracks VALUES
         ('track-a', 'space-a', 'ready', 'active', 'ready', datetime('now'));
       INSERT INTO research_map_evidence_proposals VALUES
@@ -189,7 +190,7 @@ test("runtime bootstrap and the route revision migration are safe in either orde
 
 test("the route workbench keeps proposals provisional and labels inference separately", async () => {
   const [api, ui, css, component] = await Promise.all([
-    readFile(apiUrl, "utf8"), readResearchAppSource(), readFile(cssUrl, "utf8"),
+    readFile(apiUrl, "utf8"), readFile(uiUrl, "utf8"), readFile(cssUrl, "utf8"),
     readFile(new URL("../app/components/route-evolution-workbench.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(api, /insight\.ever_recommended = 1/);
@@ -198,10 +199,35 @@ test("the route workbench keeps proposals provisional and labels inference separ
   assert.match(api, /researchRouteEvolutionDecisionAllowed/);
   assert.match(api, /UPDATE research_tracks SET title_zh = \?, title_en = \?, summary_zh = \?, summary_en = \?, search_queries = \?/);
   assert.match(api, /status = 'dismissed'.*updated_at = CURRENT_TIMESTAMP/s);
-  assert.match(ui, /确认前不会改变正式路线/);
+  assert.match(component, /待你确认/);
   assert.match(component, /Pi 跨论文综合（推断）/);
-  assert.match(component, /驳回并保留记录/);
-  assert.match(ui, /RouteEvolutionWorkbench track=\{selectedThread\}/);
+  assert.match(component, /保持现状/);
+  assert.match(ui, /RouteEvolutionWorkbench track=\{thread\}/);
   assert.match(css, /@media \(max-width: 720px\)[\s\S]*\.v2-route-evolution-diff \{ grid-template-columns: 1fr; \}/);
   assert.doesNotMatch(css, /\.v2-route-evolution[^\n]*display:\s*none/);
+});
+
+test("a scope change identifies a literature boundary supported by separate, traceable papers", () => {
+  const review = {decision:"refine", currentScope:"too_narrow", boundaryChange:"Include work on network nodes",
+    examples:[{paperId:"a", relevance:"network node"}, {paperId:"b", relevance:"network node"}]};
+  assert.equal(supportsScopeChange(review, ["a","b"]), true);
+  assert.equal(supportsScopeChange({...review, currentScope:"too_broad"}, ["a","b"]), true);
+  assert.equal(supportsScopeChange(review, ["a"]), false);
+  assert.equal(supportsScopeChange({...review, examples:[review.examples[0],review.examples[0]]}, ["a","b"]), false);
+  assert.equal(supportsScopeChange({...review, currentScope:"balanced"}, ["a","b"]), false);
+  assert.equal(supportsScopeChange({...review, boundaryChange:"", comparison:"compare protocols"}, ["a","b"]), false);
+});
+
+test("a head-to-head reading task or a measured result cannot replace a general route", () => {
+  const current = basis();
+  const proposal = {...current, titleZh:"网络中的纠缠分发", titleEn:"Entanglement distribution in networks",
+    summaryZh:"跟踪纠缠如何在通信网络中产生和分发。", summaryEn:"Follow the distribution of entanglement in communication networks.",
+    sourcePaperIds:["a","b"], rationaleZh:"覆盖节点", rationaleEn:"Includes network nodes."};
+  const sanitize = (draft, base=current) => sanitizeResearchRouteEvolution(draft, base, new Set(["a","b"]), new Set());
+  assert.ok(sanitize(proposal));
+  const compare = {...proposal, titleZh:"物质节点与光子源方案对比", titleEn:"Comparison of matter nodes and photon sources"};
+  assert.equal(sanitize(compare), null);
+  assert.ok(sanitize(compare, {...current,titleZh:"量子网络方案比较"}));
+  assert.equal(sanitize({...proposal,summaryZh:"跟踪城域网的纠缠分发，并核对 546 Hz 与 2.03 bit/s。"}), null);
+  assert.equal(sanitize({...proposal,summaryZh:proposal.summaryZh.repeat(10)}), null);
 });

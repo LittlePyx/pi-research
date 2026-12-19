@@ -17,8 +17,19 @@ test('Both demo reading queues follow exclusion, withdrawal, deferral and saving
   assert.deepEqual((await get(spaceId)).papers,before.papers);
   await feedback(spaceId,id,'save',true);
   assert.deepEqual((await get(spaceId)).papers,before.papers);
+  const current=async()=>{
+   const {brief}=await (await demoResponse('/api/task-brief?spaceId='+spaceId)).json();
+   return brief.currentStates.find(p=>p.paperId===id);
+  };
+  const saved=await current();
+  assert.equal(saved.saved,true);
+  assert.equal(saved.snoozed,false);
   await feedback(spaceId,id,'later',true);
   assert.deepEqual((await get(spaceId)).papers,before.papers.slice(1));
+  assert.deepEqual(await current(),{...saved,snoozed:true});
+  await feedback(spaceId,id,'later',false);
+  assert.deepEqual((await get(spaceId)).papers,before.papers);
+  assert.deepEqual(await current(),saved);
   assert.deepEqual(await get(other),otherBefore);
  }
 });

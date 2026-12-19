@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -16,6 +15,7 @@ import {
   relationOffsetsForExpansion,
   shouldUseOpenAlexFallback,
   similarityStatusForEdgeCount,
+  scholarlyReferenceProfiles, sharedReferenceEvidence,
   verifiedRelationFallbackEdge,
   verifiedSeedCoverage,
 } from "../lib/research-network.ts";
@@ -27,10 +27,47 @@ const schemaPath = new URL("../db/schema.ts", import.meta.url);
 const repositoryPath = new URL("../db/repository.ts", import.meta.url);
 const semanticScholarPath = new URL("../lib/semantic-scholar.ts", import.meta.url);
 const semanticScholarQuotaPath = new URL("../lib/semantic-scholar-quota.ts", import.meta.url);
+const monitorPath = new URL("../app/api/monitor/route.ts", import.meta.url);
 const migrationPath = new URL("../drizzle/0022_bright_kat_farrell.sql", import.meta.url);
 const continuationMigrationPath = new URL("../drizzle/0023_lethal_unicorn.sql", import.meta.url);
 const throttleMigrationPath = new URL("../drizzle/0024_dry_nitro.sql", import.meta.url);
 const openAlexCursorMigrationPath = new URL("../drizzle/0025_chilly_mariko_yashida.sql", import.meta.url);
+
+test('route batches match verified aliases, retain linked examples and count each distinct paper once',()=>{
+  const s2='a'.repeat(40),arxiv='2101.00001',doi='10.1000/KNOWN';
+  const [a,b,c]=scholarlyReferenceProfiles([
+    {references:[{paperId:s2,externalIds:{DOI:doi,ArXiv:arxiv}}, {paperId:s2,externalIds:{ArXiv:arxiv}},
+      {paperId:'b'.repeat(40),title:'Another paper'}]},
+    {references:[{paperId:s2,title:'Known reference',year:2021}, {paperId:'b'.repeat(40)}, {paperId:s2}]},
+    {references:[{externalIds:{ArXiv:arxiv},title:'Known reference'}]},
+  ]);
+  const result=sharedReferenceEvidence(a,b);
+  assert.equal(result.shared,2);
+  assert.equal(result.evidence[0].title,'Known reference');
+  assert.equal(result.evidence[0].url,'https://doi.org/10.1000/known');
+  assert.equal(result.evidence[1].url,'https://www.semanticscholar.org/paper/'+'b'.repeat(40));
+  assert.equal(sharedReferenceEvidence(a,c).shared,1);
+  const [one,two,ambiguous]=scholarlyReferenceProfiles([
+    {references:[{paperId:s2,externalIds:{DOI:'10.1000/a'}}]},
+    {references:[{paperId:s2,externalIds:{DOI:'10.1000/b'}}]},
+    {references:[{paperId:s2}]},
+  ]);
+  assert.equal(sharedReferenceEvidence(one,two).shared,0);
+  assert.equal(sharedReferenceEvidence(one,ambiguous).shared,0);
+});
+
+test('named route-edge sources preserve count-only rows and follow replaced edges',async()=>{
+  const db=new DatabaseSync(':memory:');
+  const migration=await readFile(new URL('../drizzle/0074_route_edge_sources.sql',import.meta.url),'utf8');
+  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE research_paper_edges(id TEXT PRIMARY KEY); INSERT INTO research_paper_edges VALUES ('legacy'),('checked');");
+  db.exec(migration);db.exec(migration);
+  db.prepare('INSERT INTO research_paper_edge_sources VALUES(?,?,?)').run('checked',3,'[{"canonicalId":"doi:10.1000/a"}]');
+  assert.equal(db.prepare('SELECT s.works_json FROM research_paper_edges e LEFT JOIN research_paper_edge_sources s ON e.id=s.edge_id WHERE e.id=?').get('legacy').works_json,null);
+  assert.equal(db.prepare('SELECT shared_count FROM research_paper_edge_sources').get().shared_count,3);
+  db.exec("DELETE FROM research_paper_edges WHERE id='checked'");
+  assert.equal(db.prepare('SELECT count(*) AS n FROM research_paper_edge_sources').get().n,0);
+  db.close();
+});
 
 test("research-network expansion uses verified external relations, cache, and coupling", async () => {
   const route = await readFile(routePath, "utf8");
@@ -422,7 +459,7 @@ test("concurrent quota reservations cannot both consume the final shared slot", 
 });
 
 test("monitor discovery shares the Semantic Scholar throttle and never performs fixed-delay retries", async () => {
-  const monitor = await readMonitorSource({ stripExports: true });
+  const monitor = await readFile(monitorPath, "utf8");
   assert.match(monitor, /import \{ fetchSemanticScholar \} from "\.\.\/\.\.\/\.\.\/lib\/semantic-scholar"/);
   assert.match(monitor, /feature: "monitor"/);
   assert.match(monitor, /featureDailyLimit: MONITOR_SEMANTIC_SCHOLAR_DAILY_LIMIT/);

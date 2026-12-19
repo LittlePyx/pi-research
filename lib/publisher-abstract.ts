@@ -1,4 +1,4 @@
-import { hasPublicationMath, publicationText } from "./publication-text.ts";
+import { publicationText } from "./publication-text.ts";
 
 /** Fixed publisher endpoint, never fetch a user-controlled landing-page host. */
 export function publisherAbstractUrl(doi:string|null) {
@@ -21,5 +21,5 @@ export function parsePublisherAbstract(html:string,doi:string) {
   const section=html.match(/<section\b[^>]*\b(?:data-title=["']Abstract["']|aria-labelledby=["']Abs1["'])[^>]*>([\s\S]*?)<\/section>/i)?.[1]
     || html.match(/<div\b[^>]*id=["']Abs1-content["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]||'';
   const content=section.replace(/<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>/gi,' ');
-  return (hasPublicationMath(content)?publicationText(content):decode(content.replace(/<[^>]*>/g,' ')).replace(/\s+/g,' ').trim()).slice(0,12000);
+  return publicationText(content).slice(0,12000);
 }

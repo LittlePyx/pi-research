@@ -1,8 +1,7 @@
-import { sourceClaims } from "../../../lib/route-research-evidence";
-import { researchSynthesisInputRevision } from "../../../lib/research-synthesis";
+import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
+import { currentSynthesisEvidence } from "../../../lib/route-research-evidence";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
-import { resolveRequestModelToken, runWithRequestModel } from "../../../lib/request-model-context";
-import { workspaceChatCompletion } from "../../../lib/workspace-llm";
+import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
 import { enqueueResearchGapDiscovery } from "../../../lib/research-gap-discovery";
 import {
   cleanResearchProblemText,
@@ -100,16 +99,16 @@ async function synthesisContext(database: D1Database, spaceId: string, trackId: 
       next_search_query, confidence, updated_at FROM research_syntheses
      WHERE space_id = ? AND track_id = ? AND status IN ('ready', 'partial') LIMIT 1`,
   ).bind(spaceId, trackId).first<{ id: string; input_revision: string; question_zh: string; question_en: string; overview_zh: string; overview_en: string; change_summary_zh: string; change_summary_en: string; next_search_query: string; confidence: number; updated_at: string }>();
-  if (synthesis) {
-    const claims = await sourceClaims(database, spaceId, trackId);
-    const revision = await researchSynthesisInputRevision(claims.map(c => ({ claimId: c.claim_id, paperId: c.paper_id, evidenceLevel: c.evidence_level, textHash: c.text_hash })));
-    if (revision !== synthesis.input_revision) return { synthesis: null, statements: [] as StatementRow[] };
-  }
-  const statements = synthesis ? await database.prepare(
-    `SELECT id, kind, title_zh, title_en, text_zh, text_en, confidence, source_claim_ids
-     FROM research_synthesis_statements WHERE synthesis_id = ? ORDER BY position`,
-  ).bind(synthesis.id).all<StatementRow>() : { results: [] as StatementRow[] };
-  return { synthesis, statements: statements.results };
+  const current = await currentSynthesisEvidence(database, spaceId, trackId, synthesis);
+  if (!current || !synthesis) return { synthesis: null, statements: [] as StatementRow[] };
+  return {
+    synthesis: { ...synthesis, next_search_query: current.nextSearchQuery },
+    statements: current.findings.map(item => ({
+      id: item.id, kind: item.kind, title_zh: item.titleZh, title_en: item.titleEn,
+      text_zh: item.textZh, text_en: item.textEn, confidence: item.confidence,
+      source_claim_ids: JSON.stringify(item.sources.map(source => source.claimId)),
+    })),
+  };
 }
 
 async function readState(database: D1Database, spaceId: string, trackId: string) {
@@ -235,12 +234,17 @@ async function assertBudget(database: D1Database, userId: string) {
 }
 
 async function callDeepSeek(apiKey: string, system: string, prompt: string, maxTokens: number) {
-  const response = await workspaceChatCompletion("deep_review", apiKey, {
-    model: MODEL,
-    messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
-    thinking: { type: "enabled" }, reasoning_effort: "high", response_format: { type: "json_object" },
-    max_tokens: maxTokens, stream: false,
-  }, { signal: AbortSignal.timeout(55_000) });
+  const response = await deepSeekFetch(fetch, "https://api.deepseek.com/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: MODEL,
+      messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+      thinking: { type: "enabled" }, reasoning_effort: "high", response_format: { type: "json_object" },
+      max_tokens: maxTokens, stream: false,
+    }),
+    signal: AbortSignal.timeout(55_000),
+  });
   const data = await response.json() as DeepSeekResponse;
   if (!response.ok) throw new Error(data.error?.message || "Pi research-problem analysis failed");
   return { parsed: parseObject(data.choices?.[0]?.message?.content || ""), usage: data.usage };
@@ -258,7 +262,6 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  return runWithRequestModel(request, async () => {
   try {
     const payload = await request.json() as Record<string, unknown>;
     const spaceId = cleanResearchProblemText(payload.spaceId, 120);
@@ -300,8 +303,8 @@ export async function POST(request: Request) {
         ).bind(crypto.randomUUID(), problemId, spaceId, trackId, item.statement, item.rationale, item.confidence, JSON.stringify(item.sourceStatementIds), position)),
       ];
       await context.database.batch(writes);
-      await context.database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = ?")
-        .bind(spaceId, new Date().toISOString().slice(0, 10)).run();
+      await context.database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = date('now','+8 hours')")
+        .bind(spaceId).run();
       const saved = await readState(context.database, spaceId, trackId);
       return Response.json({ problemState: { problem: saved.problem, hypotheses: saved.hypotheses, assessment: saved.assessment, actions: saved.actions, evidence: saved.evidence } });
     }
@@ -324,15 +327,15 @@ export async function POST(request: Request) {
     if (action === "assess" && current.assessment && !current.assessment.stale) {
       return Response.json({ problemState: { problem: current.problem, hypotheses: current.hypotheses, assessment: current.assessment, actions: current.actions, evidence: current.evidence }, cached: true });
     }
-    const apiKey = resolveRequestModelToken(request).apiKey;
-    if (!apiKey) return Response.json({ modelRequired: true, error: "DeepSeek is required" }, { status: 428 });
+    const credential = resolveDeepSeekCredential(request);
+    if (!credential.apiKey) return Response.json({ modelRequired: true, error: "DeepSeek is required" }, { status: 428 });
     const budget = await assertBudget(context.database, context.user.userId);
     const statementIds = new Set(current.rawSynthesis.statements.map((item) => item.id));
 
     if (action === "draft") {
       const locale = payload.workingLanguage === "en" ? "en" : "zh";
       const llm = await callDeepSeek(
-        apiKey,
+        credential.apiKey,
         "You are Pi Research's evidence-disciplined research-question editor. Turn a broad research direction into one user-reviewable working problem. Never present an AI proposal as a confirmed user belief. Return strict JSON only.",
         [
           `Working language: ${locale === "zh" ? "Chinese" : "English"}. All user-editable fields and hypotheses must use that language.`,
@@ -376,7 +379,7 @@ export async function POST(request: Request) {
     } else {
       const hypothesisIds = new Set(current.hypotheses.filter((item) => item.status === "confirmed").map((item) => item.id));
       const llm = await callDeepSeek(
-        apiKey,
+        credential.apiKey,
         "You are Pi Research's evidence-disciplined research-progress editor. Assess how new cross-paper evidence affects a user-confirmed problem without silently rewriting the problem or hypotheses. Return strict JSON only.",
         [
           `User-confirmed problem: ${JSON.stringify(current.problem)}`,
@@ -414,8 +417,8 @@ export async function POST(request: Request) {
         sourceRevision: current.revision,
         queryText: assessment.nextSearchQuery,
       });
-      await context.database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = ?")
-        .bind(spaceId, new Date().toISOString().slice(0, 10)).run();
+      await context.database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = date('now','+8 hours')")
+        .bind(spaceId).run();
       await Promise.all([
         recordUsage(context.database, "research-problem:global", budget.date, llm.usage?.prompt_tokens || 0, llm.usage?.completion_tokens || 0),
         recordUsage(context.database, budget.workspaceScope, budget.date, llm.usage?.prompt_tokens || 0, llm.usage?.completion_tokens || 0),
@@ -427,7 +430,6 @@ export async function POST(request: Request) {
     const message = error instanceof Error ? error.message : "Unable to update this research problem";
     return Response.json({ error: message }, { status: message.includes("budget") ? 429 : 502 });
   }
-  });
 }
 
 export async function PATCH(request: Request) {

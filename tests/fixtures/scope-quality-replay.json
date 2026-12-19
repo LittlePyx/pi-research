@@ -1,0 +1,123 @@
+{
+  "topics": {
+    "math": {
+      "name": "随机块 Krylov 低秩矩阵近似",
+      "scope": "找用随机块 Krylov 子空间计算截断 SVD 或低秩矩阵近似，并给出相对误差或收敛保证的论文；排除只解线性方程组的 Krylov 方法。",
+      "queries": [
+        "block Krylov subspace methods matrix approximation singular value error bounds"
+      ],
+      "topicRules": [
+        {
+          "subject": [
+            "randomized block krylov",
+            "block krylov subspace",
+            "块 krylov 子空间",
+            "随机块 krylov"
+          ],
+          "focus": [
+            "truncated svd",
+            "low rank matrix approximation",
+            "低秩矩阵近似",
+            "截断奇异值分解",
+            "relative error bound",
+            "convergence guarantee"
+          ],
+          "context": []
+        }
+      ]
+    },
+    "climate": {
+      "name": "树轮重建过去千年夏季气温",
+      "scope": "找利用定年的树轮宽度或木材密度序列定量重建北半球或其区域过去千年夏季气温的原始研究；排除只做干旱或降水重建、无树轮的模拟。",
+      "queries": [
+        "millennium-length tree-ring width density summer temperature reconstruction methodology"
+      ],
+      "topicRules": null
+    }
+  },
+  "papers": [
+    {
+      "topic": "math",
+      "id": "arxiv:2508.06486",
+      "supportingPhrases": ["We resolve this theory-practice gap by proving"],
+      "title": "Does block size matter in randomized block Krylov low-rank approximation?",
+      "abstractText": "We study the problem of computing a rank-$k$ approximation of a matrix using randomized block Krylov iteration. Prior work has shown that, for block size $b = 1$ or $b = k$, a $(1 + \\varepsilon)$-factor approximation to the best rank-$k$ approximation can be obtained after $\\tilde O(k/\\sqrt{\\varepsilon})$ matrix-vector products with the target matrix. On the other hand, when $b$ is between $1$ and $k$, the best known bound on the number of matrix-vector products scales with $b(k-b)$, which could be as large as $O(k^2)$. Nevertheless, in practice, the performance of block Krylov methods is often optimized by choosing a block size $1 \\ll b \\ll k$. We resolve this theory-practice gap by proving that randomized block Krylov iteration produces a $(1 + \\varepsilon)$-factor approximate rank-$k$ approximation using $\\tilde O(k/\\sqrt{\\varepsilon})$ matrix-vector products for any block size $1\\le b\\le k$. Our analysis relies on new bounds for the minimum singular value of a random block Krylov matrix, which may be of independent interest. Similar bounds are central to recent breakthroughs on faster algorithms for sparse linear systems [Peng & Vempala, SODA 2021; Nie, STOC 2022].",
+      "source": "https://arxiv.org/abs/2508.06486",
+      "textKind": "archived abstract",
+      "expectedRelevant": true
+    },
+    {
+      "topic": "math",
+      "id": "arxiv:2305.02535",
+      "title": "On the Unreasonable Effectiveness of Single Vector Krylov Methods for Low-Rank Approximation",
+      "abstractText": "Krylov subspace methods are a ubiquitous tool for computing near-optimal rank $k$ approximations of large matrices. While \"large block\" Krylov methods with block size at least $k$ give the best known theoretical guarantees, block size one (a single vector) or a small constant is often preferred in practice. Despite their popularity, we lack theoretical bounds on the performance of such \"small block\" Krylov methods for low-rank approximation. We address this gap between theory and practice by proving that small block Krylov methods essentially match all known low-rank approximation guarantees for large block methods. Via a black-box reduction we show, for example, that the standard single vector Krylov method run for $t$ iterations obtains the same spectral norm and Frobenius norm error bounds as a Krylov method with block size $\\ell \\geq k$ run for $O(t/\\ell)$ iterations, up to a logarithmic dependence on the smallest gap between sequential singular values. That is, for a given number of matrix-vector products, single vector methods are essentially as effective as any choice of large block size. By combining our result with tail-bounds on eigenvalue gaps in random matrices, we prove that the dependence on the smallest singular value gap can be eliminated if the input matrix is perturbed by a small random matrix. Further, we show that single vector methods match the more complex algorithm of [Bakshi et al. `22], which combines the results of multiple block sizes to achieve an improved algorithm for Schatten $p$-norm low-rank approximation.",
+      "source": "https://arxiv.org/abs/2305.02535",
+      "textKind": "archived abstract",
+      "expectedRelevant": true
+    },
+    {
+      "topic": "math",
+      "id": "arxiv:2007.10254",
+      "title": "Solving Sparse Linear Systems Faster than Matrix Multiplication",
+      "abstractText": "Can linear systems be solved faster than matrix multiplication? While there has been remarkable progress for the special cases of graph structured linear systems, in the general setting, the bit complexity of solving an $n \\times n$ linear system $Ax=b$ is $\\tilde{O}(n^\\omega)$, where $\\omega < 2.372864$ is the matrix multiplication exponent. Improving on this has been an open problem even for sparse linear systems with poly$(n)$ condition number. In this paper, we present an algorithm that solves linear systems in sparse matrices asymptotically faster than matrix multiplication for any $\\omega > 2$. This speedup holds for any input matrix $A$ with $o(n^{\\omega -1}/\\log(\\kappa(A)))$ non-zeros, where $\\kappa(A)$ is the condition number of $A$. For poly$(n)$-conditioned matrices with $\\tilde{O}(n)$ nonzeros, and the current value of $\\omega$, the bit complexity of our algorithm to solve to within any $1/\\text{poly}(n)$ error is $O(n^{2.331645})$. Our algorithm can be viewed as an efficient, randomized implementation of the block Krylov method via recursive low displacement rank factorizations. It is inspired by the algorithm of [Eberly et al. ISSAC `06 `07] for inverting matrices over finite fields. In our analysis of numerical stability, we develop matrix anti-concentration techniques to bound the smallest eigenvalue and the smallest gap in eigenvalues of semi-random matrices.",
+      "source": "https://arxiv.org/abs/2007.10254",
+      "textKind": "archived abstract",
+      "expectedRelevant": false
+    },
+    {
+      "topic": "math",
+      "id": "arxiv:2410.21690",
+      "title": "Improved Spectral Density Estimation via Explicit and Implicit Deflation",
+      "abstractText": "We study algorithms for approximating the spectral density of a symmetric matrix $A$ that is accessed through matrix-vector product queries. By combining a previously studied Chebyshev polynomial moment matching method with a deflation step that approximately projects off the largest magnitude eigendirections of $A$ before estimating the spectral density, we give an $\\epsilon\\cdot\\sigma_\\ell(A)$ error approximation to the spectral density in the Wasserstein-$1$ metric using $O(\\ell\\log n+ 1/\\epsilon)$ matrix-vector products, where $\\sigma_\\ell(A)$ is the $\\ell^{th}$ largest singular value of $A$. In the common case when $A$ exhibits fast singular value decay, our bound can be much stronger than prior work, which gives an error bound of $\\epsilon \\cdot ||A||_2$ using $O(1/\\epsilon)$ matrix-vector products. We also show that it is nearly tight: any algorithm giving error $\\epsilon \\cdot \\sigma_\\ell(A)$ must use $\\Omega(\\ell+1/\\epsilon)$ matrix-vector products. We further show that the popular Stochastic Lanczos Quadrature (SLQ) method matches the above bound, even though SLQ itself is parameter-free and performs no explicit deflation. This bound explains the strong practical performance of SLQ, and motivates a simple variant of SLQ that achieves an even tighter error bound. Our error bound for SLQ leverages an analysis that views it as an implicit polynomial moment matching method, along with recent results on low-rank approximation with single-vector Krylov methods. We use these results to show that the method can perform implicit deflation as part of moment matching.",
+      "source": "https://arxiv.org/abs/2410.21690",
+      "textKind": "archived abstract",
+      "expectedRelevant": false
+    },
+    {
+      "topic": "climate",
+      "id": "10.1016/j.dendro.2025.126432",
+      "supportingPhrases": ["tree-ring maximum latewood density"],
+      "title": "Pan-alpine summer temperatures since 742 CE",
+      "abstractText": "tree-ring maximum latewood density (MXD) … Alpine June-September temperature reconstruction from 742 to 2023 CE",
+      "source": "https://www.climatology.uni-mainz.de/files/2025/10/Esper_2025_Den.pdf",
+      "textKind": "abstract and figure 7 caption excerpts",
+      "expectedRelevant": true
+    },
+    {
+      "topic": "climate",
+      "id": "10.1038/s41586-024-07512-y",
+      "title": "2023 summer warmth unparalleled over the past 2,000 years",
+      "abstractText": "reconstructed June–August surface air temperatures … The observed temperatures were extended back over the past 2,000 years … Northern Hemisphere extra-tropics … temperature-sensitive tree-ring chronologies",
+      "source": "https://www.climatology.uni-mainz.de/files/2024/07/Esper_2024_Nature.pdf",
+      "textKind": "abstract and methods excerpts",
+      "expectedRelevant": true
+    },
+    {
+      "topic": "climate",
+      "id": "10.1111/bor.12574",
+      "title": "Past millennium hydroclimate variability from Corsican pine tree‐ring chronologies",
+      "abstractText": "scale the resulting chronologies against instrumental precipitation and drought observations to produce hydroclimate reconstructions for the last millennium.",
+      "source": "https://onlinelibrary.wiley.com/doi/10.1111/bor.12574",
+      "textKind": "abstract excerpt",
+      "expectedRelevant": false
+    },
+    {
+      "topic": "climate",
+      "id": "10.1016/j.quascirev.2025.109441",
+      "title": "Slow growing juniper shrubs from northern Iceland record summer temperature changes over the last 800 years",
+      "abstractText": "Here, we present ring widths measurements and wood anatomical observations from 68 living and relict juniper shrubs from northern Iceland.",
+      "source": "https://www.sciencedirect.com/science/article/pii/S0277379125002616",
+      "textKind": "abstract excerpt",
+      "expectedRelevant": false
+    },
+    {
+      "topic": "climate",
+      "id": "10.1007/s11676-026-02104-0",
+      "title": "Central Himalayan tree-ring density network reveals warm-season temperature variability back to 1775 CE",
+      "abstractText": "Abstract Although recognized as Asia’s “Water Tower”, our understanding of past natural and recent anthropogenic enforced climate change is limited for much of the Himalayas. The main contributing factors for that are sparse and short meteorological observations, seasonally restricted and often imprecise proxy archives, and spatially heterogeneous and temporally unstable climate dynamics. Here we present a network of five maximum latewood density (MXD) chronologies from 135 living fir ( Abies spectabilis ) trees from sites near the upper treeline between 3220 and 3750 m a.s.l. in Nepal. Individual series were processed to preserve interannual, decadal, and centennial-scale variability. The resulting composite chronology was calibrated against April–September (AMJJAS) temperatures over the period 1951–2022 CE ( r s = 0.64; p < 0.001), enabling the first MXD network-based temperature reconstruction for the Central Himalayas. Despite the relatively short reconstruction coverage (1775–2022 CE ), it by far surpasses any regional instrumental record and explains more than 40% of AMJJAS temperature variance over much of the Asian Water Tower during the calibration period (1951 − 2022 CE ). This novel high-resolution insight reveals the coldest period following the 1815 Tambora eruption, with the strongest summer cooling found in 1817 rather than 1816 CE (− 1.6 °C relative to 1951–1980 CE ). Our results demonstrate that MXD is a robust proxy for warm-season temperatures in monsoon-influenced regions, capturing a strong and widespread signal across South and Southeast Asia, and holds great potential for further spatio-temporal extension of the MXD network.",
+      "source": "https://doi.org/10.1007/s11676-026-02104-0",
+      "textKind": "archived production abstract",
+      "expectedRelevant": false
+    }
+  ]
+}

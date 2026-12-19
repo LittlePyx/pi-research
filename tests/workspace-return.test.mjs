@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {readWorkspaceLocation,workspaceHash} from '../lib/workspace-navigation.ts';
-import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 
-const source=readResearchAppSourceSync();
+const source=readFileSync(new URL('../app/research-app.tsx',import.meta.url),'utf8');
 const navigation=source.slice(source.indexOf('  const navigate = ('),source.indexOf('  const navigatePrimary ='));
 const code=ts.transpileModule(navigation,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 function harness(hash,overrides={}){
@@ -17,7 +17,7 @@ function harness(hash,overrides={}){
   workbookReturnView:'threads',workbookViewState:{panel:'evidence',focus:''},learningBrowseSelection:null,
   navigationScroll:{current:new Map()},workbookScrollRef:{current:0},restoredLocationRef:{current:''},
   routeListKey:'route-list',readSessionDraft(){return null},restoreRouteListFilter(){},
-  rememberCurrentLocation(){},setPaperPanel(){},setNavigationIssue(){},restoreTodaySurface(panel){state.todaySurface=panel},setTodayEdition(value){state.todayEdition=value},restoreLibraryLocation(location){state.librarySearch=location.libraryQuery||''},setRecoveryFocusRequested(){},setView(value){state.view=value},setMobileNav(){},...overrides};
+  rememberCurrentLocation(){},libraryAddSpace:'s',setLibraryAddSpace(value){state.libraryAddSpace=value},setPaperPanel(){},setNavigationIssue(){},restoreTodaySurface(panel){state.todaySurface=panel},setTodayEdition(value){state.todayEdition=value},restoreLibraryLocation(location){state.librarySearch=location.libraryQuery||''},setRecoveryFocusRequested(){},setView(value){state.view=value},setMobileNav(){},...overrides};
  browser.scrollTo=options=>scrolls.push(options.top);
  const navigate=new Function('state','window','requestAnimationFrame','readWorkspaceLocation','workspaceHash',`with(state){${code};return navigate;}`)(state,browser,fn=>frames.push(fn),readWorkspaceLocation,workspaceHash);
  return{navigate,state,browser,scrolls,flush(){while(frames.length)frames.shift()()}};

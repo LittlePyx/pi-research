@@ -1,4 +1,3 @@
-import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -19,7 +18,7 @@ test("research catch-up and weekly reviews are durable and isolated by workspace
 });
 
 test("completed scans create non-blocking catch-up notifications and evidence-grounded reviews", async () => {
-  const monitor = await readMonitorSource();
+  const monitor = await readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
 
   assert.match(monitor, /createScanNotifications/);
   assert.match(monitor, /kind: "route_change"/);
@@ -34,8 +33,8 @@ test("completed scans create non-blocking catch-up notifications and evidence-gr
 
 test("the daily workbench exposes research catch-up while keeping quality telemetry internal", async () => {
   const [monitor, client, styles] = await Promise.all([
-    readMonitorSource(),
-    readResearchAppSource(),
+    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
 

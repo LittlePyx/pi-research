@@ -132,7 +132,7 @@ test("a stale active checkpoint receives a recovery slot without replacing norma
       CREATE TABLE monitor_runs (
         space_id TEXT PRIMARY KEY, status TEXT NOT NULL, next_run_at TEXT, last_run_at TEXT,
         updated_at TEXT NOT NULL, lock_expires_at TEXT, automation_paused_at TEXT,
-        last_user_activity_at TEXT, active_job_id TEXT
+        last_user_activity_at TEXT, active_job_id TEXT, auto_search_enabled INTEGER
       );
       CREATE TABLE monitor_scan_jobs (
         id TEXT PRIMARY KEY, space_id TEXT NOT NULL, status TEXT NOT NULL,
@@ -142,7 +142,7 @@ test("a stale active checkpoint receives a recovery slot without replacing norma
         ('normal-space', 'anonymous:normal'),
         ('stalled-space', 'anonymous:stalled'),
         ('leased-space', 'anonymous:leased');
-      INSERT INTO monitor_runs VALUES
+      INSERT INTO monitor_runs (space_id, status, next_run_at, last_run_at, updated_at, lock_expires_at, automation_paused_at, last_user_activity_at, active_job_id) VALUES
         ('normal-space', 'ready', datetime('now', '-1 minute'), datetime('now', '-1 day'),
          datetime('now'), NULL, NULL, datetime('now'), NULL),
         ('stalled-space', 'deep_reviewing', datetime('now', '+1 hour'), datetime('now', '-1 day'),
@@ -178,7 +178,7 @@ test("an unresolved critical workspace receives a repair slot ahead of newer due
       CREATE TABLE monitor_runs (
         space_id TEXT PRIMARY KEY, status TEXT NOT NULL, next_run_at TEXT,
         last_run_at TEXT, updated_at TEXT, last_user_activity_at TEXT,
-        lock_expires_at TEXT, automation_paused_at TEXT
+        lock_expires_at TEXT, automation_paused_at TEXT, auto_search_enabled INTEGER
       );
       CREATE TABLE monitor_reliability_events (
         id TEXT PRIMARY KEY, space_id TEXT NOT NULL, kind TEXT NOT NULL,
@@ -187,7 +187,7 @@ test("an unresolved critical workspace receives a repair slot ahead of newer due
       INSERT INTO research_spaces VALUES
         ('incident-space', 'anonymous:incident'),
         ('newer-space', 'anonymous:newer');
-      INSERT INTO monitor_runs VALUES
+      INSERT INTO monitor_runs (space_id, status, next_run_at, last_run_at, updated_at, last_user_activity_at, lock_expires_at, automation_paused_at) VALUES
         ('incident-space', 'ready', datetime('now', '-2 hours'), datetime('now', '-1 day'),
          datetime('now', '-2 hours'), datetime('now', '-2 days'), NULL, NULL),
         ('newer-space', 'ready', datetime('now', '-1 minute'), datetime('now', '-1 hour'),
@@ -225,12 +225,12 @@ test("an older active checkpoint is not starved by a more recently visited activ
       CREATE TABLE monitor_runs (
         space_id TEXT PRIMARY KEY, status TEXT NOT NULL, next_run_at TEXT, last_run_at TEXT,
         updated_at TEXT NOT NULL, lock_expires_at TEXT, automation_paused_at TEXT,
-        last_user_activity_at TEXT
+        last_user_activity_at TEXT, auto_search_enabled INTEGER
       );
       INSERT INTO research_spaces VALUES
         ('recovering-space', 'anonymous:recovering'),
         ('recent-space', 'anonymous:recent');
-      INSERT INTO monitor_runs VALUES
+      INSERT INTO monitor_runs (space_id, status, next_run_at, last_run_at, updated_at, lock_expires_at, automation_paused_at, last_user_activity_at) VALUES
         ('recovering-space', 'deep_reviewing', datetime('now', '-30 minutes'), datetime('now', '-1 day'),
          datetime('now', '-30 minutes'), NULL, NULL, datetime('now', '-2 hours')),
         ('recent-space', 'screening', datetime('now', '-5 minutes'), datetime('now', '-1 day'),
@@ -254,7 +254,7 @@ test("scheduler reopens an exhausted route only after genuinely new route-attrib
       );
       CREATE TABLE monitor_runs (
         space_id TEXT, automation_paused_at TEXT, scheduled_runs_since_activity INTEGER,
-        last_user_activity_at TEXT
+        last_user_activity_at TEXT, auto_search_enabled INTEGER
       );
       CREATE TABLE monitor_discovery_coverage (
         space_id TEXT, horizon TEXT, source_key TEXT, query_key TEXT, route_id TEXT
@@ -267,7 +267,7 @@ test("scheduler reopens an exhausted route only after genuinely new route-attrib
         paper_id TEXT, space_id TEXT, analysis_source TEXT, analysis_model TEXT, updated_at TEXT
       );
       INSERT INTO research_spaces VALUES ('space-a', 'anonymous:workspace-a');
-      INSERT INTO monitor_runs VALUES ('space-a', NULL, 0, datetime('now'));
+      INSERT INTO monitor_runs (space_id, automation_paused_at, scheduled_runs_since_activity, last_user_activity_at) VALUES ('space-a', NULL, 0, datetime('now'));
       INSERT INTO research_tracks VALUES ('track-a', 'space-a', 'failed', 3, NULL, '2026-08-28 10:00:00');
       INSERT INTO monitor_discovery_coverage VALUES ('space-a', 'years', 'research-route:foundation', 'query-a', 'track-a');
       INSERT INTO monitored_papers VALUES ('old-paper', 'space-a', 'years');

@@ -1,10 +1,10 @@
-import { readMonitorSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { researchGapQuestion, researchGapSubject, scopedSynthesisGap } from "../lib/research-gap-scope.mjs";
 import { sanitizeResearchSynthesisStatements, primaryResearchSynthesisGap, researchSynthesisDiscoveryQuery } from "../lib/research-synthesis.ts";
 import { readFile } from "node:fs/promises";
 import ts from "typescript";
+import { savedSynthesisFindings } from "../lib/saved-synthesis-findings.ts";
 
 test("gap projection never repeats field-wide absence claims, even with legitimate source IDs", () => {
   for (const raw of [
@@ -48,7 +48,7 @@ test("actual route write and legacy read boundaries preserve source IDs and quer
   const saved = row.intelligence_json;
   assert.equal(parseStoredIntelligence(row).evidenceGapZh, result.evidenceGapZh);
   assert.equal(row.intelligence_json, saved);
-  const monitor = await readMonitorSource();
+  const monitor = await readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
   assert.match(monitor, /evidenceGapEn: researchGapQuestion\(parsed.evidenceGapEn, parsed.gapSubjectEn, "en"\)/);
   const legacy = parseStoredIntelligence({ ...row, title_zh: "随机局域化与谱隙", title_en: "Stochastic localization and spectral gaps" });
   assert.match(legacy.evidenceGapZh, /随机局域化与谱隙/);
@@ -99,7 +99,7 @@ test("the synthesis API read path scopes legacy gaps and keeps stale-source disc
     if (sql.includes('AS grounded')) return { bind: () => ({ all: async () => ({ results: [] }) }) };
     return { bind: () => ({ first: async () => saved, all: async () => ({ results: rows }) }) };
   } };
-  const dependencies = { routeVerifiedAbstractClaims: async () => [], synthesisPreparation: () => [], sourceClaims: async () => claims, researchSynthesisInputRevision: async () => "revision", sourceSummary: (items) => ({ paperCount: items.length, fulltextPaperCount: 0, claimCount: items.length }), scopedSynthesisGap, parseJsonArray: JSON.parse, primaryResearchSynthesisGap, researchSynthesisDiscoveryQuery, MODEL: "test" };
+  const dependencies = { routeVerifiedAbstractClaims: async () => [], synthesisPreparation: () => [], sourceClaims: async () => claims, researchSynthesisInputRevision: async () => "revision", sourceSummary: (items) => ({ paperCount: items.length, fulltextPaperCount: 0, claimCount: items.length }), savedSynthesisFindings, primaryResearchSynthesisGap, researchSynthesisDiscoveryQuery, MODEL: "test" };
   const readState = new Function(...Object.keys(dependencies), `${code}; return readState;`)(...Object.values(dependencies));
   const result = (await readState(db, "space", "track")).synthesis;
   assert.equal(result.nextSearchSourceStatementId, "ga");

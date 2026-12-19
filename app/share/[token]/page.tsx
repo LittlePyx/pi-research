@@ -1,15 +1,17 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { getDatabase } from "../../../db/repository";
 import { getShareSnapshot, type SharePaper } from "../../../db/share-snapshots";
 import { readSharePaperFigures, shareFigureLookupUrl, type ShareFigure } from "../../../lib/share-paper-figures";
-import { MathText } from "../../components/math-text";
+import { MathText } from "../../components/typeset-text";
 import { plainMathText } from "../../../lib/math-text";
 import ShareActions from "./share-actions";
 import SharedFigure from "./share-figure";
+import "../../workspace-theme.css";
 import "./share-page.css";
+
+export const dynamic = "force-dynamic";
 
 type SharePageProps = { params: Promise<{ token: string }> };
 type Locale = "zh" | "en";
@@ -78,7 +80,7 @@ function SharedPaper({ paper, token, locale, lead, single, image }: {
       {!single && <Heading><MathText inline>{paper.title}</MathText></Heading>}
       <p className="share-byline">{[paper.authors, paper.venue, date].filter(Boolean).join(" · ")}</p>
     </header>
-    <SharedFigure image={image} lookupUrl={shareFigureLookupUrl(token, paper)} locale={locale} lead={lead} />
+    <SharedFigure key={paper.id} image={image} lookupUrl={shareFigureLookupUrl(token, paper)} locale={locale} lead={lead} />
     <div className="share-story-copy">
       {summary && summary.trim() !== rationale?.trim() && <p><MathText>{summary}</MathText></p>}
       {rationale && <p><strong>{zh ? "为什么读" : "Why read"}</strong> <MathText inline>{rationale}</MathText></p>}
@@ -104,7 +106,7 @@ export default async function SharePage({ params }: SharePageProps) {
   return <main className="share-page" lang={zh ? "zh-CN" : "en"}>
     <div className="share-shell">
       <header className="share-header">
-        <Link className="share-brand" href="/"><img src="/pi-research-mark.png" width="29" height="25" alt="" /> Pi Research</Link>
+        <a className="share-brand" href="/"><img src="/pi-research-mark.png" width="29" height="25" alt="" /> Pi Research</a>
         <ShareActions locale={locale} />
       </header>
       <section className="share-intro">
@@ -122,7 +124,7 @@ export default async function SharePage({ params }: SharePageProps) {
       </div>
       <footer className="share-page-footer">
         <img src="/pi-lab-logo.png" width="88" height="28" alt="P&I Lab" />
-        <Link href="/">{zh ? "打开研究工作区" : "Open research workspace"}</Link>
+        <a href="/">{zh ? "打开研究工作区" : "Open research workspace"}</a>
       </footer>
     </div>
   </main>;

@@ -22,8 +22,11 @@ const han = /\p{Script=Han}/u;
 const knownAbstractSources = new Set(["crossref", "openalex", "semantic_scholar", "arxiv", "datacite"]);
 const abbreviation = /\b(?:e\.g|i\.e|et al|vs|cf|figs?|refs?|eqs?|secs?|arts?|dr|prof|no|vol|approx)\.$|(?:^|\s)[A-Z]\.$/i;
 const exclude = /^(?:in (?:earlier|previous|prior) (?:work|studies)|(?:earlier|previous|prior) (?:work|studies|research)|(?:further|more) (?:work|research)|据(?:既有|此前)研究)|\b(?:has|have) been (?:previously )?(?:reported|studied)\b/i;
+// Context and cited results can contain the same mathematical phrases
+// as a new result. Do not promote them to a finding by this paper.
+const priorResult = /^(?:(?:it is |it was |it has been )?(?:(?:well|widely|already|previously)[- ]+)?(?:known|established|shown|proved|demonstrated|reported) that\b|(?:earlier|prior|previous|past) (?:studies|results|analyses|experiments|reports)\b|as (?:is (?:well )?known|(?:previously )?(?:shown|reported|proved))\b|众所周知|(?:以往|此前|已有|先前|既往)研究(?:已|表明|显示|发现|证明))/i;
 const motivation = /\b(?:could|would|might|may) (?:potentially |help )?(?:enable|allow|improve|reduce|increase|provide|open|outperform|pave)\b|\b(?:has|have) the potential to\b|^(?:this (?:paper|study|work) aims|we (?:aim|seek|hope|plan) to|it remains (?:unclear|unknown))\b|(?:有望|旨在|未来可望|可能带来|有潜力)/i;
-const resultCue = /\b(?:we (?:also |further |first |finally |experimentally )?(?:find|found|show|prove|establish|demonstrate|observe|observed|obtain|achieve|measured|derive|report|entangle)|(?:results?|experiments?|simulations?|measurements?|analysis) (?:show|indicate|reveal|confirm|demonstrate)|(?:is|are) (?:proved|shown)|(?:achieved|outperform(?:s|ed)?))\b|(?:结果表明|结果显示|实验表明|实测|(?:我们|本文)证明|我们发现|提高了|降低了)/i;
+const resultCue = /\b(?:we (?:also |further |first |finally |experimentally )?(?:find|found|show|prove|establish|demonstrate|observe|observed|obtain|achieve|measured|derive|report|entangle)|our (?:(?:main|principal|central|key|primary) )?result (?:shows|indicates|reveals|confirms|demonstrates)|(?:results?|experiments?|simulations?|measurements?|analysis) (?:show|indicate|reveal|confirm|demonstrate)|(?:is|are) (?:proved|shown)|(?:achieved|outperform(?:s|ed)?))\b|(?:结果表明|结果显示|实验表明|实测|(?:我们|本文)证明|我们发现|提高了|降低了)/i;
 const methodCue = /\b(?:we (?:first |also )?(?:propose|introduce|present|develop|design|use|apply|employ|combine|implement|formulate|construct|train|evaluate|compare|conduct|determine|prepare|measure|estimate)|(?:method|approach|algorithm|framework|model|protocol) (?:uses|combines|applies|relies|integrates)|randomized controlled|cross-validation|finite element|monte carlo)\b|(?:提出了?|采用了?|构建了?|通过.{2,25}(?:实现|估计|测量))/i;
 const measuredRange = /\b(?:falls|fell|rises|rose|(?:decreas|increas|improv|reduc)(?:es|ed)|drops|dropped)\s+from\s+(\d+(?:\.\d+)?(?:\s?%)?)\s+to\s+(\d+(?:\.\d+)?(?:\s?%)?)/i;
 const explicitResult = /\b(?:is|are) (?:equal to|bounded (?:by|above|below)|strictly (?:larger|smaller|higher|lower)|(?:longer|shorter|higher|lower) than)\b|\b(?:we (?:prove|derive|establish|obtain)|(?:is|are|provide[sd]?) an?) (?:a new |a tight |an? )?(?:upper|lower) bound\b|(?:等于|严格大于|严格小于)/i;
@@ -48,9 +51,15 @@ const erasureCooling: FulltextExcerptClaim = {
 function completeSentences(text: string) {
   const sentences: string[] = [];
   let start = 0;
-  for (const { segment, index } of segmenter.segment(text)) {
+  // ICU can read an adjacent year and sample count as a single clause.
+  // Mark that break in a same-length view only. Quotes always slice text.
+  const boundaries=text.replace(/(\b(?:in|since|through|by|during)\s+(?:1[5-9]|20)\d{2})\.(?=\s+\d+\s+\p{L})/giu,"$1!");
+  for (const { segment, index } of segmenter.segment(boundaries)) {
     const end = index + segment.length;
     if (abbreviation.test(segment.trim())) continue;
+    // Some registries flatten decimal formulae as "4 . 714". Keep
+    // the exact source characters and never quote just the integer.
+    if (/\d[ \t\u00a0]*\.\s*$/u.test(segment) && /^\s*\d/u.test(text.slice(end,end+20))) continue;
     const sentence = text.slice(start, end).trim().replace(/^(?:(?:background|objective|methods?|results?|conclusions?|目的|方法|结果|结论)\s*[:：]\s*)/i, "");
     start = end;
     if (sentence && /[.!。！][”"’')\]）]*$/.test(sentence) && !/(?:…|\.{2,}|<[^>]*>)/.test(sentence)) sentences.push(sentence);
@@ -61,7 +70,8 @@ function completeSentences(text: string) {
 function validQuote(sentence: string) {
   const chinese = han.test(sentence) && (sentence.match(/\p{Script=Han}/gu)?.length || 0) >= 12;
   return sentence.length <= 700 && (chinese || sentence.split(/\s+/).length >= 7)
-    && /^[\p{Lu}\p{N}\p{Script=Han}"“(（]/u.test(sentence) && !exclude.test(sentence) && !motivation.test(sentence);
+    && /^[\p{Lu}\p{N}\p{Script=Han}"“(（]/u.test(sentence) && !exclude.test(sentence) && !priorResult.test(sentence)
+    && !/\d\s+\.[”"’')\]）]*$/u.test(sentence) && !motivation.test(sentence);
 }
 
 function classify(text: string): Focus | undefined {
@@ -104,7 +114,8 @@ function reviewAnchors(paper: ExcerptPaper) {
 
 function readingNote({ text, focus }: Candidate): Bilingual {
   const metric = metricNames.find(([pattern]) => pattern.test(text))?.[1];
-  const range = focus === "result" ? text.match(measuredRange) : null;
+  const spacedPoint=/\d(?:\s+\.\s*|\.\s+)\d/u.test(text);
+  const range = focus === "result" && !spacedPoint ? text.match(measuredRange) : null;
   if (range) {
     const subject = text.slice(0, range.index!).split(/[,;:，；：]/).at(-1) || "";
     const changedMetric = metricNames.find(([pattern]) => pattern.test(subject))?.[1];
@@ -117,6 +128,10 @@ function readingNote({ text, focus }: Candidate): Bilingual {
   if (bound && focus === "result") return { zh: `这条${bound === "upper" ? "上界" : "下界"}约束的是${metric || "原文给出的量"}，使用时要同时保留证明的成立假设。`, en: `The ${bound} bound applies under the assumptions of the proof.` };
   if (focus === "method" && /\brandomi[sz]ed (?:controlled |clinical )?(?:trial|study|experiment|design)\b/i.test(text)) return { zh: "这句说明了随机分配的设计，读方法时可核对分配单位和对照组设置。", en: "This sentence describes a randomized design. Check the unit of assignment and control group." };
   if (focus === "method" && /\bcross-validation\b/i.test(text)) return { zh: "这句说明了交叉验证的做法，读方法时可核对训练和验证数据如何划分。", en: "This sentence describes cross-validation. Check how training and validation data were split." };
+  if (focus === "result" && /\bcorrelations?\b|相关性/iu.test(text)) return {
+    zh: "核对相关性的方向、强弱和样本范围。仅凭相关性无法确定因果关系。",
+    en: "Check the direction, strength and sample for each correlation. Correlation alone cannot establish causation.",
+  };
   const comparison = text.match(/\boutperform(?:s|ed)?\s+(.+?)(?:\s+in\s+|\s+under\s+|[.!。]|$)/i)?.[1]?.trim();
   if (focus === "result" && comparison) return { zh: `这里以「${comparison}」为基线，优势适用于原句所述比较条件。`, en: `The comparison uses ${comparison} as the baseline under the stated conditions.` };
   const cue = (focus === "result" ? resultCue : methodCue).exec(text);
@@ -141,21 +156,27 @@ function abstractSourceLink(paper: ExcerptPaper, recoveredUrl: string) {
 
 export function selectReadingExcerpt(paper: ExcerptPaper, recoveredUrl: string, claims: FulltextExcerptClaim[]): ReadingExcerpt | undefined {
   const candidates: Candidate[] = [];
+  // Among otherwise comparable sentences, prefer an explicit statement
+  // of this paper's result to incidental wording such as "is achieved by".
+  const declared = /^(?:our (?:(?:main|principal|central|key|primary) )?result\b|we (?:find|show|prove|demonstrate|establish|observe)\b|我们发现|本文证明)/iu;
   const scoreFocus = (focus: Focus, text: string) => (focus === "result" ? 100 : 0) +
+    (focus==="result" && declared.test(text) ? 6 : 0) +
     (explicitResult.test(text) || measuredRange.test(text) ? 12 : /\d/.test(text) ? 4 : 0);
   const sourceLink = abstractSourceLink(paper, recoveredUrl);
-  if (sourceLink && !isAbstractPlaceholder(paper.abstractText)) {
+  if (sourceLink && !isAbstractPlaceholder(paper.abstractText) && !isPossiblyTruncatedAbstract(paper.abstractText)) {
+    const manuscript=sourceLink.startsWith("https://arxiv.org/abs/");
     const anchors = reviewAnchors(paper);
     const sentences = completeSentences(paper.abstractText);
-    for (const [index,text] of sentences.entries()) {
-      if (!validQuote(text) || (index === sentences.length - 1 && isPossiblyTruncatedAbstract(paper.abstractText))) continue;
+    for (const text of sentences) {
+      if (!validQuote(text)) continue;
       const normalized = normalize(text);
       const matches = anchors.filter(a => normalized.includes(a.quote) || a.quote.includes(normalized));
       const focus = classify(text);
       if (!focus) continue;
       const anchor = matches.find(a => a.focus === focus && normalized.includes(a.quote));
       candidates.push({ text, focus, sourceUrl: sourceLink, location: {
-        zh: focus === "result" ? "摘要 · 结果" : "摘要 · 方法", en: focus === "result" ? "Abstract · Result" : "Abstract · Method" },
+        zh: (manuscript?"预印本摘要":"摘要") + (focus === "result" ? " · 结果" : " · 方法"),
+        en: (manuscript?"Preprint abstract":"Abstract") + (focus === "result" ? " · Result" : " · Method") },
         note: anchor?.note, score: scoreFocus(focus, text) + (anchor ? 8 : 0) });
     }
   }

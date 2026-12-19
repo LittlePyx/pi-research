@@ -1,8 +1,6 @@
 import {test,expect} from '@playwright/test';
 import sample from '../fixtures/library-comparison.json' with {type:'json'};
 
-test.beforeEach(async({request})=>{await request.get('/__acceptance/reset');});
-
 test('library browsing stays compact and comparison controls appear after choosing a route',async({page,isMobile})=>{
  if(isMobile)await page.setViewportSize({width:320,height:780});
  let routeRequests=0;
@@ -60,6 +58,79 @@ test('library browsing stays compact and comparison controls appear after choosi
  await expect(route).toHaveValue('acceptance-quantum');
  await controls.locator('summary').click();
  await expect(question).toHaveValue('检验两篇论文使用的不同条件');
+});
+
+test('a background refresh cannot swallow Next or replace the new page with an old response',async({page})=>{
+  let openMonitor;
+  const holdMonitor=new Promise(resolve=>{openMonitor=resolve});
+  let secondPage=0,firstPage=0;
+  await page.route(url=>url.pathname==='/api/monitor',async route=>{
+    await holdMonitor;
+    return route.continue();
+  });
+  await page.route(url=>url.pathname==='/api/library/search',async route=>{
+    const offset=new URL(route.request().url()).searchParams.get('offset');
+    if(offset==='60'){
+      secondPage++;
+      if(secondPage===1)return route.fulfill({status:503});
+    }else if(offset==='0')firstPage++;
+    return route.continue();
+  });
+  try{
+    await page.goto('/__acceptance/paging-library',{waitUntil:'domcontentloaded'});
+    const list=page.locator('main.pi-library-workspace');
+    const count=list.locator('.pi-library-result-count');
+    const next=list.getByRole('button',{name:'下一页',exact:true});
+    await expect(count).toHaveText('第 1–60 篇 / 共 65 篇');
+    // A matching initial catalog should not trigger an extra search.
+    // Save in the same isolated guest while the monitor request is held.
+    const {origin,hash}=new URL(page.url());
+    const spaceId=new URLSearchParams(hash.split('?')[1]).get('space');
+    expect(spaceId).toBeTruthy();
+    const add=async(action,fingerprint)=>{
+      const response=await page.request.post(origin+'/api/library/add',{
+        headers:{origin},data:{spaceId,action,reference:'10.5555/manual.001',fingerprint}
+      });
+      expect(response.status()).toBe(200);
+      return response.json();
+    };
+    const preview=await add('preview');
+    expect(preview.kind).toBe('preview');
+    expect((await add('save',preview.fingerprint)).kind).toBe('saved');
+    expect(firstPage).toBe(1);
+    // Buffer the real first-page response. A cancelled transport alone
+    // must not make this stale-response check pass.
+    await page.evaluate(()=>{
+      const request=window.fetch.bind(window);
+      window.fetch=async(...args)=>{
+        const r=await request(...args);
+        const url=new URL(r.url);
+        if(url.pathname!=='/api/library/search'||url.searchParams.get('offset')!=='0')return r;
+        const data=await r.json();
+        window.bufferedPage=[data.offset,data.total];
+        await new Promise(resolve=>{window.releasePage=resolve});
+        return Response.json(data,{status:r.status});
+      };
+    });
+    openMonitor();
+    await expect.poll(()=>page.evaluate(()=>window.bufferedPage)).toEqual([0,66]);
+    await expect(count).toContainText('正在更新');
+    await expect(next).toBeEnabled({timeout:2500});
+    await next.click();
+    await expect(list.getByRole('button',{name:'重试查询'})).toBeVisible();
+    await expect(count).toHaveText('第 1–60 篇 / 共 65 篇');
+    await expect(page).toHaveURL(/[?&]page=2(?:&|$)/);
+    await next.click();
+    await expect(count).toHaveText('第 61–66 篇 / 共 66 篇');
+    await page.evaluate(async()=>{
+      window.releasePage();
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    });
+    await expect(next).toBeDisabled();
+    await expect(count).toHaveText('第 61–66 篇 / 共 66 篇');
+    expect(secondPage).toBe(2);
+    expect(firstPage).toBe(2);
+  }finally{openMonitor()}
 });
 
 test('library keeps the visible range during a failed page transition and focuses the cleared search',async({page})=>{
@@ -156,4 +227,31 @@ test('Today uses one loading message and keeps the edition changes readable on a
  const meta=main.locator('.pi-today-edition-meta');
  await expect(meta).toContainText('较上期新增 3 篇，移出 17 篇');
  expect(await meta.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+});
+
+test.describe('bibliographic dates',()=>{
+ test.use({timezoneId:'America/Los_Angeles'});
+ test('library dates retain source precision across time zones and omit a redundant pager',async({page})=>{
+  const session=await page.request.get('/__acceptance/start',{maxRedirects:0});
+  expect(session.status()).toBe(302);
+  const url='/api/library/search?spaceId=acceptance-library&q=&filter=all&stage=all&inbox=all&sort=priority&tag=all&offset=0';
+  const response=await page.request.get(url);
+  expect(response.ok()).toBe(true);
+  const data=await response.json();
+  const dates=['1979','2024-03','2024-03-01','2026-02-30'];
+  data.papers=data.papers.slice(0,dates.length).map((row,i)=>({...row,publishedAt:dates[i]}));
+  data.total=dates.length;
+  data.nextOffset=null;
+  await page.route(u=>u.pathname+u.search===url,route=>route.fulfill({json:data}));
+  await page.goto('/#library?space=acceptance-library');
+  const library=page.locator('main.pi-library-workspace');
+  const metadata=library.locator('[data-library-paper] .v2-library-paper-meta');
+  await expect(metadata).toHaveCount(4);
+  await expect(metadata.nth(0)).toHaveText(/1979年$/);
+  await expect(metadata.nth(1)).toHaveText(/2024年3月$/);
+  await expect(metadata.nth(2)).toHaveText(/2024年3月1日$/);
+  await expect(metadata.nth(3)).toHaveText(/日期未提供$/);
+  await expect(library.getByRole('navigation',{name:'文献分页'})).toHaveCount(0);
+  await page.unrouteAll({behavior:'wait'});
+ });
 });

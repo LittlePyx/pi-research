@@ -1,31 +1,29 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
-import { resolveModelProfile } from "../../../lib/model-credentials";
+import {changedDraft} from "../../../lib/workspace-draft";
+import {spaceListFor, toSpace} from "../../../lib/space-list-response";
+import {purgeDeletedSpace} from '../../../lib/purge-space';
 import {spaceDeletionAvailable} from '../../../lib/space-deletion';
+import {workspaceDirectory,workspaceUnavailable} from '../../../lib/workspace-directory';
 import { quantumScope } from '../../../lib/quantum-experiment-preview.mjs';
 import { seedQuantumWorkspace } from '../../../lib/quantum-workspace';
+import {takeGuestSpaces, type SpaceRow} from "../../../lib/guest-spaces";
 
-type SpaceRow = {
-  id: string;
-  name: string;
-  member_name: string;
-  description: string;
-  accent: string;
-  preferred_locale: string;
-  created_at: string;
-  deleted_at?:string|null;
-};
-
-function toSpace(row: SpaceRow) {
-  return {
-    id: row.id,
-    name: row.name,
-    memberName: row.member_name,
-    description: row.description,
-    accent: row.accent,
-    preferredLocale: row.preferred_locale,
-    createdAt: row.created_at,
-    ...(row.deleted_at?{deletedAt:row.deleted_at}:{}),
-  };
+async function readSpaces(db:D1Database,owner:string) {
+  const verified=takeGuestSpaces(db,owner);
+  if (verified) return {result:{results:verified},deletionAvailable:true};
+  const list = (deletions:boolean) => db.prepare(deletions
+    ? "SELECT s.id,s.name,s.member_name,s.description,s.accent,s.preferred_locale,s.created_at,d.deleted_at "+
+      "FROM research_spaces s LEFT JOIN research_space_deletions d ON d.space_id=s.id WHERE s.owner_user_id=? ORDER BY s.created_at ASC"
+    : "SELECT id,name,member_name,description,accent,preferred_locale,created_at FROM research_spaces WHERE owner_user_id=? ORDER BY created_at ASC"
+  ).bind(owner).all<SpaceRow>();
+  try {
+    return {result:await list(true), deletionAvailable:true};
+  } catch (error) {
+    if (!(error instanceof Error && /\bno such table: (?:main\.)?(?:research_space_deletions|research_spaces)\b/i.test(error.message))) throw error;
+    // Never treat a failed lookup as proof that deletion tracking is absent.
+    const {deletions}=await workspaceDirectory(db,ensureSchema);
+    return {result:await list(deletions),deletionAvailable:deletions};
+  }
 }
 
 export async function GET(request: Request) {
@@ -33,33 +31,21 @@ export async function GET(request: Request) {
   if (!user) return Response.json({ error: "Anonymous workspace is not initialized" }, { status: 401 });
 
   try {
-    const database = getDatabase();
-    await ensureSchema(database);
-    const deletionAvailable=await spaceDeletionAvailable(database);
-    const result = await database
-      .prepare(deletionAvailable?"SELECT s.id,s.name,s.member_name,s.description,s.accent,s.preferred_locale,s.created_at,d.deleted_at FROM research_spaces s LEFT JOIN research_space_deletions d ON d.space_id=s.id WHERE s.owner_user_id=? ORDER BY s.created_at ASC":"SELECT id, name, member_name, description, accent, preferred_locale, created_at FROM research_spaces WHERE owner_user_id = ? ORDER BY created_at ASC")
-      .bind(user.userId)
-      .all<SpaceRow>();
+    const changed=await changedDraft(request,user.userId);
+    if (changed) return changed;
+    const {result,deletionAvailable}=await readSpaces(getDatabase(),user.userId);
 
-    const credential = resolveModelProfile(request);
-    const modelConfigured = credential.source !== null;
-    const activeModel = credential.provider === "deepseek" && !credential.baseUrl && credential.model === "deepseek-flash"
-      ? (modelConfigured ? "deepseek-flash" : null)
-      : (modelConfigured ? credential.model : null);
-    return Response.json({
-      spaces: result.results.filter(row=>!row.deleted_at).map(toSpace),
-      deletedSpaces:result.results.filter(row=>row.deleted_at).map(toSpace),deletionAvailable,
-      user: {displayName:user.displayName},
-      modelConfigured,
-      modelConnectionState: modelConfigured ? "checking" : "unconfigured",
-      provider: modelConfigured ? credential.provider : null,
-      model: activeModel,
-      independentVerification: modelConfigured ? credential.independentVerification : false,
-      modelCredentialSource: credential.source,
-    },{headers:{'Cache-Control':'private, no-store'}});
+    // The welcome page may overlap this check with a late startup script.
+    // Another tab can create a space after initialization. Return no names
+    // or model settings until the application requests its full directory.
+    if (request.headers.get('X-Pi-Empty-Only')==='1' &&
+        (!request.headers.has('X-Pi-Draft-Check') || result.results.length)) {
+      return new Response(null,{status:204,headers:{'Cache-Control':'private, no-store'}});
+    }
+    const list=spaceListFor(request,result.results,deletionAvailable,user.displayName);
+    return Response.json(list,{headers:{'Cache-Control':'private, no-store'}});
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unable to load research spaces";
-    return Response.json({ error: message }, { status: 500 });
+    return workspaceUnavailable("spaces",error);
   }
 }
 
@@ -76,6 +62,11 @@ async function changeSpace(request:Request,remove:boolean){
  if(!space)return Response.json({error:'Space not found'},{status:404});
  if(remove&&body.confirmName!==space.name)return Response.json({error:'Space name changed; check before deleting'},{status:409});
  const previousDeletion=await db.prepare('SELECT deleted_at FROM research_space_deletions WHERE space_id=?').bind(space.id).first<{deleted_at:string}>();
+ if(remove&&body.action==='purge'){
+   if(!previousDeletion)return Response.json({error:'Move the space to Deleted first'},{status:409});
+   const purged=await purgeDeletedSpace(db,space.id,user.userId,space.name);
+   return Response.json({purged},{status:purged?200:409,headers:{'Cache-Control':'private, no-store'}});
+ }
  if(remove&&previousDeletion)return Response.json({space:toSpace({...space,deleted_at:previousDeletion.deleted_at}),deleted:true},{headers:{'Cache-Control':'private, no-store'}});
  if(remove){
   await db.batch([
@@ -96,6 +87,8 @@ export async function POST(request: Request) {
   if (!user) return Response.json({ error: "Anonymous workspace is not initialized" }, { status: 401 });
 
   try {
+    const changed=await changedDraft(request,user.userId);
+    if (changed) return changed;
     const payload = await request.json() as {
       name?: string;
       memberName?: string;
@@ -119,9 +112,12 @@ export async function POST(request: Request) {
     const accents = ["blue", "umber", "sage", "plum"];
     const accent = accents[Math.floor(Math.random() * accents.length)];
     const createSql = "INSERT INTO research_spaces (id, owner_user_id, name, member_name, description, accent, preferred_locale) VALUES (?, ?, ?, ?, ?, ?, ?)";
-    await database.prepare(quantum ? createSql + " ON CONFLICT(owner_user_id,name) DO NOTHING" : createSql)
-      .bind(id, user.userId, name, memberName, description, accent, payload.preferredLocale === "en" ? "en" : "zh")
-      .run();
+    await database.batch([
+      database.prepare(quantum ? createSql + " ON CONFLICT(owner_user_id,name) DO NOTHING" : createSql)
+        .bind(id, user.userId, name, memberName, description, accent, payload.preferredLocale === "en" ? "en" : "zh"),
+      database.prepare("INSERT INTO monitor_runs(id,space_id,auto_search_enabled) SELECT ?,id,0 FROM research_spaces WHERE id=? AND owner_user_id=?")
+        .bind(crypto.randomUUID(),id,user.userId),
+    ]);
 
     const readSql = "SELECT id, name, member_name, description, accent, preferred_locale, created_at FROM research_spaces WHERE owner_user_id = ?";
     const row = await database.prepare(readSql + (quantum ? " AND name = ?" : " AND id = ?"))

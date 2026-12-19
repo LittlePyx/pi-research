@@ -1,6 +1,8 @@
 export type WorkspaceSession = {
   mode: 'browser' | 'account' | 'locked';
   signedIn: boolean;
+  signedOut?: boolean;
+  draftCheck?: string;
   accountLabel: string | null;
   linked: boolean;
   differentWorkspace: boolean;
@@ -12,7 +14,11 @@ export type WorkspaceSession = {
 export function cookieValue(request: Request, name: string) {
   return (request.headers.get('cookie') || '').split(';').map(s => s.trim()).find(s => s.startsWith(name + '='))?.slice(name.length + 1) || '';
 }
+export function workspaceSignedOut(request: Request) {
+  return cookieValue(request,'pi_workspace_signed_out') === '1';
+}
 export function anonymousWorkspaceId(request: Request) {
+  if (workspaceSignedOut(request)) return null;
   const id = cookieValue(request, 'pi_anonymous_workspace');
   return /^[a-zA-Z0-9-]{20,64}$/.test(id) ? id : null;
 }

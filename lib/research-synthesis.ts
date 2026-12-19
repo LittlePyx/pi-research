@@ -2,14 +2,33 @@ import { scopedSynthesisGap } from "./research-gap-scope.mjs";
 
 export type ResearchSynthesisKind = "consensus" | "disagreement" | "qualification" | "method_lineage" | "evidence_gap";
 
-/** The reviewer must cover every field; a single unsupported finding blocks publication. */
+type SynthesisReviewCheck = { id: string; verdict: "supported" | "unsupported"; reason: string };
+
+export function synthesisReviewIds(statementCount: number) {
+  return ["question", "overview", "changeSummary", "nextSearchQuery", ...Array.from({ length: statementCount }, (_, i) => `statement:${i}`)];
+}
+
+/** A usable audit uniquely covers every field and agrees with its own overall verdict. */
+export function readSynthesisReview(raw: unknown, statementCount: number) {
+  const review = raw as { verdict?: unknown; checks?: unknown } | null;
+  const expected = new Set(synthesisReviewIds(statementCount));
+  if (!Array.isArray(review?.checks) || review.checks.length !== expected.size) return null;
+  const rejected: SynthesisReviewCheck[] = [];
+  for (const check of review.checks as Array<Partial<SynthesisReviewCheck> | null>) {
+    if (!check || typeof check.id !== "string" || !expected.delete(check.id)) return null;
+    if (check.verdict === "unsupported") {
+      rejected.push({ id: check.id, verdict: check.verdict, reason: typeof check.reason === "string" ? check.reason.slice(0, 280) : "" });
+    } else if (check.verdict !== "supported") return null;
+  }
+  if (review.verdict !== (rejected.length ? "unsupported" : "supported")) return null;
+  return { rejected };
+}
+
 export function validateSynthesisReview(raw: unknown, statementCount: number) {
-  const review = raw as { verdict?: string; checks?: Array<{ id?: string; verdict?: string }> } | null;
-  const expected = ["question", "overview", "changeSummary", "nextSearchQuery", ...Array.from({ length: statementCount }, (_, i) => `statement:${i}`)];
-  if (review?.verdict !== "supported" || !Array.isArray(review.checks) || review.checks.length !== expected.length
-    || new Set(review.checks.map(c => c.id)).size !== expected.length
-    || expected.some(id => !review.checks!.some(c => c.id === id && c.verdict === "supported"))) {
-    throw new Error("Synthesis did not pass independent evidence review");
+  const review = readSynthesisReview(raw, statementCount);
+  if (!review) throw new Error("Source review returned an incomplete result");
+  if (review.rejected.length) {
+    throw new Error("Synthesis did not pass independent evidence review: " + review.rejected.map(check => check.id).join(", "));
   }
 }
 
@@ -41,6 +60,42 @@ export type SanitizedResearchSynthesisStatement = {
   sourcePaperIds: string[];
 };
 
+type SynthesisDraft = {
+  questionZh: string; questionEn: string; overviewZh: string; overviewEn: string;
+  changeSummaryZh: string; changeSummaryEn: string; nextSearchQuery: string;
+  statements: SanitizedResearchSynthesisStatement[];
+};
+
+/** Keep only text individually approved in this exact draft's complete bilingual audit. */
+export function publishableSynthesis(draft: SynthesisDraft, rawReview: unknown): SynthesisDraft {
+  const review = readSynthesisReview(rawReview, draft.statements.length);
+  if (!review) throw new Error("Source review returned an incomplete result");
+  const blocked = new Set(review.rejected.map(item => item.id));
+  const statements = draft.statements.filter((_, i) => !blocked.has(`statement:${i}`));
+  const lead = statements.find(statement => statement.kind !== "evidence_gap");
+  if (statements.length < 2 || new Set(statements.flatMap(s => s.sourcePaperIds)).size < 2 || !lead) {
+    if (review.rejected.length) {
+      const issues = review.rejected.map(item => item.id).join(", ");
+      const detail = review.rejected.find(item => item.reason.trim());
+      const note = detail ? "\n" + detail.id + " — " + detail.reason.replace(/\s+/g," ").trim() : "";
+      throw new Error("Synthesis did not pass independent evidence review: " + issues + note);
+    }
+    throw new Error("Pi did not produce enough traceable cross-paper statements");
+  }
+  if (!blocked.size) return draft;
+  const narrowed = statements.length !== draft.statements.length;
+  const replaceOverview = narrowed || blocked.has("overview");
+  // Dropping a finding invalidates dependent prose and discovery instructions.
+  // Reuse a reviewed sentence verbatim, without introducing a new summary claim.
+  return { ...draft, statements, questionZh:"", questionEn:"",
+    overviewZh:replaceOverview ? lead.textZh : draft.overviewZh,
+    overviewEn:replaceOverview ? lead.textEn : draft.overviewEn,
+    changeSummaryZh:narrowed || replaceOverview || blocked.has("changeSummary") ? "" : draft.changeSummaryZh,
+    changeSummaryEn:narrowed || replaceOverview || blocked.has("changeSummary") ? "" : draft.changeSummaryEn,
+    nextSearchQuery:narrowed || blocked.has("nextSearchQuery") ? "" : draft.nextSearchQuery,
+  };
+}
+
 const KINDS = new Set<ResearchSynthesisKind>(["consensus", "disagreement", "qualification", "method_lineage", "evidence_gap"]);
 
 function clean(value: unknown, limit: number) {
@@ -68,11 +123,14 @@ export function sanitizeResearchSynthesisStatements(
   for (const draft of drafts.slice(0, 10)) {
     const kind = clean(draft.kind, 40) as ResearchSynthesisKind;
     if (!KINDS.has(kind)) continue;
-    const sourceClaimIds = Array.from(new Set(Array.isArray(draft.sourceClaimIds)
-      ? draft.sourceClaimIds.map((id) => clean(id, 120)).filter((id) => claimSources.has(id))
-      : [])).slice(0, 8);
+    // Subsetting an invalid citation list can change what a finding asserts.
+    // Discard the affected finding before independent review.
+    if (!Array.isArray(draft.sourceClaimIds) || !draft.sourceClaimIds.length || !draft.sourceClaimIds.every(
+      id => typeof id === "string" && id.trim() && claimSources.has(id) && claimSources.get(id)?.evidenceLevel !== "metadata",
+    )) continue;
+    const sourceClaimIds = Array.from(new Set<string>(draft.sourceClaimIds));
+    if (sourceClaimIds.length > 8) continue;
     const sourcePaperIds = Array.from(new Set(sourceClaimIds.map((id) => claimSources.get(id)!.paperId)));
-    if (!sourceClaimIds.length) continue;
     if ((kind === "consensus" || kind === "disagreement" || kind === "method_lineage") && sourcePaperIds.length < 2) continue;
     const titleZh = clean(draft.titleZh, 120);
     const titleEn = clean(draft.titleEn, 180);

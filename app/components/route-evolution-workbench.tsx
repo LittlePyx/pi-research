@@ -1,8 +1,9 @@
 "use client";
 
+import "./route-scope-review.css";
 import {MathText} from "./math-text";
 import type { ResearchTrack } from "../../lib/research-map";
-import { InterfaceIcon } from "./interface-icon";
+import { routeScopeRevisionPrefix } from "../../lib/research-route-evolution";
 
 type Locale = "zh" | "en";
 
@@ -12,11 +13,15 @@ export function RouteEvolutionWorkbench({
   action,
   onPropose,
   onDecision,
+  onPaper,
+  notice,
   formatNotificationTime,
 }: {
   track: ResearchTrack;
   locale: Locale;
   action: string | null;
+  notice?: {message:string; error?:boolean};
+  onPaper?: (id:string)=>void;
   onPropose: () => void;
   onDecision: (revisionId: string, decision: "confirm" | "dismiss") => void;
   formatNotificationTime: (value: string, locale: Locale) => string;
@@ -37,21 +42,68 @@ export function RouteEvolutionWorkbench({
       : revision.status === "superseded"
         ? (locale === "zh" ? "历史版本" : "Historical version")
         : (locale === "zh" ? "待确认" : "Awaiting confirmation");
-  return <section className="v2-route-evolution">
-    <header><div><p className="v2-kicker">{locale === "zh" ? "路线版本" : "ROUTE REVISION"}</p><h2>{locale === "zh" ? "更新提案" : "Revision proposal"}</h2><p>{locale === "zh" ? "仅使用已确认、已核对的论文；论文证据与 Pi 综合分开显示。" : "Uses confirmed, independently checked papers only; paper evidence and Pi synthesis remain separate."}</p></div><button type="button" onClick={onPropose} disabled={busy || track.confirmedEvidenceCount < 1}>{action === `evolution-propose:${track.id}` ? (locale === "zh" ? "正在形成提案…" : "Drafting proposal…") : proposed ? (locale === "zh" ? "依据变化后重新生成" : "Regenerate after evidence changes") : (locale === "zh" ? "根据当前证据形成提案" : "Propose from current evidence")}</button></header>
-    {proposed ? <article className="v2-route-evolution-proposal">
-      <div className="v2-route-evolution-status"><span>v{proposed.version}</span><strong>{locale === "zh" ? "待你确认" : "Awaiting your confirmation"}</strong><small>{proposed.confidence}% {locale === "zh" ? "提案置信度" : "proposal confidence"}</small></div>
-      <div className="v2-route-evolution-diff">
-        <section><small>{locale === "zh" ? "当前正式路线" : "CURRENT FORMAL ROUTE"}</small><h3>{locale === "zh" ? proposed.previousTitleZh : proposed.previousTitleEn}</h3><p>{locale === "zh" ? proposed.previousSummaryZh : proposed.previousSummaryEn}</p><div>{proposed.previousSearchQueries.map((query) => <code key={query}>{query}</code>)}</div></section>
-        <i>→</i>
-        <section className="next"><small>{locale === "zh" ? "提议的新版本" : "PROPOSED NEXT VERSION"}</small><h3><MathText inline>{locale === "zh" ? proposed.titleZh : proposed.titleEn}</MathText></h3><p><MathText>{locale === "zh" ? proposed.summaryZh : proposed.summaryEn}</MathText></p><div>{proposed.searchQueries.map((query) => <code key={query}>{query}</code>)}</div></section>
+  const zh = locale === "zh";
+  const legacy = Boolean(proposed && !proposed.inputRevision?.startsWith(routeScopeRevisionPrefix));
+  const draftTitle = proposed && (zh ? proposed.titleZh : proposed.titleEn);
+  return <section className="v2-route-evolution pi-scope-review">
+    <div className="pi-scope-heading">
+      <h2>{zh ? "路线调整建议" : "Route suggestions"}</h2>
+      <button type="button" className="pi-scope-check" onClick={onPropose} disabled={busy || track.confirmedEvidenceCount < 1}>
+        {action === `evolution-propose:${track.id}` ? (zh ? "正在评估…" : "Reviewing…")
+          : legacy ? (zh ? "重新评估范围" : "Reassess scope") : (zh ? "评估当前范围" : "Review scope")}
+      </button>
+    </div>
+    {notice && <p className={notice.error ? "pi-route-inline-notice" : "pi-route-inline-status"} role={notice.error ? "alert" : "status"}>{notice.message}</p>}
+    {proposed && legacy ? <article className="pi-scope-draft">
+      <div className="pi-scope-lead">
+        <span className="pi-scope-meta">{zh ? "当前路线" : "Current direction"}</span>
+        <h3><MathText inline>{zh ? track.titleZh : track.titleEn}</MathText></h3>
+        <p>{zh ? "旧建议需要重新评估。你可以继续沿当前方向阅读。" : "The earlier suggestion needs reassessment. You can continue reading in this direction."}</p>
       </div>
-      <div className="v2-route-evolution-reason"><small>{locale === "zh" ? "为什么建议变化" : "WHY THIS CHANGE IS PROPOSED"}</small><p><MathText>{locale === "zh" ? proposed.rationaleZh : proposed.rationaleEn}</MathText></p></div>
-      <div className="v2-route-evolution-sources"><section><header><strong>{locale === "zh" ? "已确认论文证据" : "Confirmed paper evidence"}</strong><span>{proposed.sourcePapers.length}</span></header>{proposed.sourcePapers.map((paper) => <div key={paper.paperId}><InterfaceIcon name="check" /><span><strong><MathText inline>{paper.title}</MathText></strong><small>{[paper.authors, paper.venue, paper.publishedAt?.slice(0, 4)].filter(Boolean).join(" · ")}</small></span></div>)}</section><section className="pi-synthesis"><header><strong>{locale === "zh" ? "Pi 跨论文综合（推断）" : "Pi cross-paper synthesis (inferred)"}</strong><span>{proposed.sourceStatements.length}</span></header>{proposed.sourceStatements.map((statement) => <div key={statement.statementId}><InterfaceIcon name="synthesis" /><span><strong><MathText inline>{locale === "zh" ? statement.titleZh : statement.titleEn}</MathText></strong><small><MathText inline>{locale === "zh" ? statement.textZh : statement.textEn}</MathText></small></span></div>)}{!proposed.sourceStatements.length && <p>{locale === "zh" ? "本提案只使用论文证据，没有引用额外综合结论。" : "This proposal relies on paper evidence without additional synthesis statements."}</p>}</section></div>
-      <footer><p>{locale === "zh" ? "确认后才会替换正式路线描述和下一轮检索词；驳回不会删除证据或历史。" : "Only confirmation replaces the formal route definition and future queries. Dismissal removes no evidence or history."}</p><div><button type="button" className="secondary" onClick={() => onDecision(proposed.id, "dismiss")} disabled={busy}>{action === `evolution-dismiss:${proposed.id}` ? "…" : (locale === "zh" ? "驳回并保留记录" : "Dismiss and retain")}</button><button type="button" onClick={() => onDecision(proposed.id, "confirm")} disabled={busy}>{action === `evolution-confirm:${proposed.id}` ? "…" : (locale === "zh" ? "确认更新正式路线" : "Confirm formal route update")}</button></div></footer>
-    </article> : <div className="v2-route-evolution-empty"><InterfaceIcon name="route" className="pi-state-mark" /><div><strong>{track.confirmedEvidenceCount > 0 ? (locale === "zh" ? "正式证据已有变化时，可以形成下一版路线提案" : "A new route proposal can be formed when formal evidence changes") : (locale === "zh" ? "还没有足够的正式证据" : "Not enough formal evidence yet")}</strong><p>{track.confirmedEvidenceCount > 0 ? (locale === "zh" ? "提案生成后仍需你确认，不会自动改写路线。" : "The proposal still requires your confirmation and never rewrites the route automatically.") : (locale === "zh" ? "通过质量评审与证据核验的论文，核对为直接相关后可自动收录。你也可以手动选用。" : "Papers that pass quality and evidence checks can be added automatically after direct relevance is confirmed. You can also select papers yourself.")}</p></div></div>}
-    {effectiveness && <section className={`v2-route-effectiveness ${effectiveness.verdict}`}>
-      <header><div><small>{locale === "zh" ? `v${effectiveness.version} · 正式版本成效` : `v${effectiveness.version} · FORMAL VERSION OUTCOME`}</small><strong>{effectiveness.verdict === "retain" ? (locale === "zh" ? "建议保留当前版本" : "Retain the current version") : effectiveness.verdict === "reconsider" ? (locale === "zh" ? "建议人工考虑上一版本" : "Consider the prior version") : (locale === "zh" ? "继续观察，不下结论" : "Keep observing")}</strong></div><span>{effectiveness.confidence}% {locale === "zh" ? "判断置信度" : "decision confidence"}</span></header>
+      <div className="pi-scope-details"><details>
+        <summary>{zh ? "查看旧建议" : "View earlier suggestion"} · v{proposed.version}</summary>
+        <h4><MathText inline>{draftTitle}</MathText></h4>
+        <p><MathText>{zh ? proposed.summaryZh : proposed.summaryEn}</MathText></p>
+        <p><MathText>{zh ? proposed.rationaleZh : proposed.rationaleEn}</MathText></p>
+      </details></div>
+      <div className="pi-scope-actions"><button type="button" className="pi-scope-secondary" onClick={()=>onDecision(proposed.id,"dismiss")} disabled={busy}>{zh ? "保持现状" : "Keep current route"}</button></div>
+    </article> : proposed ? <article className="pi-scope-draft">
+      <div className="pi-scope-lead">
+        <span className="pi-scope-meta">{zh ? "待你确认" : "Awaiting your decision"} · v{proposed.version}</span>
+        <h3><MathText inline>{draftTitle}</MathText></h3>
+        <p><MathText>{zh ? proposed.summaryZh : proposed.summaryEn}</MathText></p>
+      </div>
+      <div className="pi-scope-current">
+        <span>{zh ? "当前路线" : "Current route"}</span>
+        <strong><MathText inline>{zh ? proposed.previousTitleZh : proposed.previousTitleEn}</MathText></strong>
+      </div>
+      <section className="pi-scope-reason"><h4>{zh ? "调整理由" : "Reason for the change"}</h4>
+        <p><MathText>{zh ? proposed.rationaleZh : proposed.rationaleEn}</MathText></p></section>
+      <div className="pi-scope-actions">
+        <button type="button" className="pi-scope-secondary" onClick={()=>onDecision(proposed.id,"dismiss")} disabled={busy}>{zh ? "保持现状" : "Keep current route"}</button>
+        <button className="pi-scope-primary" type="button" onClick={()=>onDecision(proposed.id,"confirm")} disabled={busy}>{zh ? "采用这项调整" : "Apply suggestion"}</button>
+      </div>
+      <div className="pi-scope-details">
+        <details><summary>{zh ? "已确认论文证据" : "Confirmed paper evidence"} <small>{proposed.sourcePapers.length}</small></summary>
+          <ul>{proposed.sourcePapers.map(paper=><li key={paper.paperId}>
+            {onPaper ? <button type="button" className="pi-scope-paper" onClick={()=>onPaper(paper.paperId)}><MathText inline>{paper.title}</MathText></button> :
+              <strong><MathText inline>{paper.title}</MathText></strong>}
+            <span>{[paper.venue,paper.publishedAt?.slice(0,4),paper.authors].filter(Boolean).join(" · ")}</span></li>)}</ul>
+        </details>
+        {proposed.sourceStatements.length>0 && <details><summary>{zh ? "Pi 跨论文综合（推断）" : "Pi cross-paper synthesis (inferred)"} <small>{proposed.sourceStatements.length}</small></summary>
+          <ul>{proposed.sourceStatements.map(item=><li key={item.statementId}><strong><MathText inline>{zh ? item.titleZh : item.titleEn}</MathText></strong>
+            <p><MathText>{zh ? item.textZh : item.textEn}</MathText></p></li>)}</ul></details>}
+        <details><summary>{zh ? "对照原说明与检索词" : "Compare scope and searches"}</summary>
+          <h4>{zh ? "原路线说明" : "Previous scope"}</h4><p><MathText>{zh ? proposed.previousSummaryZh : proposed.previousSummaryEn}</MathText></p>
+          {[[zh?"当前检索词":"Current searches",proposed.previousSearchQueries],[zh?"建议检索词":"Proposed searches",proposed.searchQueries]].map(([label,queries])=>
+            Array.isArray(queries) && queries.length>0 && <section key={String(label)}><h4>{label}</h4><ul>{queries.map(query=><li key={query}>{query}</li>)}</ul></section>)}
+        </details>
+      </div>
+    </article> : <div className="pi-scope-empty"><strong>{track.confirmedEvidenceCount ? (zh ? "当前没有待采用的建议" : "No pending suggestion") :
+        (zh ? "还没有足够的正式证据" : "More verified evidence is needed")}</strong>
+      <p>{zh ? "如果经常收到偏题论文，或漏掉想跟踪的一类工作，可以评估路线范围。" : "Review the scope if unrelated papers keep appearing or a relevant area is missing."}</p></div>}
+    {effectiveness && <details className="pi-scope-outcomes"><summary>{zh ? "采用后的效果" : "Results after adoption"}</summary><section className={`v2-route-effectiveness ${effectiveness.verdict}`}>
+      <header><div><small>{locale === "zh" ? `v${effectiveness.version} · 正式版本成效` : `v${effectiveness.version} · FORMAL VERSION OUTCOME`}</small><strong>{effectiveness.verdict === "retain" ? (locale === "zh" ? "建议保留当前版本" : "Retain the current version") : effectiveness.verdict === "reconsider" ? (locale === "zh" ? "建议人工考虑上一版本" : "Consider the prior version") : (locale === "zh" ? "继续观察，不下结论" : "Keep observing")}</strong></div></header>
       <div className="v2-route-effectiveness-window"><span>{locale === "zh" ? "观察窗口" : "Observation window"}</span><time>{formatNotificationTime(effectiveness.windowStartedAt, locale)}</time><i>→</i><time>{effectiveness.windowEndedAt ? formatNotificationTime(effectiveness.windowEndedAt, locale) : (locale === "zh" ? "现在" : "now")}</time></div>
       <dl>
         <div><dt>{locale === "zh" ? "路线候选" : "Candidates"}</dt><dd>{effectiveness.candidateCount}</dd><small>{locale === "zh" ? "按首次发现归属版本" : "attributed at first discovery"}</small></div>
@@ -71,7 +123,7 @@ export function RouteEvolutionWorkbench({
       </section>}
       {effectiveness.sourceFailureCount > 0 && <aside><b>!</b><p>{locale === "zh" ? `窗口内记录到 ${effectiveness.sourceFailureCount} 次路线来源降级；Pi 不会把低产出误判成路线质量下降。` : `${effectiveness.sourceFailureCount} route-source degradations occurred in this window. Pi will not mistake low yield for lower route quality.`}</p></aside>}
       <footer><p><MathText>{locale === "zh" ? effectiveness.summaryZh : effectiveness.summaryEn}</MathText></p><small>{locale === "zh" ? "建议只依据真实候选、质量审计、反馈、阅读和正式证据；不会自动回退，也不会降低质量门槛。" : "The recommendation uses real candidates, quality audits, feedback, reading and formal evidence only. It never rolls back automatically or lowers the quality gate."}</small></footer>
-    </section>}
+    </section></details>}
     {history.length > 0 && <details className="v2-route-evolution-history"><summary><span><strong>{locale === "zh" ? "路线版本历史" : "Route version history"}</strong><small>{locale === "zh" ? "所有确认、驳回和旧版本均保留" : "Confirmed, dismissed, and prior versions are retained"}</small></span><b>{history.length}</b></summary><div>{history.map((revision) => <article className={`${revision.status} ${revision.model === "system-baseline" ? "baseline" : ""}`} key={revision.id}><header><span>v{revision.version}</span><strong>{statusLabel(revision)}</strong><time>{formatNotificationTime(revision.decidedAt || revision.updatedAt, locale)}</time></header><h3><MathText inline>{locale === "zh" ? revision.titleZh : revision.titleEn}</MathText></h3><p><MathText>{locale === "zh" ? revision.rationaleZh : revision.rationaleEn}</MathText></p><small>{revision.model === "system-baseline" ? (locale === "zh" ? "原样快照 · 未改写路线" : "Exact snapshot · route unchanged") : <>{revision.sourcePaperIds.length} {locale === "zh" ? "篇论文证据" : "paper sources"} · {revision.sourceStatementIds.length} {locale === "zh" ? "条 Pi 综合" : "Pi synthesis statements"}{revision.effectiveness ? ` · ${revision.effectiveness.recommendedCount} ${locale === "zh" ? "篇正式推荐" : "recommended"}` : ""}</>}</small></article>)}</div></details>}
   </section>;
 }

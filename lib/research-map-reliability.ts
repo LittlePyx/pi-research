@@ -212,7 +212,7 @@ export function scheduledResearchRouteRetrySql(unboundedRetries = false) {
     )
   )
   AND space.owner_user_id LIKE 'anonymous:%'
-  AND run.automation_paused_at IS NULL
+  AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
   AND run.last_user_activity_at IS NOT NULL
   AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
  ORDER BY recovery_from_shared_queue ASC, datetime(run.last_user_activity_at) DESC,

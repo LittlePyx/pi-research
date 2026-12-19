@@ -1,4 +1,4 @@
-import { groundedRouteRole, type RoleEvidence } from "./route-role-evidence.ts";
+import { groundedRouteRole, routeClaimsConflict, type RoleEvidence } from "./route-role-evidence.ts";
 export const RESEARCH_ROUTE_PRECISION_GATE_VERSION = "semantic-role-v2";
 export const RESEARCH_ROUTE_PRECISION_AUTO_DEACTIVATE_CONFIDENCE = 90;
 
@@ -47,8 +47,10 @@ export function sanitizeResearchRoutePrecisionJudgments(
     const reasonEn = cleanText(record.reasonEn, 700);
     if (!allowedIdentities.has(identity) || !["direct", "borderline", "off_topic"].includes(verdict)
       || !reasonZh || !reasonEn || judgments.has(identity)) continue;
+    const source = sources?.get(identity) || "";
+    const role = sources ? groundedRouteRole(record.roleEvidence, source) : undefined;
     judgments.set(identity, {
-      roleEvidence: sources ? groundedRouteRole(record.roleEvidence, sources.get(identity) || "") : undefined,
+      roleEvidence: role && routeClaimsConflict(source, role.quote, reasonZh, reasonEn) ? null : role,
       directionKey,
       canonicalId,
       verdict,
@@ -61,6 +63,24 @@ export function sanitizeResearchRoutePrecisionJudgments(
     });
   }
   return Array.from(judgments.values());
+}
+
+// Initial selections and later reassessments must store the same verdict.
+// Borderline background material is useful without becoming a direct match.
+export function routePrecisionAuditStatement(
+  database: D1Database, spaceId: string, trackId: string, paperId: string,
+  judgment: ResearchRoutePrecisionJudgment, model: string,
+) {
+  return database.prepare(
+    `INSERT INTO research_track_paper_precision_audits
+     (id, space_id, track_id, track_paper_id, gate_version, verdict, confidence, reason_zh, reason_en, evidence_json, model, status)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'shadow'
+     WHERE EXISTS (SELECT 1 FROM research_track_papers
+                   WHERE id=? AND space_id=? AND track_id=? AND canonical_id=?)`,
+  ).bind(crypto.randomUUID(), spaceId, trackId, paperId, RESEARCH_ROUTE_PRECISION_GATE_VERSION,
+    judgment.verdict, judgment.confidence, judgment.reasonZh, judgment.reasonEn,
+    JSON.stringify({terms:judgment.evidenceTerms,roleEvidence:judgment.roleEvidence}), model,
+    paperId, spaceId, trackId, judgment.canonicalId);
 }
 
 export function routePrecisionJudgmentIdentity(judgment: Pick<ResearchRoutePrecisionJudgment, "directionKey" | "canonicalId">) {

@@ -20,6 +20,22 @@ test('full-library search and exports find oldest notes beyond display limits an
   for(const q of ['Oldest Lossy','oldest author','10.fixture/0','Unique dispersion']){
    const result=await search('q='+encodeURIComponent(q));assert.deepEqual(result.papers.map(p=>p.id),['p0000']);assert.equal(result.papers[0].readingNote,'Unique dispersion note');assert.equal(result.total,1);
   }
+  await sql([insert('research_network_candidates',{id:'arxiv-alias',space_id:'s',canonical_id:'arxiv:2310.01234',doi:'10.fixture/0',title:'Earlier compression manuscript',url:'https://arxiv.org/abs/2310.01234'})]);
+  for(const query of ['https://arxiv.org/pdf/2310.01234v2.pdf','Earlier compression manuscript','https://doi.org/10.fixture/0']){
+   const result=await search('purpose=graph-origin&q='+encodeURIComponent(query));assert.deepEqual(result.papers.map(p=>p.id),['p0000']);
+  }
+  assert.equal((await call('/api/library/search?spaceId=other&purpose=graph-origin&q=oldest')).status,404);
+  for(const fields of [{spaceId:'s',q:'Sequence',sort:'newest',offset:'60'},
+      {spaceId:'s',purpose:'graph-origin',q:'Earlier compression manuscript'}]){
+   const body={action:'lookup',fields};
+   const response=await call('/api/library/search?lookup=1',body);
+   assert.equal(response.status,200);
+   assert.match(response.headers.get('Cache-Control'),/no-store/);
+   const expected=await search(new URLSearchParams(fields).toString());
+   assert.deepEqual((await response.json()).papers.map(p=>p.id),expected.papers.map(p=>p.id));
+   assert.equal((await call('/api/library/search?lookup=1',{...body,fields:{...fields,spaceId:'other'}})).status,404);
+   assert.equal((await call('/api/library/search?lookup=1',{...body,fields:{...fields,q:1}})).status,400);
+  }
   const image=Buffer.from('RIFF\x04\x00\x00\x00WEBP','binary');
   await sql([{sql:`INSERT INTO paper_thumbnails(paper_key,state,metadata_json,image)
     VALUES(?,'ready',?,X'${image.toString('hex')}')`,values:['doi:10.fixture/0',JSON.stringify({label:'1',sourceUrl:'https://example.test/figure1',version:'published'})]}]);
@@ -43,11 +59,72 @@ test('full-library search and exports find oldest notes beyond display limits an
   await sql([insert('research_tracks',{id:'route',space_id:'s',title_zh:'路线',title_en:'Route'}),insert('research_track_papers',{id:'route-p0000',space_id:'s',track_id:'route',canonical_id:'fixture:p0000',title:'Oldest Lossy Compression',role:'background',summary_zh:'',summary_en:'',rationale_zh:'',rationale_en:''})]);
   const resolvedResponse=await call('/api/monitor?spaceId=s&paperId=route-p0000');assert.equal(resolvedResponse.status,200);
   const resolved=(await resolvedResponse.json()).monitor;assert.equal(resolved.resolvedPaperId,'p0000');assert.ok(resolved.historyPapers.some(p=>p.id==='p0000'),'route aliases must resolve papers outside the display cap');
+  const focused=await call('/api/monitor?spaceId=s&paperId=route-p0000&view=paper');
+  assert.equal(focused.status,200);
+  assert.equal(focused.headers.get('cache-control'),'private, no-store');
+  const text=await focused.text();
+  const reader=JSON.parse(text).monitor;
+  assert.equal(reader.resolvedPaperId,'p0000');
+  assert.deepEqual(reader.historyPapers,[resolved.historyPapers.find(p=>p.id==='p0000')]);
+  assert.ok(text.length*100<JSON.stringify(resolved).length,'one paper must not carry the rest of a large library');
+  for(const path of ['spaceId=other&paperId=route-p0000','spaceId=s&paperId=foreign','spaceId=s&paperId=missing']){
+    const denied=await call('/api/monitor?view=paper&'+path);
+    assert.equal(denied.status,404);assert.ok(!(await denied.text()).includes('Unique dispersion note'));
+  }
   assert.equal((await call('/api/monitor?spaceId=other&paperId=route-p0000')).status,404);assert.equal((await call('/api/monitor?spaceId=s&paperId=foreign')).status,404);assert.equal((await call('/api/monitor?spaceId=s&paperId=missing')).status,404);
   assert.equal((await search("q="+encodeURIComponent("%' OR 1=1 --"))).total,0,'query is literal, not SQL');
   assert.equal((await call('/api/library/search?spaceId=other')).status,404);assert.equal((await call('/api/library/search?spaceId=s&offset=-1')).status,400);
+  // The publisher's online date wins over both the submission date and ingestion order.
+  await sql([
+   {sql:"UPDATE monitored_papers SET published_at='2026-12-08' WHERE id='p0001'"},
+   {sql:"UPDATE monitored_papers SET published_at='2026-11-13' WHERE id='p0002'"},
+   insert('paper_publication_versions',{paper_id:'p0002',space_id:'s',journal_doi:'10.1234/published',
+    journal_venue:'New Journal',journal_url:'https://doi.org/10.1234/published',
+    journal_published_online:'2026-12-09',preprint_url:'https://arxiv.org/abs/2611.12345',preprint_published_at:'2026-11-13'}),
+  ]);
+  const chronological=(await search('sort=published')).papers;
+  assert.equal(chronological[0].id,'p0002');
+  assert.equal(chronological[0].publishedAt,'2026-12-09');
+  assert.equal(chronological[0].preprintUrl,'https://arxiv.org/abs/2611.12345');
+  assert.equal(chronological[0].doi,'10.1234/published');
+  assert.equal(chronological[0].venue,'New Journal');
+  assert.equal(chronological[0].url,'https://doi.org/10.1234/published');
+  for(const q of ['https://doi.org/10.1234%2Fpublished','https://arxiv.org/pdf/2611.12345v2.pdf','arXiv:2611.12345','New Journal']){
+    assert.deepEqual((await search('q='+encodeURIComponent(q))).papers.map(p=>p.id),['p0002']);
+  }
+  assert.equal(chronological[1].id,'p0001');
   await sql([insert('paper_insights',{space_id:'s',paper_id:'p0001',llm_recommended:1,analysis_source:'deepseek',quality_score:90}),insert('paper_insights',{space_id:'s',paper_id:'p0002',analysis_source:'deepseek_rejected',screening_reason:'Abstract evidence unavailable after bounded enrichment'}),insert('paper_insights',{space_id:'s',paper_id:'p0003',analysis_source:'deepseek_verification_pending'})]);
+  const pending=await search('stage=evaluated');
+  assert.equal(pending.papers.find(p=>p.id==='p0001')?.publicationStatus,'unverified');
+  assert.deepEqual((await search('q=Sequence&filter=inbox')).papers.map(p=>p.id),['p0003']);
+  await sql([{sql:"UPDATE paper_insights SET verification_status='verified' WHERE paper_id='p0001'"}]);
   assert.deepEqual((await search('stage=evaluated')).papers.map(p=>p.id),['p0001','p0003']);
+  assert.equal((await search('q=Sequence&filter=inbox')).total,2);
+  const priorReview={summary_zh:'旧结论测试词',summary_en:'former review keyword',why_read_zh:'旧理由测试词',why_read_en:'former rationale keyword'};
+  const hidden=Object.values(priorReview);
+  const byKeyword=q=>search('q='+encodeURIComponent(q));
+  await sql([{sql:"UPDATE paper_insights SET summary_zh=?,summary_en=?,why_read_zh=?,why_read_en=?,abstract_text='Original paper abstract',llm_relevance_score=99 WHERE paper_id='p0001'",values:hidden},
+    {sql:"UPDATE paper_insights SET quality_score=80,llm_relevance_score=60 WHERE paper_id='p0003'"}]);
+  for(const term of hidden)assert.equal((await byKeyword(term)).total,1);
+  assert.equal((await search('sort=quality')).papers[0].id,'p0001');
+  await sql([{sql:"UPDATE paper_insights SET verification_json=? WHERE paper_id='p0001'",values:[JSON.stringify({publicationHold:{reason:'withdrawal'}})]}]);
+  const held=await search('q=Sequence&filter=inbox');
+  assert.equal(held.total,1);
+  assert.equal(held.counts.inbox,1);
+  assert.equal((await (await call('/api/monitor?spaceId=s')).json()).monitor.historyCounts.inbox,held.counts.inbox);
+  assert.equal((await search('stage=evaluated')).papers.find(p=>p.id==='p0001')?.publicationStatus,'withdrawal');
+  const preserved=(await byKeyword('Original paper abstract')).papers[0];
+  assert.equal(preserved.id,'p0001');
+  assert.equal(preserved.publicationStatus,'withdrawal');
+  assert.equal(preserved.summaryZh,'');
+  const keywordHits=[];
+  for(const term of hidden)keywordHits.push((await byKeyword(term)).total);
+  const top=(await search('sort=quality')).papers[0].id;
+  assert.deepEqual({keywordHits,top,quality:preserved.qualityScore,relevance:preserved.relevanceScore},
+    {keywordHits:[0,0,0,0],top:'p0003',quality:0,relevance:0},'held reviews cannot be found or promoted by suppressed assessments');
+  await sql([{sql:"UPDATE paper_insights SET verification_json='{}' WHERE paper_id='p0001'"}]);
+  for(const term of hidden)assert.equal((await byKeyword(term)).total,1);
+  assert.equal((await search('sort=quality')).papers[0].id,'p0001');
   assert.equal((await search('q=Sequence&filter=inbox')).total,2);
   assert.equal((await search('filter=accepted')).total,1);
   const updated=(await (await call('/api/monitor?spaceId=s')).json()).monitor;
@@ -56,6 +133,10 @@ test('full-library search and exports find oldest notes beyond display limits an
   assert.equal(backup.papers.length,2102);const old=backup.papers.find(p=>p.id==='p0000');assert.equal(old.readingNote,'Unique dispersion note');assert.equal(old.saved,true);assert.equal(old.feedbackReasonCode,'method_fit');assert.equal(old.feedbackNote,'Useful assumption');assert.equal(backup.papers.some(p=>p.id==='foreign'),false);
   const ris=await (await call('/api/library?spaceId=s&format=ris&scope=all')).text();assert.equal((ris.match(/TY {2}- JOUR/g)||[]).length,2102);assert.match(ris,/Oldest Lossy Compression/);
   const bib=await (await call('/api/library?spaceId=s&format=bibtex&scope=accepted')).text();assert.equal((bib.match(/@article/g)||[]).length,1);assert.match(bib,/Oldest Lossy Compression/);
+  assert.ok(ris.includes('JO  - New Journal'));
+  assert.ok(ris.includes('DO  - 10.1234/published'));
+  assert.ok(ris.includes('UR  - https://doi.org/10.1234/published'));
+  assert.ok(!ris.includes('Unique dispersion note')&&!bib.includes('Unique dispersion note'));
   assert.equal((await call('/api/library?spaceId=other&format=json')).status,404);
  }finally{await mf.dispose()}
 });

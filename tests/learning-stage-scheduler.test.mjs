@@ -9,13 +9,13 @@ function fixture() {
   db.exec(`CREATE TABLE research_spaces(id TEXT PRIMARY KEY, owner_user_id TEXT);
     CREATE TABLE learning_paths(id TEXT PRIMARY KEY, space_id TEXT, status TEXT);
     CREATE TABLE learning_path_steps(path_id TEXT, status TEXT);
-    CREATE TABLE monitor_runs(space_id TEXT, automation_paused_at TEXT, last_user_activity_at TEXT);`);
+    CREATE TABLE monitor_runs(space_id TEXT, automation_paused_at TEXT, last_user_activity_at TEXT, auto_search_enabled INTEGER);`);
   db.exec(readFileSync(new URL('../drizzle/0057_nervous_thanos.sql', import.meta.url), 'utf8'));
   for (const id of ['a', 'b', 'inactive', 'paused', 'superseded']) {
     db.prepare('INSERT INTO research_spaces VALUES (?, ?)').run(id, `anonymous:${id}`);
     db.prepare('INSERT INTO learning_paths VALUES (?, ?, ?)').run(id, id, id === 'superseded' ? 'superseded' : 'waiting_evidence');
     db.prepare("INSERT INTO learning_path_steps VALUES (?, 'pending')").run(id);
-    db.prepare("INSERT INTO monitor_runs VALUES (?, ?, datetime('now', ?))").run(id, id === 'paused' ? 'paused' : null, id === 'inactive' ? '-8 days' : '-1 day');
+    db.prepare("INSERT INTO monitor_runs (space_id, automation_paused_at, last_user_activity_at) VALUES (?, ?, datetime('now', ?))").run(id, id === 'paused' ? 'paused' : null, id === 'inactive' ? '-8 days' : '-1 day');
   }
   const database = { prepare(sql) {
     const bound = (values = []) => ({

@@ -1,7 +1,7 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { researchSourcePlan, normalizeSourceTitle, SOURCE_ACTIVITY_SQL, SOURCE_RECENT_PAPERS_SQL, SOURCE_SCAN_ACTIVITY_SQL } from "../../../lib/research-source-plan";
 import { rankedSourceCandidates, rankResearchSources, type SourcePaper } from "../../../lib/research-source-model";
-import { runWithRequestModel } from "../../../lib/request-model-context";
+import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
 import { reserveDailyRequests } from "../../../lib/semantic-scholar-quota";
 
 const privateResponse = { headers: { "Cache-Control": "private, no-store" } };
@@ -32,11 +32,11 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  return runWithRequestModel(request, async ({ profile, apiKey }) => {
   const context = await ownedSourceSpace(request);
   if (context.error) return context.error;
   const { db, spaceId, space, user } = context;
-  if (!apiKey) return Response.json({ code: "model_unconfigured" }, { ...privateResponse, status: 503 });
+  const credential = resolveDeepSeekCredential(request);
+  if (!credential.apiKey) return Response.json({ code: "model_unconfigured" }, { ...privateResponse, status: 503 });
   const plan = researchSourcePlan(space.name, space.description);
   const [problem, papers] = await Promise.all([
     db.prepare("SELECT question FROM research_problems WHERE space_id=? AND status='active' ORDER BY updated_at DESC, id LIMIT 1")
@@ -51,10 +51,9 @@ export async function POST(request: Request) {
   ], new Date().toISOString().slice(0, 10));
   if (!allowed) return Response.json({ code: "suggestion_limit" }, { ...privateResponse, status: 429 });
   try {
-    const ranked = await rankResearchSources({ apiKey, model: profile.model }, { ...space, question: problem?.question || "" }, sources.map(([, source]) => source), papers.results, request.signal);
+    const ranked = await rankResearchSources(credential, { ...space, question: problem?.question || "" }, sources.map(([, source]) => source), papers.results, request.signal);
     return Response.json({ ranked }, privateResponse);
   } catch {
     return Response.json({ code: "model_unavailable" }, { ...privateResponse, status: 502 });
   }
-  });
 }

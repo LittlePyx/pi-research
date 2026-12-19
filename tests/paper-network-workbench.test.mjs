@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
+const clientPath = new URL("../app/research-app.tsx", import.meta.url);
 const graphPath = new URL("../app/components/paper-network-graph.tsx", import.meta.url);
 const stylesPath = new URL("../app/globals.css", import.meta.url);
 
 async function readNetworkClient() {
   const [client, graph] = await Promise.all([
-    readResearchAppSource(), readFile(graphPath, "utf8"),
+    readFile(clientPath, "utf8"), readFile(graphPath, "utf8"),
   ]);
   return `${client}\n${graph}`;
 }

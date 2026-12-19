@@ -1,5 +1,5 @@
-import { readMonitorSourceSync, readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
+import {libraryQualityStageSql} from "../lib/library-search.mjs";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
@@ -8,14 +8,18 @@ import {
   routeDiscoveryPresentation,
 } from "../lib/discovery-archive-semantics.mjs";
 
-const monitor = readMonitorSourceSync();
-const app = readResearchAppSourceSync();
+const monitor = readFileSync(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
+const app = readFileSync(new URL("../app/research-app.tsx", import.meta.url), "utf8");
 const primaryLibrary = readFileSync(new URL("../app/components/primary-library.tsx", import.meta.url), "utf8");
 
 test("the paper library keeps the discovery archive separate from the recommendation inbox", () => {
-  assert.match(monitor, /WHERE p\.space_id = \?\s+ORDER BY CASE WHEN p\.id = \? THEN 0 ELSE 1 END, p\.discovered_at DESC, i\.quality_score DESC LIMIT 2000/);
+  assert.match(monitor, /WHERE p\.space_id = \?\s+ORDER BY CASE WHEN p\.id = \? THEN 0 ELSE 1 END, p\.discovered_at DESC, i\.quality_score DESC, manual_add_order DESC LIMIT 2000/);
+  assert.match(monitor, /CASE WHEN i\.analysis_source = 'library' THEN p\.rowid ELSE 0 END AS manual_add_order/);
   assert.match(monitor, /\.bind\(space\.id, focusPaperId\)\.all<PaperRow>/);
-  assert.match(monitor, /const historyPapers = papers\.results\.map\(\(paper\) => toPaper\(paper, now\)\)/);
+  assert.match(monitor, /const currentPapers = await currentPaperReviews\(papers\.results\)/);
+  assert.match(monitor, /const papers=rows\.map\(currentPaperReview\)/);
+  assert.match(monitor, /const match=currentQuestionCriteria\(/);
+  assert.match(monitor, /const historyPapers = currentPapers\.map\(\(paper\) => toPaper\(paper, now\)\)/);
   assert.match(monitor, /classified AS \(SELECT \*,\$\{libraryUserStateSql\} AS user_state FROM library\)/);
   assert.match(monitor, /all: known\?\.total/);
 });
@@ -52,17 +56,17 @@ test("quick-screened and retryable degraded candidates remain queued instead of 
     note: "This paper is in the shared quality queue, but deep quality review is not complete. It is currently only a candidate lead and is neither route evidence nor a formal recommendation.",
   });
   assert.equal(routeDiscoveryPresentation("queued", "zh").label, "候选线索");
-  assert.match(monitor, /WHEN i\.analysis_source = 'deepseek_screened'[\s\S]*THEN 'queued'/);
-  assert.ok(monitor.indexOf("THEN 'queued'") < monitor.indexOf("WHEN i.analysis_source LIKE 'deepseek%'"));
+  assert.ok(monitor.includes("${libraryQualityStageSql}"));
+  assert.match(libraryQualityStageSql, /WHEN i\.analysis_source = 'deepseek_screened'[\s\S]*THEN 'queued'/);
+  assert.ok(libraryQualityStageSql.indexOf("THEN 'queued'") < libraryQualityStageSql.indexOf("WHEN i.analysis_source LIKE 'deepseek%'"));
 });
 
 test("library tabs use durable archive counts without a duplicate overview", () => {
   assert.match(app, /const historyPapers = useMemo/);
-  assert.match(primaryLibrary, /text:zh\?"全部发现":"All discoveries",count:props\.counts\?\.total/);
-  assert.match(primaryLibrary, /count:props\.counts\?\.inbox/);
-  assert.match(primaryLibrary, /count:props\.counts\?\.accepted/);
-  assert.match(primaryLibrary, /count:props\.counts\?\.dismissed/);
-  assert.match(primaryLibrary, /<span>\{item\.count\?\?"—"\}<\/span>/);
+  for (const [tab, count] of Object.entries({ all: "total", inbox: "inbox", accepted: "accepted", dismissed: "dismissed" })) {
+    assert.match(primaryLibrary, new RegExp(`id:"${tab}",[^\n]*?count:props\\.counts\\?\\.${count}\\b`));
+  }
+  assert.match(primaryLibrary, /onClick=\{\(\)=>props\.onFilter\(item\.id\)\}>\{item\.text\}<span>\{item\.count\?\?"—"\}/);
   assert.doesNotMatch(app, /<section className="v2-library-overview"/);
   assert.doesNotMatch(app, /monitor\?\.historyCounts\?\.unseen \|\| 0}<\/strong><b>{t\.unseen/);
 });

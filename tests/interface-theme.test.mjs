@@ -6,6 +6,9 @@ import postcss from "postcss";
 const theme = await readFile(new URL("../app/interface-theme.css", import.meta.url), "utf8");
 const root = postcss.parse(theme);
 const layout = await readFile(new URL("../app/layout.tsx", import.meta.url), "utf8");
+const styles = await readFile(new URL("../app/workspace-theme.css", import.meta.url), "utf8");
+const app = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
+const share = await readFile(new URL("../app/share/[token]/page.tsx", import.meta.url), "utf8");
 const globals = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
 const demo = await readFile(new URL("../app/demo/demo-workspace.tsx", import.meta.url), "utf8");
 const rules = [];
@@ -74,7 +77,13 @@ test("theme is presentation-only and cannot hide statuses, rewrite graph encodin
 });
 
 test("the existing app, demo and share surfaces use the same documented visual tokens", () => {
-  assert.ok(layout.indexOf('"./interface-theme.css"') > layout.indexOf('"./globals.css"'));
+  assert.match(layout, /import baseStyle from "\.\/base\.css\?inline"/);
+  assert.match(layout, /<style data-pi-base="" dangerouslySetInnerHTML=\{\{__html:baseStyle\}\}/);
+  assert.doesNotMatch(layout, /(?:workspace-theme|katex.min|globals|reading-workspace|route-workspace)\.css/);
+  assert.match(app, /import "\.\/workspace-theme\.css"/);
+  assert.match(share, /import "\.\.\/\.\.\/workspace-theme\.css"/);
+  assert.ok(styles.includes('"./globals.css"'));
+  assert.ok(styles.indexOf('"./interface-theme.css"') > styles.indexOf('"./globals.css"'));
   assert.match(globals, /--v2-canvas: var\(--pi-canvas\)/);
   assert.match(demo, /<ResearchApp demo/);
   assert.equal(declarations(ruleFor(".share-page .share-badges")).background, "var(--pi-surface-subtle)");

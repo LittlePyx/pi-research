@@ -19,16 +19,16 @@ test('saved errors remain recoverable after alerts expire and failed attempts ro
     db.exec(`CREATE TABLE research_spaces (id TEXT PRIMARY KEY, owner_user_id TEXT);
       CREATE TABLE monitor_runs (space_id TEXT, status TEXT, error TEXT, active_job_id TEXT,
         automation_paused_at TEXT, last_user_activity_at TEXT, next_run_at TEXT,
-        lock_expires_at TEXT, updated_at TEXT, last_run_at TEXT);
+        lock_expires_at TEXT, updated_at TEXT, last_run_at TEXT, auto_search_enabled INTEGER);
       CREATE TABLE monitor_reliability_events (id TEXT PRIMARY KEY, space_id TEXT, kind TEXT,
         stage TEXT, source TEXT, outcome TEXT, message TEXT, error_code TEXT,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP);
       INSERT INTO research_spaces VALUES ('busy', 'anonymous:busy');
-      INSERT INTO monitor_runs VALUES ('busy', 'deep_reviewing', NULL, 'job', NULL,
+      INSERT INTO monitor_runs (space_id, status, error, active_job_id, automation_paused_at, last_user_activity_at, next_run_at, lock_expires_at, updated_at, last_run_at) VALUES ('busy', 'deep_reviewing', NULL, 'job', NULL,
         datetime('now'), NULL, NULL, datetime('now'), NULL);`);
     for (let n = 0; n < 6; n++) {
       db.prepare('INSERT INTO research_spaces VALUES (?, ?)').run(`old-${n}`, `anonymous:w-${n}`);
-      db.prepare(`INSERT INTO monitor_runs VALUES (?, 'error', 'stale_scheduler_recovery', NULL,
+      db.prepare(`INSERT INTO monitor_runs (space_id, status, error, active_job_id, automation_paused_at, last_user_activity_at, next_run_at, lock_expires_at, updated_at, last_run_at) VALUES (?, 'error', 'stale_scheduler_recovery', NULL,
         NULL, datetime('now','-3 days'), NULL, NULL, datetime('now','-2 days'), NULL)`).run(`old-${n}`);
       db.prepare(`INSERT INTO monitor_reliability_events (id,space_id,kind,outcome,error_code,created_at)
         VALUES (?,?,'monitor_operational_alert','failed','stale_scheduler_recovery',datetime('now','-2 days'))`).run(`alert-${n}`, `old-${n}`);
@@ -66,12 +66,12 @@ test('saved provider timeout receives a recovery slot while healthy active work 
     db.exec(`CREATE TABLE research_spaces (id TEXT PRIMARY KEY, owner_user_id TEXT);
       CREATE TABLE monitor_runs (space_id TEXT, status TEXT, error TEXT, active_job_id TEXT,
         automation_paused_at TEXT, last_user_activity_at TEXT, next_run_at TEXT,
-        lock_expires_at TEXT, updated_at TEXT, last_run_at TEXT);
+        lock_expires_at TEXT, updated_at TEXT, last_run_at TEXT, auto_search_enabled INTEGER);
       CREATE TABLE monitor_reliability_events (id TEXT, space_id TEXT, kind TEXT, created_at TEXT);
       INSERT INTO research_spaces VALUES ('busy', 'anonymous:busy'), ('timeout', 'anonymous:timeout');
-      INSERT INTO monitor_runs VALUES ('busy', 'deep_reviewing', NULL, 'job', NULL,
+      INSERT INTO monitor_runs (space_id, status, error, active_job_id, automation_paused_at, last_user_activity_at, next_run_at, lock_expires_at, updated_at, last_run_at) VALUES ('busy', 'deep_reviewing', NULL, 'job', NULL,
         CURRENT_TIMESTAMP, datetime('now','-1 minute'), NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
-      INSERT INTO monitor_runs VALUES ('timeout', 'error', 'The operation was aborted due to timeout', NULL, NULL,
+      INSERT INTO monitor_runs (space_id, status, error, active_job_id, automation_paused_at, last_user_activity_at, next_run_at, lock_expires_at, updated_at, last_run_at) VALUES ('timeout', 'error', 'The operation was aborted due to timeout', NULL, NULL,
         CURRENT_TIMESTAMP, datetime('now','-1 minute'), NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);`);
     const normal = db.prepare(SCHEDULED_MONITOR_SPACE_SQL).all(1);
     assert.equal(normal[0].id, 'busy');
@@ -93,11 +93,11 @@ test('a due persisted D1 finalization retry gets the existing repair slot withou
     db.exec(`CREATE TABLE research_spaces (id TEXT PRIMARY KEY, owner_user_id TEXT);
       CREATE TABLE monitor_runs (space_id TEXT, status TEXT, error TEXT, active_job_id TEXT,
         automation_paused_at TEXT, last_user_activity_at TEXT, next_run_at TEXT,
-        lock_expires_at TEXT, updated_at TEXT, last_run_at TEXT);
+        lock_expires_at TEXT, updated_at TEXT, last_run_at TEXT, auto_search_enabled INTEGER);
       CREATE TABLE monitor_reliability_events (id TEXT, space_id TEXT, kind TEXT, created_at TEXT);
       INSERT INTO research_spaces VALUES ('busy','anonymous:busy'),('saved','anonymous:saved');
-      INSERT INTO monitor_runs VALUES ('busy','deep_reviewing',NULL,'live',NULL,CURRENT_TIMESTAMP,NULL,NULL,CURRENT_TIMESTAMP,NULL);
-      INSERT INTO monitor_runs VALUES ('saved','error',NULL,NULL,NULL,datetime('now','-6 days'),datetime('now','-1 minute'),NULL,CURRENT_TIMESTAMP,NULL);`);
+      INSERT INTO monitor_runs (space_id, status, error, active_job_id, automation_paused_at, last_user_activity_at, next_run_at, lock_expires_at, updated_at, last_run_at) VALUES ('busy','deep_reviewing',NULL,'live',NULL,CURRENT_TIMESTAMP,NULL,NULL,CURRENT_TIMESTAMP,NULL);
+      INSERT INTO monitor_runs (space_id, status, error, active_job_id, automation_paused_at, last_user_activity_at, next_run_at, lock_expires_at, updated_at, last_run_at) VALUES ('saved','error',NULL,NULL,NULL,datetime('now','-6 days'),datetime('now','-1 minute'),NULL,CURRENT_TIMESTAMP,NULL);`);
     db.prepare("UPDATE monitor_runs SET error=? WHERE space_id='saved'").run(error);
     db.prepare(`INSERT INTO monitor_scan_jobs VALUES('checkpoint','saved','error','retry_pending','stage_failed',?,
       datetime('now','-1 minute'),'{}',datetime('now','-2 hours'))`).run(error);
@@ -155,10 +155,10 @@ test('the finalization recovery query executes in D1 with guarded checkpoint JSO
   try {
     await run([jobsSchema,
       'CREATE TABLE research_spaces(id TEXT PRIMARY KEY,owner_user_id TEXT)',
-      'CREATE TABLE monitor_runs(space_id TEXT,status TEXT,error TEXT,active_job_id TEXT,automation_paused_at TEXT,last_user_activity_at TEXT,next_run_at TEXT,lock_expires_at TEXT,updated_at TEXT)',
+      'CREATE TABLE monitor_runs(space_id TEXT,status TEXT,error TEXT,active_job_id TEXT,automation_paused_at TEXT,last_user_activity_at TEXT,next_run_at TEXT,lock_expires_at TEXT,updated_at TEXT, auto_search_enabled INTEGER)',
       'CREATE TABLE monitor_reliability_events(id TEXT,space_id TEXT,kind TEXT,created_at TEXT)',
       "INSERT INTO research_spaces VALUES('saved','anonymous:fixture')",
-      "INSERT INTO monitor_runs VALUES('saved','error','D1_ERROR: fixture',NULL,NULL,CURRENT_TIMESTAMP,datetime('now','-1 minute'),NULL,CURRENT_TIMESTAMP)",
+      "INSERT INTO monitor_runs (space_id, status, error, active_job_id, automation_paused_at, last_user_activity_at, next_run_at, lock_expires_at, updated_at) VALUES('saved','error','D1_ERROR: fixture',NULL,NULL,CURRENT_TIMESTAMP,datetime('now','-1 minute'),NULL,CURRENT_TIMESTAMP)",
       `INSERT INTO monitor_scan_jobs VALUES('job','saved','error','retry_pending','stage_failed','D1_ERROR: fixture',datetime('now','-1 minute'),'{}',CURRENT_TIMESTAMP)`,
     ]);
     assert.equal((await run([SCHEDULED_MONITOR_ERROR_SPACE_SQL]))[0].results.length,0);

@@ -403,6 +403,8 @@ export type ResearchPaperEdge = {
   relationshipEn: string;
   confidence: number;
   evidenceSource: string;
+  sharedReferences?: number;
+  evidence?: import('./library-similarity').SimilarityEvidence[];
 };
 
 export type ResearchPaperNetworkState = {

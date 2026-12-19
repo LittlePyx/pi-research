@@ -15,6 +15,7 @@ test('request evidence distinguishes response headers, stalled body, and complet
   const first = createScreeningRequestTrace(input(), { now: () => clock, emit: event => events.push(event) });
   clock += 250;
   first.headers(200);
+  first.validation({ missingIds: ['MUST_NOT_LOG_DOI'], matchedCount: 0 });
   clock += 23750;
   const failed = first.finish('failed', 'timeout');
   assert.equal(failed.phase, 'body');
@@ -23,10 +24,9 @@ test('request evidence distinguishes response headers, stalled body, and complet
   assert.equal(failed.bodyMs, null);
   assert.equal(failed.durationMs, 24000);
   assert.equal(failed.completed, 0);
-  const fragments = events.filter(event => event.kind === 'screening_request_input');
-  assert.deepEqual(JSON.parse(fragments.map(event => event.value).join('')), input().records[0]);
-  assert.equal(fragments.every(event => !event.truncated && event.value.length <= 1200), true);
-  assert.equal(JSON.stringify(events).includes('MUST_NOT_LOG'), false);
+  assert.equal(events.find(event => event.kind === 'screening_record_size').abstractCharacters, input().records[0].abstract.length);
+  assert.equal(events.find(event => event.kind === 'screening_request_finished').validation.missingCount, 1);
+  assert.doesNotMatch(JSON.stringify(events), /MUST_NOT_LOG|doi:qa|Evidence|alpha/);
 
   const successEvents = [];
   const second = createScreeningRequestTrace(input(), { now: () => clock, emit: event => successEvents.push(event) });
@@ -62,13 +62,13 @@ test('timeouts before headers and malformed model output retain distinct failure
   assert.equal(malformed.completed, 0);
 });
 
-test('trace logging failure never changes screening and oversized snapshots report truncation', () => {
+test('trace logging failure never changes screening and oversized input stays private', () => {
   const trace = createScreeningRequestTrace(input(), { emit: () => { throw new Error('logging unavailable'); } });
   assert.doesNotThrow(() => trace.finish('failed', 'timeout'));
   const events = [];
   const oversized = createScreeningRequestTrace({ ...input(), records: [{ title: 'x'.repeat(25000) }] }, { emit: event => events.push(event) });
   oversized.finish('failed', 'timeout');
-  const fragments = events.filter(event => event.kind === 'screening_request_input');
-  assert.equal(fragments.length, 16);
-  assert.equal(fragments.every(event => event.truncated), true);
+  assert.equal(events.length, 3);
+  assert.equal(events.at(-1).titleCharacters, 25000);
+  assert.doesNotMatch(JSON.stringify(events), /xxx/);
 });

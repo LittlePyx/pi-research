@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import {shortlistByQueryEvidence} from "../lib/discovery/query-evidence.ts";
+import {checkpointStoredPapers} from "../lib/discovery/receipts.ts";
+import { compareBulletinReviews, recentInEdition } from "../lib/bulletin-freshness.ts";
 import { arxivIdFromUrl, buildArxivSearchQuery, normalizeWorkTitle, parseArxivAtom } from "../lib/discovery/arxiv.ts";
 import { hasStrongFitScoreContradiction, inferModelScoreScale, normalizeModelScore } from "../lib/discovery/model-score.ts";
 import { passesRecommendationGate } from "../lib/discovery/review-gate.ts";
@@ -32,10 +35,41 @@ test("parses real arXiv Atom fields without treating feed metadata as a paper", 
 
 test("builds rotating arXiv date-window queries and stable work identities", () => {
   const query = buildArxivSearchQuery("Information Theory and Learning", new Date("2026-08-01T00:00:00Z"), new Date("2026-08-18T00:00:00Z"));
-  assert.match(query, /all:"information theory and learning"/);
+  assert.match(query, /all:"information" AND \(all:"theory" OR all:"learning"\)/);
+  assert.match(buildArxivSearchQuery("来自TESS的 RV", new Date(0), new Date()), /all:"tess" AND \(all:"rv"\)/);
   assert.match(query, /submittedDate:\[202608010000 TO 202608182359\]/);
   assert.equal(arxivIdFromUrl("https://arxiv.org/abs/2608.12345v3"), "2608.12345");
   assert.equal(normalizeWorkTitle("A New Result — Preprint"), normalizeWorkTitle("A new result"));
+});
+
+test("a scan checkpoints the stored paper identity across repeated provider discoveries", async () => {
+  const work={discoveredCandidateIds:[],candidateIds:[],currentCandidateIds:[],newCandidateCount:0};
+  const receipt={rows:[["","2503.00001",8,"selected",640,"arxiv:source-id"]],admissionLookups:[{id:"arxiv:source-id"}]};
+  const resolved=new Map([["arxiv:source-id","title:persisted"]]);
+  const stored={canonicalIds:["title:persisted"],newCanonicalIds:["title:persisted"],newCandidateCount:1};
+  checkpointStoredPapers(work,stored,320,receipt,resolved);
+  checkpointStoredPapers(work,{...stored,newCanonicalIds:[],newCandidateCount:0},320,receipt,resolved);
+  assert.equal(receipt.rows[0][5],"title:persisted");
+  assert.equal(receipt.admissionLookups[0].id,"title:persisted");
+  for(const ids of [work.discoveredCandidateIds,work.candidateIds,work.currentCandidateIds])assert.deepEqual(ids,stored.canonicalIds);
+  assert.equal(work.newCandidateCount,1);
+});
+
+test("fresh triage uses abstract concepts even if a title omits the query", () => {
+  const target={title:"An unexpected companion",abstractText:"With multiple transit observations we determine the masses using precise radial velocities. ".repeat(2)};
+  const adjacent={title:"Radial velocity survey planning",abstractText:"We examine the instrument calibration, and discuss future observing strategies. ".repeat(2)};
+  assert.deepEqual(shortlistByQueryEvidence([adjacent,target],["transit mass radial velocity"],1),[target]);
+  assert.deepEqual(shortlistByQueryEvidence([target],[],4),[]);
+});
+
+test("edition recency only changes priority among similarly relevant verified papers", () => {
+  for (const [date, expected] of [["2026-11-24",false],["2026-11-25",true],["2026-12-08",true],["2026-12-09",false],[null,false]]) {
+    assert.equal(recentInEdition(date,"2026-12-08"),expected);
+  }
+  const lead = {recommendationTier:"must_read",relevanceScore:91};
+  assert.ok(compareBulletinReviews(lead,{...lead,relevanceScore:94},true,false)<0);
+  assert.ok(compareBulletinReviews(lead,{...lead,relevanceScore:99},true,false)>0);
+  assert.ok(compareBulletinReviews({...lead,recommendationTier:"browse"},lead,true,false)>0);
 });
 
 test("keeps the deterministic post-LLM recommendation gate strict", () => {

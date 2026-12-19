@@ -1,3 +1,4 @@
+import { currentSynthesisEvidence } from "./route-research-evidence.ts";
 import { researchProblemDiscoveryQuery } from "./research-problem.ts";
 import type { LearningEvidenceDiscovery } from "./learning-path.ts";
 
@@ -143,7 +144,6 @@ export async function enqueueResearchGapDiscovery(database: D1Database, input: {
   if (existing) return { queued: false, reason: "already_recorded" as const, id: existing.id, signalRevision };
 
   const id = crypto.randomUUID();
-  const today = new Date().toISOString().slice(0, 10);
   await database.batch([
     database.prepare(
       `UPDATE research_gap_discovery_jobs SET status = 'superseded', completed_at = CURRENT_TIMESTAMP,
@@ -155,7 +155,7 @@ export async function enqueueResearchGapDiscovery(database: D1Database, input: {
        (id, space_id, track_id, purpose, origin, signal_revision, query_text, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
     ).bind(id, input.spaceId, input.trackId, input.purpose || "route", input.origin, signalRevision, queryText),
-    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = ?").bind(input.spaceId, today),
+    database.prepare("DELETE FROM monitor_query_plans WHERE space_id = ? AND plan_date = date('now','+8 hours')").bind(input.spaceId),
   ]);
   return { queued: true, id, signalRevision };
 }
@@ -163,7 +163,7 @@ export async function enqueueResearchGapDiscovery(database: D1Database, input: {
 export async function materializeStoredDirectionGapDiscovery(database: D1Database) {
   const problems = await database.prepare(
     `SELECT problem.id, problem.space_id, problem.track_id, problem.updated_at,
-      COALESCE(synthesis.input_revision, '') AS synthesis_revision,
+      synthesis.id AS synthesis_id, synthesis.input_revision AS synthesis_revision,
       COALESCE((SELECT assessment.input_revision FROM research_problem_assessments assessment
        WHERE assessment.problem_id = problem.id ORDER BY assessment.created_at DESC, assessment.rowid DESC LIMIT 1), '') AS assessment_revision,
       COALESCE((SELECT assessment.next_search_query FROM research_problem_assessments assessment
@@ -172,14 +172,15 @@ export async function materializeStoredDirectionGapDiscovery(database: D1Databas
      JOIN research_tracks track ON track.id = problem.track_id AND track.space_id = problem.space_id
      JOIN research_spaces space ON space.id = problem.space_id
      JOIN monitor_runs run ON run.space_id = problem.space_id
-     LEFT JOIN research_syntheses synthesis ON synthesis.space_id = problem.space_id AND synthesis.track_id = problem.track_id
+     JOIN research_syntheses synthesis ON synthesis.space_id = problem.space_id AND synthesis.track_id = problem.track_id
+      AND synthesis.status IN ('ready','partial')
      WHERE problem.status = 'active' AND track.build_status IN ('ready', 'partial')
       AND COALESCE(track.monitoring_status, 'active') = 'active'
-      AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL
+      AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
       AND run.last_user_activity_at IS NOT NULL AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
       AND NOT EXISTS (SELECT 1 FROM research_gap_discovery_jobs job WHERE job.track_id = track.id AND job.purpose = 'route')
      ORDER BY datetime(run.last_user_activity_at) DESC, datetime(problem.updated_at) DESC LIMIT 3`,
-  ).all<{ id: string; space_id: string; track_id: string; updated_at: string; synthesis_revision: string; assessment_revision: string; next_search_query: string }>();
+  ).all<{ id: string; space_id: string; track_id: string; updated_at: string; synthesis_id: string; synthesis_revision: string; assessment_revision: string; next_search_query: string }>();
   for (const problem of problems.results) {
     const hypotheses = await database.prepare(
       `SELECT id, statement, status, updated_at FROM research_problem_hypotheses
@@ -198,7 +199,9 @@ export async function materializeStoredDirectionGapDiscovery(database: D1Databas
       assessmentInputRevision: problem.assessment_revision,
       nextSearchQuery: problem.next_search_query,
     });
-    if (!queryText) continue;
+    if (!queryText || !await currentSynthesisEvidence(database, problem.space_id, problem.track_id, {
+      id: problem.synthesis_id, input_revision: problem.synthesis_revision,
+    })) continue;
     return enqueueResearchGapDiscovery(database, {
       spaceId: problem.space_id,
       trackId: problem.track_id,
@@ -215,7 +218,7 @@ export async function materializeStoredDirectionGapDiscovery(database: D1Databas
      WHERE track.intelligence_status = 'ready' AND track.intelligence_updated_at IS NOT NULL
       AND track.intelligence_json != '{}' AND track.build_status IN ('ready', 'partial')
       AND COALESCE(track.monitoring_status, 'active') = 'active'
-      AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL
+      AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
       AND run.last_user_activity_at IS NOT NULL AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
       AND NOT EXISTS (SELECT 1 FROM research_gap_discovery_jobs job WHERE job.track_id = track.id AND job.purpose = 'route')
      ORDER BY datetime(run.last_user_activity_at) DESC, datetime(track.intelligence_updated_at) DESC LIMIT 3`,
@@ -306,7 +309,7 @@ export async function claimResearchGapDiscovery(
         AND (track.build_status IN ('ready', 'partial')
           OR (job.purpose = 'learning' AND track.build_status IN ('queued', 'retryable', 'empty', 'failed')))
         AND COALESCE(track.monitoring_status, 'active') = 'active'
-        AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL
+        AND space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
         AND run.last_user_activity_at IS NOT NULL AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
        ORDER BY ${ordering} LIMIT 1`,
     );

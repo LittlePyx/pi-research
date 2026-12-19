@@ -19,7 +19,11 @@ export function RouteSimilarityExplorer({nodes,edges,focusId,neighborId,locale,s
     if(!origin)return null;
     const similarity=edges.filter(edge=>edge.kind==='similarity'&&edge.relationKind==='bibliographic_coupling').map(edge=>({
       from:edge.sourcePaperId,to:edge.targetPaperId,weight:Math.max(0,Math.min(1,edge.confidence/100)),
-      source:edge.evidenceSource,explanationZh:edge.relationshipZh,explanationEn:edge.relationshipEn,
+      references:edge.sharedReferences,evidence:edge.evidence,
+      source:edge.evidenceSource,
+      explanationZh:edge.evidence?.length ? edge.relationshipZh : edge.relationshipZh+' 本次保存了重合数量，重新核验路线关系后可查看具体文献。',
+      explanationEn:edge.evidence?.length ? edge.relationshipEn : edge.relationshipEn+' This check saved a count. Recheck route links to retrieve the individual references.',
+
     }));
     return focusSimilarity(origin,papers,similarity);
   },[nodes,edges,focusId]);

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import { modelConnectionFailureState, modelConnectionProblemCopy } from "../lib/model-connection-state.ts";
 import { activateModalFocus } from "../lib/modal-focus.ts";
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 test("balance, authentication, provider limits and transport failures have distinct model states", () => {
   for (const error of ["deepseek_insufficient_balance", "Insufficient Balance", "余额不足"]) {
@@ -22,7 +22,7 @@ test("balance, authentication, provider limits and transport failures have disti
 });
 
 test("sidebar entry handlers close mobile navigation before opening either dialog", async () => {
-  const source = await readResearchAppSource();
+  const source = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
   for (const setter of ["setSpaceDialog", "setModelSettingsOpen"]) {
     const body = source.match(new RegExp(`onClick=\\{\\(\\) => \\{ (setMobileNav\\(false\\); ${setter}\\(true\\);) \\}\\}`))?.[1];
     assert.ok(body);

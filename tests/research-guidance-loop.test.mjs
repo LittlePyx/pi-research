@@ -1,14 +1,15 @@
-import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+const monitorPath = new URL("../app/api/monitor/route.ts", import.meta.url);
 const feedbackPath = new URL("../app/api/feedback/route.ts", import.meta.url);
 const libraryPath = new URL("../app/api/library/route.ts", import.meta.url);
 const mapPath = new URL("../app/api/research-map/route.ts", import.meta.url);
+const appPath = new URL("../app/research-app.tsx", import.meta.url);
 
 test("direction evidence gaps guide daily retrieval without replacing every horizon", async () => {
-  const monitor = await readMonitorSource();
+  const monitor = await readFile(monitorPath, "utf8");
   assert.match(monitor, /function directionDiscoverySignal/);
   assert.match(monitor, /nextSearchQuery/);
   assert.match(monitor, /evidenceGapEn/);
@@ -24,7 +25,7 @@ test("direction evidence gaps guide daily retrieval without replacing every hori
 
 test("daily plans are regenerated only when durable research guidance changes", async () => {
   const [monitor, planning] = await Promise.all([
-    readMonitorSource(),
+    readFile(monitorPath, "utf8"),
     readFile(new URL("../lib/monitor-route-planning.ts", import.meta.url), "utf8"),
   ]);
   const plannerStart = monitor.indexOf("async function ensureDailyQueryPlan");
@@ -46,7 +47,7 @@ test("daily plans are regenerated only when durable research guidance changes", 
 });
 
 test("citation discovery follows new citing work while durable scans backtrack references", async () => {
-  const monitor = await readMonitorSource();
+  const monitor = await readFile(monitorPath, "utf8");
   assert.match(monitor, /horizon\.key === "years" \? \["references"\] : \["citations"\]/);
   assert.match(monitor, /routeId: seed\.track_id/);
 });
@@ -71,20 +72,21 @@ test("today feedback refreshes direction intelligence and research memory", asyn
 });
 
 test("the interface explains the research-route and daily-discovery loop", async () => {
-  const app = await readResearchAppSource();
+  const app = await readFile(appPath, "utf8");
   assert.match(app, /研究线索驱动的今日检索/);
   assert.match(app, /SHOW_INTERNAL_QUALITY_UI && monitor\?\.queryPlan/);
   assert.match(app, /ResearchGapDiscoveryStatus/);
   assert.match(app, /<QualityReviewStatus monitor=\{monitor\}/);
   assert.match(app, /discoveryOrigin/);
-  assert.match(app, /RecommendationSources/);
+  assert.match(app, /paperRouteImpact\?\.impact&&<RouteImpactNote paper=\{selectedMonitorPaper\}/);
   assert.match(app, /result\.routeEvidence\?\.changed/);
   assert.match(app, /const refreshedMap = await readResearchMapState\(spaceId\)/);
   assert.match(app, /按最终证据归属加入对应路线，并触发路线重新判断/);
   assert.match(app, /if \(!origin && !\(track && paper\.discoveryType\)\) return null/);
-  assert.match(app, /queuedForReviewCount/);
-  assert.match(app, /reviewingForReviewCount/);
-  assert.match(app, /recommendedCandidateCount/);
+  const map = await readFile(new URL("../lib/research-map.ts", import.meta.url), "utf8");
+  assert.match(map, /track\.queuedForReviewCount/);
+  assert.match(map, /track\.reviewingForReviewCount/);
+  assert.match(map, /track\.recommendedCandidateCount/);
   assert.doesNotMatch(app, /function RouteQualityFlow/);
   assert.match(app, /data\.reviewQueuedCount/);
   assert.doesNotMatch(app, /data\.addedCount \? `沿缺口发现/);

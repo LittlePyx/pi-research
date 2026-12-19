@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { briefPaperEntries, remainingBriefEntries, briefRunStatus, datedBriefText, coverageIdentity, scanDisplayProgress, scanFunnel, resumeReading, readingQueueExclusions, nextReadingPaperId } from '../lib/today-presentation.mjs';
-import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 
 test('Reading continuation skips persisted negative feedback, deferrals and finished reading but preserves saved unread work', () => {
   const papers = [
@@ -110,7 +110,7 @@ test('Coverage identity matches the database source and channel grouping', () =>
 });
 
 test('Today renders actual entries and one-scope counts without replacing activity history', () => {
-  const source = readResearchAppSourceSync();
+  const source = readFileSync(new URL('../app/research-app.tsx', import.meta.url), 'utf8');
   assert.match(source, /remainingBrief\.map\(\(\{paper,briefIndex\}/);
   assert.match(source, /dailySignals\?\.\[briefIndex\]/);
   assert.match(source, /runFunnel\.recommended \?\? "—"/);

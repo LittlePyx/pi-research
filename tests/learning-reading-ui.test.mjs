@@ -9,9 +9,8 @@ import * as learningHelpers from "../lib/learning-path.ts";
 import * as mathHelpers from "../lib/math-text.ts";
 import * as publicationText from "../lib/publication-text.ts";
 import { shouldWakeLearningQualityQueue } from "../lib/monitor-quality-queue.mjs";
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
-const app = await readResearchAppSource();
+const app = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
 const component = await readFile(new URL("../app/components/learning-resource-list.tsx", import.meta.url), "utf8");
 const compile = (source) => ts.transpileModule(source, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
@@ -19,7 +18,7 @@ const compile = (source) => ts.transpileModule(source, { compilerOptions: {
 const mod = { exports: {} };
 const require = createRequire(import.meta.url);
 const mathModule = { exports: {} };
-const loadMathComponent = new Function("require", "module", "exports", compile(await readFile(new URL("../app/components/math-text.tsx", import.meta.url), "utf8")));
+const loadMathComponent = new Function("require", "module", "exports", compile(await readFile(new URL("../app/components/typeset-text.tsx", import.meta.url), "utf8")));
 loadMathComponent((name) => name.endsWith("lib/math-text") ? mathHelpers : name.endsWith("lib/publication-text") ? publicationText : require(name), mathModule, mathModule.exports);
 new Function("require", "module", "exports", compile(component))((name) => name.endsWith("lib/learning-path") ? learningHelpers : name === './math-text' ? mathModule.exports : require(name), mod, mod.exports);
 const { LearningResourceList } = mod.exports;
@@ -128,14 +127,16 @@ function readingHarness(fetch) {
   assert.ok(source.includes("readingWriteRef"));
   const paper = { id: "paper", readingStatus: "unread", readingNote: "original" };
   const state = { selected: paper, monitor: { papers: [paper], historyPapers: [paper] }, toast: "", noteError: "", clearedDrafts: [], reload: 0, saving: false };
-  const readingWriteRef = { current: null };
+  const readingWriteRef = { current: new Map() };
   const paperNetworkSpaceRef = { current: "space-a" };
   const dependencies = {
     paperUserStateView,taskBriefState:{patchPaper:()=>{}}, setLibraryRevision:()=>{}, user: { userId: "qa-user" }, sessionDraftKey: (...parts) => parts.join(":"), clearSessionDraft: (...args) => state.clearedDrafts.push(args),
     setNoteSaveError: value => { state.noteError = value; },
     setSavedReadingId: value => { state.savedReadingId = value; },
-    demo:false, fetch, readingWriteRef, paperNetworkSpaceRef, activeSpace: { id: "space-a" }, locale: "en",
-    setReadingSaving: (value) => { state.saving = value; }, setReadingMemoryAnalyzing: () => {},
+    demo:false, workspaceSession:{mode:"account"}, fetch, readingWriteRef, paperNetworkSpaceRef, activeSpace: { id: "space-a" }, locale: "en",
+    view:"paper-detail",readingRefreshRef:{current:0},viewingPaper:(space,id)=>paperNetworkSpaceRef.current===space && state.selected.id===id,
+    setPaperNoteDraft:update=>{state.draft=update(state.draft??paper.readingNote)}, setNoteDraftUnavailable:()=>{},
+    setReadingWrites: writes => { state.saving = writes.size > 0; },
     setSelectedMonitorPaper: (update) => { state.selected = update(state.selected); },
     setMonitor: (update) => { state.monitor = typeof update === "function" ? update(state.monitor) : update; },
     setLearningReloadNonce: (update) => { state.reload = update(state.reload); },
@@ -181,7 +182,7 @@ test("a late reading response cannot alter the next workspace or clear its pendi
   const harness = readingHarness(() => new Promise((resolve) => { finish = resolve; }));
   const pending = harness.update(harness.paper, "mastered", "old workspace note");
   harness.paperNetworkSpaceRef.current = "space-b";
-  const newWrite = {};
+  const newWrite = new Map([["new-paper", {}]]);
   harness.readingWriteRef.current = newWrite;
   harness.state.selected = { id: "new-paper", readingStatus: "reading" };
   finish(Response.json({ ok: true }));
@@ -192,9 +193,45 @@ test("a late reading response cannot alter the next workspace or clear its pendi
   assert.equal(harness.readingWriteRef.current, newWrite);
 });
 
+
+test("two papers can save independently without an older refresh replacing the newer note or toast",async()=>{
+ const waiting=Promise.withResolvers(),started=Promise.withResolvers();
+ let reads=0;
+ const harness=readingHarness(async(url,init)=>{
+   if(url.startsWith("/api/monitor")){
+     if(++reads===1){started.resolve();return waiting.promise;}
+     return Response.json({monitor:{papers:[{id:"other",readingNote:"saved B"}]}});
+   }
+   return Response.json({ok:true,note:JSON.parse(init.body).note.trim()});
+ });
+ const pending=harness.update(harness.paper,"read","saved A");
+ await started.promise;
+ const other={id:"other",readingNote:"",readingStatus:"unread"};
+ harness.state.selected=other;
+ harness.state.draft=" saved B ";
+ await harness.update(other,"cited"," saved B ");
+ assert.equal(harness.state.draft,"saved B");
+ assert.equal(harness.state.saving,true);
+ waiting.resolve(Response.json({monitor:{papers:[{id:"other",readingNote:""}]}}));
+ await pending;
+ assert.equal(harness.state.monitor.papers[0].readingNote,"saved B");
+ assert.equal(harness.state.selected.readingNote,"saved B");
+ assert.equal(harness.state.savedReadingId,"space-a:other");
+ assert.match(harness.state.toast,/cited/);
+ assert.equal(harness.state.saving,false);
+});
+
+test("HTTP success without a save acknowledgement keeps the draft",async()=>{
+ const harness=readingHarness(async()=>Response.json({ok:false}));
+ await harness.update(harness.paper,"read","do not lose");
+ assert.match(harness.state.noteError,/Save failed/);
+ assert.equal(harness.state.selected.readingNote,"original");
+ assert.equal(harness.state.clearedDrafts.length,0);
+});
+
 test("learning detail navigation returns to the path and retains original-resource fallback", () => {
   const open = app.slice(app.indexOf("  const openLearningResource ="), app.indexOf("  const shareSnapshot ="));
-  assert.match(open, /paperId=\$\{encodeURIComponent\(paperId\)\}/);
+  assert.match(open, /readSavedPaper<MonitorPaper>\(spaceId,paperId\)/);
   assert.match(open, /paperNetworkSpaceRef\.current !== spaceId/);
   assert.match(open, /openMonitorPaper\(paper, "learn"\)/);
   assert.match(app, /navigate\(paperReturnView\)/);

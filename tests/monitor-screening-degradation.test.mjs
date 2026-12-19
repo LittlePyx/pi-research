@@ -1,20 +1,24 @@
-import { readMonitorSource } from "./helpers/source-bundles.mjs";
+import {publicationText} from '../lib/publication-text.ts';
+import {screeningAbstracts} from '../lib/discovery/screening-abstracts.ts';
+import {deepSeekFetch} from "../lib/deepseek-transport.mjs";
+import { isFatalModelFailure, modelFailureCode } from '../lib/monitor-fault-policy.mjs';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createScreeningRequestTrace } from '../lib/screening-request-trace.mjs';
 import { matchScreeningRecords } from '../lib/screening-identity.mjs';
-import { workspaceChatCompletion } from '../lib/workspace-llm.ts';
 
-const source = await readMonitorSource({ stripExports: true });
+const source = await readFile(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
 function load(name, dependencies) {
-  const fetchImpl = dependencies?.fetch ?? fetch;
+  const scopeRule = ast.statements.filter(ts.isVariableStatement)
+    .flatMap(statement => [...statement.declarationList.declarations]).find(item => item.name.getText(ast) === 'SCOPE_EVIDENCE_RULE');
+  dependencies={publicationText,deepSeekFetch,SCOPE_EVIDENCE_RULE:scopeRule.initializer.text,...dependencies};
   dependencies = {
-    workspaceChatCompletion: (stage, apiKey, payload, options) => workspaceChatCompletion(stage, apiKey, payload, { ...options, fetchImpl }),
-    matchScreeningRecords,
+    matchScreeningRecords, screeningAbstracts,
     createScreeningRequestTrace: input => createScreeningRequestTrace(input, { emit: () => {} }),
     recordReliabilityEvent: async () => {},
     ...dependencies,
@@ -80,7 +84,7 @@ test('screening timeout retries are bounded and never produce synthetic scores o
     recordReliabilityEvent: async (_database, event) => { diagnostics.push(event); },
     loadRouteReviewTitles: async () => [],
     inferDomainProfile: () => ({ key: 'applied_mathematics' }),
-    benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture-model',
+    domainCoveragePrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture-model',
     QUICK_SCREEN_FAST_TIMEOUT_MS: constant('QUICK_SCREEN_FAST_TIMEOUT_MS'),
     QUICK_SCREEN_RESCUE_TIMEOUT_MS: constant('QUICK_SCREEN_RESCUE_TIMEOUT_MS'),
     QUICK_SCREEN_RETRY_TIMEOUT_MS: constant('QUICK_SCREEN_RETRY_TIMEOUT_MS'),
@@ -104,13 +108,61 @@ test('screening timeout retries are bounded and never produce synthetic scores o
   assert.equal(diagnostics.every(event => event.scanJobId === 'resume-14' && event.metadata.phase === 'headers' && event.metadata.completed === 0), true);
 });
 
+test('only complete additions use spare screening space without reordering or borrowing from a retry', () => {
+  const first = 'A'.repeat(1400) + ' the effect was not significant ' + 'z'.repeat(1300);
+  const small = 'B'.repeat(2440);
+  const short = 'C'.repeat(1460);
+  const records = [first, small, short].map(abstractText => ({abstractText}));
+  const before = structuredClone(records);
+  const fast = screeningAbstracts(records, true);
+  assert.ok(fast[0].includes(' […] '));
+  assert.ok(fast[1].includes(' […] '));
+  assert.equal(fast[2], short);
+  // The rescue request is never halved. Only the smaller addition fits.
+  const rescue = screeningAbstracts(records, false);
+  assert.ok(rescue[0].includes(' […] '));
+  assert.deepEqual(rescue.slice(1), [small, short]);
+  assert.deepEqual(records, before);
+});
+
+test('screening does not expand malformed abstracts, split Unicode pairs or use another paper as evidence', () => {
+  const long = 'x'.repeat(1399) + '𝑎' + ' not significant '.repeat(500) + '𝛽' + 'z'.repeat(799);
+  const broken = 'Abstract not available. ' + 'm'.repeat(2350);
+  const cutoff = 'c'.repeat(12000);
+  const snippets = screeningAbstracts([long, broken, cutoff, ...Array(10).fill('s'.repeat(1200))].map(abstractText=>({abstractText})), false);
+  assert.equal(snippets[0], 'x'.repeat(1399) + ' […] ' + 'z'.repeat(799));
+  for (const text of snippets.slice(0, 3)) assert.ok(text.includes(' […] '));
+  assert.equal(screeningAbstracts([{abstractText:'a'.repeat(2202)}], true)[0].length, 2202);
+  assert.deepEqual(screeningAbstracts([], true), []);
+});
+
+test('original worst case and relative abstract budgets hold for each batch and fast retry', () => {
+  const lengths = [0, 180, 1500, 2198, 2200, 2202, 2220, 2460, 3200, 4600, 11999];
+  for (let n=1; n<=size; n++) for (let offset=0; offset<lengths.length; offset++) {
+    const items = Array.from({length:n}, (_,i)=>({abstractText:String.fromCharCode(65+i).repeat(lengths[(offset+3*i)%lengths.length])}));
+    for (const fast of [true, false]) {
+      const out = screeningAbstracts(items, fast);
+      assert.equal(out.length, n);
+      for (const count of fast ? [n, Math.ceil(n/2)] : [n]) {
+        const prior = items.slice(0,count).reduce((sum, x)=>sum+(x.abstractText.length<=2200?x.abstractText.length:2205),0);
+        const used = out.slice(0,count).reduce((sum, x)=>sum+x.length,0);
+        assert.ok(used<=2205*count && used<=prior+Math.floor(prior/5));
+      }
+      for (const [i,x] of items.entries()) {
+        const s=x.abstractText;
+        assert.ok(out[i]===s || (s.length>2200 && out[i]===s.slice(0,1400)+' […] '+s.slice(-800)));
+      }
+    }
+  }
+});
+
 test('smaller timeout retry returns only evaluated IDs; rescue and non-timeout retries keep full coverage', async () => {
   for (const [mode, errorCode] of [['fast', 'timeout'], ['rescue', 'timeout'], ['fast', 'invalid_response']]) {
     let calls = 0;
     let usageWrites = 0;
-    const inputs = [];
+    const inputs = [], prompts = [];
     const run = load('quickScreenBatch', {
-      loadRouteReviewTitles: async () => [], benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [],
+      loadRouteReviewTitles: async () => [], domainCoveragePrompt: () => '', routeReviewOrigins: () => [],
       MONITOR_MODEL: 'fixture-model',
       QUICK_SCREEN_FAST_TIMEOUT_MS: constant('QUICK_SCREEN_FAST_TIMEOUT_MS'),
       QUICK_SCREEN_RESCUE_TIMEOUT_MS: constant('QUICK_SCREEN_RESCUE_TIMEOUT_MS'),
@@ -119,6 +171,7 @@ test('smaller timeout retry returns only evaluated IDs; rescue and non-timeout r
       fetch: async (_url, request) => {
         const body = JSON.parse(request.body);
         const papers = JSON.parse(body.messages[1].content.split('Records: ')[1]);
+        prompts.push(body.messages[1].content);
         inputs.push(papers);
         if (++calls === 1) throw new Error('fixture failure');
         return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ screens: papers.map(p => ({
@@ -131,12 +184,21 @@ test('smaller timeout retry returns only evaluated IDs; rescue and non-timeout r
       shanghaiDateKey: () => '2026-09-10', recordUsage: async () => { usageWrites++; },
     });
     const database = { prepare: () => ({ bind: () => ({ first: async () => ({ profile_key: 'applied_mathematics' }) }) }) };
-    const candidates = Array.from({ length: size }, (_, i) => ({ canonicalId: `fixture:${i}`, abstractText: 'Evidence.', horizon: 'years' }));
+    const complete = 'A'.repeat(1400) + ' The proposed estimator did not improve coverage. ' + 'b'.repeat(1150);
+    const candidates = Array.from({ length: size }, (_, i) => ({
+      canonicalId: `fixture:${i}`, abstractText: i === 0 ? complete : i === 1 ? 'y'.repeat(11000) : 'Evidence. '.repeat(140), horizon: 'years',
+    }));
     const original = structuredClone(candidates);
     const first = await run(database, { id: 'fixture' }, 'fixture', candidates, 'fixture-only', mode);
     const expected = mode === 'fast' && errorCode === 'timeout' ? Math.ceil(size / 2) : size;
     assert.equal(first.length, expected);
     assert.equal(inputs[1].length, expected);
+    assert.equal(inputs[0][0].abstractExcerpt, undefined);
+    assert.equal(inputs[0][1].abstractExcerpt, true);
+    assert.match(prompts[0], /without visible support remains unverified/);
+    assert.equal(inputs[0][0].abstract.length, complete.length);
+    assert.ok(inputs[0][0].abstract.includes('did not improve coverage'));
+    assert.deepEqual(inputs[1], inputs[0].slice(0, expected));
     assert.equal(calls, 2);
     assert.equal(usageWrites, 3);
     assert.deepEqual(candidates, original);
@@ -146,6 +208,7 @@ test('smaller timeout retry returns only evaluated IDs; rescue and non-timeout r
       const next = await run(database, { id: 'fixture' }, 'fixture', remaining, 'fixture-only', mode);
       assert.deepEqual([...first, ...next].map(p => p.canonicalId), original.map(p => p.canonicalId));
       assert.equal(calls, 3);
+      assert.doesNotMatch(prompts[2], /abstractExcerpt/);
     }
   }
 });
@@ -166,7 +229,7 @@ test('real HTTP keep-alive without a model result is diagnosed as body timeout, 
     createScreeningRequestTrace: input => createScreeningRequestTrace(input, { emit: event => events.push(event) }),
     recordReliabilityEvent: async (_db, event) => { diagnostics.push(event); },
     loadRouteReviewTitles: async () => [], inferDomainProfile: () => ({ key: 'applied_mathematics' }),
-    benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture-model',
+    domainCoveragePrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture-model',
     QUICK_SCREEN_FAST_TIMEOUT_MS: 1000, QUICK_SCREEN_RESCUE_TIMEOUT_MS: 1000, QUICK_SCREEN_RETRY_TIMEOUT_MS: 500,
     AbortSignal, fetch: (_url, request) => fetch(`http://127.0.0.1:${server.address().port}`, request),
     isNonRetryableDeepSeekError: () => false, monitorErrorCode: () => 'timeout', setTimeout: callback => callback(),
@@ -179,7 +242,8 @@ test('real HTTP keep-alive without a model result is diagnosed as body timeout, 
     ], 'fixture-only', 'fast', 'resume-body-stall'), error => /abort|timeout/i.test(error.name + error.message));
     assert.equal(diagnostics.length, 2);
     assert.equal(diagnostics.every(event => event.metadata.httpStatus === 200 && event.metadata.phase === 'body' && event.metadata.completed === 0), true);
-    assert.equal(events.filter(event => event.kind === 'screening_request_input').length, 2);
+    assert.equal(events.filter(event => event.kind === 'screening_record_size').length, 2);
+    assert.doesNotMatch(JSON.stringify(events), /fixture:body-stall|Supplied evidence/);
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
@@ -195,7 +259,7 @@ test('fast screening retains thirteen valid papers after one identity mismatch a
     const requests = [];
     const diagnostics = [];
     const run = load('quickScreenBatch', {
-      loadRouteReviewTitles: async () => [], benchmarkCalibrationPrompt: () => '', routeReviewOrigins: () => [],
+      loadRouteReviewTitles: async () => [], domainCoveragePrompt: () => '', routeReviewOrigins: () => [],
       MONITOR_MODEL: 'fixture-model', QUICK_SCREEN_FAST_TIMEOUT_MS: 24000,
       QUICK_SCREEN_RESCUE_TIMEOUT_MS: 28000, QUICK_SCREEN_RETRY_TIMEOUT_MS: 12000,
       AbortSignal: { timeout: () => undefined },
@@ -229,4 +293,83 @@ test('fast screening retains thirteen valid papers after one identity mismatch a
     assert.deepEqual(requests[1], [candidates[13].canonicalId]);
     await assert.rejects(run(database, { id: domain }, 'fixture', candidates, 'fixture-only', 'rescue', 'rescue-14'));
   }
+});
+
+test('rescue screening maps short request IDs back to exact stored IDs and requires a complete, unambiguous batch', async () => {
+  const ids = ['doi:10.1130/0091-7613(1990)018<0812:lbotao>2.3.co;2', 'arxiv:2608.12345', 'R1', 'title:' + 'a1'.repeat(32)];
+  const candidates = ids.map((canonicalId, i) => ({
+    canonicalId, title: 'paper ' + i, abstractText: 'Original abstract ' + i, horizon: 'months'
+  }));
+  const db = {prepare: () => ({bind: () => ({first: async () => ({profile_key: 'general_research'})})})};
+  const space = {id:'s',name:'s',description:'study'};
+  for (const scenario of ['shuffled', 'mixed legacy', 'missing', 'unknown', 'extra unknown', 'duplicate', 'legacy alias collision', 'invalid score']) {
+    const traces = [];
+    let calls = 0;
+    const realBatch = load('quickScreenBatch', {
+      loadRouteReviewTitles: async () => [], domainCoveragePrompt: () => '', routeReviewOrigins: () => [],
+      MONITOR_MODEL:'fixture', QUICK_SCREEN_FAST_TIMEOUT_MS:1000, QUICK_SCREEN_RESCUE_TIMEOUT_MS:1000, QUICK_SCREEN_RETRY_TIMEOUT_MS:1000,
+      monitorErrorCode: () => 'invalid_response', isNonRetryableDeepSeekError: () => false, setTimeout: cb => cb(),
+      parseQuickScreenPayload: load('parseQuickScreenPayload',{parseJsonObject:JSON.parse}),
+      inferModelScoreScale: () => 'percent', normalizeModelScore: Number, cleanText: load('cleanText',{}),
+      hasStrongFitScoreContradiction: () => false, shanghaiDateKey: () => '2026-12-09', recordUsage: async () => {},
+      recordReliabilityEvent: async (_db,event) => traces.push(event.metadata.validation),
+      fetch: async (_url,request) => {
+        calls++;
+        const prompt = JSON.parse(request.body).messages[1].content;
+        const records = JSON.parse(prompt.split('Records: ')[1]);
+        assert.equal(new Set(records.map(r => r.canonicalId)).size, 4);
+        for (const [i, record] of records.entries()) {
+          assert.match(record.canonicalId,/^R[0-9]+$/);
+          assert.ok(!ids.includes(record.canonicalId));
+          assert.equal(record.title,candidates[i].title);
+          assert.equal(record.abstract,candidates[i].abstractText);
+        }
+        const screens = records.map((r,i) => ({
+          canonicalId:r.canonicalId, isPaper:true, relevanceScore:81+i, qualityScore:80, screeningReason:'Paper ' + i
+        }));
+        if (scenario === 'mixed legacy') screens[2].canonicalId = ids[2];
+        if (scenario === 'missing') screens.pop();
+        if (scenario === 'unknown') screens[3].canonicalId = 'title:' + 'b'.repeat(64);
+        if (scenario === 'extra unknown') screens.push({...screens[0],canonicalId:'R999'});
+        if (scenario === 'duplicate') screens[3].canonicalId = screens[2].canonicalId;
+        if (scenario === 'legacy alias collision') screens[3].canonicalId = ids[2];
+        if (scenario === 'invalid score') screens[3].qualityScore = null;
+        const content = JSON.stringify({screens:screens.reverse()});
+        return {ok:true,status:200,json:async () => ({choices:[{finish_reason:'stop',message:{content}}]})};
+      }
+    });
+    const run = load('quickScreenCandidates',screenDependencies(realBatch));
+    const result = await run(db,space,'user',candidates,'fixture-only','rescue','existing-job');
+    if (['shuffled','mixed legacy'].includes(scenario)) {
+      assert.equal(calls,1);
+      assert.deepEqual(result.errors,[]);
+      assert.deepEqual(result.screens.map(s => [s.canonicalId,s.relevanceScore]),ids.map((id,i) => [id,81+i]));
+    } else {
+      assert.equal(calls,2);
+      assert.deepEqual(result.screens,[]);
+      assert.match(result.errors[0]?.message,/unique valid identity/);
+      if (scenario === 'unknown') assert.deepEqual(traces[0].missingIds,[ids[3]]);
+      if (scenario === 'legacy alias collision') assert.deepEqual(traces[0].duplicateIds,[ids[2]]);
+    }
+  }
+});
+
+test('an HTTP 402 with a non-JSON body stops the screening batch on its first call', async () => {
+  let calls = 0;
+  const diagnostics = [];
+  const run = load('quickScreenBatch', {
+    loadRouteReviewTitles: async () => [], inferDomainProfile: () => ({ key: 'general_research' }),
+    domainCoveragePrompt: () => '', routeReviewOrigins: () => [], MONITOR_MODEL: 'fixture',
+    QUICK_SCREEN_FAST_TIMEOUT_MS: 1000, QUICK_SCREEN_RESCUE_TIMEOUT_MS: 1000, QUICK_SCREEN_RETRY_TIMEOUT_MS: 1000,
+    DEEPSEEK_BALANCE_ERROR: 'deepseek_insufficient_balance',
+    isNonRetryableDeepSeekError: isFatalModelFailure, monitorErrorCode: modelFailureCode,
+    recordReliabilityEvent: async (_db, event) => diagnostics.push(event),
+    fetch: async () => { calls++; return new Response('payment rejected', { status: 402 }); },
+  });
+  const db = { prepare: () => ({ bind: () => ({ first: async () => ({ profile_key: 'general_research' }) }) }) };
+  await assert.rejects(run(db, {id:'space',name:'Test'}, 'test', [{canonicalId:'paper',abstractText:'Evidence.'}],
+    'fixture-only', 'fast', 'job'), /deepseek_insufficient_balance/);
+  assert.equal(calls, 1);
+  assert.equal(diagnostics.at(-1).errorCode, 'insufficient_balance');
+  assert.equal(diagnostics.at(-1).metadata.httpStatus, 402);
 });

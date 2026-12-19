@@ -13,7 +13,7 @@ test('explicit candidate review resumes a restored backlog without discovery or 
   outboundService:async request=>{const u=new URL(request.url);calls.push(u.href);assert.equal(u.hostname,'api.deepseek.com','candidate admission never queries discovery sources');return Response.json(u.pathname==='/models'?{data:[{id:'deepseek-flash'}]}:{choices:[{message:{content:'OK'}}]})},
  });
  const owner='explicit-quality-fixture-00001';
- const call=(path,body,identity=owner)=>mf.dispatchFetch('http://localhost'+path,{method:body?'POST':'GET',headers:{cookie:'pi_anonymous_workspace='+identity,'Content-Type':'application/json',origin:'http://localhost'},...(body?{body:JSON.stringify(body)}:{})});
+ const call=(path,body,identity=owner)=>mf.dispatchFetch('http://localhost'+path,{method:body?'POST':'GET',headers:{cookie:'pi_anonymous_workspace='+identity+'; pi_deepseek_api_key=sk-nonfunctional-fixture-only','Content-Type':'application/json',origin:'http://localhost'},...(body?{body:JSON.stringify(body)}:{})});
  const sql=async rows=>(await(await call('/fixture',rows)).json());
  const insert=(table,value)=>({sql:`INSERT INTO ${table}(${Object.keys(value).join(',')}) VALUES(${Object.keys(value).map(()=>'?').join(',')})`,values:Object.values(value)});
  const clock='2026-08-20T00:00:00Z',pipelineVersion='continuous-recommendation-v17-core-evidence';
@@ -57,8 +57,17 @@ test('explicit candidate review resumes a restored backlog without discovery or 
   assert.equal((await sql([{sql:"SELECT automation_pause_reason FROM monitor_runs WHERE space_id='restored'"}]))[0].results[0].automation_pause_reason,'');
 
   const dailyVisit={spaceId:'empty',action:'start',trigger:'visit',dailyVisit:true};
-  const visits=await Promise.all([call('/api/monitor',dailyVisit),call('/api/monitor',dailyVisit)]);
-  const replies=await Promise.all(visits.map(r=>r.json()));
+  await sql([{sql:"UPDATE monitor_runs SET auto_search_enabled=1 WHERE space_id='empty'"}]);
+  // Each client consumes its own response immediately, even if the other
+  // request is still waiting for D1. Both requests must return usable JSON.
+  const submit=async body=>{
+   const response=await call('/api/monitor',body);
+   assert.ok(response.ok,body.trigger+' status '+response.status);
+   const result=await response.json();
+   assert.ok(result.monitor,body.trigger+' must return a monitor');
+   return result;
+  };
+  const replies=await Promise.all([submit({spaceId:'empty',action:'start',trigger:'scheduled'}),submit(dailyVisit)]);
   assert.equal(replies.filter(r=>r.monitor?.leaseOwner===true).length,1,'concurrent tabs share one daily scan');
   const fresh=replies.find(r=>r.monitor?.leaseOwner===true).monitor.scanJob;
   assert.equal(fresh.checkpoint,'planning');

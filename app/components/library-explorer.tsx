@@ -4,9 +4,11 @@ import { workspaceFetch as fetch } from "../../lib/workspace-request";
 import { useEffect, useRef, useState } from "react";
 import type { RouteSelection } from "./use-route-selection";
 import { LibraryCitationNeighborhood, type LibraryCitationSnapshot } from "./library-citation-neighborhood";
-import { LibrarySimilarityExplorer } from "./library-similarity-explorer";
+import { GraphSnapshotCache, LibrarySimilarityExplorer } from "./library-similarity-explorer";
+import type { SimilarityMap } from "../../lib/library-similarity";
+import { DualOriginComparison, GraphOriginTools } from "./graph-origin-tools";
 
-type ExplorationLocation = { focusId?: string; neighbor?: string; display?: "list" };
+type ExplorationLocation = { focusId?: string; neighbor?: string; secondId?:string; display?: "list" };
 
 export function LibraryExplorer({spaceId,locale,onOpen,onLibrary,location,onStateChange,controlledSelection,active=true,graphMode,onGraphMode}:{
   spaceId:string;locale:"zh"|"en";onOpen:(id:string)=>void;onLibrary:()=>void;location:ExplorationLocation;
@@ -14,15 +16,18 @@ export function LibraryExplorer({spaceId,locale,onOpen,onLibrary,location,onStat
   controlledSelection?:RouteSelection;active?:boolean;graphMode:"citations"|"similarity";onGraphMode:(mode:"citations"|"similarity")=>void;
 }) {
   if(!location.focusId)return <button type="button" onClick={onLibrary}>{locale==="zh"?"去论文库选择焦点论文":"Choose a paper in the library"}</button>;
-  return <LibraryPaperRelations key={spaceId+":"+location.focusId} spaceId={spaceId} locale={locale}
-    onOpen={onOpen} onLibrary={onLibrary} location={{...location,focusId:location.focusId}}
+  return <GraphSnapshotCache key={spaceId}><LibraryPaperRelations key={spaceId+":"+location.focusId} spaceId={spaceId} locale={locale}
+    onOpen={onOpen} location={{...location,focusId:location.focusId}}
     onStateChange={onStateChange} controlledSelection={controlledSelection}
-    active={active} graphMode={graphMode} onGraphMode={onGraphMode}/>;
+    active={active} graphMode={graphMode} onGraphMode={onGraphMode}/></GraphSnapshotCache>;
 }
 
-function LibraryPaperRelations({spaceId,locale,onOpen,onLibrary,location,onStateChange,controlledSelection,active=true,graphMode,onGraphMode}:
-  Omit<Parameters<typeof LibraryExplorer>[0],"location"> & {location:ExplorationLocation & {focusId:string}}) {
+function LibraryPaperRelations({spaceId,locale,onOpen,location,onStateChange,controlledSelection,active=true,graphMode,onGraphMode}:
+  Omit<Parameters<typeof LibraryExplorer>[0],"location"|"onLibrary"> & {location:ExplorationLocation & {focusId:string}}) {
   const zh=locale==="zh", focusId=location.focusId;
+  const [firstMap,setFirstMap]=useState<SimilarityMap|null>(null);
+  const [externalFocus,setExternalFocus]=useState(false);
+  const secondId=location.secondId!==focusId?location.secondId:undefined;
   const [graph,setGraph]=useState<LibraryCitationSnapshot|null>(null);
   const [checking,setChecking]=useState(false),[graphError,setGraphError]=useState(""),[reload,setReload]=useState(0);
   const [now,setNow]=useState(Date.now);
@@ -34,7 +39,7 @@ function LibraryPaperRelations({spaceId,locale,onOpen,onLibrary,location,onState
     const timer=setTimeout(()=>setNow(Date.now()),delay+50);
     return()=>clearTimeout(timer);
   },[graph?.retryAt]);
-  const chooseFocus=(next:{id:string})=>onStateChange({focusId:next.id,neighbor:undefined,display:undefined},"push");
+  const chooseFocus=(next:{id:string})=>onStateChange({focusId:next.id,secondId:undefined,neighbor:undefined,display:undefined},"push");
   useEffect(()=>{
     if(!active||checking||graphMode!=='citations')return;
     const controller=new AbortController();graphRequest.current?.abort();graphRequest.current=controller;
@@ -59,18 +64,20 @@ function LibraryPaperRelations({spaceId,locale,onOpen,onLibrary,location,onState
 
   return <section className="pi-library-explorer">
     <div className="pi-library-citation-start">
-      <nav aria-label={zh?'论文关系类型':'Paper relationships'} className="pi-graph-mode-tabs">
+      <div className="pi-graph-control-row"><nav aria-label={zh?'论文关系类型':'Paper relationships'} className="pi-graph-mode-tabs">
         <button type="button" aria-pressed={graphMode==='citations'} onClick={()=>onGraphMode('citations')}>{zh?'直接引用':'Direct citations'}</button>
         <button type="button" aria-pressed={graphMode==='similarity'} onClick={()=>onGraphMode('similarity')}>{zh?'相似论文':'Similar papers'}</button>
-      </nav>
-      {graphMode==='similarity'?<LibrarySimilarityExplorer spaceId={spaceId} paperId={focusId} locale={locale} onOpen={onOpen} onOrigin={chooseFocus} active={active}
+      </nav><GraphOriginTools key={graphMode} spaceId={spaceId} originId={focusId} similar={graphMode==='similarity'&&!externalFocus} locale={locale}
+        comparing={Boolean(secondId)} onChoose={id=>chooseFocus({id})} onCompare={id=>onStateChange({secondId:id},'push')}/></div>
+      {graphMode==='similarity'&&secondId&&<DualOriginComparison spaceId={spaceId} first={firstMap} secondId={secondId} locale={locale} onOpen={onOpen} onClose={()=>onStateChange({secondId:undefined},'push')}/>}
+      {graphMode==='similarity'?<div hidden={Boolean(secondId&&firstMap)}><LibrarySimilarityExplorer onSnapshot={setFirstMap} onExternalFocus={setExternalFocus} spaceId={spaceId} paperId={focusId} locale={locale} onOpen={onOpen} onOrigin={chooseFocus} active={active}
         selectedId={location.neighbor?.startsWith('similar:')?location.neighbor.slice(8):''} onSelect={id=>onStateChange({neighbor:'similar:'+id},'replace')}
-        selection={controlledSelection} onCitations={()=>onGraphMode('citations')}/>:
+        selection={controlledSelection} onCitations={()=>onGraphMode('citations')}/></div>:
       <LibraryCitationNeighborhood paper={{id:focusId,title:graph?.focusTitle||(zh?'所选论文':'Selected paper')}} graph={graph} locale={locale} checking={checking} loading={!graph&&!graphError} cooling={Boolean(graph&&graph.retryAt>now)} error={graphError}
         active={active} selection={controlledSelection} mode={location.display||'graph'} selected={location.neighbor||''} onSelect={neighbor=>onStateChange({neighbor},'replace')} onMode={mode=>onStateChange({display:mode==='list'?'list':undefined},'replace')}
         onCheck={()=>void check()} onRetry={()=>{setGraphError('');setReload(n=>n+1);}} onOpen={onOpen} onFocus={chooseFocus} />}
 
     </div>
-    <button type="button" className="pi-explorer-library-link" onClick={onLibrary}>{zh?'在论文库更换焦点':'Choose another paper in the library'}</button>
+
   </section>;
 }

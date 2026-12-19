@@ -1,7 +1,7 @@
-import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
 import { qualityQueueCountsSql, pendingQualityCandidateCondition, qualityAbstractDetailsSql } from "../lib/monitor-quality-status-sql.mjs";
 import { activeResearchRouteSupplyPredicate } from "../lib/research-map-curation.ts";
 import { monitorQualityReviewStatus, monitorScanCompletionLabel } from "../lib/monitor-quality-queue.mjs";
@@ -90,7 +90,7 @@ test("production queue count SQL respects scope, dismissal, existing recommendat
 });
 
 test("approved unread recommendations stay visible above utilities with review details on demand", () => {
-  const app = readResearchAppSourceSync();
+  const app = readFileSync(new URL("../app/research-app.tsx", import.meta.url), "utf8");
   assert.ok(app.indexOf('className="v2-today-more pi-unread-recommendations"') < app.indexOf('<QualityReviewStatus monitor='));
   assert.match(app, /pi-reading-list[\s\S]*additionalTodayPapers.map/);
   assert.match(app, /其他未读推荐/);

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, foreignKey, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const researchSpaces = sqliteTable(
   "research_spaces",
@@ -142,6 +142,7 @@ export const monitorRuns = sqliteTable(
     lastTrigger: text("last_trigger").notNull().default("visit"),
     lastUserActivityAt: text("last_user_activity_at"),
     scheduledRunsSinceActivity: integer("scheduled_runs_since_activity").notNull().default(0),
+    autoSearchEnabled: integer("auto_search_enabled"),
     automationPausedAt: text("automation_paused_at"),
     automationPauseReason: text("automation_pause_reason").notNull().default(""),
     error: text("error"),
@@ -410,6 +411,30 @@ export const monitoredPapers = sqliteTable(
     index("idx_monitored_papers_space_discovered").on(table.spaceId, table.discoveredAt),
   ],
 );
+
+export const paperPublicationVersions = sqliteTable("paper_publication_versions", {
+  paperId: text("paper_id").primaryKey().references(() => monitoredPapers.id, { onDelete: "cascade" }),
+  spaceId: text("space_id").notNull().references(() => researchSpaces.id, { onDelete: "cascade" }),
+  journalDoi: text("journal_doi"), journalVenue: text("journal_venue"), journalUrl: text("journal_url"),
+  journalPublishedOnline: text("journal_published_online"), journalPublishedAt: text("journal_published_at"),
+  preprintUrl: text("preprint_url"), preprintPublishedAt: text("preprint_published_at"),
+}, table => [
+  index("idx_publication_versions_doi").on(table.spaceId, table.journalDoi),
+  index("idx_publication_versions_preprint").on(table.spaceId, table.preprintUrl),
+]);
+
+export const paperRegistryDois = sqliteTable("paper_registry_dois", {
+  spaceId:text("space_id").notNull().references(() => researchSpaces.id,{onDelete:"cascade"}),
+  paperId:text("paper_id").notNull().references(() => monitoredPapers.id,{onDelete:"cascade"}),
+  doi:text("doi").notNull(), kind:text("kind").notNull(), title:text("title").notNull(),
+  authors:text("authors").notNull(), identicalTo:text("identical_to"),
+}, table => [primaryKey({columns:[table.spaceId,table.doi]}),index("idx_registry_doi_target").on(table.spaceId,table.identicalTo)]);
+
+export const paperRegistryLocations = sqliteTable("paper_registry_locations", {
+  spaceId:text("space_id").notNull(),doi:text("doi").notNull(),titleKey:text("title_key").notNull(),
+  member:text("member").notNull(),url:text("url").notNull(),digest:text("digest"),byline:text("byline"),checkedAt:integer("checked_at"),
+}, table => [primaryKey({columns:[table.spaceId,table.doi]}), index("idx_registry_title_key").on(table.spaceId,table.titleKey),
+  foreignKey({columns:[table.spaceId,table.doi],foreignColumns:[paperRegistryDois.spaceId,paperRegistryDois.doi]}).onDelete("cascade")]);
 
 export const paperDeliveryState = sqliteTable(
   "paper_delivery_state",
@@ -1360,6 +1385,12 @@ export const researchPaperEdges = sqliteTable(
   ],
 );
 
+export const researchPaperEdgeSources = sqliteTable("research_paper_edge_sources", {
+  edgeId:text("edge_id").primaryKey().references(()=>researchPaperEdges.id,{onDelete:"cascade"}),
+  sharedCount:integer("shared_count").notNull(),
+  worksJson:text("works_json").notNull(),
+});
+
 export const researchPaperNetworkStates = sqliteTable(
   "research_paper_network_states",
   {
@@ -1676,4 +1707,19 @@ export const personalizationPilotRuns = sqliteTable('personalization_pilot_runs'
   sourceCommit:text('source_commit').notNull(),caseId:text('case_id').notNull(),variant:text('variant').notNull(),
   status:text('status').notNull().default('pending'),resultJson:text('result_json').notNull().default('{}'),
   createdAt:integer('created_at').notNull(),
+});
+
+export const publicCrossrefJournalPages = sqliteTable("public_crossref_journal_pages", {
+  issn: text("issn").notNull(),
+  pageOffset: integer("page_offset").notNull(),
+  windowEnd: text("window_end").notNull(),
+  observedMs: integer("observed_ms").notNull(),
+  pageJson: text("page_json").notNull(),
+}, page => [primaryKey({columns: [page.issn, page.pageOffset]})]);
+
+export const publicCrossrefVenueHeads = sqliteTable("public_crossref_venue_heads", {
+  issn: text("issn").primaryKey().notNull(),
+  endpoint: text("endpoint").notNull(),
+  observedMs: integer("observed_ms").notNull(),
+  pageJson: text("page_json").notNull(),
 });

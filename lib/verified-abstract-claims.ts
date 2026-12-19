@@ -1,3 +1,6 @@
+import { splitsNumber } from "./discovery/evidence-numbers.ts";
+import { publicationNotice } from "./discovery/publication-notice.ts";
+
 /** Read-only bridge from the shared recommendation audit to research evidence.
  * It neither recommends papers nor confirms their use in a research route.
  */
@@ -15,8 +18,80 @@ async function hash(value: string) {
   return Array.from(new Uint8Array(digest), v => v.toString(16).padStart(2, "0")).join("");
 }
 
+/** A historical approval cannot override a notice now in the local record.
+ * A damaged review needs a new check, never a claim that a paper was retracted. */
+export function publicationRestriction(title: string, abstract: string, report: string) {
+  const notice = publicationNotice(title, abstract);
+  if (notice) return notice;
+  if (!report || report === "{}") return;
+  try {
+    const hold = JSON.parse(report)?.publicationHold;
+    if (!hold) return;
+    if (hold.reason === "retraction") return "retraction" as const;
+    if (hold.reason === "withdrawal") return "withdrawal" as const;
+    if (hold.reason === "notice") return "notice" as const;
+    return "hold" as const;
+  } catch { return "unreadable" as const; }
+}
+
+export function publicationBlocked(title: string, abstract: string, report: string) {
+  return Boolean(publicationRestriction(title, abstract, report));
+}
+
+type MeasuredReview = {
+  verificationStatus: string; verificationCoverageScore: number; verificationReport?: unknown;
+  summaryZh: string; summaryEn: string; contributionZh: string; contributionEn: string;
+};
+
+// Presentation only. Use the whole approved sentence, never reconstruct a
+// measurement from its digits. Keep unrecognised units and multi-result
+// comparisons in the ordinary overview and the evidence reader.
+function singleReading(value: string) {
+  const text=normalize(value).normalize("NFKC");
+  const number=[...text.matchAll(/\d+(?:\.\d+)?/gu)];
+  if (number.length!==1 || /(?:[±−+\-]|\\pm)\s*$|\.$/u.test(text.slice(0,number[0].index))) return;
+  const lower=/\b(?:below|less than|lower than|under)\b|低于|小于|不到|</iu.test(text);
+  const higher=/\b(?:above|more than|higher than|over)\b|高于|大于|超过|>/iu.test(text);
+  if (lower && higher) return;
+  const unit=text.match(/\d\s*(%|分贝|毫秒|微秒|纳秒|秒|千赫兹?|兆赫兹?|吉赫兹?|赫兹|(?:dB|[kMGT]?Hz|[mnμ]?s)(?![a-zA-Z]))/u)?.[1];
+  if (!unit) return;
+  const aliases:Record<string,string>={"分贝":"dB","毫秒":"ms","微秒":"μs","纳秒":"ns","秒":"s",
+    "赫兹":"Hz","千赫":"kHz","千赫兹":"kHz","兆赫":"MHz","兆赫兹":"MHz","吉赫":"GHz","吉赫兹":"GHz"};
+  return (lower?"<":higher?">":"")+number[0][0]+(aliases[unit]||unit);
+}
+
+export function hasCitedMeasurement(review: MeasuredReview, abstractText: string) {
+  const {verificationStatus:status, verificationCoverageScore:coverage,
+    summaryZh:zh,summaryEn:en,contributionZh,contributionEn}=review;
+  if (!["verified","revised"].includes(status) || !Number.isFinite(coverage) || coverage<70 ||
+      typeof abstractText!=="string" || abstractText.length<120 ||
+      typeof zh!=="string" || typeof en!=="string" || zh.length<40 || en.length<30 ||
+      typeof contributionZh!=="string" || typeof contributionEn!=="string" ||
+      zh.length>=120 || en.length>=235 || /\d/u.test(contributionZh+contributionEn) || !/\d/u.test(zh)) return false;
+  const reading=singleReading(zh);
+  if (!reading || singleReading(en)!==reading) return false;
+  let raw=review.verificationReport;
+  if (typeof raw==="string") {
+    try { raw=JSON.parse(raw); } catch { return false; }
+  }
+  const report=raw as Record<string,unknown> | null;
+  if (!report || report.status!==status || report.publicationHold || report.evidenceSource!=="abstract" ||
+      report.coverageScore!==coverage || !Array.isArray(report.supportedFields) || !report.supportedFields.includes("summary") ||
+      !Array.isArray(report.claimChecks)) return false;
+  const abstract=normalize(abstractText);
+  return report.claimChecks.some((check:unknown)=>{
+    if (!check || typeof check!=="object") return false;
+    const c=check as Record<string,unknown>;
+    if (c.field!=="summary" || c.verdict!=="supported" || c.grounded!==true ||
+        typeof c.evidenceQuote!=="string" || typeof c.claimExcerpt!=="string" ||
+        normalize(c.claimExcerpt)!==normalize(en)) return false;
+    const quote=normalize(c.evidenceQuote);
+    return quote.length>=20 && singleReading(quote)===reading && abstract.includes(quote) && !splitsNumber(abstract,quote);
+  });
+}
+
 export async function verifiedAbstractClaims(row: VerifiedAbstractRow) {
-  if (!row.ever_recommended || !["verified", "revised"].includes(row.verification_status)
+  if (publicationBlocked(row.title, row.abstract_text, row.verification_json) || !row.ever_recommended || !["verified", "revised"].includes(row.verification_status)
     || row.verification_coverage_score < 70 || normalize(row.abstract_text).length < 120) return [];
   let audit: Record<string, unknown>;
   try { audit = JSON.parse(row.verification_json); } catch { return []; }
@@ -31,7 +106,7 @@ export async function verifiedAbstractClaims(row: VerifiedAbstractRow) {
       || !fields.has(String(c.field)) || quote.length < 20 || !abstract.includes(quote) || seen.has(quote)) return [];
     seen.add(quote);
     // Use the exact source passage, not the potentially shortened audit paraphrase.
-    return [{ quote, field: String(c.field) }];
+    return [{ quote, field: String(c.field), ...(c.verdict === "qualified" ? { qualified: true } : {}) }];
   }).slice(0, 8);
   const revision = await hash(JSON.stringify([row.canonical_id, row.title, row.authors, row.url, abstract, checks, row.verification_status, row.verification_coverage_score]));
   return Promise.all(checks.map(async c => ({
@@ -40,7 +115,7 @@ export async function verifiedAbstractClaims(row: VerifiedAbstractRow) {
     venue: row.venue, published_at: row.published_at, claim_kind: c.field,
     claim_zh: c.quote, claim_en: c.quote, evidence_quote: c.quote, section_label: "Abstract",
     locator: "Abstract", source_url: /^https?:\/\//i.test(row.url) ? row.url : "",
-    confidence: Math.min(64, row.verification_coverage_score), evidence_level: "abstract" as const, text_hash: revision,
+    abstract_context: abstract, confidence: Math.min(64, row.verification_coverage_score), evidence_level: "abstract" as const, text_hash: revision,
   })));
 }
 
@@ -62,7 +137,10 @@ export async function routeVerifiedAbstractClaims(database: D1Database, spaceId:
           OR EXISTS (SELECT 1 FROM paper_reading_progress progress WHERE progress.space_id = p.space_id AND progress.paper_id = p.id AND progress.status IN ('reading','read','mastered','cited')))` : ""}))
     ORDER BY p.published_at DESC, p.id LIMIT 40`).bind(spaceId, trackId, trackId).all<VerifiedAbstractRow>();
   const claims = (await Promise.all(rows.results.map(verifiedAbstractClaims))).flat();
-  if (!selectedOnly) return claims;
+  return selectedOnly ? independentPapers(claims) : claims;
+}
+
+export function independentPapers<T extends { title: string; authors: string; canonical_id: string; paper_id: string }>(claims: T[]) {
   // Identical title/author versions cannot masquerade as independent corroboration.
   const identities = new Map<string, string>();
   return claims.filter(c => {

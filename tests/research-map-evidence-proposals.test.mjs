@@ -1,3 +1,4 @@
+import {crossrefJournalIdentity} from "../lib/registry-identities.ts";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -86,6 +87,7 @@ function createFixture() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON");
   sqlite.exec(`
+    CREATE TABLE research_route_library (track_id TEXT, paper_id TEXT, status TEXT);
     CREATE TABLE research_spaces (
       id TEXT PRIMARY KEY NOT NULL
     );
@@ -101,7 +103,7 @@ function createFixture() {
       last_trigger TEXT NOT NULL DEFAULT 'visit',
       last_user_activity_at TEXT,
       automation_paused_at TEXT,
-      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, auto_search_enabled INTEGER
     );
     CREATE TABLE monitored_papers (
       id TEXT PRIMARY KEY NOT NULL,
@@ -214,7 +216,8 @@ function createFixture() {
       id TEXT PRIMARY KEY NOT NULL,
       space_id TEXT NOT NULL REFERENCES research_spaces(id) ON DELETE CASCADE,
       paper_id TEXT NOT NULL REFERENCES monitored_papers(id) ON DELETE CASCADE,
-      status TEXT NOT NULL DEFAULT 'unread'
+      status TEXT NOT NULL DEFAULT 'unread',
+      note TEXT
     );
     CREATE TABLE research_tracks (
       id TEXT PRIMARY KEY NOT NULL,
@@ -350,7 +353,6 @@ test("background confirmation requires current, direct, grounded route evidence 
   try {
     sqlite.exec(`
       ALTER TABLE research_tracks ADD COLUMN monitoring_status TEXT NOT NULL DEFAULT 'active';
-      CREATE TABLE research_route_library (track_id TEXT, paper_id TEXT, status TEXT);
       CREATE TABLE research_route_library_reviews (
         space_id TEXT, track_id TEXT, paper_id TEXT, paper_title TEXT, abstract_text TEXT,
         route_title TEXT, relevance TEXT, assessment_json TEXT, retry_at INTEGER NOT NULL DEFAULT 0
@@ -819,12 +821,14 @@ test("the shared queue deduplicates DOI-less provider identities within and acro
     assert.equal(first.candidateCount, 1);
     assert.equal(first.newCandidateCount, 1);
     assert.match(first.canonicalIds[0], /^title:[a-f0-9]{64}$/);
+    assert.deepEqual(first.newCanonicalIds, first.canonicalIds);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM monitored_papers WHERE title = ?").get("The Same Provider-Neutral Research Work").count, 1);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM monitor_candidate_sources WHERE paper_id = (SELECT id FROM monitored_papers WHERE title = ?)").get("The Same Provider-Neutral Research Work").count, 2);
 
     const second = await enqueueMonitorCandidates(database, "space-a", [candidate("s2:provider-record", "semantic-scholar")]);
     assert.equal(second.newCandidateCount, 0);
     assert.deepEqual(second.canonicalIds, first.canonicalIds);
+    assert.deepEqual(second.newCanonicalIds, []);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM monitored_papers WHERE title = ?").get("The Same Provider-Neutral Research Work").count, 1);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM monitor_candidate_sources WHERE paper_id = (SELECT id FROM monitored_papers WHERE title = ?)").get("The Same Provider-Neutral Research Work").count, 3);
   } finally {
@@ -915,6 +919,84 @@ test("oversized provider titles cannot break D1 identity lookup or reset retaine
     );
   } finally {
     sqlite.close();
+  }
+});
+
+test("same-title observations cannot borrow a different person's evidence or share an initial",async()=>{
+  const article=(authors,options={})=>queueCandidate({title:'Degree bounds for a tree expansion',authors,
+    doi:null,url:'',source:'openalex',canonicalId:'provider-id',...options});
+  for(const [a,b,match] of [
+    ['Alex Pine','Alex River',false], ['J. Yu','M. Yu',false], ['J. Li','M. Xu',false],
+    ['Henry Reid','Helen Reid',false], ['Aria Walker, Dina Bell','Brian Smith, Dina Bell',false],
+    ['Alice Brown, Bob Davis','Alice Brown, Tina Wang',false],
+    ['Ana Suarez','A. Suárez',true],['Silvia Yu','S. Yu',true],['Ada Rose, Kai Shi','Rose, Ada; Shi, Kai',true],
+  ]) {
+    const {database,sqlite}=createFixture();
+    try{
+      const result=await enqueueMonitorCandidates(database,'space-a',[article(a),article(b)]);
+      assert.equal(result.candidateCount,match?1:2,a+' vs '+b);
+    }finally{sqlite.close()}
+  }
+  const first=article('Alex Pine',{url:'https://arxiv.org/abs/2404.01234',source:'arxiv',venue:'arXiv',
+    abstractText:'This evidence belongs only to the preprint.'});
+  const second=article('Alex River',{doi:'10.1234/peer',url:'https://doi.org/10.1234/peer',source:'crossref',
+    abstractText:'Journal result.'});
+  for(const sequence of [[[first,second]],[[second,first]],[[first],[second]],[[second],[first]]]){
+    const {database,sqlite}=createFixture();
+    try{
+      for(const batch of sequence)await enqueueMonitorCandidates(database,'space-a',batch);
+      const rows=sqlite.prepare("SELECT p.authors,i.abstract_text,p.doi FROM monitored_papers p JOIN paper_insights i ON i.paper_id=p.id AND i.space_id=p.space_id WHERE p.title=? ORDER BY p.authors").all(first.title);
+      assert.deepEqual(rows.map(x=>[x.authors,x.abstract_text,x.doi]),[[first.authors,first.abstractText,null],[second.authors,second.abstractText,second.doi]]);
+    }finally{sqlite.close()}
+  }
+});
+
+test("title-only bridges cannot merge distinct preprint identifiers or override an established link",async()=>{
+  const make=id=>queueCandidate({doi:null,source:'arxiv',venue:'arXiv',canonicalId:'provider:'+id,url:'https://arxiv.org/abs/'+id});
+  const a=make('2501.12345'),b=make('2501.12346'),journal=queueCandidate({source:'crossref',url:'https://doi.org/10.1000/a'});
+  for(const sequence of [[[a,b,journal]],[[journal,b,a]],[[journal],[b,a]],[[a,b],[journal]]]){
+    const {database,sqlite}=createFixture();
+    try{
+      for(const batch of sequence)await enqueueMonitorCandidates(database,'space-a',batch);
+      const rows=sqlite.prepare("SELECT id,canonical_id FROM monitored_papers WHERE title=?").all(a.title);
+      assert.equal(rows.length,3,'ambiguous paper cannot be assigned to either preprint');
+      assert.equal(new Set(rows.map(r=>r.canonical_id)).size,3);
+      const links=sqlite.prepare("SELECT preprint_url FROM paper_publication_versions WHERE journal_doi=?").get(journal.doi);
+      assert.equal(links.preprint_url,null);
+    }finally{sqlite.close()}
+  }
+  const {database,sqlite}=createFixture();
+  try{
+    await enqueueMonitorCandidates(database,'space-a',[a]);
+    const id=sqlite.prepare("SELECT id FROM monitored_papers WHERE title=?").get(a.title).id;
+    sqlite.prepare("UPDATE monitored_papers SET canonical_id='title:historic' WHERE id=?").run(id);
+    sqlite.prepare("INSERT INTO paper_reading_progress(id,space_id,paper_id,status,note) VALUES('progress','space-a',?,'reading','Check the first preprint only')").run(id);
+    await enqueueMonitorCandidates(database,'space-a',[journal]);
+    await enqueueMonitorCandidates(database,'space-a',[make('2501.12345v2'),b]);
+    const found=sqlite.prepare("SELECT p.id,p.canonical_id,p.doi,v.preprint_url,r.status FROM monitored_papers p JOIN paper_publication_versions v ON v.paper_id=p.id LEFT JOIN paper_reading_progress r ON r.paper_id=p.id WHERE p.title=? ORDER BY p.doi DESC").all(a.title);
+    assert.equal(found.length,2);
+    assert.deepEqual([found[0].id,found[0].canonical_id,found[0].doi,found[0].preprint_url,found[0].status],[id,'title:historic',journal.doi,a.url,'reading']);
+    assert.deepEqual([found[1].doi,found[1].preprint_url,found[1].status],[null,b.url,null]);
+    assert.deepEqual(sqlite.prepare("SELECT paper_id,note FROM paper_reading_progress WHERE space_id='space-a'").all().map(r=>[r.paper_id,r.note]),[[id,'Check the first preprint only']]);
+  }finally{sqlite.close()}
+});
+
+test("arXiv DOI, HTML and versioned PDF identify one preprint without joining conflicting identifiers",async()=>{
+  const make=(url,doi=null)=>queueCandidate({doi,url,source:'arxiv',venue:'arXiv',title:'Entropy inequalities with auxiliary variables',canonicalId:'provider:'+url});
+  const doi='10.48550/arXiv.2502.23456';
+  const a=make('https://arxiv.org/pdf/2502.23456v3.pdf');
+  const b=make('https://doi.org/'+doi,doi);
+  const c=make('https://arxiv.org/html/2502.23456v1');
+  const conflict={...make('https://arxiv.org/abs/2502.23457',doi),abstractText:'Conflicting archived metadata. '.repeat(30)};
+  for(const sequence of [[[a,b,c]],[[b,c,a]],[[a],[b],[c]],[[b],[c],[a]]]){
+    const {database,sqlite}=createFixture();
+    try{
+      for(const batch of sequence)await enqueueMonitorCandidates(database,'space-a',batch);
+      const rejected=await enqueueMonitorCandidates(database,'space-a',[conflict]);
+      assert.equal(rejected.candidateCount,0);
+      const rows=sqlite.prepare("SELECT p.canonical_id,v.preprint_url,i.abstract_text FROM monitored_papers p JOIN paper_publication_versions v ON v.paper_id=p.id JOIN paper_insights i ON i.paper_id=p.id WHERE p.title=?").all(a.title);
+      assert.deepEqual(rows.map(r=>[r.canonical_id,r.preprint_url,r.abstract_text]),[['arxiv:2502.23456','https://arxiv.org/abs/2502.23456',a.abstractText]]);
+    }finally{sqlite.close()}
   }
 });
 
@@ -1646,5 +1728,111 @@ test("a pre-existing formal paper is not converted into a dismissible LLM propos
     assert.equal(count(sqlite, "research_track_papers"), 1);
   } finally {
     sqlite.close();
+  }
+});
+
+
+test("preprint and journal observations retain both editions and one reviewed work in both orders, across horizons and writers", async () => {
+  const title = "An independently linked paper with confirmed results";
+  const doi = "10.2345/published", archiveDoi = "10.48550/arxiv.2611.12345";
+  const archive = queueCandidate({title, doi:archiveDoi, canonicalId:"doi:"+archiveDoi,
+    url:"https://arxiv.org/abs/2611.12345v2",publishedAt:"2026-11-10", venue:"arXiv",source:"datacite",horizon:"months"});
+  const journal = queueCandidate({title,doi,canonicalId:"doi:"+doi,url:"https://doi.org/"+doi,
+    venue:"Journal of Results",publishedAt:"2026-12-04",source:"crossref",horizon:"days",
+    version:{journalDoi:doi,journalVenue:"Journal of Results",journalUrl:"https://doi.org/"+doi,
+      journalPublishedAt:"2026-12-04",journalPublishedOnline:"2026-12-08"}});
+  for (const [first,second,write] of [[archive,journal,"batch"],[journal,archive,"batch"],
+    [archive,journal,"monitor"],[journal,archive,"monitor"],[archive,journal,"route"],[journal,archive,"route"]]) {
+    const {database,sqlite}=createFixture();
+    try {
+      const initial = await enqueueMonitorCandidates(database,"space-a",write === "batch"?[first,second]:[first]);
+      assert.equal(initial.newCandidateCount,1);
+      const before = sqlite.prepare("SELECT id,canonical_id FROM monitored_papers WHERE title=?").get(title);
+      sqlite.prepare("UPDATE paper_insights SET analysis_source='deepseek',analysis_model='model',llm_recommended=1 WHERE paper_id=?").run(before.id);
+      if(write === "route") {
+        await upsertRouteGapResearchMapEvidence(database,"space-a","track-a",[{...second, confidence:90}]);
+      } else if(write === "monitor") {
+        assert.equal((await enqueueMonitorCandidates(database,"space-a",[second])).newCandidateCount,0);
+      }
+      // A later older-window preprint cannot reset the journal presentation or review.
+      await enqueueMonitorCandidates(database,"space-a",[{...archive,horizon:"years"}]);
+      const papers = sqlite.prepare("SELECT * FROM monitored_papers WHERE title=?").all(title);
+      assert.equal(papers.length,1);
+      const [row] = papers;
+      assert.deepEqual([row.id,row.canonical_id,row.doi,row.venue,row.url,row.published_at],
+        [before.id,before.canonical_id,doi,journal.venue,journal.url,"2026-12-08"]);
+      const v = sqlite.prepare("SELECT * FROM paper_publication_versions WHERE paper_id=?").get(row.id);
+      assert.deepEqual([v.journal_doi,v.journal_published_online,v.preprint_url,v.preprint_published_at],
+        [doi,"2026-12-08","https://arxiv.org/abs/2611.12345","2026-11-10"]);
+      assert.equal(sqlite.prepare("SELECT llm_recommended FROM paper_insights WHERE paper_id=?").get(row.id).llm_recommended,1);
+    } finally {sqlite.close();}
+  }
+});
+
+test("journal identity can join a renamed arXiv paper only with an observed link or compatible metadata", async () => {
+  const {database,sqlite}=createFixture();
+  try {
+    const arxiv=queueCandidate({canonicalId:"arxiv:2612.12345",title:"An earlier working title for these results",doi:null,
+      venue:"arXiv",url:"https://arxiv.org/abs/2612.12345",source:"arxiv",publishedAt:"2026-12-01"});
+    const first=await enqueueMonitorCandidates(database,"space-a",[arxiv]);
+    const linked=await enqueueMonitorCandidates(database,"space-a",[{...arxiv,title:"The definitive version of these results",doi:"10.1234/confirmed"}]);
+    assert.deepEqual(linked.canonicalIds,first.canonicalIds);
+    const journal=queueCandidate({title:"Renamed by the journal",doi:"10.1234/confirmed",venue:"Verified Journal",source:"crossref"});
+    assert.deepEqual((await enqueueMonitorCandidates(database,"space-a",[journal])).canonicalIds, first.canonicalIds);
+    const distinct = await enqueueMonitorCandidates(database,"space-a",[{...journal,doi:"10.1234/other"}]);
+    assert.equal(distinct.newCandidateCount,1);
+    assert.notDeepEqual(distinct.canonicalIds,first.canonicalIds);
+  } finally {sqlite.close();}
+});
+
+
+test("a DOI registry identity assertion requires a second compatible article; verified aliases survive either arrival order", async () => {
+  const title = "Independent measurements of a hypothetical material", authors = "Alice Smith, Chen Li";
+  const a="10.1234/article-a", b="10.2345/article-b";
+  const article=(doi,target,options={})=>{
+    const t=options.title || title, people=options.authors || authors, type=options.type || "journal-article";
+    const link=target ? {[options.relation || "is-identical-to"]:[{id:target,"id-type":options.idType || "doi"}]}:undefined;
+    return queueCandidate({title:t, authors:people,doi,canonicalId:"doi:"+doi,source:"crossref",horizon:options.horizon || "days",
+      version:{journalDoi:doi,journalUrl:"https://doi.org/"+doi,journalVenue:"Materials Journal",
+        registryDois:crossrefJournalIdentity(doi,type,t,people,link)}});
+  };
+  for (const [first, second, sameBatch] of [[article(a,b),article(b,null),true],[article(b,null),article(a,b),true],
+    [article(a,b),article(b,null,{horizon:"months"}),false],[article(b,null),article(a,b),false]]) {
+    const {database,sqlite}=createFixture();
+    try {
+      const initial=await enqueueMonitorCandidates(database,"space-a",sameBatch?[first,second]:[first]);
+      assert.equal(initial.newCandidateCount,1);
+      const canonical=initial.canonicalIds[0], paper=sqlite.prepare("SELECT id FROM monitored_papers WHERE canonical_id=?").get(canonical).id;
+      sqlite.prepare("UPDATE paper_insights SET llm_recommended=1 WHERE paper_id=?").run(paper);
+      if (!sameBatch) assert.equal((await enqueueMonitorCandidates(database,"space-a",[second])).newCandidateCount,0);
+      for(const doi of [a,b]) {
+        const later=await enqueueMonitorCandidates(database,"space-a",[article(doi,null,{horizon:"years"})]);
+        assert.deepEqual(later.canonicalIds,[canonical]);
+        assert.equal(later.newCandidateCount,0);
+      }
+      assert.deepEqual(sqlite.prepare("SELECT doi FROM paper_registry_dois WHERE paper_id=? ORDER BY doi").all(paper).map(r=>r.doi),[a,b]);
+      assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM monitored_papers WHERE title=?").get(title).n,1);
+      assert.equal(sqlite.prepare("SELECT llm_recommended FROM paper_insights WHERE paper_id=?").get(paper).llm_recommended,1);
+    } finally {sqlite.close();}
+  }
+  {
+    const {database,sqlite}=createFixture();
+    try {
+      const c="10.3456/different";
+      await enqueueMonitorCandidates(database,"space-a",[article(a,b)]);
+      await enqueueMonitorCandidates(database,"space-a",[article(a,c)]);
+      assert.equal(sqlite.prepare("SELECT identical_to FROM paper_registry_dois WHERE doi=?").get(a).identical_to,"");
+      const later=await enqueueMonitorCandidates(database,"space-a",[article(b,null),article(c,a)]);
+      assert.equal(later.newCandidateCount,2);
+    } finally {sqlite.close();}
+  }
+  for(const [left,right] of [[article(a,null),article(b,null)],
+    [article(a,b,{relation:"is-version-of"}),article(b,null)], [article(a,b,{idType:"url"}),article(b,null)],
+    [article(a,b),article(b,null,{type:"dataset"})], [article(a,b),article(b,null,{title:"Independent measurements of a different material"})],
+    [article(a,b),article(b,null,{authors:"Another Smith, Other Li"})], [article(a,b),article(b,"10.3456/unrelated")]]) {
+    const {database,sqlite}=createFixture();
+    try {
+      assert.equal((await enqueueMonitorCandidates(database,"space-a",[left,right])).newCandidateCount,2);
+    } finally {sqlite.close();}
   }
 });

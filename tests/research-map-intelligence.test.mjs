@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 import {
   claimResearchTrackIntelligence,
@@ -169,7 +168,7 @@ test("the background selector prioritizes explicit refreshes and respects retry,
     sqlite.exec(`
       CREATE TABLE research_spaces (id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL);
       CREATE TABLE monitor_runs (
-        space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT
+        space_id TEXT PRIMARY KEY, automation_paused_at TEXT, last_user_activity_at TEXT, auto_search_enabled INTEGER
       );
       CREATE TABLE research_tracks (
         id TEXT PRIMARY KEY, space_id TEXT NOT NULL, build_status TEXT NOT NULL DEFAULT 'ready',
@@ -189,7 +188,7 @@ test("the background selector prioritizes explicit refreshes and respects retry,
         ('space-fresher', 'anonymous:workspace-fresher'),
         ('space-paused', 'anonymous:workspace-paused'),
         ('space-inactive', 'anonymous:workspace-inactive');
-      INSERT INTO monitor_runs VALUES
+      INSERT INTO monitor_runs (space_id, automation_paused_at, last_user_activity_at) VALUES
         ('space-a', NULL, datetime('now', '-10 minutes')),
         ('space-fresher', NULL, datetime('now')),
         ('space-paused', datetime('now'), datetime('now')),
@@ -261,7 +260,7 @@ test("the additive migration backfills saved intelligence and leaves empty route
 test("the API advances one durable job per bounded request and the page never drains the whole queue", async () => {
   const [route, app, feedback, evidence, curation, dismissal] = await Promise.all([
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
-    readResearchAppSource(),
+    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/api/feedback/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/research-map-evidence.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/research-map-curation.ts", import.meta.url), "utf8"),

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { workspaceFetch } from '../lib/workspace-request.ts';
 import { demoResponse } from '../lib/demo-workspace.mjs';
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 test('demo transport is closed to real network, including unknown operations and secrets', async()=>{
   const original=globalThis.fetch;const originalWindow=globalThis.window;let calls=0;
@@ -48,10 +47,38 @@ test('mathematics demo connects the same papers across reading, route, compariso
   assert.ok(workbook.content.dimensions[0].cells.every(c=>c.status==='supported'&&c.quote));
   assert.ok(workbook.content.dimensions[1].cells.every(c=>c.status==='missing'&&!c.quote));
   assert.equal(workbook.artifact.revision,1);
-  const client=await readResearchAppSource();
+  const client=await readFile(new URL('../app/research-app.tsx',import.meta.url),'utf8');
   assert.doesNotMatch(client,/Pi 策展代表作|让 Pi 解释位置/);
   assert.match(client,/pi-today-legacy-brief/);
   assert.match(client,/演示样例 · 未执行扫描/);
+});
+
+test('all demo records link to the same editions from the library and brief, with no invented dates', async()=>{
+  const byId=new Map();
+  for(const spaceId of ['demo-mathematics','demo-information']) {
+    const {monitor}=await (await demoResponse('/api/monitor?spaceId='+spaceId)).json();
+    const {brief}=await (await demoResponse('/api/task-brief?spaceId='+spaceId)).json();
+    for(const paper of monitor.historyPapers) {
+      assert.equal(new URL(paper.url).protocol,'https:',paper.id);
+      if(paper.doi)assert.equal(paper.url,'https://doi.org/'+paper.doi);
+      if(paper.preprintUrl)assert.match(paper.preprintPublishedAt,/^\d{4}-\d\d-\d\d$/);
+      const record=brief.records.find(r=>r.paperId===paper.id);
+      for(const field of ['venue','url','doi','publishedAt','journalDoi','journalPublishedOnline','preprintUrl','preprintPublishedAt']){
+        assert.equal(record[field],paper[field],paper.id+' '+field);
+      }
+      byId.set(paper.id,paper);
+    }
+  }
+  assert.equal(byId.size,30);
+  const chen=byId.get('chen-kls');
+  assert.equal(chen.journalDoi,'10.1007/s00039-021-00558-4');
+  assert.equal(chen.publishedAt,'2021-03-24');
+  assert.equal(chen.preprintPublishedAt,'2020-11-27');
+  assert.equal(byId.get('shannon-fidelity').publishedAt,'1959');
+  assert.equal(byId.get('cheeger-laplacian').publishedAt,'1970');
+  assert.equal(byId.get('wyner-ziv').publishedAt,'1976-01');
+  assert.equal(byId.get('wyner-ziv').doi,'10.1109/tit.1976.1055508');
+  assert.equal(byId.get('gaussian-memory').journalDoi,null);
 });
 
 test('every demo paper has a sourced reading summary without pretending it is abstract evidence', async()=>{

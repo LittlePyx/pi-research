@@ -65,6 +65,20 @@ test('legacy route links keep their intent and filters inside the two-panel work
   }
 });
 
+test('route subpages preserve their parent and following paper or comparison returns',()=>{
+  for(const routeFocus of ['judgment','tasks','question','related','manage']){
+    const origin=workspaceHash({view:'thread-detail',id:'route',space:'s',tab:'problem',routeFocus});
+    assert.equal(readWorkspaceLocation(origin).routeFocus,routeFocus);
+    for(const view of ['paper-detail','workbook']){
+      const link=workspaceHash({view,id:view==='workbook'?'route':'paper',track:'route',space:'s',from:'thread-detail',returnTo:origin});
+      assert.equal(readWorkspaceLocation(link).returnTo,origin);
+    }
+  }
+  assert.equal(readWorkspaceLocation('#thread/route/evidence?space=s&routeFocus=manage').routeFocus,'manage');
+  assert.equal(readWorkspaceLocation('#thread/route/evidence?space=s&routeFocus=judgment').routeFocus,undefined);
+  assert.equal(readWorkspaceLocation('#library?space=s&routeFocus=manage').routeFocus,undefined);
+});
+
 test('a research question remains attached to internal reading and the original task survives comparison refresh',()=>{
  const origin=workspaceHash({view:'thread-detail',space:'s',id:'route',tab:'problem',libraryQuery:'Gaussian',libraryPage:3});
  const paper=readWorkspaceLocation(workspaceHash({view:'paper-detail',id:'paper',space:'s',track:'route',from:'thread-detail',readingFocus:'Compare Gaussian output constraints and common randomness',returnTo:origin}));
@@ -217,6 +231,21 @@ test('a comparison reading retains its specific check across refresh without lea
  const library=workspaceHash({view:'library',space:'s',libraryQuery:'协方差'.repeat(80),libraryPage:4});
  const workbook=workspaceHash({view:'workbook',id:'r',space:'s',from:'library',returnTo:library});
  assert.equal(readWorkspaceLocation(workspaceHash({view:'paper-detail',id:'p',space:'s',from:'workbook',returnTo:workbook})).returnTo,workbook);
+});
+
+test('old note-insight links open reading notes with their search and page through a paper return',()=>{
+ const legacy='#memory?space=s&section=insights&q=bounded&page=2&route=other&record=unrelated';
+ const notes=readWorkspaceLocation(legacy);
+ assert.equal(notes.memorySection,'reading');assert.equal(notes.memoryQuery,'bounded');assert.equal(notes.memoryPage,2);
+ assert.equal(notes.memoryTrack,undefined);assert.equal(notes.memoryFocus,undefined);
+ const canonical=workspaceHash(notes);
+ assert.match(canonical,/section=reading/);assert.doesNotMatch(canonical,/insights|other|unrelated/);
+ for(const returnTo of [legacy,canonical]){
+   const paper=readWorkspaceLocation(workspaceHash({view:'paper-detail',id:'p',space:'s',from:'memory',returnTo}));
+   assert.deepEqual(readWorkspaceLocation(paper.returnTo),notes);
+ }
+ assert.equal(readWorkspaceLocation('#memory?section=reading&page=4168').memoryPage,undefined);
+ assert.equal(readWorkspaceLocation('#memory?section=preferences&q=other&page=2').memoryQuery,undefined);
 });
 
 test('a saved comparison retains the memory search, route, page and exact record through nested reading',()=>{

@@ -1,3 +1,5 @@
+import type { SimilarityEvidence } from "./library-similarity";
+
 export type ResearchNetworkCandidateStatus = "ghost" | "accepted" | "dismissed";
 export type ResearchNetworkRelationKind = "reference" | "citation" | "recommendation";
 export type ResearchNetworkRelationDirection = "seed_cites_candidate" | "candidate_cites_seed" | "undirected";
@@ -51,12 +53,70 @@ export type ResearchNetworkSimilarityEdge = {
   targetCanonicalId: string;
   weight: number;
   sharedReferences: number;
+  evidence?: SimilarityEvidence[];
   kind: "bibliographic_coupling" | "verified_citation";
   renderAs: "similarity" | "directed_citation";
   fallback: boolean;
   direction?: "source_cites_target";
   evidenceSource: "semantic-scholar" | "openalex";
 };
+
+export type ScholarlyReference = {
+  paperId?:string; externalIds?:{DOI?:string;ArXiv?:string}|null;
+  title?:string|null; year?:number|null; url?:string|null;
+};
+
+export function scholarlyReferenceProfiles(records:Array<{references?:ScholarlyReference[]|null}|null>) {
+  const aliases=new Map<string,string|null>();
+  const keys=(work:ScholarlyReference)=>[
+    work.externalIds?.DOI && 'doi:'+work.externalIds.DOI.trim().toLowerCase(),
+    work.externalIds?.ArXiv && 'arxiv:'+work.externalIds.ArXiv.trim().toLowerCase(),
+    work.paperId && 's2:'+work.paperId.trim().toLowerCase(),
+  ].filter((key):key is string=>Boolean(key));
+  // Resolve arXiv aliases first so a record with all identifiers and another
+  // with only arXiv + S2 agree on the same DOI. Keep ambiguous variants separate.
+  for (const prefix of ['arxiv:','s2:']) {
+    for (const record of records) for (const work of record?.references||[]) {
+      if (!work) continue;
+      const [primary,...variants]=keys(work);
+      const variant=variants.find(id=>id.startsWith(prefix));
+      if (!variant) continue;
+      const canonical=aliases.get(primary)||primary;
+      if (!aliases.has(variant)) aliases.set(variant,canonical);
+      else if (aliases.get(variant)!==canonical) aliases.set(variant,null);
+    }
+  }
+  return records.map(record=>{
+    const works=new Map<string,SimilarityEvidence>();
+    for (const work of record?.references||[]) {
+      if (!work) continue;
+      const key=keys(work)[0];
+      if (!key) continue;
+      const id=aliases.get(key)||key;
+      const url=id.startsWith('doi:')?'https://doi.org/'+id.slice(4)
+        :id.startsWith('arxiv:')?'https://arxiv.org/abs/'+id.slice(6)
+        :/^s2:[a-f0-9]{40}$/.test(id)?'https://www.semanticscholar.org/paper/'+id.slice(3)
+        :/^https?:\/\//i.test(work.url||'')?work.url!:'';
+      const title=work.title?.trim().slice(0,600);
+      if (!works.has(id) || (works.get(id)?.title===id && title)) {
+        works.set(id,{kind:'reference',canonicalId:id,title:title||id,year:String(work.year||''),url,provider:'Semantic Scholar'});
+      }
+    }
+    return works;
+  });
+}
+
+export function sharedReferenceEvidence(left:Map<string,SimilarityEvidence>, right:Map<string,SimilarityEvidence>) {
+  const evidence:SimilarityEvidence[]=[];
+  let shared=0;
+  for (const [id,work] of left) {
+    const other=right.get(id);
+    if (!other) continue;
+    shared++;
+    if (evidence.length<6) evidence.push(work.title===id && other.title!==id ? other : work);
+  }
+  return {shared,evidence};
+}
 
 export type ResearchNetworkIssue = {
   source: "semantic-scholar" | "openalex" | "cache" | "quota";

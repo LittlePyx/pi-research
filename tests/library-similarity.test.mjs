@@ -22,6 +22,28 @@ test('groups are linked through shared references or common citing papers betwee
   const b=paper('b',links(['x','y','z']));
   const c=paper('c',links(['m','n'],'citation'));
   const map=buildCitationSimilarity(origin,[a,b,c]);
-  assert.deepEqual(similarityGroups(map).map(group=>group.map(p=>p.id)),[['a','b'],['c']]);
+  assert.deepEqual(similarityGroups(map).map(group=>group.map(p=>p.id)).sort(),[['a','b'],['c']]);
+  assert.equal(map.papers[0].id,'c','rare shared citing papers distinguish a pair better than widespread references');
   assert.equal(map.edges.find(edge=>edge.to==='c').citing,2);
+});
+
+test('inspectable sources and group reading count distinct visible profiles and keep direction',()=>{
+  const first={canonicalId:'doi:10.1234/base',title:'Prior work',provider:'OpenAlex',kind:'reference'};
+  const later={canonicalId:'doi:10.1234/followup',title:'Follow-up',provider:'OpenAlex',kind:'citation',url:'https://example.org/article'};
+  const papers=['a','b','c'].map(id=>paper(id,[first,{...first,canonicalId:first.canonicalId.toUpperCase()},later]));
+  const unseen=paper('unseen',[first]);
+  const map=buildCitationSimilarity(papers[0],[...papers.slice(1),unseen]);
+  assert.deepEqual(map.edges[0].evidence.map(({kind,url})=>[kind,url]),[['reference','https://doi.org/10.1234/base'],['citation',later.url]]);
+  assert.equal(map.edges[0].source,'OpenAlex');
+  assert.equal(map.reading.profileCount,3);
+  assert.deepEqual(map.reading.prior.map(work=>[work.title,work.paperIds]),[['Prior work',['a','b','c']]]);
+  assert.deepEqual(map.reading.derivative.map(work=>work.title),['Follow-up']);
+});
+
+test('a DOI shared in opposite directions cannot supply similarity evidence or a reading group',()=>{
+  const seed=paper('seed',links(['r','s']));
+  const map=buildCitationSimilarity(seed,[paper('candidate',links(['r','s'],'citation'))]);
+  assert.equal(map.edges.length,0);
+  assert.equal(map.reading.prior.length,0);
+  assert.equal(map.reading.derivative.length,0);
 });

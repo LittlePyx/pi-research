@@ -1,22 +1,16 @@
+/// <reference types="vite/client" />
+import {entryDocument} from "../lib/entry-document";
+import { WorkspaceExitBoundary } from './components/workspace-exit-boundary';
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import "./globals.css";
-import "katex/dist/katex.min.css";
-import "./math.css";
-import "./interface-theme.css";
-import "./workspace-design.css";
-import "./reading-workspace.css";
-import "./route-workspace.css";
-import "./select-controls.css";
+import { Geist } from "next/font/google";
+import baseStyle from "./base.css?inline";
+
+declare const __PI_FIRST_VISIT_SCRIPT__: string;
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
   subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -47,11 +41,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="zh-CN" data-pi-rsc={process.env.__VINEXT_RSC_COMPATIBILITY_ID}>
+      <head>
+        {entryDocument().startInHead && <script dangerouslySetInnerHTML={{__html:__PI_FIRST_VISIT_SCRIPT__}}/>}
+        <style data-pi-base="" dangerouslySetInnerHTML={{__html:baseStyle}}/>
+      </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
+        className={`${geistSans.variable} antialiased`}
       >
-        {children}
+        <WorkspaceExitBoundary />{children}
       </body>
     </html>
   );

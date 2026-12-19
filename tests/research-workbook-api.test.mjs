@@ -17,6 +17,7 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
   let abstractCalls = 0; const modelQuestions=[];
   let calls = 0; let beforeReply = async () => {}; let invalidReview = false; let failureMode=''; const reviewFlags=[];
   let graphMode='supported',graphCorrections=0;
+  const synthesisReplies = [], synthesisCalls = [];
   const persist=await mkdtemp(join(tmpdir(),'pi-workbook-graph-'));
   const options = { host: "127.0.0.1", cf: false, d1Databases: ["DB"], d1Persist:persist, compatibilityDate: "2026-05-15", compatibilityFlags: ["nodejs_compat"],
     bindings: { DEEPSEEK_API_KEY: "sk-isolated-fixture-not-a-real-key" }, modulesRoot: serverDir,
@@ -32,7 +33,15 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
         return Response.json({ message: { DOI: "10.9999/abstract-fixture", abstract: "Isolated abstract recovery evidence, for integration testing only. ".repeat(8) } });
       }
       if (new URL(request.url).hostname !== "api.deepseek.com") return new Response("No external access in fixture", { status: 503 });
-      calls++; const input = JSON.parse((await request.json()).messages[1].content); await beforeReply();
+      const modelRequest = await request.json();
+      if (/evidence-disciplined synthesis editor|audit a cross-paper synthesis/.test(modelRequest.messages[0].content)) {
+        synthesisCalls.push(modelRequest);
+        const reply = synthesisReplies.shift();
+        assert.ok(reply, "unexpected synthesis call");
+        if (reply.status) return Response.json({error:{message:"fixture error"}},{status:reply.status});
+        return Response.json({choices:[{finish_reason:reply.finish || "stop",message:{content:reply.text ?? JSON.stringify(reply.value)}}]});
+      }
+      calls++; const input = JSON.parse(modelRequest.messages[1].content); await beforeReply();
       modelQuestions.push(input.question);assert.doesNotMatch(input.question,/Researcher's comparison question:/,'explicit focus must not be concatenated with unrelated route background');
       reviewFlags.push(Boolean(input.requiredCheckIds));
       if(failureMode==='rate')return Response.json({error:{message:'sensitive provider fixture text'}},{status:429});
@@ -56,7 +65,7 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
   let mf = new Miniflare(options);
   let cookie = "pi_anonymous_workspace=workbook-fixture-owner-00001";
   const request = async (path, body, expected = 200) => {
-    const response = await mf.dispatchFetch(`http://localhost${path}`, { method: body ? "POST" : "GET", headers: { cookie, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const response = await mf.dispatchFetch(`http://localhost${path}`, { method: body ? "POST" : "GET", headers: { cookie: cookie+"; pi_deepseek_api_key=sk-isolated-fixture-not-a-real-key", "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const raw = await response.text(); assert.equal(response.status, expected, raw.slice(0, 2000)); return JSON.parse(raw);
   };
   const sql = statements => request("/fixture", statements);
@@ -164,11 +173,26 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.equal(excerpt.sourceUrl,"https://arxiv.org/html/2311.15580v3#S0.F2");
       assert.match(excerpt.contextZh,/较低陷阱频率/);
       const review="/api/paper-review-refresh?spaceId=math&paperId="+paperId;
+      const read="/api/paper-reading?spaceId=math&paperId="+paperId;
+      assert.equal((await request(read)).review,undefined);
+      await request(read.replace("spaceId=math","spaceId=other-owner")+"&review=1",null,404);
       const before=await request(review);
+      assert.deepEqual((await request(read+"&review=1")).review,before);
       assert.equal(before.eligible,true);
       assert.equal(before.needsRefresh,false);
       await sql([insert("paper_abstract_recovery",{paper_id:paperId,space_id:"math",status:"found",source_url:"https://doi.org/"+doi})]);
-      assert.equal((await request(review)).needsRefresh,true);
+      const after=await request(review);
+      assert.equal(after.needsRefresh,true);
+      assert.deepEqual((await request(read+"&review=1")).review,after);
+      assert.deepEqual((await request("/api/paper-reading",{spaceId:"math",paperId,review:true})).review,after);
+      await sql([insert("paper_review_refresh",{
+        space_id:"math",paper_id:paperId,revision:after.revision,status:"ready",
+        result_json:'{"private":"result"}',draft_json:'{"private":"draft"}',lock_token:"private-lock"
+      })]);
+      const ready=await request(read+"&review=1");
+      assert.deepEqual(ready.review,await request(review));
+      assert.equal(ready.review.status,"ready");
+      assert.doesNotMatch(JSON.stringify(ready.review),/private|result_json|draft_json|lock_token/);
     });
     await t.test("alternate DOI abstracts stay separate and do not overwrite or requeue the original record", async () => {
       await sql([
@@ -246,10 +270,12 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.deepEqual(new Set(overview.savedJudgment.papers.map(p=>p.id)),new Set(workbookSources.map(s=>s.id)));
       await sql([insert('research_tracks',{id:'separate-route',space_id:'math',title_zh:'另一研究路线',title_en:'Another route'}),
         insert('research_problems',{id:'other-question',space_id:'math',track_id:'separate-route',question:'A different question',objective:'Other',scope:'Other',success_criteria:'Other',status:'active',model:'user-entry-v1'}),
-        insert('research_comparison_workbooks',{id:'new-unfinished',space_id:'math',track_id:'kls',question:'unfinished',source_revision:'old',source_ids_json:JSON.stringify(workbookSources.map(s=>s.id)),policy:'evidence-workbook-v1',status:'retryable',created_at:'2099-01-01'})]);
+        insert('research_comparison_workbooks',{id:'new-unfinished',space_id:'math',track_id:'kls',question:'unfinished',source_revision:'old',source_ids_json:JSON.stringify(workbookSources.map(s=>s.id)),policy:'evidence-workbook-v1',status:'retryable',created_at:'2099-01-01'}),
+        insert('research_comparison_artifacts',{id:'newer-notes',workbook_id:'new-unfinished',space_id:'math',revision:1,created_at:'2099-01-01',
+          value_json:JSON.stringify({decision:'',unresolved:'A saved check only',observations:{}})})]);
       overview=(await request(overviewPath)).overview;
       assert.equal(overview.comparisons[0].id,'new-unfinished');assert.equal(overview.comparisons[0].stale,true);
-      assert.equal(overview.savedJudgment.id,state.id,'an unfinished comparison must not hide saved work');
+      assert.equal(overview.savedJudgment.id,state.id,'newer notes must not hide the saved judgment');
       const other=(await request('/api/research-workbook?spaceId=math&trackId=separate-route&overview=1')).overview;
       assert.equal(other.question,'A different question');assert.deepEqual(other.comparisons,[]);assert.equal(other.savedJudgment,null);
       await sql([{sql:"INSERT INTO paper_feedback(id,space_id,paper_id,feedback) VALUES('overview-withdrawal','math',?,'not_relevant')",values:[workbookSources[0].id]}]);
@@ -280,6 +306,29 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.equal(catalog.items.find(p=>p.id===workbookSources[0].id).comparisonEligibility,'excluded');
       await sql([{sql:"DELETE FROM paper_feedback WHERE id='selection-excluded'"}]);
       overview=(await request(path+'&overview=1')).overview;assert.equal(overview.materials[0].eligibility,'eligible');
+      const chosen=workbookSources[0].id;
+      const [original]=await sql([{sql:"SELECT verification_json FROM paper_insights WHERE paper_id=?",values:[chosen]}]);
+      await sql([{sql:"UPDATE paper_insights SET verification_json=? WHERE paper_id=?",
+        values:[JSON.stringify({publicationHold:{reason:'withdrawal',source:'record'}}),chosen]}]);
+      try{
+        const unavailable=(await request(eligibility)).materials[0];
+        assert.equal(unavailable.eligibility,'unverified');
+        assert.equal(unavailable.whyReadZh,'');
+        const selection=await request(path+'&selection=1&paperId='+encodeURIComponent(chosen));
+        assert(!selection.workbook.candidates.some(p=>p.id===chosen));
+        const item=(await request('/api/library-catalog?spaceId=math&trackId=kls&scope=all')).items.find(p=>p.id===chosen);
+        assert(!item.verified&&!item.recommended);
+        assert(!('report' in item));
+        assert.equal(item.comparisonEligibility,'not_recommended');
+        const history=await request('/api/library/search?spaceId=math');
+        const stored=history.papers.find(p=>p.id===chosen);
+        assert.equal(stored.publicationStatus,'withdrawal');
+        assert.equal(stored.comparisonEligibility,'unverified');
+        assert.equal(stored.qualityStage,'reviewed');
+      }finally{
+        await sql([{sql:"UPDATE paper_insights SET verification_json=? WHERE paper_id=?",values:[original.results[0].verification_json,chosen]}]);
+      }
+      assert.equal((await request(eligibility)).materials[0].eligibility,'eligible');
       await sql([{sql:"DELETE FROM research_track_papers WHERE id='selectable-route-source'"}]);
       cookie='pi_anonymous_workspace=workbook-other-owner-0000001';await request(eligibility,null,404);cookie='pi_anonymous_workspace=workbook-fixture-owner-00001';
       assert.equal(calls,before);assert.equal((await sql([{sql:'SELECT COUNT(*) n FROM paper_reading_progress'}]))[0].results[0].n,0);
@@ -312,6 +361,11 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       await post({...save,baseRevision:state.artifact.revision,value:{activeId:'learning',entries:{learning:{result:'',unresolved:'',completed:true}}}},422);
       await post({...save,baseRevision:state.artifact.revision,value:{activeId:'invented',entries:{}}},422);
       const today=await request('/api/workspace-continuation?spaceId=math&location='+encodeURIComponent('#workbook/kls?space=math&workbookId='+encodeURIComponent(state.id)));
+      const resumePath='/api/workspace-continuation?lookup=1';
+      const resumeBody={action:'lookup',fields:{spaceId:'math',location:'#workbook/kls?space=math&workbookId='+encodeURIComponent(state.id)}};
+      assert.deepEqual(await request(resumePath,resumeBody),today);
+      await request(resumePath,{...resumeBody,fields:{...resumeBody.fields,location:[resumeBody.fields.location]}},400);
+      await request(resumePath,{...resumeBody,fields:{...resumeBody.fields,spaceId:'missing'}},404);
       assert.equal(today.continuation.practice.completed,0);assert.match(today.continuation.hash,/#learn\?/);assert.match(today.continuation.hash,/practice=task-0/);
       assert.equal(today.continuation.titleZh,'KLS 条件比较','Today describes the comparison, not the selected exercise goal');
       const notes={...original,decision:'Updated comparison judgment'};
@@ -355,6 +409,35 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       assert.equal((await request(selectedPath+"%20different")).workbook.id,null);
       assert.equal((await request(path+"&selection=1&canonicalIds=unavailable")).workbook.id,null);
       await request(path+"&workbookId=missing-version",null,404);
+      const lookup='/api/research-workbook?lookup=1';
+      const body={...base,action:'lookup',mode:'intent',canonicalIds:workbookSources.map(s=>s.canonicalId).reverse(),focus:question};
+      const counters=async()=> (await sql([{sql:`SELECT
+        (SELECT COUNT(*) FROM research_comparison_workbooks) AS workbooks,
+        (SELECT COUNT(*) FROM research_comparison_artifacts) AS judgments,
+        (SELECT COUNT(*) FROM research_workbook_attempts) AS attempts`}]))[0].results[0];
+      const previous=await counters();
+      assert.equal((await request(lookup,body)).matching.id,graphReady.id);
+      assert.equal((await request(lookup,{...body,mode:'selection'})).workbook.id,graphReady.id);
+      assert.equal((await request(lookup,{...body,focus:question+' different'})).matching,null);
+      assert.equal((await request(lookup,{...body,canonicalIds:['unavailable',body.canonicalIds[1]]})).matching,null);
+      assert.equal((await request(lookup,{...body,canonicalIds:[body.canonicalIds[0],body.canonicalIds[0]]})).matching,null);
+      const combined=body.canonicalIds.join(',');
+      assert.equal((await request(lookup,{...body,canonicalIds:[combined]})).matching,null);
+      const missing=await request(lookup,{...body,mode:'eligibility',canonicalIds:[combined]});
+      assert.equal(missing.materials.length,1);
+      assert.equal(missing.materials[0].canonicalId,combined.toLowerCase());
+      await request('/api/research-workbook?lookup=0',body,400);
+      await request('/api/research-workbook',body,400);
+      await request(lookup,{...body,focus:{}},400);
+      await request(lookup,{...body,action:'prepare',paperIds:workbookSources.map(s=>s.id)},400);
+      await request(lookup,{...body,canonicalIds:'missing'},400);
+      await request(lookup,{...body,canonicalIds:[42]},400);
+      await request(lookup,{...body,canonicalIds:['a','b','c','d']},400);
+      await request(lookup,{...body,workbookId:graphReady.id},400);
+      await request(lookup,{...body,mode:'selection',workbookId:'missing'},404);
+      cookie='pi_anonymous_workspace=workbook-other-owner-0000001';
+      try{await request(lookup,body,404)}finally{cookie='pi_anonymous_workspace=workbook-fixture-owner-00001'}
+      assert.deepEqual(await counters(),previous);
       assert.equal(calls,callsBeforeRead);
       // Keep following the original route comparison in subsequent withdrawal checks.
     });
@@ -480,6 +563,104 @@ test("built workbook API checkpoints review, isolates owners and versions artifa
       beforeReply = async () => { await sql([{ sql: "UPDATE paper_insights SET ever_recommended = 0 WHERE paper_id = ?", values: [workbookSources[0].id] }]); };
       state = (await post({ action: "prepare", paperIds: workbookSources.map(s => s.id) })).workbook;
       assert.equal(state.stale, true); assert.equal(state.content, null);
+    });
+    await t.test("paper summaries retry incomplete audits, repair rejected claims, and retain the prior version on failure", async () => {
+      const spaceId="summary-fixture",trackId="evidence";
+      const claimIds=["summary-claim-a","summary-claim-b"];
+      await sql([
+        insert("research_spaces",{id:spaceId,owner_user_id:"anonymous:workbook-fixture-owner-00001",name:"Summary fixture",member_name:"Test"}),
+        insert("research_tracks",{id:trackId,space_id:spaceId,title_zh:"已部署链路条件",title_en:"Deployed link conditions"}),
+        ...claimIds.flatMap((id,index)=>{
+          const paperId="summary-paper-"+index,canonicalId="fixture:"+paperId,documentId="doc-"+paperId;
+          const quote=index ? "The second experiment measured generation rate over an active deployed link." : "The first experiment measured detected photon-pair rate over an active deployed link. ".repeat(7)+"The detector had a 60% efficiency.";
+          return [
+            insert("monitored_papers",{id:paperId,space_id:spaceId,canonical_id:canonicalId,title:paperId,url:"https://example.test/"+paperId,horizon:"years"}),
+            insert("research_track_papers",{id:"route-"+paperId,space_id:spaceId,track_id:trackId,canonical_id:canonicalId,title:paperId,role:"background",curation_status:"active"}),
+            insert("paper_reading_progress",{id:"progress-"+paperId,space_id:spaceId,paper_id:paperId,status:"reading"}),
+            insert("paper_evidence_documents",{id:documentId,space_id:spaceId,paper_id:paperId,status:"ready",evidence_level:"abstract",text_hash:"rev-"+paperId}),
+            insert("paper_evidence_claims",{id,document_id:documentId,space_id:spaceId,paper_id:paperId,kind:"method",grounded:1,claim_en:quote,evidence_quote:quote,locator:"Abstract"}),
+          ];
+        }),
+      ]);
+      await sql([insert("paper_evidence_claims", {
+        id:"summary-unused-claim",document_id:"doc-summary-paper-0",space_id:spaceId,paper_id:"summary-paper-0",position:1,
+        kind:"limitation",grounded:1,claim_en:"The trial lasted one hour.",evidence_quote:"The trial lasted one hour.",locator:"Abstract",
+      })]);
+      const url="/api/research-synthesis";
+      const read=`${url}?spaceId=${spaceId}&trackId=${trackId}`;
+      const body={spaceId,trackId,force:true};
+      assert.equal((await request(read)).synthesis.availablePaperCount,2);
+      const summary={questionZh:"怎么比较链路速率？",questionEn:"How can link rates be compared?",overviewZh:"两篇研究都在现役链路上测量速率。",overviewEn:"Both studies measured rates on deployed links.",statements:[
+        {kind:"consensus",titleZh:"两篇均在现役链路测量",titleEn:"Both used deployed links",textZh:"两篇研究均在现役链路上测量。",textEn:"Both studies measured on deployed links.",sourceClaimIds:claimIds,confidence:60},
+        {kind:"qualification",titleZh:"速率口径有别",titleEn:"Different rate definitions",textZh:"探测速率与生成速率应分别解读。",textEn:"Interpret detection and generation rates separately.",sourceClaimIds:claimIds,confidence:60},
+      ]};
+      const supported={verdict:"supported",checks:["question","overview","changeSummary","nextSearchQuery","statement:0","statement:1"].map(id=>({id,verdict:"supported"}))};
+      synthesisReplies.push({finish:"length",text:'{"statements":['},{value:summary},
+        {value:{...supported,checks:supported.checks.slice(1)}},{value:supported});
+      const saved=(await request(url,body)).synthesis;
+      assert.equal(saved.status,"ready");
+      assert.equal(saved.statements.length,2);
+      assert.ok(saved.statements.every(statement=>statement.sources.length===2));
+      assert.equal(synthesisCalls.length,4);
+      assert.equal(synthesisCalls[1].thinking.type,"disabled");
+      assert.deepEqual(synthesisCalls[1].messages.slice(0,2),synthesisCalls[0].messages);
+      assert.match(synthesisCalls[2].messages[0].content,/Independently audit/);
+      assert.match(synthesisCalls[0].messages[1].content,/summary-unused-claim/);
+      assert.match(synthesisCalls[0].messages[1].content,/The detector had a 60% efficiency/);
+      for (const audit of synthesisCalls.slice(2,4)) {
+        assert.equal(audit.thinking.type,"disabled");
+        const input=JSON.parse(audit.messages[1].content);
+        assert.deepEqual(input.sources.map(source=>source.id).sort(),claimIds);
+        assert.ok(input.sources.every(source=>source.locator==="Abstract"&&source.quote));
+        assert.deepEqual(input.requiredIds,supported.checks.map(check=>check.id));
+      }
+
+      synthesisReplies.push({finish:"length"},{finish:"length"});
+      assert.match((await request(url,body,502)).error,/^Generation returned an incomplete result/);
+      const retained=(await request(read)).synthesis;
+      assert.equal(retained.status,"partial");
+      assert.equal(retained.error,"Generation returned an incomplete result after one retry");
+      assert.deepEqual(retained.statements,saved.statements);
+      assert.equal(synthesisCalls.length,6);
+
+      const rejected={verdict:"unsupported",checks:supported.checks.map(c=>c.id==="statement:1"
+        ? {...c,verdict:"unsupported",reason:"The quoted papers use different rate definitions."} : c)};
+      const repaired={...summary,statements:[summary.statements[0],{...summary.statements[1],
+        textZh:"应区分探测到的光子对速率与生成速率。",textEn:"Distinguish detected photon-pair rate from generation rate."}]};
+      synthesisReplies.push({value:summary},{value:rejected},{value:repaired},{value:supported});
+      const refreshed=(await request(url,body)).synthesis;
+      assert.equal(refreshed.status,"ready");
+      assert.equal(refreshed.statements[1].textEn,repaired.statements[1].textEn);
+      assert.deepEqual(refreshed.statements[1].sources.map(source=>source.claimId),claimIds);
+      const revisionInput=JSON.parse(synthesisCalls[8].messages[2].content);
+      assert.deepEqual(revisionInput.rejected.map(check=>check.id),["statement:1"]);
+      const finalAuditInput=JSON.parse(synthesisCalls[9].messages[1].content);
+      assert.equal(finalAuditInput.draft.statements[1].textEn,repaired.statements[1].textEn);
+      assert.deepEqual(finalAuditInput.requiredIds,supported.checks.map(check=>check.id));
+
+      synthesisReplies.push({value:summary},{value:rejected},{value:repaired},{value:rejected});
+      const notSaved=await request(url,body,502);
+      assert.equal(notSaved.error,"Synthesis did not pass independent evidence review: statement:1\nstatement:1 — The quoted papers use different rate definitions.");
+      assert.deepEqual((await request(read)).synthesis.statements,refreshed.statements);
+      assert.equal(synthesisCalls.length,14);
+
+      const longer={...summary,statements:[...summary.statements,{...summary.statements[0],kind:"qualification",
+        titleZh:"未核实的外推",titleEn:"Unsupported extrapolation"}],nextSearchQuery:"unsupported extra query"};
+      const threeChecks={verdict:"unsupported",checks:[...supported.checks,
+        {id:"statement:2",verdict:"unsupported",reason:"Extrapolation beyond tested conditions."}]};
+      synthesisReplies.push({value:longer},{value:threeChecks},{value:longer},{value:threeChecks});
+      const narrowed=(await request(url,body)).synthesis;
+      assert.equal(narrowed.status,"ready");
+      assert.deepEqual(narrowed.statements.map(s=>s.titleEn),summary.statements.map(s=>s.titleEn));
+      assert.equal(narrowed.overviewEn,summary.statements[0].textEn);
+      assert.equal(narrowed.nextSearchQuery,"");
+      assert.equal(narrowed.error,null);
+
+      const overviewOnly={verdict:"unsupported",checks:supported.checks.map(c=>c.id==="overview"?{...c,verdict:"unsupported"}:c)};
+      synthesisReplies.push({value:summary},{value:overviewOnly});
+      const grounded=(await request(url,body)).synthesis;
+      assert.equal(grounded.overviewZh,summary.statements[0].textZh);
+      assert.equal(synthesisCalls.length,20);
     });
   } finally { await mf.dispose(); assert.ok(resolve(persist).startsWith(resolve(tmpdir())+sep+'pi-workbook-graph-')); await rm(persist,{recursive:true,force:true}); }
 });

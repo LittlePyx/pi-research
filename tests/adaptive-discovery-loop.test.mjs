@@ -1,11 +1,12 @@
-import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
+import {discoveryAdmission} from "../lib/discovery/admission.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import ts from "typescript";
 
 test("explicit feedback changes the next source and query budget", async () => {
   const [monitor, planning, memory] = await Promise.all([
-    readMonitorSource(),
+    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/monitor-route-planning.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/preference-memory.ts", import.meta.url), "utf8"),
   ]);
@@ -23,7 +24,7 @@ test("explicit feedback changes the next source and query budget", async () => {
 
 test("research routes receive independent, starvation-aware exploration slots", async () => {
   const [monitor, schema, migration] = await Promise.all([
-    readMonitorSource(),
+    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../drizzle/0020_sharp_susan_delgado.sql", import.meta.url), "utf8"),
   ]);
@@ -42,7 +43,7 @@ test("research routes receive independent, starvation-aware exploration slots", 
 test("legacy local databases self-heal before route coverage indexes are created", async () => {
   const [repository, client] = await Promise.all([
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
-    readResearchAppSource(),
+    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
   ]);
 
   assert.match(repository, /\["route_id", "ALTER TABLE monitor_discovery_coverage ADD COLUMN route_id TEXT"\]/);
@@ -56,8 +57,8 @@ test("legacy local databases self-heal before route coverage indexes are created
 
 test("monitoring starts immediately and advances through resumable two-pass AI stages", async () => {
   const [monitor, client, worker, schema, migration, liveChecks] = await Promise.all([
-    readMonitorSource(),
-    readResearchAppSource(),
+    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
     readFile(new URL("../worker/index.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../drizzle/0021_lush_the_professor.sql", import.meta.url), "utf8"),
@@ -138,7 +139,9 @@ test("monitoring starts immediately and advances through resumable two-pass AI s
   assert.match(monitor, /minimumAnalysisCallsForCheckpoint/);
   assert.match(monitor, /space\.ownerUserId/);
   assert.doesNotMatch(monitor, /const budgetRemaining = Math\.max\(0, MONITOR_SPACE_DAILY_ANALYSIS_LIMIT - automationCounters\.dailyRequests\)/);
-  assert.match(monitor, /work\.newCandidateCount = work\.currentCandidateIds\.length/);
+  assert.match(monitor, /checkpointStoredPapers\(work, stored, CANDIDATE_WORK_QUEUE_LIMIT, batch\.receipts, persistedIds\)/);
+  const receipts = await readFile(new URL("../lib/discovery/receipts.ts", import.meta.url), "utf8");
+  assert.match(receipts, /work\.newCandidateCount\s*=\s*work\.currentCandidateIds\.length/);
   assert.match(monitor, /const earlyPublished = earlyReviews\.filter\(isPublishedRecommendation\)\.length/);
   assert.match(monitor, /recommendation_acceptance_sentinel/);
   assert.match(monitor, /model_preflight_failed/);
@@ -168,7 +171,7 @@ test("monitoring starts immediately and advances through resumable two-pass AI s
 
 test("screening refreshes stale fallback plans and enriches evidence before deep review", async () => {
   const [monitor, profiles] = await Promise.all([
-    readMonitorSource(),
+    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/monitor/domain-profiles.ts", import.meta.url), "utf8"),
   ]);
 
@@ -185,7 +188,7 @@ test("screening refreshes stale fallback plans and enriches evidence before deep
   assert.match(monitor, /evidenceExcludedIds: string\[\]/);
   assert.match(monitor, /work\.evidenceExcludedIds = Array\.from\(new Set/);
   assert.match(monitor, /rescueCandidates = evidenceReadyRescueCandidates\([\s\S]*work\.evidenceExcludedIds,[\s\S]*candidateHasReviewableEvidence/);
-  assert.match(monitor, /rawCorrectionVerification\.verdict === "insufficient" \? "insufficient" : "verified"/);
+  assert.doesNotMatch(monitor, /rawCorrectionVerification\.verdict === "insufficient" \? "insufficient" : "verified"/);
   assert.match(monitor, /minimumCoverageScore: 80/);
   assert.match(monitor, /MONITOR_REVIEW_PIPELINE_RELEASED_AT/);
   assert.match(profiles, /stochastic localization/);
@@ -195,8 +198,8 @@ test("screening refreshes stale fallback plans and enriches evidence before deep
 
 test("today and its daily brief are capped at six and reranked across directions", async () => {
   const [monitor, client, styles, archiveSemantics] = await Promise.all([
-    readMonitorSource(),
-    readResearchAppSource(),
+    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../lib/discovery-archive-semantics.mjs", import.meta.url), "utf8"),
   ]);
@@ -209,12 +212,12 @@ test("today and its daily brief are capped at six and reranked across directions
   assert.match(monitor, /must each contain exactly \$\{records\.length\} items in the supplied paper order/);
   assert.match(client, /pi-today-legacy-brief/);
   assert.doesNotMatch(client, /pi-today-reading-tools/);
-  assert.match(client, /RecommendationSources/);
+  assert.match(client, /发现渠道[\s\S]{0,100}paperDiscoveryLabels\.join/);
   assert.match(client, /routeDiscoveryPresentation/);
   assert.match(archiveSemantics, /推荐来源/);
   assert.match(archiveSemantics, /发现线索/);
   assert.match(monitor, /论文引用网络扩展/);
-  assert.match(client, /monitorPaperHorizonLabel/);
+  assert.match(client, /发表日期[\s\S]{0,100}formatPaperDate\(selectedMonitorPaper\.publishedAt,locale\)/);
   assert.match(client, /近 14 天新论文/);
   assert.match(monitor, /重点期刊前向扫描/);
   assert.match(monitor, /重点论文引用追踪/);
@@ -225,11 +228,29 @@ test("today and its daily brief are capped at six and reranked across directions
 });
 
 test("discovery and evidence expansion run independent upstream calls concurrently", async () => {
-  const monitor = await readMonitorSource();
+  const monitor = await readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
 
-  assert.match(monitor, /Semantic Scholar · OpenAlex · arXiv · DataCite 并行检索/);
-  assert.match(monitor, /const \[semantic, openAlex, arxiv, dataCite\] = await Promise\.all/);
-  assert.match(monitor, /fetchDataCiteArxivHorizon/);
+  const ast=ts.createSourceFile('monitor.ts',monitor,ts.ScriptTarget.Latest,true);
+  const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='fetchHorizon');
+  const body=ts.transpileModule(fn.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const events=[];
+  const directory=Promise.withResolvers();
+  const providers=['fetchSemanticScholarHorizon','fetchOpenAlexHorizon','fetchArxivHorizon','fetchDataCiteArxivHorizon'];
+  const finished=new Error('Reached citation frontier');
+  const deps={
+    discoveryAdmission, createCrossrefReader:()=>({metrics:{}}), publicVenueHeads:()=>()=>{},
+    routeDiscoveryQueries:async()=>{events.push('search');return []},discoveryQueries:()=>[],prioritizeDiscoveryPlans:async()=>[],setScanSource:async()=>{},
+    fetchOnlineJournalCandidates:()=>{events.push('directory');return directory.promise},
+    ...Object.fromEntries(providers.map(name=>[name,async()=>{events.push(name);return [{}]}])),
+    fetchCitationFrontier:async(_db,_space,_horizon,_now,_round,_job,count)=>{assert.equal(count,4);throw finished},
+  };
+  const fetchHorizon=new Function(...Object.keys(deps),body+';return fetchHorizon')(...Object.values(deps));
+  const started=fetchHorizon({}, {id:'space',description:'research'}, {key:'days'}, new Date(), [], [], 'general', 0, 'job', 0);
+  await new Promise(resolve=>setImmediate(resolve));
+  const eventsBeforeRelease=[...events];
+  directory.resolve([]);
+  await assert.rejects(started,err=>err===finished);
+  assert.deepEqual(eventsBeforeRelease, ['directory','search',...providers]);
   assert.match(monitor, /candidateWithinHorizon\(candidate, horizon, now\)/);
   assert.match(monitor, /const relationResults = await Promise\.all/);
 });
@@ -243,8 +264,8 @@ test("the release gate exercises live sources, both research profiles, and the c
 
 test("accepted-paper token efficiency uses private audit allocations", async () => {
   const [monitor, client] = await Promise.all([
-    readMonitorSource(),
-    readResearchAppSource(),
+    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
   ]);
 
   assert.match(monitor, /acceptedCostMetrics/);
@@ -255,7 +276,7 @@ test("accepted-paper token efficiency uses private audit allocations", async () 
 
 test("the model connection verifies browser keys without exposing credentials", async () => {
   const [client, styles, credentials, settingsRoute, panel] = await Promise.all([
-    readResearchAppSource(),
+    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../lib/model-credentials.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/model-settings/route.ts", import.meta.url), "utf8"),

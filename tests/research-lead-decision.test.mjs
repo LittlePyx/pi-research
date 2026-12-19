@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { researchLeadActionableGap } from "../lib/research-map.ts";
@@ -9,6 +8,7 @@ import { RESEARCH_ROUTE_BASELINE_MODEL, RESEARCH_ROUTE_BASELINE_SQL } from "../l
 const migrationUrl = new URL("../drizzle/0051_tricky_wither.sql", import.meta.url);
 const baselineMigrationUrl = new URL("../drizzle/0052_route_version_baselines.sql", import.meta.url);
 const apiUrl = new URL("../app/api/research-map/route.ts", import.meta.url);
+const uiUrl = new URL("../app/research-app.tsx", import.meta.url);
 const cssUrl = new URL("../app/globals.css", import.meta.url);
 
 test("existing formal routes receive one exact, non-destructive v1 baseline", async () => {
@@ -109,19 +109,19 @@ test("route reads and proposals establish baselines before version evaluation", 
   const proposer = api.slice(api.indexOf("async function proposeResearchRouteEvolution"), api.indexOf("async function decideResearchRouteEvolution"));
   const reader = api.slice(api.indexOf("async function readMap"), api.indexOf("export async function GET"));
   assert.ok(proposer.indexOf("await ensureResearchRouteBaselines(database, space.id)") < proposer.indexOf("routeEvolutionBasis(database, space.id, track)"));
-  assert.ok(reader.indexOf("await ensureResearchRouteBaselines(database, spaceId)") < reader.indexOf("Promise.all"));
+  assert.ok(reader.indexOf("await ensureResearchRouteBaselines(database, spaceId)") < reader.indexOf("const [papersResult"));
   assert.match(api, /INSERT INTO research_route_revisions[\s\S]*COALESCE\(MAX\(version\), 0\) \+ 1/);
 });
 
 test("research findings own evidence review and current research actions", async () => {
-  const [ui, css] = await Promise.all([readResearchAppSource(), readFile(cssUrl, "utf8")]);
+  const [ui, css] = await Promise.all([readFile(uiUrl, "utf8"), readFile(cssUrl, "utf8")]);
   assert.doesNotMatch(ui, /function ResearchLeadDecisionPanel/);
   assert.match(ui, /function ResearchProblemWorkbench/);
   assert.match(ui, /最关键的不确定性/);
   assert.match(ui, /ResearchGapDiscoveryStatus track=\{selectedThread\}/);
   assert.match(ui, /立即提前检索/);
   assert.match(ui, /id="route-research-actions"/);
-  assert.match(ui, /id=\{item\.id===acceptedActions\[0\]\?\.id\?"route-current-research-action"/);
+  assert.match(ui, /id=\{current\s*\?\s*"route-current-research-action"/);
   assert.match(css, /\.v2-problem-actions > article/);
 });
 
@@ -151,38 +151,24 @@ test("an identified evidence gap becomes a direct, freshness-safe discovery acti
   }), null);
 });
 
-test("route workspace puts active research before disclosed secondary decisions and management", async () => {
-  const [ui, css] = await Promise.all([readResearchAppSource(), readFile(cssUrl, "utf8")]);
+test("route workspace keeps its section navigation available before all working views", async () => {
+  const ui = await readFile(uiUrl, "utf8");
   const detail = ui.slice(ui.indexOf('{(view === "thread-detail"'), ui.indexOf('{(view === "learn"'));
-  const currentTaskIndex = detail.indexOf("<RouteStart");
-  const tabsIndex = detail.indexOf('className="v2-route-workspace-tabs pi-route-navigation"');
-  const activeWorkIndex = detail.indexOf('<ResearchProblemWorkbench');
-  const managementIndex = detail.indexOf("<RouteManagementDrawer");
-
-  assert.ok(currentTaskIndex >= 0 && currentTaskIndex < tabsIndex);
-  assert.doesNotMatch(detail, /<details className="pi-route-secondary">/);
-  assert.ok(tabsIndex >= 0 && tabsIndex < activeWorkIndex);
-  assert.ok(activeWorkIndex < managementIndex);
-  assert.match(detail, /<RouteManagementDrawer key=\{`\$\{selectedThread\.id\}:\$\{routeManagementNeedsAttention\(selectedThread\)[\s\S]*v2-route-management-actions[\s\S]*<RouteDiscoveryLoop[\s\S]*<RouteEvolutionWorkbench[\s\S]*<\/RouteManagementDrawer>/);
-  assert.match(ui, /function routeManagementNeedsAttention[\s\S]*\["retryable", "degraded"\]\.includes\(operational\)/);
-  assert.match(css, /\.v2-route-management > summary[\s\S]*\.v2-route-management-body/);
-  assert.match(css, /@media \(max-width: 720px\)[\s\S]*\.v2-route-management > summary \{ align-items: flex-start; flex-direction: column;/);
-  assert.doesNotMatch(css, /\.v2-route-management(?:-body)?\s*\{[^}]*display:\s*none/);
+  assert.ok(detail.includes('className="pi-route-sections"'));
+  assert.ok(detail.indexOf("<RouteSecondaryLinks") < detail.indexOf("renderRouteSubview(selectedThread, routeSubview)"));
+  assert.match(detail, /routeSubview \? renderRouteSubview\(selectedThread, routeSubview\)/);
+  assert.match(ui, /function routeManagementAttention[\s\S]*\["retryable", "degraded"\]\.includes\(researchRouteOperationalStatus\(track\)\)/);
 });
 
-test("problem and synthesis workbenches keep decisions before expandable evidence context", async () => {
-  const [ui, css] = await Promise.all([readResearchAppSource(), readFile(cssUrl, "utf8")]);
-  const synthesisStart = ui.indexOf("function ResearchSynthesisWorkbench");
+test("checks and judgments keep evidence attached to the selected item", async () => {
+  const ui = await readFile(uiUrl, "utf8");
   const problemStart = ui.indexOf("function ResearchProblemWorkbench");
-  const synthesis = ui.slice(synthesisStart, ui.indexOf("function researchProblemStageLabel", synthesisStart));
   const problem = ui.slice(problemStart, ui.indexOf("export default function ResearchApp", problemStart));
+  assert.ok(problem.indexOf('id="route-research-actions"') < problem.indexOf("v2-problem-assessment"));
+  assert.ok(problem.indexOf("v2-problem-assessment") < problem.indexOf("pi-check-context"));
+  assert.match(problem, /renderAction\(currentAction, true\)[\s\S]*state\.problem\.successCriteria[\s\S]*otherActions\.map/);
 
-  assert.match(synthesis, /SynthesisReading/);
   const reading = await readFile(new URL("../app/components/synthesis-reading.tsx", import.meta.url), "utf8");
-  assert.ok(reading.indexOf('className="pi-synthesis-findings"') < reading.indexOf('className="pi-synthesis-next-step"'));
-  assert.ok(reading.indexOf('className="pi-synthesis-finding-body"') < reading.indexOf('className="pi-synthesis-source-disclosure"'));
-  assert.ok(problem.indexOf("v2-problem-assessment") < problem.indexOf("v2-problem-context"));
-  assert.ok(problem.indexOf("v2-problem-actions") < problem.indexOf("v2-problem-context"));
-  assert.match(css, /\.v2-synthesis-evidence-detail > summary[\s\S]*\.v2-problem-context > summary/);
-  assert.match(css, /@media \(max-width: 620px\)[\s\S]*\.v2-synthesis-evidence-detail > summary,\.v2-problem-context > summary/);
+  assert.match(reading, /item\.id === s\.nextSearchSourceStatementId && item\.kind === "evidence_gap"/);
+  assert.match(reading, /SynthesisSourceDetails sources=\{item\.sources\}[\s\S]*item\.id === next\?\.id && search/);
 });

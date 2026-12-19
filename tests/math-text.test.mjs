@@ -53,8 +53,17 @@ test('arXiv MathML and its TeX annotation represent one formula each', () => {
 test('publisher XML alternatives, angle brackets and display environments retain their math source', () => {
   assert.equal(publicationText('<p>Assume <inline-formula><alternatives><tex-math><![CDATA[$x<2$]]></tex-math><mml:math><mml:mi>duplicate</mml:mi></mml:math></alternatives></inline-formula>.</p>'), 'Assume $x<2$.');
   assert.equal(publicationText('<p>Assume $x<2$ and $y>3$.</p>'), 'Assume $x<2$ and $y>3$.');
+  assert.equal(publicationText('<p>Input \u00000\u0000 before <tex-math>x</tex-math></p>'), 'Input 0 before \\(x\\)');
   const display = renderMathText(String.raw`Proof: \begin{equation}f_1=x^2\end{equation}`).find(part => part.html);
   assert.equal(display?.display, true);
   assert.match(display?.html || '', /katex-display/);
   assert.equal(plainMathText(String.raw`Bound $x^2+y_1$`), 'Bound x²+y₁');
+});
+test('a stray apostrophe in a citation year does not hide the following mathematical condition',()=>{
+  const source="As in [Author et al. `22], for Schatten $p$-norms with $p>1$.";
+  const parts=renderMathText(source);
+  assert.equal(parts.map(p=>p.source).join(""),source);
+  assert.deepEqual(parts.filter(p=>p.html).map(p=>p.source),["$p$","$p>1$"]);
+  assert.equal(renderMathText("Code `$x$` and $y$").filter(p=>p.html).length,1);
+  assert.equal(renderMathText("Code\n```ts\nformula = '$x$'").some(p=>p.html),false);
 });

@@ -1,3 +1,4 @@
+import { publicationText } from "./publication-text.ts";
 export type ResearchRouteEvolutionStatus = "proposed" | "confirmed" | "dismissed" | "superseded";
 
 /**
@@ -26,7 +27,7 @@ export const SCHEDULED_RESEARCH_ROUTE_EVOLUTION_SQL = `WITH route_evolution_cand
   AND insight.verification_status IN ('verified', 'revised')
   AND insight.verification_coverage_score >= 70
   AND space.owner_user_id LIKE 'anonymous:%'
-  AND run.automation_paused_at IS NULL
+  AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
   AND run.last_user_activity_at IS NOT NULL
   AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
  GROUP BY rt.id, rt.space_id, space.owner_user_id, rt.intelligence_updated_at
@@ -64,6 +65,26 @@ export type ResearchRouteEvolutionDraft = {
   sourceStatementIds?: string[];
 };
 
+// Apply the same scope principle to a first route and to later evidence reviews.
+export const routeScopeGuidance = "Define a durable literature direction by the subject or phenomenon the reader wants to follow. Name the topic in plain words and describe in one sentence which work belongs. For a broad field choose one recognizable topic. Welcome new findings, methods and applications. Make comparing approaches the purpose only when the reader explicitly asks for it. Put experiments, measured values and optional comparisons in reading tasks, not in the direction.";
+
+export const routeScopeRevisionPrefix = "route-evolution-v3:";
+
+export type RouteScopeReview = {
+  decision?: "retain" | "refine";
+  currentScope?: "balanced" | "too_broad" | "too_narrow";
+  boundaryChange?: string;
+  examples?: { paperId?: string; relevance?: string }[];
+};
+
+export function supportsScopeChange(review: RouteScopeReview, cited: string[]) {
+  if (review.decision !== "refine" || !["too_broad", "too_narrow"].includes(review.currentScope || "")
+    || typeof review.boundaryChange !== "string" || !review.boundaryChange.trim() || !Array.isArray(review.examples)) return false;
+  const papers = new Set(review.examples.filter(example => example && cited.includes(example.paperId || "")
+    && typeof example.relevance === "string" && example.relevance.trim()).map(example => example.paperId));
+  return papers.size >= 2;
+}
+
 export type ResearchRouteEvolutionBasis = {
   trackId: string;
   titleZh: string;
@@ -97,7 +118,7 @@ export type SanitizedResearchRouteEvolution = {
 };
 
 function cleanText(value: unknown, limit: number) {
-  return String(value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
+  return publicationText(String(value || "")).slice(0, limit);
 }
 
 function stableHash(values: string[]) {
@@ -147,7 +168,7 @@ export function researchRouteEvolutionInputRevision(basis: ResearchRouteEvolutio
     ...evidence,
     ...statements,
   ];
-  return `route-evolution-v1:${evidence.length}:${statements.length}:${stableHash(fields)}`;
+  return `${routeScopeRevisionPrefix}${evidence.length}:${statements.length}:${stableHash(fields)}`;
 }
 
 export function sanitizeResearchRouteEvolution(
@@ -168,7 +189,15 @@ export function sanitizeResearchRouteEvolution(
   const rationaleEn = cleanText(draft.rationaleEn, 1200);
   const searchQueries = Array.from(new Set((Array.isArray(draft.searchQueries) ? draft.searchQueries : [])
     .map(safeResearchRouteQuery).filter(Boolean))).slice(0, 4);
-  if (!titleZh || !titleEn || summaryZh.length < 24 || summaryEn.length < 40 || !rationaleZh || !rationaleEn || !searchQueries.length) return null;
+  if (!titleZh || !titleEn || summaryZh.length < 10 || summaryEn.length < 24 || !rationaleZh || !rationaleEn || !searchQueries.length) return null;
+
+  // A direction can be explicitly comparative. Do not introduce a head-to-head task through an automatic revision.
+  const comparativeTitle = /(?:方案|方法|平台|路线)(?:对比|比较)|对比(?:研究|分析)|对比$|\b(?:versus|vs\.?|comparison|comparing)\b/i;
+  const proposedTitle = titleZh + " " + titleEn;
+  if (comparativeTitle.test(proposedTitle) && !comparativeTitle.test(basis.titleZh + " " + basis.titleEn)) return null;
+  if (titleZh.length > 36 || titleEn.length > 110 || summaryZh.length > 100 || summaryEn.length > 420) return null;
+  const reportedValue = /\d\s*(?:[kmg]?hz|(?:k|m|g)?bits?\s*\/\s*s|dBm|dB|km|公里|千米|%)(?![a-z])/i;
+  if (reportedValue.test([titleZh, titleEn, summaryZh, summaryEn].join(" "))) return null;
 
   const confidenceCap = Math.min(92, 64 + sourcePaperIds.length * 5 + Math.min(12, sourceStatementIds.length * 3));
   const confidence = Math.max(0, Math.min(confidenceCap, Math.round(Number(draft.confidence) || 0)));

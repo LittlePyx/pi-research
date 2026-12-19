@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { focusDisclosureButton } from "./use-action-disclosure";
 
 type Edition = { id: string; date: string; source?: string };
 
@@ -50,7 +51,7 @@ export function TodayEditionPicker({ editions, value, locale, compact = false, d
     setOpen(false);
   }
 
-  function handleKeys(event: KeyboardEvent<HTMLElement>) {
+  function handleKeys(event: KeyboardEvent<HTMLButtonElement>) {
     if (open && event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -71,15 +72,15 @@ export function TodayEditionPicker({ editions, value, locale, compact = false, d
   return <div className="pi-edition-picker" ref={root} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
-    <button ref={trigger} type="button" className="pi-edition-trigger" aria-label={disabled ? label : label + " · " + selectedLabel}
+    <button ref={trigger} onMouseDown={focusDisclosureButton} onKeyDown={handleKeys} type="button" className="pi-edition-trigger" aria-label={disabled ? label : label + " · " + selectedLabel}
       disabled={disabled} title={disabled ? label : selectedLabel}
-      aria-expanded={open} aria-controls={open ? panelId : undefined} onKeyDown={handleKeys} onClick={() => open ? close() : setOpen(true)}>
+      aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => open ? close() : setOpen(true)}>
       <span className="pi-edition-label">{visibleLabel}</span><span className="pi-edition-chevron" aria-hidden="true" />
     </button>
     {open && <ul className="pi-edition-list pi-action-list" id={panelId} ref={panel} aria-label={label}>
       {choices.map(choice => <li key={choice.id}>
-        <button type="button" aria-current={choice.id === value ? "true" : undefined}
-          data-edition-id={choice.id} onKeyDown={handleKeys} onClick={() => { close(); onChange(choice.id); }}>
+        <button type="button" onMouseDown={focusDisclosureButton} onKeyDown={handleKeys} aria-current={choice.id === value ? "true" : undefined}
+          data-edition-id={choice.id} onClick={() => { close(); onChange(choice.id); }}>
           <span>{choice.date}{choice.source && <small>{choice.source}</small>}</span>
           {choice.id === value && <span className="pi-edition-check" aria-hidden="true">✓</span>}
         </button>

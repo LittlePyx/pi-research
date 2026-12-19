@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /api/
+
+Sitemap: https://pi-research-agent.qiudao-pika.chatgpt.site/sitemap.xml

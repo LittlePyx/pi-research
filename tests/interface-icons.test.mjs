@@ -5,9 +5,8 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
-const app = await readResearchAppSource();
+const app = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
 const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
 const source = await readFile(new URL("../app/components/interface-icon.tsx", import.meta.url), "utf8");
 const require = createRequire(import.meta.url);

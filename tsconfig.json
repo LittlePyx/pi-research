@@ -27,5 +27,5 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules", "outputs", "dist", ".vinext", ".wrangler"]
+  "exclude": ["node_modules"]
 }

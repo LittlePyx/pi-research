@@ -13,6 +13,38 @@ const quote = (abstract, fields) => selectReadingExcerpt(paper(abstract, fields)
 const method = "We use cross-validation to evaluate the classifier on unseen data.";
 const result = "The measurements show that latency fell from 12.7 to 8.4 milliseconds.";
 
+test("a journal record with a verified preprint abstract attributes its excerpt to that manuscript",()=>{
+  const url="https://arxiv.org/abs/2501.00005";
+  const excerpt=selectReadingExcerpt(paper(method+" "+result),url,[]);
+  assert.equal(excerpt.zh,result);
+  assert.equal(excerpt.sourceUrl,url);
+  assert.equal(excerpt.locatorZh,"预印本摘要 · 结果");
+  assert.equal(excerpt.locatorEn,"Preprint abstract · Result");
+});
+
+test("a decimal separated by typesetting spaces stays in one sentence and known background is not the finding",()=>{
+  const background="It is well known that the constant for this family is bounded above by 4 . 714 .";
+  const claim="Our main result shows that 4 . 714 remains a valid upper bound in the second setting.";
+  assert.equal(quote(background),undefined);
+  const definition="The standard estimate is achieved by a length 8 code in the reference setting.";
+  assert.equal(quote(definition+" "+background+" "+claim).zh,claim);
+  assert.equal(quote(background+" "+claim).zh,claim);
+  assert.equal(quote(background+" "+claim).locatorZh,"摘要 · 结果");
+  assert.equal(quote("We show that the value is bounded above by 3 . 146 under these assumptions.").zh,
+    "We show that the value is bounded above by 3 . 146 under these assumptions.");
+  assert.equal(quote("We show that the population was measured in 2024. 714 people entered the survey.").zh,
+    "We show that the population was measured in 2024.");
+  assert.equal(quote("We show that the estimate is bounded above by 4 ."),undefined);
+  assert.equal(quote("Earlier studies have shown that latency is lower than the baseline."),undefined);
+  assert.equal(quote("It was previously shown that the risk is lower than this limit."),undefined);
+  const measured=quote("The measurements show that latency fell from 12.7 to 8 . 4 milliseconds.");
+  assert.match(measured.zh,/8 \. 4 milliseconds/);
+  assert.doesNotMatch(measured.contextZh,/从 12\.7 到 8(?! \.)/);
+  const relation=quote("We find a weak correlation between pressure and radiation, and an even weaker correlation between radiation and luminosity.");
+  assert.match(relation.contextZh,/相关性/);
+  assert.doesNotMatch(relation.contextZh,/「.*between.*」/);
+});
+
 test("a complete result outranks a method and retains the numbers and source", () => {
   const excerpt=quote(`Previous studies showed that latency could be reduced by 30 percent. ${method} ${result} We also demonstrate that the`);
   assert.equal(excerpt.zh,result);
@@ -93,4 +125,10 @@ test("the optical-tweezer paper gets a located experimental comparison and speci
 
 test("curated excerpts also satisfy the shared completeness and contribution gate", () => {
   for (const { doi } of quantumPapers) assert.ok(isCoreReadingExcerpt(quantumEditorial(doi).readingExcerpt.text), doi);
+});
+
+test("an interrupted equation prevents a confident highlight from an earlier sentence",()=>{
+ const fragment=result+" Using $n$ samples, we show the effect only holds when $k";
+ assert.equal(quote(fragment),undefined);
+ assert.equal(quote(fragment+"<n$.").zh,result);
 });

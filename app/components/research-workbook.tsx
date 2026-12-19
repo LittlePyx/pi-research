@@ -1,8 +1,9 @@
 "use client";
 import { workspaceFetch as fetch } from "../../lib/workspace-request";
+import {workbookLookup} from '../../lib/workbook-lookup';
 
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { WorkbookArtifact, WorkbookSource, WorkbookState } from "../../lib/research-workbook";
 import { workbookPaperLabel } from '../../lib/research-workbook';
 import { graphSelection, type GraphTaskContext } from "../../lib/graph-task";
@@ -12,7 +13,8 @@ import {comparisonInputKey,comparisonQuestionKey,migrateComparisonQuestionDraft,
 import { MathText } from "./math-text";
 import {workbookPresentation,workbookStatusLabel} from "../../lib/workbook-presentation";
 import { workbookResponseDetailText } from "../../lib/workbook-recovery";
-import {associateWorkbookResult,removeWorkbookResultLink,validateResultLinks,type WorkbookResultLink} from '../../lib/workbook-result-links';
+import {associateWorkbookResult,removeWorkbookResultLink,type WorkbookResultLink} from '../../lib/workbook-result-links';
+import {matchesSavedNotes,noteDraft,previewNotes,restoreNotes} from "../../lib/workbook-note-draft";
 import {WorkbookFollowup} from './workbook-followup';
 import {WorkbookEvidenceLinks} from './workbook-evidence-links';
 import {WorkbookTaskPanel} from './workbook-task-panel';
@@ -51,10 +53,15 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
   const [panel, setPanel] = useState<WorkbookPanel>(initialPanel);
   const [focus, setFocus] = useState(initialFocus);
   const [restoredView, setRestoredView] = useState({spaceId,trackId,panel:initialPanel,focus:initialFocus});
-  const [artifactEditing,setArtifactEditing]=useState(false);
+  // A practice save re-reads this workbook. The editor belongs to its
+  // version, even while the record is temporarily absent during a refresh.
+  const [editingVersion,setEditingVersion]=useState("");
+  const editorVersion=state?.id ? JSON.stringify([userId,spaceId,trackId,state.id]) : "";
+  const artifactEditing=!!editorVersion && editingVersion===editorVersion;
   const [artifact, setArtifact] = useState<WorkbookArtifact>(emptyArtifact);
   const [busy, setBusy] = useState("load"); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
   const [draftStored,setDraftStored]=useState(true);
+  const [recoveryRevision,setRecoveryRevision]=useState(0);
   const [saveConflict,setSaveConflict]=useState(false);
   const generation = useRef(0);
   const [loadRetry,setLoadRetry]=useState(0);
@@ -78,12 +85,13 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
   };
   const editArtifact = (update: (previous: WorkbookArtifact) => WorkbookArtifact) => {
     const next = update(artifact); setArtifact(next);
-    const stored=writeSessionDraft(draftKey, JSON.stringify(state?.artifact?.value || emptyArtifact()), JSON.stringify(next));setDraftStored(stored);
+    const stored=writeSessionDraft(draftKey, noteDraft(state?.artifact?.value || emptyArtifact()), noteDraft(next));setDraftStored(stored);
     if (!stored) setError(zh ? "无法暂存草稿，请保存后再离开。" : "Draft storage unavailable. Save before leaving.");
   };
-  const dirty = JSON.stringify(artifact) !== JSON.stringify(state?.artifact?.value || emptyArtifact());
+  const savedNotes = state?.artifact?.value;
+  const dirty = noteDraft(artifact) !== noteDraft(savedNotes || emptyArtifact());
   const questionDirty = comparisonQuestion !== (state?.focusQuestion || '');
-  const refreshed = useRef(refreshKey);
+  const refreshed = useRef({userId,spaceId,trackId,initialWorkbookId,taskContext,refreshKey});
 
   if(restoredView.spaceId!==spaceId||restoredView.trackId!==trackId||restoredView.panel!==initialPanel||restoredView.focus!==initialFocus){
     setRestoredView({spaceId,trackId,panel:initialPanel,focus:initialFocus});
@@ -91,20 +99,34 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     setFocus(initialFocus);
   }
 
+  // Edits and selection updates must not trigger a fresh read or replace a draft.
+  const readTarget = useEffectEvent((refreshOnly:boolean) => {
+    if (refreshOnly && (dirty || questionDirty)) return null;
+    return refreshOnly && state?.id ? state.id : initialWorkbookId;
+  });
+  const loaded = useEffectEvent((id:string)=>onWorkbookChange?.(id));
   useEffect(() => {
-    const refreshOnly = refreshed.current !== refreshKey; refreshed.current = refreshKey;
-    if(refreshOnly&&(dirty || questionDirty))return;
-    const readId = refreshOnly && state?.id ? state.id : initialWorkbookId;
+    const previous = refreshed.current;
+    const refreshOnly = previous.refreshKey !== refreshKey && previous.userId === userId && previous.spaceId === spaceId &&
+      previous.trackId === trackId && previous.initialWorkbookId === initialWorkbookId && previous.taskContext === taskContext;
+    refreshed.current = {userId,spaceId,trackId,initialWorkbookId,taskContext,refreshKey};
+    const readId = readTarget(refreshOnly);
+    if (readId === null) return;
     const abort = new AbortController(); const epoch = ++generation.current;
-    setBusy("load"); setError(""); setSaveConflict(false); setDraftStored(true); setState(null); setArtifact(emptyArtifact()); setArtifactEditing(false); setMissing([]);
+    setBusy("load"); setError(""); setSaveConflict(false); setDraftStored(true); setState(null); setArtifact(emptyArtifact()); setMissing([]);
     if (!refreshOnly) setComparisonQuestion(taskContext?.question || '');
-    fetch(`/api/research-workbook?spaceId=${encodeURIComponent(spaceId)}&trackId=${encodeURIComponent(trackId)}&workbookId=${encodeURIComponent(readId)}&selection=${taskContext ? "1" : "0"}&canonicalIds=${encodeURIComponent(taskContext?.papers.map(p=>p.canonicalId).join(",") || "")}&focus=${encodeURIComponent(taskContext?.question || "")}`, { signal: AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]) })
+    const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]);
+    const read=taskContext
+      ?fetch(...workbookLookup({spaceId,trackId,mode:'selection',workbookId:readId,
+        canonicalIds:taskContext.papers.map(p=>p.canonicalId),focus:taskContext.question},signal))
+      :fetch('/api/research-workbook?'+new URLSearchParams({spaceId,trackId,workbookId:readId}),{signal,cache:'no-store'});
+    read
       .then(async r => { const data = await r.json() as WorkbookResponse; if (!r.ok) throw new Error(data.error || "Unable to load workbook"); return data; })
-      .then(data => { if (generation.current !== epoch) return; setState(data.workbook); migrateComparisonQuestionDraft(userId,spaceId,trackId,data.workbook.id||initialWorkbookId,data.workbook.focusQuestion||''); setComparisonQuestion(data.workbook.id ? data.workbook.focusQuestion || '' : taskContext?.question || ''); setVersions(data.versions); setArtifact(data.workbook.artifact?.value || emptyArtifact()); if (data.workbook.id) onWorkbookChange?.(data.workbook.id); const input=readComparisonInput(comparisonInputKey(userId,spaceId,trackId,data.workbook.id||initialWorkbookId),spaceId); if(input){const selection=graphSelection(data.workbook.candidates,input.papers.map(p=>p.canonicalId));setSelected(selection.selected);setMissing(selection.missing);if(!data.workbook.id)setComparisonQuestion(input.question);} else if (taskContext?.papers.length && !data.workbook.id) { const selection = graphSelection(data.workbook.candidates, taskContext.papers.map(p=>p.canonicalId)); setSelected(selection.selected); setMissing(selection.missing); } else setSelected(data.workbook.sources.length ? data.workbook.sources.map((s: WorkbookSource) => s.id) : data.workbook.candidates.filter((s: WorkbookSource) => s.routeMember).slice(0, 3).map((s: WorkbookSource) => s.id)); })
+      .then(data => { if (generation.current !== epoch) return; setState(data.workbook); migrateComparisonQuestionDraft(userId,spaceId,trackId,data.workbook.id||initialWorkbookId,data.workbook.focusQuestion||''); setComparisonQuestion(data.workbook.id ? data.workbook.focusQuestion || '' : taskContext?.question || ''); setVersions(data.versions); setArtifact(data.workbook.artifact?.value || emptyArtifact()); if (data.workbook.id) loaded(data.workbook.id); const input=readComparisonInput(comparisonInputKey(userId,spaceId,trackId,data.workbook.id||initialWorkbookId),spaceId); if(input){const selection=graphSelection(data.workbook.candidates,input.papers.map(p=>p.canonicalId));setSelected(selection.selected);setMissing(selection.missing);if(!data.workbook.id)setComparisonQuestion(input.question);} else if (taskContext?.papers.length && !data.workbook.id) { const selection = graphSelection(data.workbook.candidates, taskContext.papers.map(p=>p.canonicalId)); setSelected(selection.selected); setMissing(selection.missing); } else setSelected(data.workbook.sources.length ? data.workbook.sources.map((s: WorkbookSource) => s.id) : data.workbook.candidates.filter((s: WorkbookSource) => s.routeMember).slice(0, 3).map((s: WorkbookSource) => s.id)); })
       .catch(e => { if (!abort.signal.aborted && generation.current === epoch) setError(e.message); })
       .finally(() => { if (generation.current === epoch) setBusy(""); });
     return () => { abort.abort(); generation.current = epoch + 1; };
-  }, [spaceId, trackId, taskContext, initialWorkbookId, refreshKey, loadRetry]);
+  }, [userId, spaceId, trackId, taskContext, initialWorkbookId, refreshKey, loadRetry]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize the external clock after the server changes a retry deadline.
@@ -162,8 +184,10 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     sync(); media.addEventListener("change", sync);
     return () => { media.removeEventListener("change", sync); dialog.close(); document.body.style.overflow = previousOverflow; };
   }, [hasEvidence, panel, state?.id, spaceId, trackId, active]);
-  const inspect = (id: string) => {
-    inspectorTrigger.current = document.activeElement as HTMLElement;
+  const inspect = (id: string, trigger?: HTMLButtonElement) => {
+    // Touch and WebKit clicks need not focus the opener. The same paper
+    // can have several triggers in the table, results and task cards.
+    inspectorTrigger.current = trigger || null;
     rememberInspectorOrigin(originKey,id,inspectorTrigger.current?.dataset?.evidenceOrigin||'');
     setFocus(id);
     onViewChange?.(panel,id,"open-evidence");
@@ -181,7 +205,7 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     try {
       const data = await request({ action: "save-artifact", workbookId: state.id, sourceRevision: state.revision, baseRevision: state.artifact?.revision || 0, value: artifact });
       if (generation.current !== epoch) return;
-      clearSessionDraft(draftKey, JSON.stringify(artifact));
+      clearSessionDraft(draftKey, noteDraft(artifact));
       setState(data.workbook); setArtifact(data.workbook.artifact?.value||emptyArtifact()); setNotice(zh ? "比较记录已保存。" : "Comparison notes saved.");
       if(returnAfter)onBack();
     } catch (e) { if (generation.current === epoch) {setSaveConflict((e as {status?:number}).status===409);setError(e instanceof Error ? e.message : "Save failed");} }
@@ -221,28 +245,42 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
     } catch (e) { if (generation.current === epoch) setError(e instanceof Error ? e.message : "Load failed"); }
     finally { if (generation.current === epoch) setBusy(""); }
   };
-  const storedDraft=readSessionDraft(draftKey);
-  const pendingDraft=!dirty&&storedDraft&&storedDraft.value!==JSON.stringify(artifact)&&storedDraft.value!==JSON.stringify(state?.artifact?.value||emptyArtifact());
+  const draftValue=readSessionDraft(draftKey)?.value;
+  const pendingDraft=!dirty&&draftValue!==undefined&&!matchesSavedNotes(draftValue,savedNotes||emptyArtifact());
+  useEffect(()=>{
+    // A save can commit just before a refresh drops its response. Retire that
+    // exact local version before progress on another task can resurface it.
+    if(savedNotes && draftValue!==undefined && matchesSavedNotes(draftValue,savedNotes))
+      clearSessionDraft(draftKey,draftValue);
+  },[savedNotes,draftKey,draftValue]);
   const saveUI=workbookSavePresentation({busy,stale:Boolean(state?.stale),conflict:saveConflict,error:Boolean(error),dirty,draftStored,pendingDraft:Boolean(pendingDraft),revision:state?.artifact?.revision||0,zh});
   const saveStatus=saveUI.status;
   const startPractice=(id:string)=>{if(!saveUI.taskBlocked)onStartPractice?.(id);};
-  const artifactRecovery = !dirty && <DraftRecovery key={draftKey} storageKey={draftKey} current={JSON.stringify(artifact)} base={JSON.stringify(state?.artifact?.value || emptyArtifact())} locale={locale} onRestore={value => { try { const restored = JSON.parse(value); if (typeof restored.decision === "string" && typeof restored.unresolved === "string" && restored.observations && typeof restored.observations === "object") {if(restored.links!==undefined&&content)restored.links=validateResultLinks(restored.links,content);setArtifact(restored);setArtifactEditing(true);} } catch { setError(zh ? "草稿无法读取，已保存内容不受影响。" : "Draft unavailable; saved content is unchanged."); } }} />;
-  const jumpToRecord=()=>{setArtifactEditing(true);requestAnimationFrame(()=>{const element=pendingDraft?(document.querySelector<HTMLElement>('.pi-workbook-inspector[open] .pi-draft-recovery button')||document.querySelector<HTMLElement>('.pi-workbook-artifact .pi-draft-recovery button')):document.querySelector<HTMLElement>('.pi-workbook-artifact textarea');element?.scrollIntoView({block:'center',behavior:'auto'});element?.focus({preventScroll:true});});};
+  const artifactRecovery = pendingDraft && content && <DraftRecovery
+    key={draftKey+":"+recoveryRevision} storageKey={draftKey} current={noteDraft(artifact)}
+    base={noteDraft(savedNotes || emptyArtifact())} locale={locale} preview={value=>previewNotes(value,zh)}
+    onDiscard={()=>{setRecoveryRevision(v=>v+1);setEditingVersion(editorVersion);}}
+    onRestore={value=>{
+      try {
+        setArtifact(restoreNotes(value,savedNotes || emptyArtifact(),content));
+        setEditingVersion(editorVersion);
+      } catch {
+        setRecoveryRevision(v=>v+1);
+        setError(zh ? "草稿无法读取，已保存内容不受影响。" : "Draft unavailable. Saved content is unchanged.");
+      }
+    }}/>;
+  const jumpToRecord=()=>{setEditingVersion(editorVersion);requestAnimationFrame(()=>{const element=pendingDraft?(document.querySelector<HTMLElement>('.pi-workbook-inspector[open] .pi-draft-recovery button')||document.querySelector<HTMLElement>('.pi-workbook-artifact .pi-draft-recovery button')):document.querySelector<HTMLElement>('.pi-workbook-artifact textarea');element?.scrollIntoView({block:'center',behavior:'auto'});element?.focus({preventScroll:true});});};
 
   const linkResult=(taskId:string,field:WorkbookResultLink['field'])=>{
     if(!content||!state||busy||state.stale||pendingDraft)return;
     editArtifact(value=>associateWorkbookResult(value,content,state.artifact?.value.practice,state.artifact?.revision||0,taskId,field));
   };
   const reviewLink=(key:string)=>{requestAnimationFrame(()=>{const node=Array.from(document.querySelectorAll<HTMLDetailsElement>('[data-result-link]')).find(node=>node.dataset.resultLink===key);if(node){node.open=true;node.scrollIntoView({block:'center'});node.querySelector<HTMLElement>('summary')?.focus({preventScroll:true});}});};
-  const artifactEditor=<section className="pi-workbook-artifact">{!focused && artifactRecovery}<p>{zh ? "记录自己的判断；这不会自动确认研究路线、已读或掌握。" : "Record your judgment. This does not confirm a research route, reading status or mastery."}</p><label>{zh ? "目前的判断及依据" : "Current judgment and evidence"}<textarea value={artifact.decision} maxLength={4000} disabled={Boolean(busy)} onChange={e => editArtifact(a => ({ ...a, decision: e.target.value }))} /></label><label>{zh ? "仍缺的条件或待解决问题" : "Missing conditions or unresolved questions"}<textarea value={artifact.unresolved} maxLength={4000} disabled={Boolean(busy)} onChange={e => editArtifact(a => ({ ...a, unresolved: e.target.value }))} /></label><div className="pi-inline-editor-actions"><button type="button" disabled={!saveUI.canSave} onClick={()=>void save()}>{zh?'保存判断与笔记':'Save judgment and notes'}</button><button type="button" disabled={Boolean(busy)||Boolean(pendingDraft)} onClick={()=>setArtifactEditing(false)}>{zh?'收起编辑':'Close editor'}</button></div></section>;
+  const artifactEditor=<section className="pi-workbook-artifact">{!focused && artifactRecovery}<p>{zh ? "记录自己的判断；这不会自动确认研究路线、已读或掌握。" : "Record your judgment. This does not confirm a research route, reading status or mastery."}</p><label>{zh ? "目前的判断及依据" : "Current judgment and evidence"}<textarea value={artifact.decision} maxLength={4000} disabled={Boolean(busy)} readOnly={pendingDraft} onChange={e => editArtifact(a => ({ ...a, decision: e.target.value }))} /></label><label>{zh ? "仍缺的条件或待解决问题" : "Missing conditions or unresolved questions"}<textarea value={artifact.unresolved} maxLength={4000} disabled={Boolean(busy)} readOnly={pendingDraft} onChange={e => editArtifact(a => ({ ...a, unresolved: e.target.value }))} /></label><div className="pi-inline-editor-actions"><button type="button" disabled={!saveUI.canSave} onClick={()=>void save()}>{zh?'保存判断与笔记':'Save judgment and notes'}</button><button type="button" disabled={Boolean(busy)||Boolean(pendingDraft)} onClick={()=>setEditingVersion("")}>{zh?'收起编辑':'Close editor'}</button></div></section>;
   const progress=workbookPresentation(state,busy,error,zh);
   const refreshProgress=()=>{if(dirty||state&&questionDirty)return;if(state?.id)void openVersion(state.id);else setLoadRetry(n=>n+1);};
 
-  return <main className="pi-workbook pi-comparison-workspace">
-    <button type="button" className="v2-back" onClick={onBack}>← {zh ? "返回原任务" : "Return to original task"}</button>
-    <header className="pi-workbook-heading"><p>{zh ? "研究工作台" : "RESEARCH WORKSPACE"}</p><h1>{zh ? "论文比较" : "Paper comparison"}</h1><p>{zh ? "对齐研究条件，核对每条结论的依据。" : "Align the conditions and check the evidence behind each conclusion."}</p></header>
-    {content && <section className="pi-comparison-question"><small>{zh ? "本次研究问题" : "RESEARCH QUESTION"}</small><p><MathText>{text(content,"question")}</MathText></p></section>}
-    {content&&state&&<WorkbookOverview content={content} artifact={artifact} revision={state.artifact?.revision||0} dirty={dirty} pendingDraft={Boolean(pendingDraft)} locale={locale} editing={artifactEditing||Boolean(pendingDraft)} links={<WorkbookLinkedResults content={content} sources={state.sources} artifact={artifact} savedArtifact={state.artifact?.value} practice={state.artifact?.value.practice} locale={locale} disabled={Boolean(busy)||state.stale||Boolean(pendingDraft)} focus={focus} onUpdate={linkResult} onRemove={key=>editArtifact(value=>removeWorkbookResultLink(value,key))} onInspect={inspect}/>} onEdit={jumpToRecord} onContinue={onStartPractice?startPractice:undefined} taskBlocked={saveUI.taskBlocked} taskBlockReason={saveUI.taskBlockReason} onEvidence={()=>{setPanel('evidence');onViewChange?.('evidence',focus);requestAnimationFrame(()=>document.querySelector('.pi-workbook-tabs')?.scrollIntoView({block:'start'}));}} onTasks={()=>{setPanel('task');onViewChange?.('task',focus);requestAnimationFrame(()=>document.querySelector('.pi-workbook-tabs')?.scrollIntoView({block:'start'}));}} >{artifactEditor}</WorkbookOverview>}
+  const processingAndSources = <>
     <details className="pi-workbook-processing" open={!content||state?.status!=='ready'||Boolean(busy)||Boolean(error)||Boolean(state?.stale)}><summary>{zh?'处理记录':'Processing record'}</summary>
     <section className="pi-workbook-progress" aria-label={zh?"比较进度与恢复":"Comparison progress and recovery"}>
       <ol aria-label={zh?"比较步骤":"Comparison steps"}>{([['sources','选材','Sources'],['draft','生成','Draft'],['review','核对','Review'],...(state?.revisionFlow?[['repair','按需修订','Correct if needed'] as const]:[]),['record','记录判断','Judgment']] as const).map(([phase,zhLabel,enLabel])=><li key={phase} aria-current={progress.phase===phase?'step':undefined}>{zh?zhLabel:enLabel}</li>)}</ol>
@@ -267,7 +305,6 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
       {state?.revisionFlow&&<details><summary>{zh?'修订与保留记录':'Correction and preservation record'}</summary><p>{zh?'反馈修订：':'Feedback corrections: '}{state.revisionFlow.repairs} / {state.revisionFlow.limit}{state.revisionFlow.revisedFields!==undefined?(zh?` · 仅修改 ${state.revisionFlow.revisedFields} 个未通过字段，保留 ${state.revisionFlow.preservedFields} 个字段；全部重新核对。`:` · Changed only ${state.revisionFlow.revisedFields} failed fields; preserved ${state.revisionFlow.preservedFields} fields. All fields are reviewed again.`):''}</p></details>}
     </section>
     </details>
-    {notice&&<p role="status">{notice}</p>}
     {taskContext && <details className="pi-graph-handoff" open={missing.length>0}><summary>{zh ? "来源任务与初始选材" : "Original task and starting papers"}</summary><p><MathText>{taskContext.question}</MathText></p><ul>{taskContext.papers.map(p=><li key={p.canonicalId}><MathText inline>{p.title}</MathText>{missing.includes(p.canonicalId.toLowerCase()) ? (zh ? " · 尚未通过摘要评审，未用于正式比较" : " · not yet eligible for reviewed comparison") : ""}</li>)}</ul>{missing.length>0&&<p>{zh ? "保留了你的选择，不会换成其他论文。可以返回原任务查看原文或完成材料评审后重试。" : "Your selection is preserved; other papers will not be substituted. Return to the task to inspect originals or retry after review."}</p>}</details>}
     <details className="pi-workbook-picker" open={!content}>
       <summary>{zh ? "调整比较材料" : "Change comparison sources"}</summary>
@@ -285,13 +322,47 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
       {!!state.reviewIssues?.length && <ul>{state.reviewIssues.map(issue => <li key={issue.id}><strong>{reviewIssueLabel(issue.id, zh)}</strong><p><MathText>{issue.reason}</MathText></p>{issue.issueType === 'evidence_gap' && <small>{zh ? '需要补充证据，自动修订已停止。' : 'Additional evidence is needed; automatic correction has stopped.'}</small>}<div>{issue.paperIds.map(id => { const paper = state.sources.find(s => s.id === id); return paper && <button type="button" key={id} onClick={() => onOpenPaper(paper, issue.reason)}>{zh ? '核查材料：' : 'Inspect source: '}<MathText inline>{paper.title}</MathText></button>; })}</div></li>)}</ul>}
       {!state.revisionFlow && <button type="button" disabled={Boolean(busy) || state.stale || dirty} onClick={() => void prepare(false, true)}>{zh ? '试用按反馈修订一次' : 'Try one feedback correction'}</button>}
     </section>}
+  </>;
+  const showProcessingFirst = !content || Boolean(state?.stale) || Boolean(error) || Boolean(busy && busy !== "save");
+
+  return <main className="pi-workbook pi-comparison-workspace">
+    <button type="button" className="v2-back" onClick={onBack}>← {zh ? "返回原任务" : "Return to original task"}</button>
+    <header className="pi-workbook-heading"><h1>{zh ? "论文比较" : "Paper comparison"}</h1></header>
+    {content && <section className="pi-comparison-question">
+      <small>{zh ? "本次研究问题" : "Research question"}</small>
+      <p><MathText>{text(content,"question")}</MathText></p>
+      <ul className="pi-comparison-papers" aria-label={zh ? "参与比较的论文" : "Papers compared"}>
+        {state.sources.map(source => <li key={source.id}>
+          <span>{workbookPaperLabel(source.id,state.sources)}</span><MathText inline>{source.title}</MathText>
+        </li>)}
+      </ul>
+    </section>}
+    {notice && <p role="status">{notice}</p>}
+    {showProcessingFirst && processingAndSources}
     {content && <>
-      <div className="pi-comparison-sources">{state.sources.map(source => <div key={source.id}><span>{workbookPaperLabel(source.id,state.sources)}</span><p><MathText inline>{source.title}</MathText></p></div>)}</div>
-      <nav className="pi-workbook-tabs" aria-label={zh ? "比较工作视角" : "Workbook view"}>{(["evidence", "relations", "task"] as const).map(p => <button type="button" key={p} aria-pressed={panel === p} onClick={() => {setPanel(p);onViewChange?.(p,focus);}}>{p === "evidence" ? zh ? "条件与证据" : "Conditions & evidence" : p === "relations" ? zh ? "关系与可比性" : "Relationships & comparability" : zh ? "研究核查" : "Research checks"}</button>)}</nav>
+      <nav className="pi-workbook-tabs" aria-label={zh ? "比较工作视角" : "Workbook view"}>
+        {(["evidence", "task"] as const).map(p => <button type="button" key={p}
+          aria-pressed={p === "evidence" ? panel !== "task" : panel === "task"}
+          onClick={() => { setPanel(p); onViewChange?.(p,focus); }}>
+          {p === "evidence" ? (zh ? "比较与依据" : "Comparison and evidence") : (zh ? "核查与保存" : "Checks and notes")}
+        </button>)}
+      </nav>
 
       <div className={`pi-workbook-layout${focused ? " inspecting" : ""}`}><div>
-        {panel === "evidence" && <WorkbookComparison content={content} sources={state.sources} observations={artifact.observations} locale={locale} focus={focus} onInspect={inspect} dimensionId={initialDimension} scope={originKey} active={active} inspecting={hasEvidence} onDimensionChange={onDimensionChange} />}
-        {panel === "relations" && <section><h2>{zh ? "这些结果能否直接比较？" : "Can these results be compared directly?"}</h2><div className="pi-workbook-relation" role="group" aria-label={zh ? "材料与比较关系" : "Sources and comparison"}>{state.sources.map(s => <div key={s.id}><span>{workbookPaperLabel(s.id,state.sources)}</span><MathText inline>{s.title}</MathText></div>)}<strong>{content.comparison.status === "comparable" ? zh ? "当前证据支持比较" : "Comparable in current evidence" : content.comparison.status === "conditional" ? zh ? "需区分适用条件" : "Conditional comparison" : zh ? "信息不足，关系待核查" : "Insufficient evidence; relationship unresolved"}</strong></div><p><MathText>{text(content.comparison, "text")}</MathText></p><p>{zh ? "选择下方论文摘要，核对这项判断的出处。" : "Choose a paper abstract below to inspect the evidence for this judgment."}</p><WorkbookEvidenceLinks content={content} sources={state.sources} evidenceIds={content.comparison.evidenceIds} locale={locale} focus={focus} onInspect={inspect} /></section>}
+        {panel !== "task" && <>
+          <section className="pi-workbook-comparability" aria-labelledby="workbook-comparability-title">
+            <h2 id="workbook-comparability-title">{content.comparison.status === "comparable" ?
+              (zh ? "当前摘要支持比较" : "Current abstracts support comparison") :
+              content.comparison.status === "conditional" ? (zh ? "需要区分适用条件" : "Conditions must be distinguished") :
+                (zh ? "现有依据不足以直接比较" : "Insufficient evidence for direct comparison")}</h2>
+            <p><MathText>{text(content.comparison, "text")}</MathText></p>
+            {content.comparison.evidenceIds.length > 0 && <details>
+              <summary>{zh ? "查看可比性判断的出处" : "Sources for this judgment"}</summary>
+              <WorkbookEvidenceLinks content={content} sources={state.sources} evidenceIds={content.comparison.evidenceIds} locale={locale} focus={focus} onInspect={inspect} />
+            </details>}
+          </section>
+          <WorkbookComparison content={content} sources={state.sources} observations={artifact.observations} locale={locale} focus={focus} onInspect={inspect} dimensionId={initialDimension} scope={originKey} active={active} inspecting={hasEvidence} onDimensionChange={onDimensionChange} />
+        </>}
         {panel === "task" && <WorkbookTaskPanel content={content} sources={state.sources} practice={state.artifact?.value.practice} locale={locale} focus={focus} disabled={saveUI.taskBlocked} dirty={dirty} onInspect={inspect} onStartPractice={onStartPractice?startPractice:undefined} />}
 
       </div><dialog id="workbook-evidence-inspector" tabIndex={-1} className="pi-workbook-inspector" aria-modal={inspectorModal || undefined} onCancel={event => { event.preventDefault(); closeInspector(); }} aria-label={zh ? "证据与核查笔记" : "Evidence and check notes"}>{focused && source ? <>
@@ -301,16 +372,18 @@ export function ResearchWorkbook({ userId, spaceId, trackId, locale, onOpenPaper
         <WorkbookEvidenceContext content={content} sources={state.sources} focus={focus} locale={locale} />
         <button type="button" onClick={() => onOpenPaper(source, text(focused.dimension, "purpose"))}>{zh ? "带着这项核查打开论文" : "Open paper for this check"} →</button>
         {artifactRecovery}
-        <label>{zh ? "这一项的核查笔记" : "Check note for this cell"}<textarea value={artifact.observations[focus] || ""} maxLength={2500} disabled={Boolean(busy)} aria-describedby="workbook-inspector-note-hint" onChange={e => editArtifact(a => ({ ...a, observations: { ...a.observations, [focus]: e.target.value } }))} /></label>
+        <label>{zh ? "这一项的核查笔记" : "Check note for this cell"}<textarea value={artifact.observations[focus] || ""} maxLength={2500} disabled={Boolean(busy)} readOnly={pendingDraft} aria-describedby="workbook-inspector-note-hint" onChange={e => editArtifact(a => ({ ...a, observations: { ...a.observations, [focus]: e.target.value } }))} /></label>
         <small id="workbook-inspector-note-hint">{zh ? "每篇论文、每个维度分别保留笔记；保存时与整体判断一并提交。" : "Each paper and dimension keeps its own note. Saving submits all notes with your judgment."}</small>
         <footer className="pi-inspector-save" aria-label={zh?'依据笔记保存':'Save evidence notes'}><span role="status">{saveStatus}</span><button type="button" disabled={!saveUI.canSave} onClick={()=>void save()}>{zh?'保存笔记与判断':'Save notes and judgment'}</button></footer>
       </> : <><h2>{zh ? "证据侧栏" : "Evidence inspector"}</h2><p>{zh ? "选择表格中的比较项或任务中的依据，即可查看具体出处。" : "Select a comparison cell or task reference to inspect its source."}</p></>}</dialog></div>
 
+    {content&&state&&<WorkbookOverview content={content} artifact={artifact} revision={state.artifact?.revision||0} dirty={dirty} pendingDraft={Boolean(pendingDraft)} locale={locale} editing={artifactEditing||Boolean(pendingDraft)} links={<WorkbookLinkedResults content={content} sources={state.sources} artifact={artifact} savedArtifact={state.artifact?.value} practice={state.artifact?.value.practice} locale={locale} disabled={Boolean(busy)||state.stale||Boolean(pendingDraft)} focus={focus} onUpdate={linkResult} onRemove={key=>editArtifact(value=>removeWorkbookResultLink(value,key))} onInspect={inspect}/>} onEdit={jumpToRecord} onContinue={onStartPractice?startPractice:undefined} taskBlocked={saveUI.taskBlocked} taskBlockReason={saveUI.taskBlockReason} onTasks={()=>{setPanel('task');onViewChange?.('task',focus);requestAnimationFrame(()=>document.querySelector('.pi-workbook-tabs')?.scrollIntoView({block:'start'}));}}>{artifactEditor}</WorkbookOverview>}
         <WorkbookFollowup content={content} sources={state.sources} artifact={artifact} savedArtifact={state.artifact?.value} practice={state.artifact?.value.practice} locale={locale} disabled={Boolean(busy)||state.stale||Boolean(pendingDraft)} dirty={dirty} active={active} reveal={focus==='practice-results'} onOpenPaper={onOpenPaper} onStartPractice={onStartPractice?startPractice:undefined} onLink={linkResult} onReviewLink={reviewLink} />
       <footer className="pi-workbook-savebar" data-mode={saveUI.mode} aria-label={zh?'比较记录保存':'Save comparison notes'}><div><strong role="status">{saveStatus}</strong>{dirty&&<small>{zh?'证据笔记、整体判断和待查问题一并保存':'Cell notes, judgment and unresolved questions are saved together'}</small>}</div><div className="pi-savebar-actions">
         <button type="button" disabled={Boolean(busy)} onClick={jumpToRecord}>{saveUI.editorLabel}</button>
         {dirty&&!state.stale?<><button type="button" disabled={!saveUI.canSave} onClick={() => void save()}>{zh ? "保存记录" : "Save notes"}</button><button type="button" className="pi-savebar-primary" disabled={!saveUI.canSave} onClick={() => void save(true)}>{zh ? "保存并返回原任务" : "Save & return to task"}</button></>:<button type="button" className="pi-savebar-primary" disabled={!saveUI.canLeave} onClick={onBack}>{zh?'返回原任务':'Return to original task'}</button>}
       </div></footer>
     </>}
+    {!showProcessingFirst && processingAndSources}
   </main>;
 }

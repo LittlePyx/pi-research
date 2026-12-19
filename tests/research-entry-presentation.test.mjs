@@ -6,7 +6,13 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import React from 'react';
 import ts from 'typescript';
 
-const require=createRequire(import.meta.url);
+const load=createRequire(import.meta.url);
+const require=name=>name==='../../lib/paper-source-identity'?load('../lib/paper-source-identity.ts')
+ :name==='../../lib/discovery-archive-semantics.mjs'?load('../lib/discovery-archive-semantics.mjs')
+ :name==='./use-paper-artwork'?{usePaperArtwork:enabled=>enabled?{
+   ...load('../lib/editorial-paper-figure.ts'),...load('../lib/quantum-experiment-preview.mjs'),PaperFigure:()=>null,
+ }:null}
+ :load(name==='../../lib/discovery/review-summary'?'../lib/discovery/review-summary.ts':name);
 const compile=name=>ts.transpileModule(readFileSync(new URL('../app/components/'+name+'.tsx',import.meta.url),'utf8'),{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX},
 }).outputText;
@@ -19,14 +25,14 @@ function render(result,resume,excludedReadingIds=[],demo=true,mode="reading",fal
  let stateIndex=0;
  const mod={exports:{}};
  const hookReact={...React,useState:initial=>[stateIndex++===0?result:initial,()=>{}],useEffect:()=>{},useRef:value=>({current:value})};
- new Function('require','exports',code)(name=>name==='next/image'?{default:()=>null}:name==='../../lib/editorial-paper-figure'?require('../lib/editorial-paper-figure.ts'):name==='../../lib/quantum-experiment-preview.mjs'?require('../lib/quantum-experiment-preview.mjs'):name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./digest-overview'?{DigestOverview:()=>null}:name==='./task-brief-evidence'?{TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hookReact:name==='./paper-figure'?{PaperFigure:()=>null}:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?mathText:name==='./research-bulletin'?bulletin:name.endsWith('.css')?{}:name.includes('workspace-request')?{workspaceFetch:()=>{throw Error('Rendering must not fetch')}}:require(name),mod.exports);
+ new Function('require','exports',code)(name=>name==='../../lib/saved-read'?{}:name==='next/image'?{default:()=>null}:name==='../../lib/bulletin-freshness'?require('../lib/bulletin-freshness.ts'):name==='../../lib/research-digest.mjs'?require('../lib/research-digest.mjs'):name==='./digest-overview'?{DigestOverview:()=>null}:name==='./brief-evidence-panel'?{prepareBriefEvidence:()=>{},TaskBriefEvidence:()=>null}:name==='../../lib/task-brief-presentation.mjs'?require('../lib/task-brief-presentation.mjs'):name==='react'?hookReact:name==='./problem-discovery'?{ProblemDiscovery:()=>null}:name==='./math-text'?mathText:name==='./research-bulletin'?bulletin:name.endsWith('.css')?{}:name.includes('workspace-request')?{workspaceFetch:()=>{throw Error('Rendering must not fetch')}}:require(name),mod.exports);
  return renderToStaticMarkup(React.createElement(mod.exports.ResearchEntry,{mode,fallbackPapers,spaceId:'test',locale:'en',demo,refreshKey:'',scanStatus:'',blocked:'',resume,excludedReadingIds,onRead:()=>{},onDiscover:()=>{},onRoute:()=>{},onSaved:()=>{},onReadingList:()=>{},onProgress:()=>{},...extra}));
 }
 const paper=id=>({id,title:id,whyEn:'Saved reason',focusEn:'Saved focus',checkEn:'Saved check'});
 const goal={id:'g',trackId:'t',question:'Current question',status:'active',monitoringStatus:'active'};
 test('home shows discovered reading even before a research question is supplied',()=>{
  const html=render({goal:null,papers:[]},null,[],false,'home',[paper('Discovered paper')]);
- assert.match(html,/<h3><button type="button">[^<]*Discovered paper<\/button><\/h3>/);assert.match(html,/Add a research question/);assert.doesNotMatch(html,/<form|Read &amp; take notes/);
+ assert.match(html,/<h2><button type="button">[^<]*Discovered paper<\/button><\/h2>/);assert.match(html,/Add a research question/);assert.doesNotMatch(html,/<form|Read &amp; take notes/);
  const resumed=render({goal:null,papers:[]},{id:'resume',title:'Saved reading',readingNote:'Original note'},[],false,'home');
  assert.equal(resumed.split('Saved reading').length-1,1);assert.match(resumed,/Original note/);
  assert.doesNotMatch(render({goal:null,papers:[]},null,[],false,'home'),/<form/);
@@ -77,19 +83,21 @@ test('home gives the first three linked papers a shared lead and retains additio
 test('digest includes publication metadata and retains a useful empty edition',()=>{
  const extra={bibliography:[{id:'Paper',venue:'Verified Journal',authors:'Actual Author',publishedAt:'2024-01-01'}]};
  const selected=render({goal,papers:[paper('Paper')]},null,[],false,'home',[],extra);
- assert.match(selected,/Verified Journal · <time dateTime="2024">2024<\/time>/);assert.match(selected,/Actual Author/);assert.doesNotMatch(selected,/Discovery leads/);
+ assert.match(selected,/Verified Journal · <time dateTime="2024-01-01">2024-01-01<\/time>/);assert.match(selected,/Actual Author/);assert.doesNotMatch(selected,/Discovery leads/);
  const empty=render({goal:null,papers:[]},null,[],false,'home',[],extra);
  assert.match(empty,/pi-research-digest/);assert.doesNotMatch(empty,/<form/);assert.match(empty,/No published reading/);
 });
 
 test('home papers show saved relevance, reading guidance and task-bound evidence when available',()=>{
- const records=[{paperId:'A',selected:true,title:'A',review:{whyReadEn:'Relevant to the actual question',readingFocusEn:'Check the channel assumptions',contributionEn:'A saved result',limitationsEn:'Abstract does not establish a common scale'}}];
+ const records=[{paperId:'A',selected:true,title:'A',review:{researchProblemId:'g',whyReadEn:'Relevant to the actual question',readingFocusEn:'Check the channel assumptions',contributionEn:'A saved result',limitationsEn:'Abstract does not establish a common scale'}}];
  const taskBrief={snapshotId:'frozen',summary:{briefDate:'2026-10-16'},records,scope:{problemId:'g'},currentStates:[{paperId:'A',recommended:true,readingStatus:'unread',feedback:null}]};
- const html=render({goal,papers:[]},null,[],false,'home',[],{taskBrief});
+ const html=render({goal,papers:[paper('A')]},null,[],false,'home',[],{taskBrief});
+ const stale=render({goal,papers:[]},null,[],false,'home',[],{taskBrief});
+ assert.doesNotMatch(stale,/Relevant to the actual question/);
  assert.match(html,/Why read/);assert.match(html,/Relevant to the actual question/);assert.match(html,/Start with/);assert.match(html,/Check the channel assumptions/);assert.match(html,/A saved result/);assert.match(html,/Abstract does not establish a common scale/);
  assert.match(html,/<button class="pi-bulletin-evidence"[^>]+aria-expanded="false">Abstract evidence<\/button>/);
  assert.doesNotMatch(html,/View abstract evidence|pi-bulletin-actions/);
- assert.match(html,/<div class="pi-bulletin-reading-tools"><button class="pi-bulletin-guide-toggle"/);
+ assert.match(html,/<button class="pi-bulletin-guide-toggle"[^>]+aria-expanded="false"/);
  const fallback=render({goal:null,papers:[]},null,[],false,'home',[{...paper('Legacy'),whyEn:'',focusEn:''}]);
  assert.doesNotMatch(fallback,/Why read|No saved reading rationale/);
  assert.match(fallback,/Saved check/);

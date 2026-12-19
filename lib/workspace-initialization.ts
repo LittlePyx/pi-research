@@ -1,7 +1,7 @@
-import {workspaceFetch} from './workspace-request';
+import {readWorkspaceInitialization,type DraftCheck,type SlowWorkspaceRead} from './saved-read';
 import type {WorkspaceSession} from './workspace-identity';
 
-export async function initializeWorkspaceSession(demo: boolean, signal?: AbortSignal): Promise<WorkspaceSession|null> {
+export async function initializeWorkspaceSession(demo: boolean, signal: AbortSignal = new AbortController().signal, includeSpaces=false, draft?:DraftCheck, onSlow?:SlowWorkspaceRead): Promise<(WorkspaceSession & {initialSpaces?:unknown})|null> {
   if (demo) return null;
   // Preserve the legacy browser token as a fallback. A server cookie wins over it after account recovery.
   let legacyWorkspaceId: string | undefined;
@@ -12,9 +12,13 @@ export async function initializeWorkspaceSession(demo: boolean, signal?: AbortSi
       localStorage.setItem('pi-anonymous-workspace', legacyWorkspaceId);
     }
   } catch { legacyWorkspaceId = undefined; }
-  const response = await workspaceFetch('/api/workspace-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'initialize',legacyWorkspaceId}),signal});
-  if (!response.ok) throw Error('Workspace access unavailable');
-  const session = await response.json() as WorkspaceSession;
-  if (!['browser','account','locked'].includes(session.mode)) throw Error('Invalid workspace access response');
-  return session;
+  return readWorkspaceInitialization(legacyWorkspaceId, value => {
+    const session = value as WorkspaceSession | null;
+    if (!session || !['browser','account','locked'].includes(session.mode)) throw Error('Invalid workspace access response');
+    return session;
+  },signal,includeSpaces,draft,onSlow,legacyWorkspaceId ? () => {
+    // The tab may have changed identity while a retry was backing off.
+    try { return localStorage.getItem('pi-anonymous-workspace') === legacyWorkspaceId; }
+    catch { return false; }
+  } : undefined);
 }

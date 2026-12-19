@@ -1,0 +1,57 @@
+.v2-app .pi-scope-review {
+  --scope-ink: #1c2c40;
+  --scope-muted: #50647a;
+  --scope-line: #dce4ed;
+  color: var(--scope-ink);
+  background: #fff;
+  border: 1px solid var(--scope-line);
+  border-radius: 12px;
+  font-family: inherit;
+  overflow-wrap: anywhere;
+}
+.pi-scope-review .pi-scope-heading, .pi-scope-draft, .pi-scope-empty {
+  padding: clamp(16px, 2.5vw, 32px);
+}
+.pi-scope-review .pi-scope-heading, .pi-scope-actions, .pi-scope-current {
+  display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+}
+.pi-scope-review .pi-scope-heading {
+  justify-content: space-between; border-bottom: 1px solid var(--scope-line); padding-block: 14px;
+}
+.pi-scope-heading h2 { margin: 0; line-height: 1.45; font-family: inherit; font-size: 1.08rem; font-weight: 650; }
+.pi-scope-review :is(.pi-scope-check,.pi-scope-actions button) {
+  font: inherit; font-size: .94rem; font-weight: 600; min-height: 42px; padding: 7px 15px;
+  border: 1px solid #c6d4e3; border-radius: 7px; background: white; color: #294a71; cursor: pointer;
+}
+.pi-scope-review .pi-scope-check { border-color: transparent; }
+.pi-scope-review .pi-scope-actions .pi-scope-primary { background: #284e7a; color: white; border-color: #284e7a; }
+.pi-scope-review button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+.pi-scope-review button:disabled { opacity: .5; cursor: default; }
+.pi-scope-review :is(button,summary):focus-visible { outline: 2px solid #346eae; outline-offset: 2px; }
+.pi-scope-lead { border-inline-start: 3px solid #3a6796; padding-inline-start: clamp(12px,2vw,20px); }
+.pi-scope-meta { color: #426791; font-size: .875rem; font-weight: 600; }
+.pi-scope-lead h3 { font: inherit; font-size: clamp(1.27rem,2.6vw,1.7rem); font-weight: 680; line-height: 1.35; margin: .4rem 0; }
+.pi-scope-review :is(.pi-scope-draft,.pi-scope-empty) p { font: inherit; font-size: 1rem; line-height: 1.75; margin: .3rem 0 0; max-width: 74ch; }
+.pi-scope-current { font-size: .94rem; color: var(--scope-muted); margin-top: 1rem; }
+.pi-scope-current strong { font-weight: 550; color: var(--scope-ink); }
+.pi-scope-reason { margin-top: 1.45rem; }
+.pi-scope-review h4 { margin: 0; font: inherit; font-size: 1rem; font-weight: 650; }
+.pi-scope-actions { margin: 1.35rem 0; }
+.pi-scope-actions span,.pi-scope-empty p { color: var(--scope-muted); }
+.pi-scope-details details,.pi-scope-outcomes { border-top: 1px solid var(--scope-line); }
+.pi-scope-details summary,.pi-scope-outcomes > summary { padding: .8rem 0; cursor: pointer; font-size: .95rem; font-weight: 600; color: #304962; }
+.pi-scope-details summary small { color: var(--scope-muted); margin-inline-start: .3em; font-size: .85rem; font-weight: 500; }
+.pi-scope-details details[open] { padding-bottom: .85rem; }
+.pi-scope-details ul { margin: 0; padding-inline-start: 1.3em; }
+.pi-scope-details li { font: inherit; font-size: 1rem; line-height: 1.6; padding: .45rem 0; }
+.pi-scope-details li > span { display: block; color: var(--scope-muted); font-size: .875rem; }
+.pi-scope-details section { margin-top: .8rem; }
+.pi-scope-details .pi-scope-paper { text-align: start; appearance: none; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: #28578e; cursor: pointer; }
+.pi-scope-outcomes > summary,.pi-scope-review .v2-route-evolution-history > summary { padding: .9rem clamp(16px, 2.5vw, 32px); }
+.pi-scope-review :is(.v2-route-evolution-history,.v2-route-effectiveness,.v2-route-shadow-experiment) :is(h3,strong,p,dd,dt,small,time,b,span) {font-family: inherit; font-size: .875rem; line-height: 1.55;}
+.pi-scope-review .v2-route-evolution-history article h3 {font-size: 1rem;}
+@media (max-width: 600px) {
+  .pi-scope-review .v2-route-evolution-history > div, .pi-scope-review .v2-route-shadow-arms {grid-template-columns: 1fr;}
+  .pi-scope-review .v2-route-effectiveness dl {grid-template-columns: repeat(2,minmax(0,1fr));}
+  .pi-scope-review .pi-scope-heading {gap: .35rem;}
+}

@@ -1,8 +1,16 @@
+import {entryDocument} from "../lib/entry-document";
+import {startEntryRead, withEntryTime} from "../lib/entry-timing";
+import { retryMissingEntry } from "../lib/missing-entry";
+import { runInWorkerScope } from "../lib/worker-scope";
+import { holdSavedBalanceFailures } from "../lib/monitor-balance-hold.mjs";
+import { applyInitialSearchPauses } from "../lib/monitor-search-setting.mjs";
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import nativeHandler from "vinext/server/app-router-entry";
 import {deletedSpaceRequest} from '../lib/space-deletion';
-import {anonymousWorkspaceId} from '../lib/workspace-identity';
+import {workspaceLocked} from '../lib/workspace-binding';
+import {checkGuestSpaces} from '../lib/guest-spaces';
+import {accountCookie,anonymousWorkspaceId,platformUser} from '../lib/workspace-identity';
 import {workspaceOverloadResponse} from '../lib/workspace-overload';
 import {MONITOR_YIELD_RUN_LEASE_SQL} from "../lib/monitor-runtime-control.mjs";
 import {
@@ -37,10 +45,10 @@ import { runEmailDigests } from "../lib/email-digest";
 import { autoConfirmReviewedRouteEvidence } from "../lib/research-map-evidence";
 import { ensureRouteMaintenanceSchema } from "../db/research-maintenance-schema";
 import { runResearchMaintenance } from "../lib/research-maintenance";
+import { reviewGraphEvidence } from "../lib/graph-relevance-review";
 import { preparePaperThumbnail, type ThumbnailPaper } from "../lib/prepare-paper-thumbnail";
-import { curatedPaperThumbnail, paperThumbnailKey, reusableThumbnailUrl } from "../lib/paper-thumbnail";
+import { curatedPaperThumbnail, workspaceFigureKey, pdfCropKey, paperThumbnailKey, reusableThumbnailUrl } from "../lib/paper-thumbnail";
 import type { PaperFigureResult } from "../lib/paper-figure";
-import type { GraphRelevance } from "../lib/graph-task";
 import {
   claimResearchGapDiscovery,
   completeResearchGapDiscovery,
@@ -57,8 +65,13 @@ async function workspaceHandler(request:Request,env:Env,ctx:ExecutionContext){
   if(busy)return busy;
   throw error;
  }
- const response = await nativeHandler.fetch(request,env,ctx);
  const url = new URL(request.url);
+ const pending = nativeHandler.fetch(request,env,ctx);
+ // A quick navigation can disconnect the caller while the bounded PDF fetch
+ // holds a source lease. Finish it in this invocation so the lease is released.
+ if(request.method==='GET'&&url.pathname==='/api/paper-figure'&&url.searchParams.get('pdf')==='1')
+   ctx.waitUntil(Promise.resolve(pending).then(()=>undefined,()=>undefined));
+ const response = await pending;
  if (env.IMAGES && request.method === "POST" && url.pathname === "/api/shares" && response.status === 201) {
    const copy = response.clone();
    ctx.waitUntil((async () => {
@@ -84,6 +97,10 @@ async function workspaceHandler(request:Request,env:Env,ctx:ExecutionContext){
      if (paper) await preparePaperThumbnail(env.DB,spaceId,paper,async()=>result,env.IMAGES,true);
    })().catch(()=>console.error("Paper thumbnail preparation deferred")));
  }
+ if(url.pathname.startsWith("/share/")){
+   const headers=new Headers(response.headers);headers.set("Cache-Control","private, no-store");
+   return new Response(response.body,{status:response.status,headers});
+ }
  return response;
 }
 
@@ -95,6 +112,7 @@ interface Env {
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
   EMAIL_SITE_URL?: string;
+  PI_INITIAL_PAUSED_SEARCH_SPACES?: string;
   PI_DEVELOPMENT_UNBOUNDED?: string;
   MONITOR_SCHEDULER_SECRET?: string;
   MONITOR_INDEPENDENT_SCHEDULER_SECRET?: string;
@@ -132,12 +150,13 @@ async function warmLibraryThumbnails(env: Env, ctx: ExecutionContext, spaceId: s
 async function warmPaperThumbnails(env: Env, ctx: ExecutionContext, spaceId: string, papers: ThumbnailPaper[], headers: HeadersInit) {
   const eligible=papers.filter(paper=>!curatedPaperThumbnail(paper));
   if (!eligible.length) return;
-  const keys=eligible.map(paper=>paperThumbnailKey(spaceId,paper));
+  const keysFor=(paper:ThumbnailPaper)=>[paperThumbnailKey(spaceId,paper),workspaceFigureKey(spaceId,paper.id),pdfCropKey(spaceId,paper)];
+  const keys=eligible.flatMap(keysFor);
   const cache=await env.DB.prepare(`SELECT paper_key FROM paper_thumbnails
     WHERE ((state='ready' AND length(image)>0) OR next_attempt_at>?) AND paper_key IN (${keys.map(()=>"?").join(",")})`)
     .bind(new Date().toISOString(),...keys).all<{paper_key:string}>();
   const excluded=new Set(cache.results.map(row=>row.paper_key));
-  for(const paper of eligible.filter(paper=>!excluded.has(paperThumbnailKey(spaceId,paper))).slice(0,2)){
+  for(const paper of eligible.filter(paper=>!keysFor(paper).some(key=>excluded.has(key))).slice(0,2)){
     await preparePaperThumbnail(env.DB,spaceId,paper,async()=>{
       const response=await nativeHandler.fetch(new Request("https://pi-research.internal/api/paper-figure?"+
         new URLSearchParams({spaceId,paperId:paper.id}),{headers}),env,ctx);
@@ -164,7 +183,7 @@ async function continueReadyReview(env: Env, ctx: ExecutionContext, completed: s
   while (Date.now() < deadline) {
     const due = await env.DB.prepare(`SELECT 1 FROM monitor_runs r JOIN monitor_scan_jobs j ON j.space_id=r.space_id
       WHERE r.space_id=? AND j.id=? AND j.checkpoint='complete' AND r.status='ready' AND r.active_job_id IS NULL
-      AND r.automation_paused_at IS NULL AND r.next_run_at<=?
+      AND r.automation_paused_at IS NULL AND r.auto_search_enabled IS NOT 0 AND r.next_run_at<=?
       AND j.id=(SELECT id FROM monitor_scan_jobs WHERE space_id=r.space_id ORDER BY datetime(started_at) DESC,rowid DESC LIMIT 1)`)
       .bind(spaceId,previousJobId,new Date().toISOString()).first();
     if (!due) return;
@@ -507,10 +526,11 @@ async function runScheduledResearchRouteEvolution(env: Env, ctx: ExecutionContex
   const state = await response.json().catch(() => ({})) as {
     error?: string;
     routeEvolutionProposed?: boolean;
+    routeScopeRetained?: boolean;
     routeEvolutionRevisionId?: string;
     cached?: boolean;
   };
-  const noMaterialChange = response.status === 422;
+  const noMaterialChange = response.status === 422 || (response.ok && state.routeScopeRetained === true);
   const outcome = response.ok && state.routeEvolutionProposed ? "success"
     : noMaterialChange ? "info" : response.ok ? "info" : "degraded";
   const status = response.ok && state.routeEvolutionProposed ? "proposed"
@@ -643,7 +663,7 @@ async function runScheduledResearchRouteSentinel(env: Env, preferredSpaceId?: st
   const selected = preferredSpaceId ? { id: preferredSpaceId } : await env.DB.prepare(
     `SELECT space.id FROM research_spaces space
      JOIN monitor_runs run ON run.space_id = space.id
-     WHERE space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL
+     WHERE space.owner_user_id LIKE 'anonymous:%' AND run.automation_paused_at IS NULL AND run.auto_search_enabled IS NOT 0
       AND run.last_user_activity_at IS NOT NULL
       AND datetime(run.last_user_activity_at) > datetime('now', '-7 days')
      ORDER BY datetime(run.last_user_activity_at) DESC LIMIT 1`,
@@ -698,15 +718,13 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
   await reconcileExpiredSchedulerTicks(env);
   const lease = await acquireSchedulerLease(env, trigger);
   if (!lease.acquired) return { acquired: false, trigger };
+  await holdSavedBalanceFailures(env.DB);
+  if (env.PI_INITIAL_PAUSED_SEARCH_SPACES) await applyInitialSearchPauses(env.DB, env.PI_INITIAL_PAUSED_SEARCH_SPACES);
   if (env.RESEND_API_KEY && env.EMAIL_FROM) ctx.waitUntil(runEmailDigests(env).catch(() => { console.error('Email digest dispatch failed'); }));
-  const maintenanceWork = trigger !== "visit_backstop" ? ensureRouteMaintenanceSchema(env.DB).then(() => runResearchMaintenance(env.DB, env.DEEPSEEK_API_KEY ? async input => {
-    const response = await handler.fetch(new Request("https://pi-research.internal/api/graph-relevance", {
-      method: "POST", headers: { "Content-Type": "application/json", Cookie: `pi_anonymous_workspace=${input.workspaceId}` },
-      body: JSON.stringify({spaceId:input.spaceId,question:input.question,canonicalIds:input.canonicalIds}),
-    }),env,ctx);
-    if(!response.ok) throw new Error('relevance_unavailable');
-    return ((await response.json()) as {assessments:GraphRelevance[]}).assessments;
-  } : undefined, Date.now(), async input => {
+  const routeModelKey = env.DEEPSEEK_API_KEY?.trim();
+  const maintenanceWork = trigger !== "visit_backstop" ? ensureRouteMaintenanceSchema(env.DB).then(() => runResearchMaintenance(env.DB, routeModelKey ? input =>
+    reviewGraphEvidence(env.DB,input.spaceId,input.question,input.papers,routeModelKey)
+   : undefined, Date.now(), async input => {
     const response=await handler.fetch(new Request("https://pi-research.internal/api/library-graph",{
       method:'POST',headers:{'Content-Type':'application/json',Cookie:`pi_anonymous_workspace=${input.workspaceId}`},
       body:JSON.stringify({spaceId:input.spaceId,paperId:input.paperId,action:'refresh'}),
@@ -858,7 +876,7 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
           leaseOwner?: boolean;
           leaseToken?: string | null;
           leaseGeneration?: number;
-          automation?: { paused?: boolean };
+          automation?: { paused?: boolean; dailySearchEnabled?: boolean };
           scanJob?: { id?: string; checkpoint?: string; scanMode?: string } | null;
         };
       };
@@ -878,9 +896,21 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
       const claimedToken = state.monitor.leaseToken;
       const claimedGeneration = state.monitor.leaseGeneration;
       try {
-        const advanceDeadline=Date.now()+(trigger==="visit_backstop"?18_000:160_000);
-        const qualityPass=state.monitor.scanJob?.scanMode==="quality_queue";
-        for (let step = 0; (step < SCHEDULED_ADVANCE_STEPS || qualityPass && step < 16 && Date.now() < advanceDeadline) && state.monitor && !["ready", "error"].includes(state.monitor.status || ""); step += 1) {
+        const startedAt = Date.now();
+        const advanceDeadline = startedAt + (trigger === "visit_backstop" ? 18_000 : 160_000);
+        const qualityPass = state.monitor.scanJob?.scanMode === "quality_queue";
+        // A daily discovery used to pay a ten-minute wake interval between
+        // planning, each horizon and deduplication, even for an empty result.
+        // Keep visits and legacy spaces on their existing single-step policy.
+        const dailyPass = trigger !== "visit_backstop" && state.monitor.automation?.dailySearchEnabled === true
+          && state.monitor.scanJob?.scanMode === "full" && state.monitor.leaseOwner === true
+          && Boolean(claimedJobId && claimedToken && claimedGeneration !== undefined);
+        const stepLimit = qualityPass ? 16 : dailyPass ? 5 : SCHEDULED_ADVANCE_STEPS;
+        const stepDeadline = dailyPass ? startedAt + 70_000 : advanceDeadline;
+        for (let step = 0; step < stepLimit && state.monitor && !["ready", "error"].includes(state.monitor.status || ""); step += 1) {
+          if (step > 0 && (Date.now() >= stepDeadline || state.monitor.scanJob?.id !== claimedJobId ||
+              state.monitor.leaseToken !== claimedToken || state.monitor.leaseGeneration !== claimedGeneration ||
+              (dailyPass && !state.monitor.automation?.dailySearchEnabled))) break;
           response = await handler.fetch(new Request("https://pi-research.internal/api/monitor?pipeline=1", {
             method: "POST",
             headers,
@@ -894,6 +924,9 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
           }), env, ctx);
           state = await response.json().catch(() => ({})) as typeof state;
           if (!response.ok || !state.monitor) throw new Error(`Scheduled monitor advance returned ${response.status}`);
+          if (state.monitor.automation?.paused || state.monitor.automationDeferred) {
+            return { paused: Boolean(state.monitor.automation?.paused), deferred: Boolean(state.monitor.automationDeferred), advanced, completed: false };
+          }
           await recordProgress("advance", state.monitor.scanJob);
           if (state.monitor.leaseOwner === false || state.monitor.alreadyAdvancing) {
             return { paused: false, deferred: false, advanced, completed: false, following: true };
@@ -964,6 +997,10 @@ async function runScheduledMonitorSweep(env: Env, ctx: ExecutionContext, trigger
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    const entryStart = startEntryRead(request,url);
+    if (request.method==="GET" && url.pathname==="/" && !url.search && !request.headers.has("rsc")) {
+      entryDocument().startInHead = true;
+    }
 
     if (url.pathname === "/api/internal/scheduler" && request.method === "POST") {
       if (!env.MONITOR_SCHEDULER_SECRET && !env.MONITOR_INDEPENDENT_SCHEDULER_SECRET) return Response.json({ error: "scheduler_not_configured" }, { status: 503 });
@@ -994,6 +1031,28 @@ const worker = {
       }
     }
 
+    const workspaceId = anonymousWorkspaceId(request);
+    // Authenticate external API traffic before it can wake a scheduler or read private state.
+    // Trusted in-process jobs dispatch directly to handler.fetch.
+    let apiPath:string;
+    try{apiPath=decodeURIComponent(url.pathname).replace(/\/+$/, "")}catch{return new Response("Invalid path",{status:400})}
+    if (env.DB && workspaceId && apiPath.startsWith("/api/") && !["/api/workspace-session", "/api/share-figure", "/api/email-subscription/unsubscribe"].includes(apiPath)) {
+      try {
+        const guestList = request.method === "GET" && url.pathname === "/api/spaces" && !url.search &&
+          !platformUser(request) && !accountCookie(request);
+        const locked = guestList ? await checkGuestSpaces(env.DB,workspaceId) : undefined;
+        if (locked ?? await workspaceLocked(request, env.DB, workspaceId)) return Response.json({error:"Sign in with the connected account",code:"workspace_locked"},{status:401,headers:{"Cache-Control":"private, no-store"}});
+      } catch {
+        return Response.json({error:"Workspace access unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}});
+      }
+    }
+    if(apiPath.startsWith("/api/")){
+      const headers=new Headers(request.headers);
+      // Only the server supplies this decision. Private account bindings were checked above.
+      const connected=Boolean(workspaceId && platformUser(request)?.id && accountCookie(request)===platformUser(request)?.id);
+      headers.set("X-Pi-Hosted-Model",connected?"available":"connect");
+      request=new Request(request,{headers});
+    }
     if (env.DB && anonymousWorkspaceId(request) && shouldWakeMonitorScheduler(request.method, url.pathname)) {
       ctx.waitUntil((async () => {
         if (await visitBackstopIsDue(env)) await runScheduledMonitorSweep(env, ctx, "visit_backstop");
@@ -1039,7 +1098,8 @@ const worker = {
       }
       return response;
     }
-    return handler.fetch(request, env, ctx);
+    const response=await handler.fetch(request, env, ctx);
+    return withEntryTime(retryMissingEntry(request,response),entryStart,request);
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runScheduledMonitorSweep(env, ctx, "cloudflare_cron"));
@@ -1051,4 +1111,11 @@ const worker = {
   },
 };
 
-export default worker;
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    return runInWorkerScope(() => worker.fetch(request, env, ctx));
+  },
+  scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    return runInWorkerScope(() => worker.scheduled(controller, env, ctx));
+  },
+};

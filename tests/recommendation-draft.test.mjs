@@ -72,5 +72,7 @@ test("monitor preserves pending and failed verification counts during brief enha
   assert.match(route, /verificationFailed: reviews\.filter\(\(review\) => review\.verificationStatus === "degraded"\)\.length/);
   assert.match(route, /incompleteDraftCarryover/);
   assert.match(route, /regeneratingIncompleteDraft/);
-  assert.match(route, /本轮暂无正式推荐，\$\{verificationFailed\} 篇证据未通过/);
+  const {emptyReviewSummary}=await import("../lib/discovery/review-summary.ts");
+  assert.match(emptyReviewSummary({verificationFailed:3,deepReviewed:4},"zh").detail,/3 篇未通过证据核验/);
+  assert.match(emptyReviewSummary({verificationPending:2},"zh").headline,/2 篇正在等待证据核验/);
 });

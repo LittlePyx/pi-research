@@ -6,6 +6,7 @@ import ts from 'typescript';
 import {Miniflare} from 'miniflare';
 import {focusCitationRelations,graphIdentifier,mergeRouteCitations} from '../lib/library-graph.ts';
 import {nextDigestAt,shanghaiDate,escapeEmail} from '../lib/email-digest.ts';
+import {formalResearchMapEvidencePredicate} from '../lib/research-map-evidence.ts';
 
 test('citation focus separates direct, intermediate and disconnected links',()=>{const edges=[{sourcePaperId:'b',targetPaperId:'a'},{sourcePaperId:'c',targetPaperId:'b'},{sourcePaperId:'y',targetPaperId:'x'}];const s=focusCitationRelations(edges,'a');assert.deepEqual(s.direct,[edges[0]]);assert.deepEqual(s.indirect,[edges[1]]);assert.deepEqual(s.others,[edges[2]]);assert.equal(graphIdentifier({doi:null,canonical_id:'arxiv:2401.12345'}),'ARXIV:2401.12345');});
 test('digest uses Beijing 10am boundaries and escapes paper text',()=>{const now=Date.parse('2026-09-16T01:59:00Z');assert.equal(new Date(nextDigestAt('10:00',now)).toISOString(),'2026-09-16T02:00:00.000Z');assert.equal(new Date(nextDigestAt('10:00',now+60000)).toISOString(),'2026-09-17T02:00:00.000Z');assert.equal(shanghaiDate(Date.parse('2026-09-15T18:00:00Z')),'2026-09-16');assert.equal(escapeEmail('<script>"&'),'&lt;script&gt;&quot;&amp;');});
@@ -40,6 +41,12 @@ test('library, route collections, graph checks and opted-in email delivery isola
     await call('/api/research-maintenance?spaceId=other',null,404); const maintenance=await call('/api/research-maintenance?spaceId=mine');assert.equal(maintenance.graph.total,27);assert.equal(maintenance.routes.total,27);
     const catalog=await call('/api/library-catalog?spaceId=mine');assert.equal(catalog.total,27);assert.equal(catalog.items.length,24);assert.equal(catalog.coverage.checked,0);assert.equal((await call('/api/library-catalog?spaceId=mine&offset=24')).items.length,3);
     assert.equal((await call('/api/library-catalog?spaceId=mine&q=100%25')).total,1);
+    const queryPath='/api/library-catalog?lookup=1';
+    const lookup={action:'lookup',fields:{spaceId:'mine',q:'100%'}};
+    assert.equal((await call(queryPath,lookup)).total,1);
+    await call(queryPath,{...lookup,fields:{spaceId:'other',q:'100%'}},404);
+    await call(queryPath,{spaceId:'mine',trackId:'route',paperId:'p0',status:'included',category:'related'},400);
+    await call(queryPath,{...lookup,fields:{...lookup.fields,decision:'exclude'}},400);
     await call('/api/library-catalog?spaceId=other',null,404);await call('/api/library-graph?spaceId=other&paperId=p0',null,404);
     assert.equal((await call('/api/library-catalog?spaceId=mine&trackId=route')).total,0,'keyword-only candidates stay outside the default route');
     await call('/api/library-catalog',{spaceId:'mine',trackId:'route',paperId:'p0',status:'excluded',category:'related'});
@@ -66,6 +73,40 @@ test('library, route collections, graph checks and opted-in email delivery isola
     assert.equal(routeOnly.libraryPaperId,null);
     assert.deepEqual(routeOnly.items.map(item=>[item.title,item.kind,item.provider]),[['External citing work','citation','OpenAlex']]);
     await call('/api/library-graph?spaceId=mine&routePaperId=rp-only',null,404,'other-library-owner-0002');
+    const relationship=(id,kind)=>({canonicalId:'doi:10.1234/'+id,title:id,url:'https://doi.org/10.1234/'+id,year:'2022',kind,provider:'Semantic Scholar'});
+    const items=[relationship('common','reference'),relationship('later','citation')];
+    const profile=JSON.stringify({items});
+    await sql([
+      {sql:"UPDATE library_graph_checks SET result_json=? WHERE paper_id='p0'",values:[profile]},
+      ins('library_graph_checks',{paper_id:'p2',space_id:'mine',status:'ready',checked_at:'2026-09-15',result_json:profile}),
+      ins('library_graph_checks',{paper_id:'p3',space_id:'mine',status:'ready',checked_at:'2026-09-15',result_json:JSON.stringify({items:[items[0],{...items[1],kind:'reference'}]})}),
+    ]);
+    const similarity=await call('/api/library-graph?spaceId=mine&paperId=p0&mode=similarity');
+    assert.equal(similarity.scanned,2);assert.equal(similarity.eligible,2);assert.equal(similarity.originStatus,'ready');
+    assert.deepEqual(similarity.map.papers.map(p=>p.id),['p2']);
+    assert.deepEqual(similarity.map.edges[0].evidence.map(item=>item.kind),['reference','citation']);
+    assert.deepEqual(similarity.map.reading.derivative[0].paperIds,['p0','p2']);
+    assert.equal(graphCalls,2,'reading a similarity projection only uses stored records');
+    const missing=await call('/api/library-graph?spaceId=mine&paperId=p4&mode=similarity');
+    assert.equal(missing.originStatus,'pending');assert.equal(missing.originHasLinks,false);
+    await sql([ins('research_tracks',{id:'graph-nomination',space_id:'mine',title_en:'Graph nominations',title_zh:'图谱候选'})]);
+    const nominate=(id,status=200,owner)=>call('/api/paper-discovery',{spaceId:'mine',paperId:'p0',trackId:'graph-nomination',id,action:'library-candidate'},status,owner);
+    await nominate('p2',404,'other-library-owner-0002');
+    await nominate('p3',409);
+    assert.deepEqual(await nominate('p2'),{saved:true,paperId:'p2'});
+    assert.deepEqual(await nominate('p2'),{saved:true,paperId:'p2'});
+    const [written,formalNodes]=await sql([{sql:"SELECT rationale_en,status FROM research_map_evidence_proposals WHERE track_id='graph-nomination'"},{sql:"SELECT count(*) AS n FROM research_track_papers WHERE track_id='graph-nomination'"}]);
+    assert.equal(written.results.length,1);assert.equal(written.results[0].status,'pending');assert.match(written.results[0].rationale_en,/doi:10\.1234\/p0/);
+    assert.equal(formalNodes.results[0].n,0);
+    const candidatesView=await call('/api/library-catalog?spaceId=mine&trackId=graph-nomination&view=route-materials&group=pending');
+    assert.deepEqual(candidatesView.items.map(item=>item.id),['p2']);
+    assert.match(candidatesView.items[0].proposalRationaleEn,/shared references/);
+    await sql([{sql:"UPDATE research_map_evidence_proposals SET status='dismissed' WHERE track_id='graph-nomination'"}]);
+    assert.deepEqual(await nominate('p2'),{saved:false,paperId:'p2'});
+    assert.deepEqual(await nominate('p0'),{saved:true,paperId:'p0'});
+    await sql([ins('research_route_library',{id:'graph-exclusion',space_id:'mine',track_id:'graph-nomination',paper_id:'p0',status:'excluded',category:'related'})]);
+    assert.deepEqual(await nominate('p0'),{saved:false,paperId:'p0'});
+    await sql([{sql:"DELETE FROM research_tracks WHERE id='graph-nomination'"}]);
     const email=await call('/api/email-subscription?spaceId=mine');assert.equal(email.configured,true);assert.equal(email.subscription,null);await call('/api/email-subscription?spaceId=other',null,404);
     await call('/api/email-subscription',{spaceId:'mine',action:'save',email:'reader@example.test',enabled:true},409);assert.equal(messages.length,0);
     await call('/api/email-subscription',{spaceId:'mine',action:'request-code',email:'reader@example.test',sendTime:'10:00'});assert.equal(messages.length,1);
@@ -95,5 +136,37 @@ test('library, route collections, graph checks and opted-in email delivery isola
     const related=await call('/api/library-catalog?spaceId=mine&trackId=route&q=No%20keyword');assert.equal(related.total,1);assert.equal(related.items[0].relevance,'direct');assert.equal(JSON.parse(related.items[0].assessmentJson).quote,assessment.quote);
     await sql([{sql:"UPDATE paper_insights SET abstract_text='Changed evidence' WHERE paper_id='p25'"}]);
     assert.equal((await call('/api/library-catalog?spaceId=mine&trackId=route&q=No%20keyword')).total,0,'stale classification never appears as current relevance');
+    const proposal=(paper,confidence,track='route')=>ins('research_map_evidence_proposals',{
+      id:track+'-'+paper,space_id:'mine',track_id:track,paper_id:paper,confidence,
+    });
+    await sql([
+      ins('research_tracks',{id:'route-alt',space_id:'mine',title_en:'Another route',title_zh:'另一条路线'}),
+      proposal('p2',75),proposal('p3',80),proposal('p4',70),proposal('p5',98),proposal('p26',99),proposal('p2',85,'route-alt'),
+      ins('paper_insights',{paper_id:'p5',space_id:'mine',abstract_text:abstract,ever_recommended:1,verification_status:'verified',verification_coverage_score:95}),
+      ins('monitor_runs',{id:'route-run',space_id:'mine'}),
+    ]);
+    const materials=group=>call('/api/library-catalog?spaceId=mine&trackId=route&view=route-materials&group='+group);
+    const decide=(paperId,decision,status=200)=>call('/api/library-catalog',{spaceId:'mine',trackId:'route',paperId,decision},status);
+    const candidates=await materials('pending');
+    assert.deepEqual(candidates.items.map(p=>[p.id,p.automaticReviewPending]),[['p5',1],['p3',0],['p2',0],['p4',0]]);
+    const materialIds=async group=>(await materials(group)).items.map(p=>p.id).sort();
+    const [backboneBefore,supplementBefore]=await Promise.all([materialIds('backbone'),materialIds('supplement')]);
+    await decide('p2','backbone');
+    await decide('p3','supplement');
+    await decide('p4','exclude');
+    await decide('p2','backbone',409);
+    await decide('p3','exclude',409);
+    assert.deepEqual((await materials('pending')).items.map(p=>p.id),['p5']);
+    assert.deepEqual(await materialIds('backbone'),[...backboneBefore,'p2'].sort());
+    assert.deepEqual(await materialIds('supplement'),[...supplementBefore,'p3'].sort());
+    const map=await call('/api/research-map',{spaceId:'mine',action:'read'});
+    const route=map.tracks.find(t=>t.id==='route');
+    assert.equal(route.pendingEvidenceCount,1);
+    assert.equal(route.automaticEvidencePendingCount,1);
+    assert.equal(map.tracks.find(t=>t.id==='route-alt').pendingEvidenceCount,1);
+    const formal=await sql([{sql:`SELECT COUNT(*) AS n FROM research_map_changes c WHERE c.paper_id='p2' AND ${formalResearchMapEvidencePredicate('c')}`}]);
+    assert.equal(formal[0].results[0].n,0,'manual collection does not substitute for evidence verification');
+    const marks=await sql([{sql:"SELECT track_id, status FROM research_map_evidence_proposals WHERE paper_id='p2' ORDER BY track_id"}]);
+    assert.deepEqual(marks[0].results,[{track_id:'route',status:'confirmed'},{track_id:'route-alt',status:'pending'}]);
   }finally{await mf.dispose();}
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import {plainMathText} from "../../lib/math-text";
+import {MathText} from "./math-text";
 import { useMemo } from "react";
 import { researchPaperYear } from "../../lib/research-workspace-presentation";
 import {
@@ -223,6 +223,7 @@ function externalNetworkEdges(nodes: NetworkPaperNode[], candidates: NetworkPape
       relationKind: coupling ? "bibliographic_coupling" : "verified_discovery",
       relationshipZh: coupling ? `共享 ${relation.sharedReferences} 篇可核验参考文献。` : "数据库确认两篇论文存在引用发现关系；这不代表文献耦合强度。",
       relationshipEn: coupling ? `${relation.sharedReferences} verified references in common.` : "A database-verified citation relation supports discovery here; it is not a bibliographic-coupling score.",
+      ...(coupling ? { sharedReferences:relation.sharedReferences, evidence:relation.evidence } : {}),
       confidence: clampNetworkStrength(relation.weight),
       evidenceSource: relation.evidenceSource || "semantic-scholar",
     });
@@ -622,7 +623,7 @@ function PaperNetworkGraph({
         </defs>
         {mode !== "similarity" && layout.activeTracks.map((track, index) => {
           const y = 76 + index * layout.laneHeight;
-          return <g className="v2-paper-network-lane" key={track.id}><rect x="18" y={y} width="1084" height={layout.laneHeight - 8} rx="12" /><text x="35" y={y + 24}>{plainMathText(locale === "zh" ? track.titleZh : track.titleEn)}</text></g>;
+          return <g className="v2-paper-network-lane" key={track.id}><rect x="18" y={y} width="1084" height={layout.laneHeight - 8} rx="12" /><text x="35" y={y + 24}><MathText plain>{locale === "zh" ? track.titleZh : track.titleEn}</MathText></text></g>;
         })}
         {mode === "path" ? <g className="v2-paper-network-columns path-columns">
           <text x="150" y="39">{locale === "zh" ? "01 起点" : "01 Start"}</text><text x="560" y="39" textAnchor="middle">{locale === "zh" ? "核心推进" : "Core progression"}</text><text x="970" y="39" textAnchor="end">{locale === "zh" ? "延伸前沿 →" : "Frontier →"}</text>
@@ -674,7 +675,7 @@ function PaperNetworkGraph({
               {(state === "seen" || state === "snoozed") && <circle className="reading-state-marker" cx={position.radius * .72} cy={-position.radius * .72} r="3.2" aria-hidden="true" />}
               {mode === "path" ? <text className="path-step-number" textAnchor="middle" y="3.5">{step}</text> : <circle className="paper-core" r="3" />}
               {showLabel && <text className="v2-paper-node-label" y={-(position.radius + 9)} textAnchor="middle">{label}</text>}
-              <title>{plainMathText(node.paper.title)} · {researchPaperYear(node.paper)} · {node.paper.citationCount} {locale === "zh" ? "次引用" : "citations"}{stateLabel ? ` · ${stateLabel}` : ""}</title>
+              <title><MathText plain>{node.paper.title}</MathText> · {researchPaperYear(node.paper)} · {node.paper.citationCount} {locale === "zh" ? "次引用" : "citations"}{stateLabel ? ` · ${stateLabel}` : ""}</title>
             </g>;
           })}
         </g>

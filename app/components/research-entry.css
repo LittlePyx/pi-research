@@ -2,7 +2,6 @@
 .pi-question-entry header,.pi-question-entry footer { display:flex;align-items:center;gap:16px;flex-wrap:wrap; }
 .pi-question-entry header { justify-content:space-between; }
 .v2-app.pi-workspace .pi-question-entry h2 { font-size:20px;margin:0; }
-.v2-app.pi-workspace .pi-question-entry .pi-current-question { font-size:24px;line-height:1.5;margin:20px 0 12px; }
 .pi-question-entry p { font-size:16px;line-height:1.8;color:#58616a; }
 .pi-question-entry form { display:grid;gap:18px;margin-top:24px; }
 .pi-question-entry label { display:grid;gap:8px;font-size:14px; }
@@ -38,10 +37,8 @@
 .pi-question-entry .pi-first-papers h4 { margin-bottom:8px; }
 .pi-question-entry .pi-first-papers p { font-size:15px; }
 .pi-discovery-link { margin-bottom:16px;text-decoration:underline;text-underline-offset:4px; }
-.pi-brief-featured-note { color:#68716c;font-size:14px; }
-.pi-brief-fully-featured>header { display:none!important; }
 @media(max-width:620px) { .pi-question-resume { flex-direction:column;align-items:stretch;padding:18px;gap:16px; } .pi-question-resume .primary { text-align:center; } }
-@media(max-width:620px) { .v2-app.pi-workspace .pi-question-entry { padding:20px; } .v2-app.pi-workspace .pi-question-entry .pi-current-question { font-size:21px; } .pi-question-entry footer { align-items:stretch;gap:8px; } .pi-question-entry footer .primary { width:100%;text-align:center; } }
+@media(max-width:620px) { .v2-app.pi-workspace .pi-question-entry { padding:20px; } .pi-question-entry footer { align-items:stretch;gap:8px; } .pi-question-entry footer .primary { width:100%;text-align:center; } }
 
 .pi-question-discovery { margin-top: 1.5rem; border-top: 1px solid var(--border, #dde2e6); padding-top: 1rem; }
 .pi-question-discovery summary { cursor: pointer; font-size: .9rem; }
@@ -95,15 +92,6 @@
 .v2-app.pi-workspace .pi-today-question form { margin-top:12px; gap:12px; }
 .v2-app.pi-workspace .pi-today-question form p { font-size:13px; margin:0; }
 .v2-app.pi-workspace.pi-product .pi-home-entry .pi-research-digest { margin-top:18px; padding:0; border:0; background:transparent; }
-.v2-app.pi-workspace.pi-product .pi-home-entry .pi-digest-heading { margin:0 0 12px; padding:0 0 10px; border-bottom:1px solid #e2e7ee; }
-.v2-app.pi-workspace.pi-product .pi-home-entry .pi-digest-heading h3 { font-size:24px !important; }
-.v2-app.pi-workspace.pi-product .pi-home-entry .pi-digest-heading p { margin:0 0 2px; }
-.v2-app.pi-workspace .pi-home-entry .pi-digest-heading > span { font-size:12px; color:#566c82; }
-.v2-app.pi-workspace.pi-product .pi-home-entry .pi-digest-scope { margin:0 0 10px; }
-.v2-app.pi-workspace.pi-product .pi-home-entry .pi-digest-grid { gap:14px; margin-bottom:14px; }
-.v2-app.pi-workspace.pi-product .pi-home-entry .pi-digest-grid > article { background:#fff; border:1px solid #e2e7ee; border-radius:12px; padding:14px 16px; }
-.v2-app.pi-workspace.pi-product .pi-home-entry .pi-digest-grid > article > footer { justify-content:flex-start; gap:8px; padding-top:8px; }
-.v2-app.pi-workspace.pi-product .pi-home-entry .pi-digest-grid .pi-digest-read { background:#eef5fe; border-color:#ccdcef; color:#254c78; }
 .v2-app.pi-workspace .pi-home-entry .pi-today-overview > summary { padding:12px 0; border-top:1px solid #e2e7ee; color:#315573; font-size:14px; cursor:pointer; }
 .v2-app.pi-workspace .pi-home-entry .pi-today-overview { margin-top:12px; }
 .v2-app.pi-workspace .pi-home-entry .pi-today-overview .pi-digest-overview { margin-bottom:12px; max-width:100%; }
@@ -111,5 +99,4 @@
  .v2-app.pi-workspace .pi-today-question { padding:12px; }
  .v2-app.pi-workspace .pi-today-question .pi-entry-actions { width:auto; }
  .v2-app.pi-workspace .pi-today-question .pi-entry-actions button { flex:0 1 auto; min-height:44px; }
- .v2-app.pi-workspace.pi-product .pi-home-entry .pi-digest-grid > article { padding:14px; }
 }

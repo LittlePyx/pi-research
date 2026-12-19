@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { SCHEDULED_MONITOR_SPACE_SQL } from "../lib/monitor-scheduler.mjs";
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 test("scheduled monitoring uses a durable single-run lock and retry lineage", async () => {
   const [monitor, schema, worker] = await Promise.all([
@@ -32,13 +31,14 @@ test("each completed scan persists an evidence-grounded bilingual daily brief", 
   const [monitor, schema, client] = await Promise.all([
     readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
-    readResearchAppSource(),
+    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(schema, /monitor_daily_briefs/);
   assert.match(monitor, /generateDailyBrief/);
   assert.match(monitor, /isCurrent: dailyBriefRow\.brief_date === shanghaiDateKey/);
   assert.match(monitor, /synthesize only the supplied paper analyses/);
-  assert.match(monitor, /No paper cleared today's strict recommendation bar/);
+  assert.match(monitor, /emptyReviewSummary\(metrics,"en"\)/);
+  assert.match(monitor, /emptyReviewSummary\(metrics,"zh"\)/);
   assert.match(client, /pi-today-legacy-brief/);
   assert.match(client, /<time dateTime=\{monitor\.dailyBrief\.date\}>\{monitor\.dailyBrief\.date\}/);
   assert.doesNotMatch(client, /todayNavigationCount\s*=.*dailyBrief/);
@@ -52,13 +52,14 @@ test("daily brief generation is budgeted and does not block scan completion on L
   assert.match(monitor, /spaceCount >= MONITOR_SPACE_DAILY_ANALYSIS_LIMIT/);
   assert.match(monitor, /status: "ready"/);
   assert.match(monitor, /canonicalBrief: "evidence-summary"/);
-  assert.match(monitor, /await saveEvidenceBrief\(error instanceof Error/);
+  // The fallback must propagate the saved priorities to its caller.
+  assert.match(monitor, /return saveEvidenceBrief\(error instanceof Error/);
   assert.match(monitor, /lock_token = NULL, lock_expires_at = NULL/);
 });
 
 test("desktop and narrow layouts share one current-day count contract while stale briefs stay historical", async () => {
   const [client, styles] = await Promise.all([
-    readResearchAppSource(),
+    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
   assert.match(client, /const todayNavigationCount = rankedMonitorPapers\.filter\(paper => !isReadReference\(paper\)\)\.length/);

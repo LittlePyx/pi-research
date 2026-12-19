@@ -22,10 +22,13 @@ export function shareFigureLookupUrl(token: string, paper: SharePaper) {
 
 export async function resolveSharePaperFigure(db: D1Database, paper: SharePaper) {
   const { doi, knownPreprint, editorial } = paperFigureIdentity(paper);
-  const figure = editorial?.figure || ((doi || knownPreprint)
-    ? (await lookupFigures(db, doi, knownPreprint, paper.title, paper.authors, paper.url, false, false, false)).figure
-    : null);
-  return figure && shareFigure(figure, true);
+  if (editorial?.figure) return { image: shareFigure(editorial.figure, true), retryAfterMs: 0 };
+  if (!doi && !knownPreprint) return { image: null, retryAfterMs: 0 };
+  const result = await lookupFigures(db, doi, knownPreprint, paper.title, paper.authors, paper.url, false, false, false);
+  return {
+    image: result.figure ? shareFigure(result.figure, true) : null,
+    retryAfterMs: result.figure || result.pdf ? 0 : result.retryAfterMs || 0,
+  };
 }
 
 export async function readSharePaperFigures(db: D1Database, snapshot: ShareSnapshot) {

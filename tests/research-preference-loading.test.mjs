@@ -3,10 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
-import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 
 const require=createRequire(import.meta.url),settle=()=>new Promise(resolve=>setImmediate(resolve));
-const root=ts.createSourceFile('research-app.tsx',readResearchAppSourceSync(),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+const root=ts.createSourceFile('research-app.tsx',readFileSync('app/research-app.tsx','utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 let attributes,reload;
 function find(node){
  if(ts.isJsxSelfClosingElement(node)&&node.tagName.getText(root)==='ResearchPreferencesPanel')attributes=node.attributes.properties;

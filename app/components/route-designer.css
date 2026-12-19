@@ -1,0 +1,22 @@
+.pi-designer,.pi-route-invite{max-width:48rem;margin:1rem 0;padding:clamp(1rem,3vw,1.7rem);border:1px solid #dbe3ed;border-radius:.8rem;background:#fff;color:#20344b}
+.pi-designer header,.pi-route-invite{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.6rem}
+.pi-designer h2,.pi-designer h3{margin:0}.pi-designer h2{font-size:1.35rem}.pi-designer h3{font-size:1rem;margin-bottom:.4rem}
+.pi-designer fieldset{border:0;min-width:0;padding:0;margin:1rem 0 0}.pi-designer label{display:block;font-size:.95rem;font-weight:600}
+.pi-designer textarea,.pi-designer input:not([type=radio]){box-sizing:border-box;display:block;width:100%;margin:.4rem 0 .8rem;border:1px solid #b9c8da;border-radius:.45rem;padding:.6rem .75rem;color:inherit;background:#fff;font:inherit;font-weight:400}
+.pi-designer button,.pi-design-entry button,.pi-route-invite button{cursor:pointer;min-height:44px;max-width:100%;overflow-wrap:anywhere;border:1px solid #c7d4e2;color:#25476d;background:#fff;border-radius:.45rem;padding:.55rem .85rem;font:inherit;margin:.2rem .4rem .2rem 0}
+.pi-designer .pi-design-primary,.pi-designer button[aria-pressed=true]{background:#294f76;color:white}.pi-designer button:disabled{opacity:.6}
+.pi-designer p{line-height:1.65;margin:.65rem 0}.pi-design-options{margin:.9rem 0}.pi-design-routes{display:grid;gap:.55rem;margin:.8rem 0}.pi-designer .pi-design-choice{display:flex;align-items:flex-start;gap:.65rem;border:1px solid #d7e1ec;border-radius:.6rem;padding:.9rem;cursor:pointer}
+.pi-design-choice:has(input:checked){background:#f3f7fb;border-color:#8ca7c6}.pi-design-choice span span,.pi-design-choice span strong,.pi-design-choice small{display:block;line-height:1.5}.pi-design-choice span span{font-weight:400;margin-top:.3rem}.pi-design-choice small{color:#426186}
+.pi-design-entry{margin:.75rem 0}.pi-route-invite p{margin:.2rem 0}
+.pi-designer { max-width: 52rem; border-color: #d7e1ec; padding: clamp(1rem, 3vw, 2rem); }
+.pi-designer > header { align-items: baseline; padding-bottom: .85rem; border-bottom: 1px solid #dce4ed; }
+.pi-designer > header > button { border: 0; background: transparent; color: #52667c; margin: 0; }
+.pi-designer :is(textarea,input:not([type=radio])) { line-height: 1.6; font-size: 1rem; background: #fcfdff; }
+.pi-designer fieldset { margin-top: 1.2rem; }
+.pi-designer :is(button,textarea,input):focus-visible { outline: 2px solid #346eae; outline-offset: 2px; }
+.pi-designer button,.pi-design-entry button { min-height: 42px; }
+.pi-design-options button { border-radius: 1.2rem; padding-inline: 1rem; }
+.pi-designer .pi-design-choice { padding: 1rem; align-items: baseline; }
+.pi-design-choice strong { font-size: 1.12rem; }
+.pi-design-choice small { margin-bottom: .25rem; }
+@media (max-width: 600px) { .pi-designer { margin-inline: 0; } .pi-designer fieldset > button { margin-block: .3rem; } }

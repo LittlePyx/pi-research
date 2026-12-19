@@ -52,9 +52,10 @@ export function researchNetworkDismissalStatements(
     database.prepare(
       `UPDATE research_preference_signals
        SET active = 0, updated_at = CURRENT_TIMESTAMP
-       WHERE space_id = ? AND source_type = 'paper_feedback' AND source_id LIKE ?
+       WHERE space_id = ? AND source_type = 'paper_feedback'
+        AND instr(source_id,? || ':')=1 AND instr(substr(source_id,length(?)+2),':')=0
         AND ${dismissedCandidateExists}`,
-    ).bind(spaceId, `${paperId}:%`, candidateId, spaceId),
+    ).bind(spaceId, paperId, paperId, candidateId, spaceId),
     database.prepare(
       `INSERT INTO research_preference_signals
        (id, space_id, layer, kind, label_zh, label_en, evidence, confidence, weight,
@@ -87,7 +88,7 @@ export function researchNetworkDismissalStatements(
     ).bind(spaceId, candidateId, spaceId, candidateId, spaceId),
     database.prepare(
       `DELETE FROM monitor_query_plans
-       WHERE space_id = ? AND plan_date = date('now') AND ${dismissedCandidateExists}`,
+       WHERE space_id = ? AND plan_date = date('now','+8 hours') AND ${dismissedCandidateExists}`,
     ).bind(spaceId, candidateId, spaceId),
   ];
 }
@@ -129,7 +130,7 @@ export function researchNetworkDismissalReversalStatements(
     ).bind(spaceId, `${paperId}:${NETWORK_DISMISS_REASON_CODE}`, candidateId, spaceId),
     database.prepare(
       `DELETE FROM monitor_query_plans
-       WHERE space_id = ? AND plan_date = date('now') AND ${acceptedCandidateExists}`,
+       WHERE space_id = ? AND plan_date = date('now','+8 hours') AND ${acceptedCandidateExists}`,
     ).bind(spaceId, candidateId, spaceId),
   ];
 }

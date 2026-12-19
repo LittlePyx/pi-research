@@ -1,8 +1,11 @@
+import { publicationVersionsDdl } from "../lib/publication-versions";
+import { ensureFigureStorage } from "./paper-figure-schema";
 import { reviewRefreshSchema } from "../lib/paper-review-refresh";
 import { readingCalendarBootstrapSql } from "../lib/reading-calendar";
 import { env } from "cloudflare:workers";
 import {accountCookie, platformUser, anonymousWorkspaceId} from '../lib/workspace-identity';
-import { schemaInitializer } from "../lib/schema-initialization";
+import { schemaInitializer, schemaSequence } from "../lib/schema-initialization";
+import { ensureRouteMaintenanceSchema } from "./research-maintenance-schema";
 import { researchWorkbookBootstrapSql, researchGapDiscoveryBootstrapSql, researchMapEvidenceProposalBootstrapSql, researchProblemBootstrapSql, researchRouteRevisionBootstrapSql, researchSynthesisBootstrapSql } from "./schema";
 
 export type ApiUser = {
@@ -17,6 +20,7 @@ type RuntimeEnv = {
   DEEPSEEK_API_KEY?: string;
   DEEPSEEK_MODEL?: string;
   SEMANTIC_SCHOLAR_API_KEY?: string;
+  PI_INITIAL_PAUSED_SEARCH_SPACES?: string;
   PI_DEVELOPMENT_UNBOUNDED?: string;
 };
 
@@ -235,17 +239,17 @@ async function ensureResearchGapDiscoveryColumns(database: D1Database) {
   }
 }
 
-const initializeSchema = schemaInitializer(bootstrapSchema);
-
+const initializeSchema = schemaSequence(
+  schemaInitializer(bootstrapSchema),
+  ensureFigureStorage,
+  ensureRouteMaintenanceSchema,
+);
 export async function ensureSchema(database = getDatabase()) {
   await initializeSchema(database);
 }
 
 async function bootstrapSchema(database: D1Database) {
   await database.batch([
-    database.prepare("CREATE TABLE IF NOT EXISTS paper_thumbnails (paper_key TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'pending', metadata_json TEXT, image BLOB, next_attempt_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
-    database.prepare("CREATE TABLE IF NOT EXISTS paper_figure_resolutions (lookup_key TEXT PRIMARY KEY, result_json TEXT NOT NULL, expires_at INTEGER NOT NULL)"),
-    database.prepare("CREATE INDEX IF NOT EXISTS idx_paper_figure_resolutions_expiry ON paper_figure_resolutions(expires_at)"),
     database.prepare("CREATE TABLE IF NOT EXISTS research_spaces (id TEXT PRIMARY KEY NOT NULL, owner_user_id TEXT NOT NULL, name TEXT NOT NULL, member_name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', accent TEXT NOT NULL DEFAULT 'blue', preferred_locale TEXT NOT NULL DEFAULT 'zh', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_research_spaces_owner_name ON research_spaces(owner_user_id, name)"),
     database.prepare("CREATE INDEX IF NOT EXISTS idx_research_spaces_owner ON research_spaces(owner_user_id)"),
@@ -262,7 +266,7 @@ async function bootstrapSchema(database: D1Database) {
     database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_semantic_scholar_throttles_scope ON semantic_scholar_throttles(scope_key)"),
     database.prepare("CREATE INDEX IF NOT EXISTS idx_semantic_scholar_throttles_next ON semantic_scholar_throttles(next_allowed_at)"),
     database.prepare("CREATE TABLE IF NOT EXISTS external_source_throttles (source_key TEXT PRIMARY KEY NOT NULL, failure_count INTEGER NOT NULL DEFAULT 0, next_allowed_at TEXT, last_status INTEGER NOT NULL DEFAULT 0, lease_token TEXT, lease_expires_at TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
-    database.prepare("CREATE TABLE IF NOT EXISTS monitor_runs (id TEXT PRIMARY KEY NOT NULL, space_id TEXT NOT NULL REFERENCES research_spaces(id) ON DELETE CASCADE, status TEXT NOT NULL DEFAULT 'idle', last_run_at TEXT, next_run_at TEXT, new_count INTEGER NOT NULL DEFAULT 0, scanned_count INTEGER NOT NULL DEFAULT 0, discovery_round INTEGER NOT NULL DEFAULT 0, lock_token TEXT, lock_expires_at TEXT, active_job_id TEXT, lease_generation INTEGER NOT NULL DEFAULT 0, last_trigger TEXT NOT NULL DEFAULT 'visit', last_user_activity_at TEXT, scheduled_runs_since_activity INTEGER NOT NULL DEFAULT 0, automation_paused_at TEXT, automation_pause_reason TEXT NOT NULL DEFAULT '', error TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
+    database.prepare("CREATE TABLE IF NOT EXISTS monitor_runs (id TEXT PRIMARY KEY NOT NULL, space_id TEXT NOT NULL REFERENCES research_spaces(id) ON DELETE CASCADE, status TEXT NOT NULL DEFAULT 'idle', last_run_at TEXT, next_run_at TEXT, new_count INTEGER NOT NULL DEFAULT 0, scanned_count INTEGER NOT NULL DEFAULT 0, discovery_round INTEGER NOT NULL DEFAULT 0, lock_token TEXT, lock_expires_at TEXT, active_job_id TEXT, lease_generation INTEGER NOT NULL DEFAULT 0, last_trigger TEXT NOT NULL DEFAULT 'visit', last_user_activity_at TEXT, scheduled_runs_since_activity INTEGER NOT NULL DEFAULT 0, auto_search_enabled INTEGER, automation_paused_at TEXT, automation_pause_reason TEXT NOT NULL DEFAULT '', error TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_monitor_runs_space ON monitor_runs(space_id)"),
     database.prepare("CREATE TABLE IF NOT EXISTS monitor_scheduler_ticks (id TEXT PRIMARY KEY NOT NULL, started_at TEXT NOT NULL, completed_at TEXT, due_space_count INTEGER NOT NULL DEFAULT 0, started_count INTEGER NOT NULL DEFAULT 0, advanced_count INTEGER NOT NULL DEFAULT 0, completed_count INTEGER NOT NULL DEFAULT 0, paused_count INTEGER NOT NULL DEFAULT 0, failed_count INTEGER NOT NULL DEFAULT 0, trigger_source TEXT NOT NULL DEFAULT 'cloudflare_cron', lease_token TEXT, lease_expires_at TEXT, recovered_job_count INTEGER NOT NULL DEFAULT 0, previous_tick_at TEXT, gap_minutes INTEGER NOT NULL DEFAULT 0, health_status TEXT NOT NULL DEFAULT 'healthy', error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     database.prepare("CREATE INDEX IF NOT EXISTS idx_monitor_scheduler_ticks_created ON monitor_scheduler_ticks(created_at)"),
@@ -290,6 +294,7 @@ async function bootstrapSchema(database: D1Database) {
     database.prepare("CREATE TABLE IF NOT EXISTS monitored_papers (id TEXT PRIMARY KEY NOT NULL, space_id TEXT NOT NULL REFERENCES research_spaces(id) ON DELETE CASCADE, canonical_id TEXT NOT NULL, doi TEXT, title TEXT NOT NULL, authors TEXT NOT NULL DEFAULT '', venue TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', published_at TEXT, source TEXT NOT NULL DEFAULT 'crossref', horizon TEXT NOT NULL, citation_count INTEGER NOT NULL DEFAULT 0, relevance_score INTEGER NOT NULL DEFAULT 0, discovered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_monitored_papers_space_canonical ON monitored_papers(space_id, canonical_id)"),
     database.prepare("CREATE INDEX IF NOT EXISTS idx_monitored_papers_space_discovered ON monitored_papers(space_id, discovered_at)"),
+    ...publicationVersionsDdl.map(ddl => database.prepare(ddl)),
     database.prepare("CREATE TABLE IF NOT EXISTS paper_delivery_state (id TEXT PRIMARY KEY NOT NULL, space_id TEXT NOT NULL REFERENCES research_spaces(id) ON DELETE CASCADE, paper_id TEXT NOT NULL REFERENCES monitored_papers(id) ON DELETE CASCADE, show_count INTEGER NOT NULL DEFAULT 0, first_shown_at TEXT, last_shown_at TEXT, opened_at TEXT, snoozed_until TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_paper_delivery_space_paper ON paper_delivery_state(space_id, paper_id)"),
     database.prepare("CREATE INDEX IF NOT EXISTS idx_paper_delivery_space_last_shown ON paper_delivery_state(space_id, last_shown_at)"),

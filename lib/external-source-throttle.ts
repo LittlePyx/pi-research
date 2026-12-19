@@ -1,3 +1,5 @@
+import { requestLocal } from "./request-local.ts";
+
 type ExternalSourceThrottleContext = {
   database: D1Database;
   sourceKey: string;
@@ -23,7 +25,7 @@ const DEFAULT_MAX_INLINE_WAIT_MS = 1_500;
 const DEFAULT_SUCCESS_SPACING_MS = 400;
 const DEFAULT_REQUEST_LEASE_MS = 25_000;
 
-const sourceGates = new Map<string, Promise<void>>();
+const requestGates = requestLocal(() => new Map<string, Promise<void>>());
 
 export class ExternalSourceCooldownError extends Error {
   readonly sourceKey: string;
@@ -56,18 +58,28 @@ function defaultWait(milliseconds: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 }
 
-function queueSource<T>(key: string, operation: () => Promise<T>) {
+function queueSource<T>(key: string, operation: () => Promise<T>, signal?: AbortSignal | null) {
+  signal?.throwIfAborted();
+  const sourceGates = requestGates();
   const previous = sourceGates.get(key) || Promise.resolve();
-  const result = previous.then(operation, operation);
-  const settled = result.then(() => undefined, () => undefined);
-  sourceGates.set(key, settled);
-  void settled.finally(() => {
-    if (sourceGates.get(key) === settled) sourceGates.delete(key);
+  return new Promise<T>((resolve, reject) => {
+    const cancelled = () => reject(signal?.reason);
+    signal?.addEventListener("abort", cancelled, { once: true });
+    // A queued request that has exhausted its own budget must never acquire
+    // a provider lease or write a phantom network failure for other spaces.
+    const settled = previous.then(async () => {
+      signal?.removeEventListener("abort", cancelled);
+      if (signal?.aborted) return;
+      try { resolve(await operation()); } catch (error) { reject(error); }
+    });
+    sourceGates.set(key, settled);
+    void settled.finally(() => {
+      if (sourceGates.get(key) === settled) sourceGates.delete(key);
+    });
   });
-  return result;
 }
 
-function retryAfterMilliseconds(response: Response, failureCount: number, now: number) {
+export function retryAfterMilliseconds(response: Response, failureCount: number, now: number) {
   const value = response.headers.get("retry-after")?.trim() || "";
   if (value) {
     const seconds = Number(value);
@@ -83,7 +95,8 @@ function retryAfterMilliseconds(response: Response, failureCount: number, now: n
 }
 
 function failureDelayMilliseconds(status: number, failureCount: number, response: Response | null, now: number) {
-  if (status === 429 && response) return retryAfterMilliseconds(response, failureCount, now);
+  if (response && (status === 429 || status === 503 && response.headers.has("Retry-After")))
+    return retryAfterMilliseconds(response, failureCount, now);
   const base = status >= 500 ? 2_000 : 1_000;
   return Math.min(status >= 500 ? 2 * 60_000 : 30_000, base * (2 ** Math.min(6, Math.max(0, failureCount))));
 }
@@ -96,7 +109,8 @@ async function readThrottle(database: D1Database, key: string) {
 }
 
 async function acquireSourceLease(context: Required<Pick<ExternalSourceThrottleContext,
-  "database" | "maxInlineWaitMs" | "successSpacingMs" | "requestLeaseMs" | "now" | "wait">> & { sourceKey: string }) {
+  "database" | "maxInlineWaitMs" | "successSpacingMs" | "requestLeaseMs" | "now" | "wait">> & { sourceKey: string; signal?: AbortSignal | null }) {
+  context.signal?.throwIfAborted();
   const startedAt = context.now();
   await context.database.prepare(
     `INSERT OR IGNORE INTO external_source_throttles
@@ -105,8 +119,10 @@ async function acquireSourceLease(context: Required<Pick<ExternalSourceThrottleC
   ).bind(context.sourceKey).run();
 
   while (true) {
+    context.signal?.throwIfAborted();
     const now = context.now();
     const row = await readThrottle(context.database, context.sourceKey);
+    context.signal?.throwIfAborted();
     const blockedUntil = Math.max(timestamp(row?.next_allowed_at), timestamp(row?.lease_expires_at));
     const delay = Math.max(0, blockedUntil - now);
     const remaining = Math.max(0, context.maxInlineWaitMs - (now - startedAt));
@@ -162,6 +178,7 @@ export async function fetchExternalSource(
   const resolved = {
     database: context.database,
     sourceKey: key,
+    signal: init.signal,
     maxRetries: Math.max(1, Math.min(3, context.maxRetries ?? DEFAULT_MAX_RETRIES)),
     maxInlineWaitMs: Math.max(0, Math.min(20_000, context.maxInlineWaitMs ?? DEFAULT_MAX_INLINE_WAIT_MS)),
     successSpacingMs: Math.max(100, Math.min(5_000, context.successSpacingMs ?? DEFAULT_SUCCESS_SPACING_MS)),
@@ -173,6 +190,12 @@ export async function fetchExternalSource(
   return queueSource(key, async () => {
     for (let attempt = 0; attempt < resolved.maxRetries; attempt += 1) {
       const lease = await acquireSourceLease(resolved);
+      if (init.signal?.aborted) {
+        await resolved.database.prepare(
+          "UPDATE external_source_throttles SET lease_token=NULL, lease_expires_at=NULL WHERE source_key=? AND lease_token=?",
+        ).bind(key,lease.leaseToken).run();
+        init.signal.throwIfAborted();
+      }
       let response: Response;
       try {
         response = await fetch(url, init);
@@ -186,6 +209,7 @@ export async function fetchExternalSource(
       if (response.status === 429) {
         const delay = failureDelayMilliseconds(429, lease.failureCount, response, resolved.now());
         await completeSourceLease(resolved, lease.leaseToken, 429, lease.failureCount, delay);
+        await response.body?.cancel().catch(() => {});
         if (attempt + 1 < resolved.maxRetries && delay <= resolved.maxInlineWaitMs) continue;
         throw new ExternalSourceCooldownError(key, Math.ceil(delay / 1_000), 429);
       }
@@ -193,7 +217,10 @@ export async function fetchExternalSource(
       if (response.status === 408 || response.status === 425 || response.status >= 500) {
         const delay = failureDelayMilliseconds(response.status, lease.failureCount, response, resolved.now());
         await completeSourceLease(resolved, lease.leaseToken, response.status, lease.failureCount, delay);
-        if (attempt + 1 < resolved.maxRetries && delay <= resolved.maxInlineWaitMs) continue;
+        if (attempt + 1 < resolved.maxRetries && delay <= resolved.maxInlineWaitMs) {
+          await response.body?.cancel().catch(() => {});
+          continue;
+        }
         return response;
       }
 
@@ -201,5 +228,5 @@ export async function fetchExternalSource(
       return response;
     }
     throw new Error(`${key} request failed after bounded retries`);
-  });
+  }, init.signal);
 }

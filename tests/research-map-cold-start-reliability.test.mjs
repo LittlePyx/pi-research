@@ -1,4 +1,3 @@
-import { readMonitorSource, readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -295,7 +294,7 @@ test("the due-retry migration adds the bounded scheduler index", async () => {
 test("cold-start API code persists degraded state and queues retrieved candidates before route selection", async () => {
   const [route, monitor, repository] = await Promise.all([
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
-    readMonitorSource(),
+    readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
   ]);
   assert.match(route, /Promise\.allSettled/);
@@ -325,14 +324,14 @@ test("cold-start API code persists degraded state and queues retrieved candidate
 
 test("the route workspace reads existing maps without a query-string GET or model credential", async () => {
   const [app, route] = await Promise.all([
-    readResearchAppSource(),
+    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
   ]);
   assert.doesNotMatch(app, /fetch\("\/api\/research-map\?spaceId="/);
   assert.match(app, /async function readResearchMapState\(spaceId: string, signal/);
   assert.match(app, /JSON\.stringify\(\{ spaceId, action: "read" \}\)/);
   const readBranch = route.indexOf('if (payload.action === "read")');
-  const credentialResolution = route.indexOf("runWithRequestModel(request,", readBranch);
+  const credentialResolution = route.indexOf("const apiKey = resolveDeepSeekCredential(request).apiKey", readBranch);
   assert.ok(readBranch > 0);
   assert.ok(credentialResolution > readBranch);
 });

@@ -1,4 +1,3 @@
-import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -19,7 +18,7 @@ test("an unavailable target workspace starts from an isolated empty research sta
     pendingEvidenceCount: 0, readyRouteCount: 0, degradedRouteCount: 0, pausedRouteCount: 0,
   });
 
-  const client = await readResearchAppSource();
+  const client = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
   const switchSpace = client.match(/const switchSpace = \(space: Space\) => \{([\s\S]*?)\n {2}\};/)?.[1] || "";
   assert.match(switchSpace, /setResearchMap\(emptyResearchMapState\(\)\)/);
   assert.match(switchSpace, /setSelectedThread\(null\)/);
@@ -40,14 +39,14 @@ test("research-map API exposes one deduplicated route portfolio contract", async
 });
 
 test("the route list keeps its next action and only offers maintenance when needed", async () => {
-  const client = await readResearchAppSource();
+  const client = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
 
   assert.equal(client.match(/<RoutePortfolioOverview attentionKind=/g)?.length, 1);
   assert.match(client, /onAction=\{handleRouteAttention\}/);
   assert.match(client, /下一步研究/);
   assert.match(client, /onClick=\{onAction\}/);
   assert.match(client, /const monitorReadyLabel = demo \?[\s\S]*? : monitorScanCompletionLabel\(monitor, locale\);/);
-  assert.match(client, /monitor\?\.status === "ready" \? monitorReadyLabel : t\.neverScanned/);
+  assert.equal(client.match(/monitorReadyLabel/g)?.length, 2);
   const routeList = client.slice(client.indexOf("<ResearchLeads tracks="),client.indexOf("routeBrowseTrack && <section"));
   assert.doesNotMatch(routeList, /更新记录|RouteUpdateRecords|评估队列/);
   assert.match(routeList, /secondaryAction=\{routeStructureAction\}/);

@@ -1,7 +1,7 @@
 /* Comparison desk: one reading hierarchy across table, evidence and notes. */
 .v2-app.pi-workspace .pi-comparison-workspace { max-width:1240px; padding:28px 32px 64px; color:#202124; font-family:var(--font-geist-sans,Arial),"Microsoft YaHei",sans-serif; }
 .v2-app.pi-workspace .pi-comparison-workspace .v2-back { padding:4px 0; margin:0 0 20px; border:0; background:none; color:#245dc1; font-size:13px; }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-heading { margin:0 0 24px; }
+.v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-heading { margin:0 0 18px; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-heading h1 { font:600 27px/1.45 var(--font-geist-sans,Arial),sans-serif; letter-spacing:-.02em; max-width:900px; margin:8px 0; }
 .v2-app.pi-workspace .pi-comparison-workspace p { font-size:14px; color:#52606b; line-height:1.8; }
 .v2-app.pi-workspace .pi-comparison-workspace h2 { font:600 19px/1.5 var(--font-geist-sans,Arial),sans-serif; margin:0 0 12px; }
@@ -11,19 +11,20 @@
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-picker>div { max-height:360px; overflow-y:auto; padding-right:12px; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-picker label { padding:12px 0; margin:0; border-bottom:1px solid #e0e2e6; font-size:14px; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-picker>button { margin:16px 0 0; background:#245dc1; color:white; border:0; font-size:13px; }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-comparison-sources { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:24px; padding:20px 0; }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-comparison-sources>div { display:grid; grid-template-columns:22px 1fr; gap:10px; align-items:baseline; }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-comparison-sources span { color:#7a838d; font-size:12px; }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-comparison-sources p { margin:0; color:#34383e; font-size:13px; }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-tabs { gap:28px; margin:0 0 24px; border-bottom:1px solid #dce0e5; }
+.v2-app.pi-workspace .pi-comparison-workspace .pi-comparison-papers { display:grid; gap:4px; list-style:none; margin:10px 0 0; padding:0; color:#46566b; font-size:.8125rem; }
+.v2-app.pi-workspace .pi-comparison-workspace .pi-comparison-papers li { display:grid; grid-template-columns:2em minmax(0,1fr); align-items:baseline; gap:4px; padding:0; overflow-wrap:anywhere; }
+.v2-app.pi-workspace .pi-comparison-workspace .pi-comparison-papers li > span:first-child { color:#52647b; font-weight:650; white-space:nowrap; }
+.v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-tabs { gap:28px; margin:0 0 16px; border-bottom:1px solid #dce0e5; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-tabs button { padding:12px 0; border:0; border-bottom:2px solid transparent; border-radius:0; background:none; font-size:14px; color:#62666d; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-tabs button[aria-pressed="true"] { color:#245dc1; border-bottom-color:#245dc1; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-layout { display:block; }
 .v2-app.pi-workspace .pi-comparison-workspace blockquote { max-width:85ch; padding:16px 20px; margin:16px 0; border:0; border-left:2px solid #9baebe; background:#f6f8fa; font-size:15px; line-height:1.8; }
 .v2-app.pi-workspace .pi-comparison-workspace textarea { background:white; color:#202124; border:1px solid #cbd0d8; border-radius:5px; font-size:15px; min-height:120px; max-width:850px; }
 .v2-app.pi-workspace .pi-comparison-workspace label { font-size:13px; font-weight:500; }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-relation>div { border:0; padding:10px 0; border-bottom:1px solid #e0e2e6; font-size:14px; }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-relation>strong { margin:6px 0 0; padding:12px 16px; border:0; background:#edf3f8; font-size:15px; font-weight:500; }
+.v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-comparability { margin-bottom:20px; padding:clamp(12px,2vw,18px); border:1px solid #dce5ef; border-radius:10px; background:#f5f8fb; overflow-wrap:anywhere; }
+.v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-comparability h2 { margin:0; color:#203650; font-size:1rem; }
+.v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-layout>div>.pi-workbook-comparability p { margin:4px 0 0; }
+.v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-comparability summary { padding-top:6px; color:#24558f; font-size:.875rem; cursor:pointer; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-evidence-groups { display:grid; margin:16px 0 0; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-evidence-group { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:16px; padding:10px 0; border-top:1px solid #edf0f3; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-evidence-dimension { color:#626a75; font-size:13px; line-height:1.6; }
@@ -44,23 +45,12 @@
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-lesson>div { padding:8px 0 4px; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-lesson :is(dt,dd) { font-size:14px; }
 .v2-app.pi-workspace .pi-comparison-workspace :focus-visible { outline:2px solid #245dc1; outline-offset:3px; }
-.v2-app.pi-workspace .pi-graph-reading { padding:20px 0; }
-.v2-app.pi-workspace .pi-graph-reading .v2-specialized-network-head { margin:0; padding:0 0 20px; border:0; }
-.v2-app.pi-workspace .pi-graph-reading .v2-specialized-network-head h3 { font:600 22px/1.5 var(--font-geist-sans,Arial),sans-serif; }
-.v2-app.pi-workspace .pi-graph-reading .v2-specialized-network-head dl { display:none; }
-.v2-app.pi-workspace .pi-graph-reading-actions { display:flex; align-items:center; flex-wrap:wrap; gap:20px; padding:0 0 24px; font-size:12px; color:#62666d; }
-.v2-app.pi-workspace .pi-graph-reading-actions button { padding:6px 0; border:0; background:none; color:#245dc1; font-size:13px; }
-.v2-app.pi-workspace .pi-graph-reading .pi-graph-stage-papers { display:block; margin:0; }
-.v2-app.pi-workspace .pi-graph-reading .pi-graph-stage-papers>:is(button,a,div) { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:18px 0; width:100%; border:0; border-bottom:1px solid #e0e2e6; border-radius:0; background:none; text-align:left; }
-.v2-app.pi-workspace .pi-graph-reading .pi-graph-stage-papers strong { order:-1; font:600 17px/1.55 var(--font-geist-sans,Arial),sans-serif; }
-.v2-app.pi-workspace .pi-graph-reading .pi-graph-stage-papers :is(small,em) { font-size:12px; font-style:normal; color:#62666d; }
 @media(max-width:850px) {
  .v2-app.pi-workspace .pi-comparison-workspace { padding:20px 18px 48px; }
  .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-heading h1 { font-size:23px; }
  .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-layout>div { display:block; }
  .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-tabs { gap:18px; }
  .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-tabs button { font-size:13px; }
- .v2-app.pi-workspace .pi-comparison-workspace .pi-comparison-sources { grid-template-columns:1fr; gap:12px; }
 }
 @media(max-width:600px) {
  .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-task-card { padding:16px; }

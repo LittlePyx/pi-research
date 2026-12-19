@@ -240,7 +240,7 @@ export async function recordMonitorOperationalSentinel(
        FROM monitored_papers quality_paper
        JOIN paper_insights quality_insight ON quality_insight.paper_id = quality_paper.id
        WHERE quality_paper.space_id = ? AND COALESCE(quality_insight.ever_recommended, 0) = 0
-        AND (quality_insight.analysis_model = ''
+        AND ((quality_insight.analysis_model = '' AND quality_insight.analysis_source <> 'library')
          OR quality_insight.analysis_source IN ('deepseek_screened', 'deepseek_verification_pending')
          OR (quality_insight.analysis_source = 'deepseek_rejected' AND quality_insight.verification_status = 'degraded'
           AND (lower(quality_insight.screening_reason) LIKE '%timeout%'

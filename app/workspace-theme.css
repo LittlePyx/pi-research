@@ -1,0 +1,10 @@
+/* Keep the initial shell independent of the research tools and math fonts.
+   Import these together wherever the original workspace theme is needed. */
+@import "./globals.css";
+@import "katex/dist/katex.min.css";
+@import "./math.css";
+@import "./interface-theme.css";
+@import "./workspace-design.css";
+@import "./reading-workspace.css";
+@import "./route-workspace.css";
+@import "./select-controls.css";

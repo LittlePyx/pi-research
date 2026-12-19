@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {readFileSync} from 'node:fs';
+import {recoverPaperAbstract,provide,ABSTRACT_BLOCK_REASON} from './helpers/abstract-recovery.mjs';
 import {catalogWhere} from '../lib/library-catalog.ts';
 
 test('route catalog keeps grounded connections and selections, not lexical candidates',()=>{
@@ -27,18 +27,30 @@ test('route catalog keeps grounded connections and selections, not lexical candi
   } finally { db.close(); }
 });
 
-test('a recovered abstract requeues only a missing-evidence rejection',()=>{
-  const source=readFileSync(new URL('../lib/abstract-recovery.ts',import.meta.url),'utf8');
-  const marker='Abstract evidence unavailable after bounded enrichment';
-  const sql=source.match(/db\.prepare\(`(UPDATE paper_insights SET abstract_text=\?[\s\S]*?)`\)/)[1].replaceAll('${ABSTRACT_BLOCK_REASON}',marker);
+test('a recovered abstract requeues only a missing-evidence rejection',async()=>{
   const db=new DatabaseSync(':memory:');
+  const database={
+    prepare(query){
+      const statement=db.prepare(query);
+      return {bind(...values){
+        return {first:async()=>statement.get(...values)||null,run:async()=>({meta:statement.run(...values)})};
+      }};
+    },
+    batch:statements=>Promise.all(statements.map(s=>s.run())),
+  };
+  const recovered='A recovered abstract with additional findings and method details. '.repeat(8).trim();
+  provide(async(source,url)=>{
+    assert.equal(source,'crossref');
+    return Response.json({message:{DOI:decodeURIComponent(url.split('/').at(-1)),abstract:recovered}});
+  });
   try {
-    db.exec(`CREATE TABLE paper_insights(paper_id TEXT,space_id TEXT,abstract_text TEXT,analysis_model TEXT,analysis_source TEXT,ever_recommended INTEGER,screening_reason TEXT,updated_at TEXT);
-      CREATE TABLE paper_abstract_recovery(paper_id TEXT,lock_token TEXT);`);
-    for(const [id,reason,ever] of [['unrelated','Outside the research direction',0],['missing',marker,0],['recommended',marker,1]]) {
+    db.exec(`CREATE TABLE monitored_papers(id TEXT,space_id TEXT,doi TEXT,title TEXT,authors TEXT,url TEXT);
+      CREATE TABLE paper_insights(paper_id TEXT,space_id TEXT,abstract_text TEXT,analysis_model TEXT,analysis_source TEXT,ever_recommended INTEGER,screening_reason TEXT,updated_at TEXT);
+      CREATE TABLE paper_abstract_recovery(paper_id TEXT PRIMARY KEY,space_id TEXT,status TEXT,source_url TEXT,retry_at INTEGER DEFAULT 0,attempted_json TEXT,result_json TEXT,lock_token TEXT,lease_until INTEGER DEFAULT 0,updated_at TEXT);`);
+    for(const [id,reason,ever] of [['unrelated','Outside the research direction',0],['missing',ABSTRACT_BLOCK_REASON,0],['recommended',ABSTRACT_BLOCK_REASON,1]]) {
+      db.prepare('INSERT INTO monitored_papers VALUES(?,?,?,?,?,?)').run(id,'s','10.1234/'+id,'Title','Author','https://example.org');
       db.prepare('INSERT INTO paper_insights VALUES(?,?,?,?,?,?,?,NULL)').run(id,'s','short','model','deepseek_rejected',ever,reason);
-      db.prepare('INSERT INTO paper_abstract_recovery VALUES(?,?)').run(id,'lease');
-      db.prepare(sql).run('A recovered abstract with more detail',id,'s','short',id,'lease');
+      assert.equal((await recoverPaperAbstract(database,'s',id)).status,'found');
     }
     const row=id=>db.prepare('SELECT * FROM paper_insights WHERE paper_id=?').get(id);
     assert.equal(row('unrelated').analysis_source,'deepseek_rejected');
@@ -46,6 +58,6 @@ test('a recovered abstract requeues only a missing-evidence rejection',()=>{
     assert.equal(row('missing').analysis_source,'deepseek_screened');
     assert.equal(row('missing').analysis_model,'');
     assert.equal(row('recommended').analysis_source,'deepseek_rejected');
-    assert.equal(row('unrelated').abstract_text,'A recovered abstract with more detail');
+    assert.equal(row('unrelated').abstract_text,recovered);
   } finally { db.close(); }
 });

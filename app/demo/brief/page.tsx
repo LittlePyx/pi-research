@@ -1,3 +1,4 @@
+import "../../workspace-theme.css";
 import Image from 'next/image';
 import {ResearchBulletin,type BulletinPaper} from '../../components/research-bulletin';
 

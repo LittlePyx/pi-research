@@ -50,15 +50,15 @@ test('overview has one exact continuation and isolates saved judgments and local
  view.buttons[0].props.onClick();assert.deepEqual(h.calls[1],[draft]);
 });
 
-test('an empty workbench points to materials and still presents one continuation',()=>{
+test('a route without a task shows the materials directly and still exposes read failures',()=>{
  const h=overviewHarness();
- h.props.onMaterials=()=>h.calls.push('materials');
  h.snapshots.set('r',{overview:{spaceId:'s',trackId:'r',question:'',comparisons:[]}});
+ assert.equal(h.render().text,'null');
+ h.snapshots.set('r',{failed:true,overview:null,retry:()=>h.calls.push('retry')});
  const view=h.render();
- assert.equal(view.buttons.length,1);
- assert.equal(view.buttons[0].props.children,'阅读路线材料');
+ assert.equal(view.buttons[0].props.children,'重试加载');
  view.buttons[0].props.onClick();
- assert.deepEqual(h.calls,['materials']);
+ assert.deepEqual(h.calls,['retry']);
 });
 
 test('the route action depends on eligible sources and exact saved comparison state',()=>{

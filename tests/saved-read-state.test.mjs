@@ -8,6 +8,10 @@ const require=createRequire(import.meta.url),settle=()=>new Promise(resolve=>set
 const signal=id=>({id,layer:'explicit',kind:'method',labelZh:id,labelEn:id,evidence:'Saved evidence',sourceType:'research_space'});
 const note=id=>({paperId:id,title:id,note:`Saved note ${id}`,updatedAt:'2026-10-13',status:'pending',takeawayZh:'',takeawayEn:'',methodsZh:[],methodsEn:[],questionsZh:[],questionsEn:[]});
 function harness(entry='hook',props={scope:'a',url:'/api/preference-signals?spaceId=a'}){
+ if(entry==='notes'){
+  props.location??={memorySection:'reading'};
+  props.onLocationChange??=patch=>{props.location={...props.location,...patch}};
+ }
  const cells=[],pending=[],requests=[],timers=new Map(),modules=new Map();let index=0,tree,dirty=false,clock=0,timerId=0,mounted=true;
  const same=(a,b)=>a&&a.length===b.length&&b.every((value,i)=>Object.is(value,a[i]));
  const hooks={
@@ -17,7 +21,10 @@ function harness(entry='hook',props={scope:'a',url:'/api/preference-signals?spac
   useEffect(fn,deps){const i=index++,old=cells[i];if(!same(old?.deps,deps)){cells[i]={deps,cleanup:old?.cleanup};pending.push(()=>{cells[i].cleanup?.();cells[i].cleanup=fn()})}}
  };
  const timer=(fn,ms)=>{const id=++timerId;timers.set(id,{fn,at:clock+ms});return id};
- const files={'../../lib/saved-read':'lib/saved-read.ts','./saved-read':'lib/saved-read.ts','./use-saved-read':'app/components/use-saved-read.ts','../../lib/saved-memory-response':'lib/saved-memory-response.ts','../../lib/research-memory-view':'lib/research-memory-view.ts','./graph-task.ts':'lib/graph-task.ts','../../lib/workspace-navigation':'lib/workspace-navigation.ts','./research-preferences':'app/components/research-preferences.tsx'};
+ const files={'./workbook-lookup':'lib/workbook-lookup.ts','../../lib/saved-read':'lib/saved-read.ts','./saved-read':'lib/saved-read.ts','./use-saved-read':'app/components/use-saved-read.ts','../../lib/saved-memory-response':'lib/saved-memory-response.ts','../../lib/research-memory-view':'lib/research-memory-view.ts','./graph-task.ts':'lib/graph-task.ts','../../lib/workspace-navigation':'lib/workspace-navigation.ts','./research-preferences':'app/components/research-preferences.tsx'};
+ files['../../lib/workspace-time']='lib/workspace-time.ts';
+ files['./registry-doi.ts']='lib/registry-doi.ts';
+ files['./monitor-automation.mjs']='lib/monitor-automation.mjs';
  function load(file){
   if(modules.has(file))return modules.get(file);const mod={exports:{}};modules.set(file,mod.exports);
   const code=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
@@ -27,7 +34,7 @@ function harness(entry='hook',props={scope:'a',url:'/api/preference-signals?spac
  const component=entry==='hook'?p=>load('app/components/use-saved-read.ts').useSavedRead(p.scope,p.url,decoder):entry==='notes'?load('app/components/research-memory-notebook.tsx').ResearchMemoryNotebook:entry==='resume'?load('app/components/memory-resume.tsx').MemoryResume:load('app/components/research-preferences-panel.tsx').ResearchPreferencesPanel;
  const render=()=>{let passes=0;do{if(++passes>20)throw Error('Unstable render');dirty=false;index=0;tree=component(props);for(const effect of pending.splice(0))effect()}while(dirty);return tree};
  const nodes=()=>{const found=[],visit=node=>{if(Array.isArray(node))node.forEach(visit);else if(node&&typeof node==='object'){found.push(node);visit(node.props?.children)}};visit(tree);return found};
- render();return{read:load('lib/saved-read.ts').readSavedJson,props,requests,render,nodes,tree:()=>tree,text:()=>JSON.stringify(tree),advance(ms){clock+=ms;for(const[id,t]of [...timers])if(t.at<=clock){timers.delete(id);t.fn()}},unmount(){mounted=false;for(const cell of cells)cell?.cleanup?.()},timerCount:()=>timers.size};
+ render();return{comparison:load('lib/saved-read.ts').readComparisonStatus,read:load('lib/saved-read.ts').readSavedJson,props,requests,render,nodes,tree:()=>tree,text:()=>JSON.stringify(tree),advance(ms){clock+=ms;for(const[id,t]of [...timers])if(t.at<=clock){timers.delete(id);t.fn()}},unmount(){mounted=false;for(const cell of cells)cell?.cleanup?.()},timerCount:()=>timers.size};
 }
 
 test('Today saved reads respect Retry-After and cancel an unfinished retry on navigation',async()=>{
@@ -90,10 +97,28 @@ test('research preferences load only their own GET endpoint and revalidate after
 test('note searches retain previous results with their original query and paging metadata after a failed search',async()=>{
  const h=harness('notes',{spaceId:'owned',locale:'en',onOpenPaper:()=>{},onQuestion:()=>{},onLibrary:()=>{}});
  h.requests.shift().resolve({items:[note('Original paper')],total:25,offset:0,nextOffset:24});await settle();h.render();
- h.nodes().find(n=>n.type==='input').props.onChange({target:{value:'new-query'}});h.render();h.nodes().find(n=>n.type==='form').props.onSubmit({preventDefault(){}});h.render();
+ h.nodes().find(n=>n.type==='form').props.onSubmit({preventDefault(){},currentTarget:{elements:{namedItem:()=>({value:'new-query'})}}});h.render();
  const next=h.requests.shift();assert.match(next.url,/q=new-query/);assert.match(h.text(),/Original paper/);assert.match(h.text(),/previously loaded/);next.reject(Error('offline'));await settle();h.render();
  assert.match(h.text(),/25 reading notes/);assert.doesNotMatch(h.text(),/25 matching records/);assert.match(h.text(),/Original paper/);assert.equal(h.nodes().find(n=>n.type==='button'&&n.props.children==='Next').props.disabled,true);
  h.nodes().find(n=>n.type==='button'&&n.props.children==='Retry').props.onClick();h.render();h.requests.shift().resolve({items:[note('New paper')],total:1,offset:0,nextOffset:null});await settle();h.render();assert.match(h.text(),/New paper|1 matching records/);assert.doesNotMatch(h.text(),/Original paper/);h.unmount();
+});
+
+test('a searched notebook page pairs each original with its current insights and follow-up',async()=>{
+ const questions=[];
+ const h=harness('notes',{spaceId:'owned',locale:'en',location:{memorySection:'reading',memoryQuery:'bounds',memoryPage:2},onOpenPaper:()=>{},onLibrary:()=>{},onQuestion:(...args)=>questions.push(args)});
+ const read=h.requests.shift();
+ assert.match(read.url,/q=bounds&offset=24/);
+ read.resolve({items:[note('Pending'),{...note('Ready'),status:'ready',takeawayEn:'A qualified bound',methodsEn:['Coupling'],questionsEn:['Which assumptions?']}],total:26,offset:24,nextOffset:null});await settle();h.render();
+ assert.equal(h.nodes().find(n=>n.type==='input').props.defaultValue,'bounds');
+ assert.match(h.text(),/Saved note Pending/);assert.match(h.text(),/Saved note Ready/);
+ const organized=h.nodes().filter(n=>n.type==='details');
+ assert.equal(organized.length,1);assert.ok(!organized[0].props.open);
+ assert.match(JSON.stringify(organized[0]),/A qualified bound/);assert.match(JSON.stringify(organized[0]),/Coupling/);
+ h.nodes().find(n=>n.props.className==='pi-memory-question').props.onClick();
+ assert.deepEqual(questions,[['Ready','Which assumptions?']]);
+ h.nodes().find(n=>n.type==='button'&&n.props.children==='Clear').props.onClick();h.render();
+ assert.equal(h.props.location.memoryQuery,undefined);assert.equal(h.props.location.memoryPage,undefined);
+ assert.match(h.requests.shift().url,/q=&offset=0/);h.unmount();
 });
 
 test('note timeout does not claim there are no notes and switching workspace clears old note contents',async()=>{
@@ -123,4 +148,27 @@ test('comparison route changes clear another route while a failed refresh retain
  h.props.location={memoryTrack:'b',memoryQuery:'updated'};h.render();h.requests.shift().reject(Error('offline'));await settle();h.render();
  assert.match(h.text(),/Saved question B/);assert.match(h.text(),/Previously loaded records/);assert.doesNotMatch(h.nodes().find(n=>n.type==='a').props.href,/updated/);
  h.nodes().find(n=>n.type==='button'&&n.props.children==='Retry').props.onClick();h.render();h.requests.shift().resolve(row('b','Refreshed question B'));await settle();h.render();assert.match(h.text(),/Refreshed question B/);h.unmount();
+});
+
+test('comparison lookups keep the request body private and never retry an access failure or a cancelled route',async()=>{
+ const h=harness();
+ h.unmount();h.requests.length=0;
+ const query={spaceId:'selected',trackId:'current',canonicalIds:['a,b','c'],mode:'intent',focus:'research question'};
+ const controller=new AbortController();
+ const request=h.comparison(query,x=>x,controller.signal);
+ const first=h.requests.shift();
+ assert.equal(first.url,'/api/research-workbook?lookup=1');
+ assert.equal(first.options.method,'POST');
+ assert.deepEqual(JSON.parse(first.options.body),{...query,action:'lookup'});
+ first.resolve({},503,new Headers({'Retry-After':'1'}));await settle();
+ h.advance(999);assert.equal(h.requests.length,0);
+ h.advance(1);await settle();assert.equal(h.requests.length,1);
+ const again=h.requests.shift();
+ assert.equal(again.options.body,first.options.body);
+ again.resolve({},403);await assert.rejects(request,{kind:'access'});
+ h.advance(20000);assert.equal(h.requests.length,0);
+ const other=h.comparison({...query,mode:'eligibility'},x=>x,controller.signal);
+ h.requests.shift().reject(new TypeError('disconnect'));await settle();
+ controller.abort();await assert.rejects(other,{kind:'cancelled'});
+ h.advance(20000);assert.equal(h.requests.length,0);assert.equal(h.timerCount(),0);
 });

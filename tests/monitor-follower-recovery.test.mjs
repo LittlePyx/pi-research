@@ -1,5 +1,5 @@
-import { readMonitorSourceSync, readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 
 import {
@@ -35,8 +35,8 @@ test("follower reclaim is bounded and never restarts terminal or unleased work",
 });
 
 test("monitor state exposes the lease and the follower re-enters single-flight election", () => {
-  const route = readMonitorSourceSync();
-  const client = readResearchAppSourceSync();
+  const route = fs.readFileSync(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
+  const client = fs.readFileSync(new URL("../app/research-app.tsx", import.meta.url), "utf8");
   assert.match(route, /lock_expires_at[\s\S]*leaseExpiresAt: run\?\.lock_expires_at \|\| null/);
   assert.match(client, /shouldReclaimMonitorLease\(current,[\s\S]*trigger: "visit", action: "start"/);
   assert.match(client, /data\.monitor\?\.leaseOwner[\s\S]*return advanceMonitorPipeline\(spaceId, data\.monitor/);

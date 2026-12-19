@@ -7,6 +7,8 @@ import { traceReviewPersistenceFailure } from '../lib/review-progress-trace.mjs'
 const source = fs.readFileSync(new URL('../app/api/monitor/route.ts', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
 const post = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'POST');
+const balanceHold = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'balanceHoldSql').getText(ast);
+const overloadSource = fs.readFileSync(new URL('../lib/workspace-overload.ts', import.meta.url), 'utf8').replace('export function', 'function');
 const returns = [];
 let recovery, cleanup;
 function visit(node) {
@@ -24,7 +26,7 @@ function harness(returnStatement, fail) {
   const work = { candidateIds: ['paper'], screens: [{canonicalId:'paper'}], deepCompletedIds: ['paper'], resumeCheckpoint: '' };
   let resolve;
   const pending = new Promise(r => { resolve = r; });
-  const finish = async () => { await pending; events.push('write settled'); if (fail) throw new Error('D1_ERROR: fixture failure'); return Response.json({ready:true}); };
+  const finish = async () => { await pending; events.push('write settled'); if (fail) throw new Error(fail === 'busy' ? 'D1_ERROR: D1 DB is overloaded' : 'D1_ERROR: fixture failure'); return Response.json({ready:true}); };
   const deps = {
     work, candidates: [], persistedReviews: [], finalizeMain: finish, continueAfterFreshLane: finish,
     database: {prepare: sql => ({bind: (...values) => ({sql, values, run: async () => {events.push('lock released');}})}),
@@ -35,7 +37,8 @@ function harness(returnStatement, fail) {
     normalizedMonitorError: e=>e.message, monitorRetryDecision:()=>({errorCode:'stage_failed',retryCount:1,nextRetryAt:'future',retryable:true}),
     recordReliabilityEvent: async (_db, event)=>recorded.push(event), readRunState:async()=>({status:'error'}),
   };
-  const code = ts.transpileModule(`async function run(){try {${returnStatement}} ${recovery} finally ${cleanup}}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const code = ts.transpileModule(`${overloadSource}\n${balanceHold}
+async function run(){try {${returnStatement}} ${recovery} finally ${cleanup}}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   const run = new Function(...Object.keys(deps), `${code};return run;`)(...Object.values(deps));
   return {run, resolve, events, writes, recorded, work};
 }
@@ -65,6 +68,18 @@ for (const [index, statement] of returns.entries()) {
     }
   });
 }
+
+test('storage overload returns a retry delay and releases the advance lock without saving a terminal failure', async () => {
+  const h = harness(returns[0], 'busy');
+  const pending = h.run();
+  h.resolve();
+  const response = await pending;
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Retry-After'), '10');
+  assert.equal((await response.json()).code, 'workspace_busy');
+  assert.deepEqual(h.events, ['write settled', 'heartbeat stopped', 'lock released']);
+  assert.equal(h.writes.length, 0);
+});
 
 test('persistence diagnostics classify causes without exposing exception content', () => {
   const log = [];

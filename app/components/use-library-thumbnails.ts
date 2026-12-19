@@ -1,7 +1,8 @@
-import {useEffect,useRef,useState} from 'react';
-import {INLINE_FIGURE_PREFIX,localFigureThumbnailUrl,MAX_INLINE_FIGURE_URL,type PaperFigureResult} from '../../lib/paper-figure';
+import {useLayoutEffect,useRef,useState} from 'react';
+import {INLINE_FIGURE_PREFIX,localFigureThumbnailUrl,MAX_INLINE_FIGURE_URL} from '../../lib/paper-source-identity';
+import type {PaperFigureResult} from '../../lib/paper-figure';
 import type {PaperThumbnail} from '../../lib/paper-thumbnail';
-import {workspaceFetch} from '../../lib/workspace-request';
+import {requestPaperFigures} from '../../lib/paper-figure-request';
 
 type ThumbnailJob = {failedUrl?:string;retry?:true};
 type LoadedThumbnail = {thumbnail:PaperThumbnail;replaces?:string};
@@ -23,7 +24,8 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
  const [loaded,setLoaded]=useState<{spaceId:string;thumbnails:Map<string,LoadedThumbnail>}>(
   ()=>({spaceId,thumbnails:new Map()}),
  );
- useEffect(()=>{
+ // A cached image can fail as soon as the row is painted.
+ useLayoutEffect(()=>{
   if(!enabled||!list.current||typeof IntersectionObserver==='undefined')return;
   const abort=new AbortController();
   const nearby=new Set<string>();
@@ -32,12 +34,13 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
   const running=new Set<string>();
   const pending=new Map<string,ThumbnailJob>();
   const timers=new Set<ReturnType<typeof setTimeout>>();
+  let offline=false;
 
   const request=async(paperId:string,job:ThumbnailJob)=>{
    const {failedUrl}=job;
    const query=new URLSearchParams({spaceId,paperId,thumbnail:'1',v:'12',
     ...(failedUrl?{tier:'open'}:{}),...(job.retry||failedUrl?{retry:'1'}:{})});
-   const response=await workspaceFetch('/api/paper-figure?'+query,{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(12000)])});
+   const response=await requestPaperFigures(query,abort.signal);
    if(!response.ok)return {retryAfterMs:[408,425,429].includes(response.status)||response.status>=500?1500:undefined};
    const result=await response.json() as PaperFigureResult|null;
    for(const figure of [result?.figure,...(Array.isArray(result?.moreFigures)?result.moreFigures:[])]){
@@ -45,15 +48,30 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
     if(thumbnail)return {thumbnail};
    }
    if(!result?.pdf)return {retryAfterMs:result?.retryAfterMs};
-   const {cropPaperPdf,persistPaperPdfCrop}=await import('../../lib/paper-pdf-crop');
+   const {cropPaperPdf,persistPaperPdfCrop,FigurePdfRetry}=await import('../../lib/paper-pdf-crop');
    const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(25000)]);
    const endpoint='/api/paper-figure?'+new URLSearchParams({spaceId,paperId,pdf:'1',...(failedUrl?{tier:'open'}:{})});
-   const crop=await cropPaperPdf(endpoint,result.pdf,signal);
+   let crop;
+   try{crop=await cropPaperPdf(endpoint,result.pdf,signal)}
+   catch(error){
+    if(error instanceof FigurePdfRetry)return {retryAfterMs:error.retryAfterMs};
+    throw error;
+   }
    if(crop)void persistPaperPdfCrop(endpoint,result.pdf,crop,AbortSignal.timeout(12000)).catch(()=>undefined);
    return {thumbnail:thumbnailFor(crop??undefined,failedUrl)};
   };
 
+  // Let the browser finish navigation, layout and visibility changes
+  // before spending another request on a row that may already be gone.
+  let frame:number|undefined;
+  let away=false;
+  const canRead=()=>!offline&&!abort.signal.aborted&&!away&&!document.hidden;
   const next=()=>{
+   if(frame===undefined&&pending.size&&running.size<2&&canRead())frame=requestAnimationFrame(pump);
+  };
+  function pump(){
+   frame=undefined;
+   if(!canRead())return;
    for(const [paperId,job] of pending){
     if(abort.signal.aborted||running.size>=2)break;
     if(!nearby.has(paperId)||running.has(paperId))continue;
@@ -76,9 +94,29 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
       thumbnails.set(paperId,{thumbnail,replaces:job.failedUrl});
       return {spaceId,thumbnails};
      });
-    }).catch(()=>retry(1500)).finally(()=>{running.delete(paperId);next()});
+    }).catch(()=>{
+     if(abort.signal.aborted)return;
+     // A lost connection also cancels both active reads on page reload.
+     // Avoid running through every nearby cover while the network is down.
+     if(!offline){
+      offline=true;
+      const resume=setTimeout(()=>{timers.delete(resume);offline=false;next()},1500);
+      timers.add(resume);
+     }
+     retry(1500);
+    }).finally(()=>{running.delete(paperId);next()});
    }
+  }
+  const pause=()=>{
+   if(frame!==undefined)cancelAnimationFrame(frame);
+   frame=undefined;
   };
+  const hide=()=>{away=true;pause()};
+  const resume=()=>{away=false;next()};
+  const visibility=()=>{if(document.hidden)pause();else next()};
+  window.addEventListener('pagehide',hide);
+  window.addEventListener('pageshow',resume);
+  document.addEventListener('visibilitychange',visibility);
   const observer=new IntersectionObserver(entries=>{
    for(const {target,isIntersecting} of entries){
     const paperId=target.getAttribute('data-library-paper');
@@ -101,6 +139,10 @@ export function useLibraryThumbnails(spaceId:string,enabled:boolean,rowsKey:stri
   };
   list.current.querySelectorAll('[data-library-paper]').forEach(row=>observer.observe(row));
   return()=>{
+   window.removeEventListener('pagehide',hide);
+   window.removeEventListener('pageshow',resume);
+   document.removeEventListener('visibilitychange',visibility);
+   pause();
    abort.abort();
    observer.disconnect();
    recover.current=null;

@@ -1,8 +1,4 @@
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-overview { margin:20px 0; border:1px solid #dce3ea; border-radius:14px; background:#fff; overflow:hidden; }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-overview-result { padding:22px 24px; background:#f6f8fb; }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-overview-result>small { color:#64748b; font-size:11px; letter-spacing:.06em; }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-overview-result h2 { margin:8px 0 10px; font:600 20px/1.5 var(--ui-font,system-ui); }
-.v2-app.pi-workspace .pi-comparison-workspace .pi-overview-result p { margin:0 0 10px; color:#465366; font-size:14px; line-height:1.9; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-workbook-overview button { min-height:44px; margin:0; padding:8px 0; border:0; background:none; color:#245dc1; font:500 13px/1.6 var(--ui-font,system-ui); cursor:pointer; text-align:left; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-overview-judgment { padding:18px 24px; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-overview-label { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
@@ -39,7 +35,6 @@
 .v2-app.pi-workspace .pi-comparison-workspace .pi-linked-result p { font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .v2-app.pi-workspace .pi-comparison-workspace .pi-linked-revision { margin-top:12px; padding:12px; background:#f4f7fb; border-radius:8px; }
 @media(max-width:600px) {
- .v2-app.pi-workspace .pi-comparison-workspace .pi-overview-result,.v2-app.pi-workspace .pi-comparison-workspace .pi-overview-judgment { padding:16px; }
+ .v2-app.pi-workspace .pi-comparison-workspace .pi-overview-judgment { padding:16px; }
  .v2-app.pi-workspace .pi-comparison-workspace .pi-overview-progress { padding:10px 16px; }
- .v2-app.pi-workspace .pi-comparison-workspace .pi-overview-result h2 { font-size:18px; }
 }

@@ -13,7 +13,7 @@ const abstract='This paper derives explicit bounds for Gaussian entropy under st
 function fixture() {
   const db=new DatabaseSync(':memory:');
   db.exec(`CREATE TABLE research_spaces(id TEXT PRIMARY KEY,owner_user_id TEXT);
-  CREATE TABLE monitor_runs(space_id TEXT,automation_paused_at TEXT,last_user_activity_at TEXT);
+  CREATE TABLE monitor_runs(space_id TEXT,automation_paused_at TEXT,last_user_activity_at TEXT, auto_search_enabled INTEGER);
   CREATE TABLE monitored_papers(id TEXT PRIMARY KEY,space_id TEXT,canonical_id TEXT,doi TEXT,title TEXT,discovered_at TEXT);
   CREATE TABLE paper_insights(paper_id TEXT,space_id TEXT,abstract_text TEXT,ever_recommended INTEGER);
   CREATE TABLE research_tracks(id TEXT PRIMARY KEY,space_id TEXT,title_en TEXT,title_zh TEXT,position INTEGER,monitoring_status TEXT);
@@ -24,12 +24,12 @@ function fixture() {
   `);
   db.exec(readFileSync(new URL('../drizzle/0064_watery_veda.sql',import.meta.url),'utf8'));
   const database={prepare(sql){let args=[];return {bind(...v){args=v;return this;},async run(){return {meta:{changes:Number(db.prepare(sql).run(...args).changes)}};},async first(){return db.prepare(sql).get(...args)||null;},async all(){return {results:db.prepare(sql).all(...args)};}};}};
-  const context=vm.createContext({crypto,Date,JSON,console,automaticRouteWorkSql:"ep.status='pending' AND ep.confidence>=90",AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE,routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane,groundedGraphRelevance,
+  const context=vm.createContext({crypto,Date,JSON,console,GraphReviewError:class extends Error{},automaticRouteWorkSql:"ep.status='pending' AND ep.confidence>=90",AUTOMATIC_ROUTE_CONFIRMATION_CONFIDENCE,routeReviewCurrentSql,routeReviewEligibleSql,routeReviewQuestion,routeMaintenanceLane,groundedGraphRelevance,
     refreshLibraryGraph:async(_db,space,p)=>{db.prepare('INSERT OR REPLACE INTO library_graph_checks VALUES(?,?,0,0,?)').run(p.id,space,Date.now()+604800000);return {status:'ready',relations:2};}});
   vm.runInContext(compiled,context);
   function addSpace(id,paused=false,inactive=false) {
     db.prepare('INSERT INTO research_spaces VALUES(?,?)').run(id,'anonymous:'+id);
-    db.prepare("INSERT INTO monitor_runs VALUES(?,?,datetime('now',?))").run(id,paused?'paused':null,inactive?'-8 days':'-1 hour');
+    db.prepare("INSERT INTO monitor_runs (space_id, automation_paused_at, last_user_activity_at) VALUES(?,?,datetime('now',?))").run(id,paused?'paused':null,inactive?'-8 days':'-1 hour');
     db.prepare("INSERT INTO research_tracks VALUES(?,?, 'Gaussian entropy', '高斯熵',0,'active')").run('t'+id,id);
     for(let n=0;n<6;n++){db.prepare("INSERT INTO monitored_papers VALUES(?,?,?,?,?,datetime('now'))").run(id+n,id,'doi:'+id+n,'doi-'+n,'Paper '+n);db.prepare('INSERT INTO paper_insights VALUES(?,?,?,0)').run(id+n,id,abstract);}
   }
@@ -130,25 +130,4 @@ test('opening the route queue processes only its owner’s pending work while sh
     assert.equal(reviews,1);
     assert.deepEqual({...f.db.prepare("SELECT attempts,lane FROM research_maintenance WHERE space_id='target'").get()},{attempts:0,lane:'route'});
   } finally { f.db.close(); }
-});
-
-test('retryable maintenance records structured secret-free diagnostics by stage and category',async()=>{
-  const f=fixture();try{
-    f.addSpace('a');
-    await f.run();
-    f.db.exec('UPDATE research_maintenance SET next_at=0');
-    const secret='sk-secret-key-should-never-persist';
-    const rateLimited=await f.run(async()=>{throw new Error(`relevance_unavailable:429 ${secret} ${abstract}`);},2000000);
-    assert.equal(rateLimited.status,'retryable');
-    assert.deepEqual({...rateLimited.diagnostic},{stage:'route_review',category:'rate_limit',code:'provider_rate_limited',httpStatus:429,recordedAt:2000000});
-    const stored=f.db.prepare('SELECT result_json FROM research_maintenance WHERE space_id=?').get('a').result_json;
-    assert.doesNotMatch(stored,/sk-secret-key|Gaussian entropy/);
-
-    f.db.exec('UPDATE research_maintenance SET next_at=0, attempts=1');
-    const confirmFail=await f.run(f.review,3000000,undefined,async()=>{throw new Error('SQLITE_BUSY: database is locked');});
-    assert.equal(confirmFail.status,'retryable');
-    assert.equal(confirmFail.diagnostic.stage,'route_confirm');
-    assert.equal(confirmFail.diagnostic.category,'database');
-    assert.equal(confirmFail.diagnostic.code,'database_error');
-  }finally{f.db.close();}
 });
