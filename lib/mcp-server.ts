@@ -25,6 +25,9 @@ export type McpJsonRpcResponse = {
 
 export type PiMcpClient = {
   getJson: (path: string, params?: Record<string, string | undefined>) => Promise<unknown>;
+  getText?: (path: string, params?: Record<string, string | undefined>) => Promise<string>;
+  postJson?: (path: string, body: Record<string, unknown>) => Promise<unknown>;
+  patchJson?: (path: string, body: Record<string, unknown>) => Promise<unknown>;
 };
 
 export const PI_MCP_SERVER_INFO = {
@@ -86,6 +89,21 @@ export function createPiMcpDispatcher(client: PiMcpClient) {
       try {
         if (action.transport === "http_get" && action.httpPath && action.buildQuery) {
           const data = await client.getJson(action.httpPath, action.buildQuery(args));
+          return { jsonrpc: "2.0", id, result: textResult(data) };
+        }
+        if (action.transport === "http_text_get" && action.httpPath && action.buildQuery) {
+          if (!client.getText) throw new Error(`Text export client is not configured for ${action.name}`);
+          const text = await client.getText(action.httpPath, action.buildQuery(args));
+          return { jsonrpc: "2.0", id, result: textResult(text) };
+        }
+        if (action.transport === "http_post" && action.httpPath && action.buildBody) {
+          if (!client.postJson) throw new Error(`Write client is not configured for ${action.name}`);
+          const data = await client.postJson(action.httpPath, action.buildBody(args));
+          return { jsonrpc: "2.0", id, result: textResult(data) };
+        }
+        if (action.transport === "http_patch" && action.httpPath && action.buildBody) {
+          if (!client.patchJson) throw new Error(`Write client is not configured for ${action.name}`);
+          const data = await client.patchJson(action.httpPath, action.buildBody(args));
           return { jsonrpc: "2.0", id, result: textResult(data) };
         }
         if (action.name === "pi_verify_abstract_evidence") {

@@ -5,6 +5,7 @@ import {publisherPaperFigure} from './paper-publisher-figure';
 import {apsPaperFigures} from './aps-paper-figure';
 import {natureArticleUrl,naturePaperFigures} from './nature-paper-figure';
 import {createFigureExtractorRegistry,type FigureExtractor} from './figure-extractor-registry';
+import {extractBioRxivPdf,extractOpenReviewPdf} from './open-preprint-extractors';
 
 export function paperFigureIdentity(paper:{doi:string|null;url:string;canonicalId?:string}) {
  const canonical=(paper.canonicalId||'').toLowerCase();
@@ -103,6 +104,16 @@ const builtInFigureExtractors: FigureExtractor[] = [
    const related=knownPreprint||(journalDoi?await relatedPreprint(db,journalDoi,title,authors,signal):null);
    return related?findPreprint(db,related.id,title,signal,related.confirmed,authors):unavailableFigure;
   },
+ },
+ {
+  id:'openreview-preprint',tier:'preprint',priority:30,
+  match:({paperUrl})=>Boolean(extractOpenReviewPdf(paperUrl)),
+  extract:async({paperUrl})=>extractOpenReviewPdf(paperUrl)??unavailableFigure,
+ },
+ {
+  id:'biorxiv-preprint',tier:'preprint',priority:35,
+  match:({journalDoi,paperUrl})=>Boolean(extractBioRxivPdf(journalDoi,paperUrl)),
+  extract:async({journalDoi,paperUrl})=>extractBioRxivPdf(journalDoi,paperUrl)??unavailableFigure,
  },
 ];
 

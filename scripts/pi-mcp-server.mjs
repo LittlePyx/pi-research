@@ -17,6 +17,33 @@ const dispatch = createPiMcpDispatcher({
     if (!response.ok) throw new Error(`Pi Research API ${path} returned HTTP ${response.status}`);
     return response.json();
   },
+  async getText(path, params = {}) {
+    const url = new URL(path, baseUrl + "/");
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== "") url.searchParams.set(key, value);
+    }
+    const headers = { Accept: "text/markdown, text/plain, application/json" };
+    if (workspaceCookie) headers.Cookie = workspaceCookie;
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(20_000) });
+    if (!response.ok) throw new Error(`Pi Research API ${path} returned HTTP ${response.status}`);
+    return response.text();
+  },
+  async postJson(path, body) {
+    const url = new URL(path, baseUrl + "/");
+    const headers = { "Content-Type": "application/json", Accept: "application/json" };
+    if (workspaceCookie) headers.Cookie = workspaceCookie;
+    const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+    if (!response.ok) throw new Error(`Pi Research API POST ${path} returned HTTP ${response.status}`);
+    return response.json();
+  },
+  async patchJson(path, body) {
+    const url = new URL(path, baseUrl + "/");
+    const headers = { "Content-Type": "application/json", Accept: "application/json" };
+    if (workspaceCookie) headers.Cookie = workspaceCookie;
+    const response = await fetch(url, { method: "PATCH", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+    if (!response.ok) throw new Error(`Pi Research API PATCH ${path} returned HTTP ${response.status}`);
+    return response.json();
+  },
 });
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });

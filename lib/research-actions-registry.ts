@@ -7,10 +7,11 @@ export type ResearchActionSchema = {
 export type ResearchActionSpec = {
   name: string;
   description: string;
-  transport: "http_get" | "offline";
+  transport: "http_get" | "http_text_get" | "http_post" | "http_patch" | "offline";
   httpPath?: string;
   inputSchema: ResearchActionSchema;
   buildQuery?: (args: Record<string, unknown>) => Record<string, string | undefined>;
+  buildBody?: (args: Record<string, unknown>) => Record<string, unknown>;
 };
 
 export function requireNonEmptyString(args: Record<string, unknown>, key: string) {
@@ -101,6 +102,77 @@ export const RESEARCH_ACTIONS_REGISTRY: readonly ResearchActionSpec[] = [
     buildQuery: (args) => ({
       spaceId: requireNonEmptyString(args, "spaceId"),
       paperId: requireNonEmptyString(args, "paperId"),
+    }),
+  },
+  {
+    name: "pi_export_library",
+    description:
+      "Export papers and reading notes from a Pi Research space as Obsidian Markdown cards, BibTeX, RIS, or JSON.",
+    transport: "http_text_get",
+    httpPath: "/api/library",
+    inputSchema: {
+      type: "object",
+      properties: {
+        spaceId: { type: "string", description: "Target Pi Research space ID." },
+        format: { type: "string", enum: ["markdown", "bibtex", "ris", "json"] },
+        scope: { type: "string", enum: ["accepted", "all"] },
+      },
+      required: ["spaceId"],
+    },
+    buildQuery: (args) => ({
+      spaceId: requireNonEmptyString(args, "spaceId"),
+      format: typeof args.format === "string" ? args.format : "markdown",
+      scope: typeof args.scope === "string" ? args.scope : "accepted",
+    }),
+  },
+  {
+    name: "pi_save_reading_note",
+    description:
+      "Update a paper's reading status and reading note inside a Pi Research space without affecting other spaces.",
+    transport: "http_patch",
+    httpPath: "/api/library",
+    inputSchema: {
+      type: "object",
+      properties: {
+        spaceId: { type: "string", description: "Target Pi Research space ID." },
+        paperId: { type: "string", description: "Monitored paper ID in the space." },
+        status: { type: "string", enum: ["unread", "queued", "reading", "read", "mastered", "cited"] },
+        note: { type: "string", description: "Reading note text (up to 3000 characters)." },
+        analyze: { type: "boolean", description: "Whether to trigger Pi reading-memory distillation." },
+      },
+      required: ["spaceId", "paperId", "status"],
+    },
+    buildBody: (args) => ({
+      spaceId: requireNonEmptyString(args, "spaceId"),
+      paperId: requireNonEmptyString(args, "paperId"),
+      status: requireNonEmptyString(args, "status"),
+      note: typeof args.note === "string" ? args.note.slice(0, 3000) : "",
+      ...(typeof args.analyze === "boolean" ? { analyze: args.analyze } : {}),
+    }),
+  },
+  {
+    name: "pi_record_paper_feedback",
+    description:
+      "Record explicit researcher relevance feedback (relevant, not_relevant, later, or save) for a paper in a space.",
+    transport: "http_post",
+    httpPath: "/api/feedback",
+    inputSchema: {
+      type: "object",
+      properties: {
+        spaceId: { type: "string", description: "Target Pi Research space ID." },
+        paperId: { type: "string", description: "Monitored paper ID in the space." },
+        feedback: { type: "string", enum: ["relevant", "not_relevant", "later", "save"] },
+        reasonCode: { type: "string", description: "Optional structured feedback reason code." },
+        note: { type: "string", description: "Optional short explanation." },
+      },
+      required: ["spaceId", "paperId", "feedback"],
+    },
+    buildBody: (args) => ({
+      spaceId: requireNonEmptyString(args, "spaceId"),
+      paperId: requireNonEmptyString(args, "paperId"),
+      feedback: requireNonEmptyString(args, "feedback"),
+      ...(typeof args.reasonCode === "string" && args.reasonCode.trim() ? { reasonCode: args.reasonCode.trim() } : {}),
+      ...(typeof args.note === "string" && args.note.trim() ? { note: args.note.trim().slice(0, 500) } : {}),
     }),
   },
   {

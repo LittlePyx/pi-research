@@ -6,6 +6,7 @@ import { readPaperFigureAuditPage } from "../../../lib/paper-figure-audit";
 import { reconcileResearchMapEvidenceStatements } from "../../../lib/research-map-evidence";
 
 import { readingNoteHash as contentHash, readingNoteGuard, invalidateReadingNoteStatements } from "../../../lib/reading-note-consistency.mjs";
+import { formatObsidianLibraryHeader, formatObsidianPaperCard } from "../../../lib/library-markdown-export";
 
 const READING_STATUSES = new Set(["unread", "queued", "reading", "read", "mastered", "cited"]);
 const READING_MEMORY_MODEL = "deepseek-flash";
@@ -227,7 +228,7 @@ export async function GET(request: Request) {
  const context=await ownedSpace(request,spaceId);
  if(!context)return Response.json({error:'Research space not found'},{status:404});
  const requested=params.get('format');
- const format=requested==='figure-audit'||requested==='json'||requested==='ris'?requested:'bibtex';
+ const format=requested==='figure-audit'||requested==='json'||requested==='ris'||requested==='markdown'?requested:'bibtex';
  const scope=format==='json'||params.get('scope')==='all'?'all':'accepted';
  const cutoff=(await context.database.prepare('SELECT MAX(rowid) AS cutoff FROM monitored_papers WHERE space_id=?').bind(spaceId).first<{cutoff:number}>())?.cutoff||0;
  const exportedAt=new Date().toISOString();
@@ -249,12 +250,14 @@ export async function GET(request: Request) {
    return;
   }
   if(format==='json')yield JSON.stringify({version:1,exportedAt,space:context!.space}).slice(0,-1)+',"papers":[';
+  if(format==='markdown')yield formatObsidianLibraryHeader(context!.space.name,exportedAt);
   let after='',index=0;
   for(;;) {
    const rows=await libraryExportRows(context!.database,spaceId,after,cutoff,scope);
    if(!rows.length)break;
    for(const p of rows) {
     if(format==='json')yield (index?',':'')+JSON.stringify(p);
+    else if(format==='markdown')yield formatObsidianPaperCard(p);
     else if(format==='ris')yield ['TY  - JOUR',`TI  - ${p.title}`,...p.authors.split(',').map(author=>author.trim()).filter(Boolean).map(author=>`AU  - ${author}`),p.venue?`JO  - ${p.venue}`:'',p.publishedAt?`PY  - ${p.publishedAt.slice(0,4)}`:'',p.doi?`DO  - ${p.doi}`:'',p.url?`UR  - ${p.url}`:'','ER  -',''].filter(Boolean).join('\r\n')+'\r\n\r\n';
     else {
      const fields=[`  title = {${bibValue(p.title)}}`,p.authors?`  author = {${p.authors.split(',').map(author=>bibValue(author)).join(' and ')}}`:'',p.venue?`  journal = {${bibValue(p.venue)}}`:'',p.publishedAt?`  year = {${p.publishedAt.slice(0,4)}}`:'',p.doi?`  doi = {${bibValue(p.doi)}}`:'',p.url?`  url = {${bibValue(p.url)}}`:''].filter(Boolean).join(',\n');
@@ -269,8 +272,8 @@ export async function GET(request: Request) {
  const iterator=chunks(),encoder=new TextEncoder();
  const body=new ReadableStream<Uint8Array>({async pull(controller){try{const next=await iterator.next();if(next.done)controller.close();else controller.enqueue(encoder.encode(next.value))}catch(error){controller.error(error)}},async cancel(){await iterator.return();}});
  const safeName=context.space.name.replace(/[^a-zA-Z0-9_-]/g,'_')||'PiResearch';
- const filename=format==='figure-audit'?safeName+'-figure-audit.json':safeName+'.'+(format==='json'?'json':format==='ris'?'ris':'bib');
- return new Response(body,{headers:{'Content-Type':format==='json'||format==='figure-audit'?'application/json; charset=utf-8':format==='ris'?'application/x-research-info-systems; charset=utf-8':'application/x-bibtex; charset=utf-8','Content-Disposition':`attachment; filename="${filename}"`,'Cache-Control':'private, no-store'}});
+ const filename=format==='figure-audit'?safeName+'-figure-audit.json':safeName+'.'+(format==='json'?'json':format==='ris'?'ris':format==='markdown'?'md':'bib');
+ return new Response(body,{headers:{'Content-Type':format==='json'||format==='figure-audit'?'application/json; charset=utf-8':format==='ris'?'application/x-research-info-systems; charset=utf-8':format==='markdown'?'text/markdown; charset=utf-8':'application/x-bibtex; charset=utf-8','Content-Disposition':`attachment; filename="${filename}"`,'Cache-Control':'private, no-store'}});
 }
 
 export async function PATCH(request: Request) {
