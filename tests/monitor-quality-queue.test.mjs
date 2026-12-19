@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 import {
   MONITOR_QUALITY_QUEUE_CONTINUATION_MS,
@@ -108,7 +109,7 @@ test("scan completion uses monitor evidence and never asserts an unloaded or bou
     assert.equal(monitorScanCompletionLabel(monitor, "zh"), "本轮扫描已结束");
     assert.equal(monitorScanCompletionLabel(monitor, "en"), "This scan has ended");
   }
-  const app = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
+  const app = await readResearchAppSource();
   assert.match(app, /const monitorReadyLabel = demo \?[\s\S]*? : monitorScanCompletionLabel\(monitor, locale\)/);
   assert.doesNotMatch(app, /今日扫描与当前质量队列已完成|current quality queue are complete/);
 });

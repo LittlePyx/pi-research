@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {readingQueueExclusions,nextReadingPaperId} from '../lib/today-presentation.mjs';
 import {paperUserStateView} from '../lib/paper-user-state.mjs';
+import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 
-const app=readFileSync(new URL('../app/research-app.tsx',import.meta.url),'utf8');
+const app=readResearchAppSourceSync();
 const source=app.slice(app.indexOf('  const saveFeedback ='),app.indexOf('  const openRecommendationMemory ='));
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 function harness(){

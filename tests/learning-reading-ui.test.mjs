@@ -9,8 +9,9 @@ import * as learningHelpers from "../lib/learning-path.ts";
 import * as mathHelpers from "../lib/math-text.ts";
 import * as publicationText from "../lib/publication-text.ts";
 import { shouldWakeLearningQualityQueue } from "../lib/monitor-quality-queue.mjs";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
-const app = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
+const app = await readResearchAppSource();
 const component = await readFile(new URL("../app/components/learning-resource-list.tsx", import.meta.url), "utf8");
 const compile = (source) => ts.transpileModule(source, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,

@@ -17,6 +17,11 @@ const RESEARCH_APP_MODULE_FILES = [
   "../../app/components/research-app-types.ts",
   "../../app/components/research-app-copy.ts",
   "../../app/components/research-app-support.tsx",
+  "../../app/components/use-research-app-controller.tsx",
+  "../../app/components/research-app-today-view.tsx",
+  "../../app/components/research-app-threads-view.tsx",
+  "../../app/components/research-app-paper-memory-view.tsx",
+  "../../app/components/research-app-dialogs.tsx",
 ];
 
 function stripTopLevelExports(source) {

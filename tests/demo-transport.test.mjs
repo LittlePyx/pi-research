@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { workspaceFetch } from '../lib/workspace-request.ts';
 import { demoResponse } from '../lib/demo-workspace.mjs';
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 test('demo transport is closed to real network, including unknown operations and secrets', async()=>{
   const original=globalThis.fetch;const originalWindow=globalThis.window;let calls=0;
@@ -47,7 +48,7 @@ test('mathematics demo connects the same papers across reading, route, compariso
   assert.ok(workbook.content.dimensions[0].cells.every(c=>c.status==='supported'&&c.quote));
   assert.ok(workbook.content.dimensions[1].cells.every(c=>c.status==='missing'&&!c.quote));
   assert.equal(workbook.artifact.revision,1);
-  const client=await readFile(new URL('../app/research-app.tsx',import.meta.url),'utf8');
+  const client=await readResearchAppSource();
   assert.doesNotMatch(client,/Pi 策展代表作|让 Pi 解释位置/);
   assert.match(client,/pi-today-legacy-brief/);
   assert.match(client,/演示样例 · 未执行扫描/);

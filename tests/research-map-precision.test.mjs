@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 import {
   applyStoredResearchRoutePrecisionAudits,
@@ -174,7 +175,7 @@ test("the precision migration is additive and the API gates persistence before q
 
   const [route, app] = await Promise.all([
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
   assert.match(route, /const \[parsed, precisionResponses\] = await Promise\.all/);
   assert.match(route, /Math\.ceil\(compact\.length \/ 6\)/);

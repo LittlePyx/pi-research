@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 import {
   MONITOR_OPERATIONAL_ALERT_BUCKET_MS,
@@ -332,7 +333,7 @@ test("worker persists internal alerts and recovery events without adding a user 
   const [worker, sentinel, app] = await Promise.all([
     readFile(new URL("../worker/index.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/monitor-operational-sentinel.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
   assert.match(worker, /recordMonitorOperationalSentinel/);
   assert.match(worker, /operationalSentinel/);

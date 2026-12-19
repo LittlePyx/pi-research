@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
 import {workbookSample,workbookSources} from './fixtures/research-workbook.mjs';
+import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 const require=createRequire(import.meta.url),settle=()=>new Promise(resolve=>setImmediate(resolve));
 const code=ts.transpileModule(readFileSync(new URL('../app/components/workbook-practice.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const ready=(id='v1')=>({workbook:{id,revision:'source-rev',status:'ready',stale:false,content:workbookSample(),sources:workbookSources,candidates:workbookSources,artifact:{revision:2,value:{observations:{},decision:'Preserved comparison',unresolved:'Preserved gap'}},retryAt:0}});
@@ -68,7 +69,7 @@ test('a late response from a previous space cannot populate the new practice edi
  current.resolve(ready('v2'));await settle();h.render();h.input('New-space result');old.resolve(ready('v1'));await settle();h.render();assert.match(h.text(),/New-space result/);
 });
 test('comparison practice and the reading trail do not trigger normal learning-path discovery',()=>{
- const ast=ts.createSourceFile('app.tsx',readFileSync(new URL('../app/research-app.tsx',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true);const expressions=[];
+ const ast=ts.createSourceFile('app.tsx',readResearchAppSourceSync(),ts.ScriptTarget.Latest,true);const expressions=[];
  function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='needsLearningPath')expressions.push(node.initializer.getText(ast));ts.forEachChild(node,visit)}visit(ast);assert.equal(expressions.length,2);
  for(const expression of expressions){const needs=new Function('view','comparisonPractice','researchMapMode','paperNetworkMode','return '+expression);assert.equal(needs('learn',{},'directions','similarity'),false);assert.equal(needs('learn',null,'directions','similarity'),true);assert.equal(needs('threads',null,'papers','path'),false);}
 });

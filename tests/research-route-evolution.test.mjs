@@ -10,10 +10,10 @@ import {
   sanitizeResearchRouteEvolution,
 } from "../lib/research-route-evolution.ts";
 import { researchRouteRevisionBootstrapSql } from "../db/schema.ts";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 const migrationUrl = new URL("../drizzle/0051_tricky_wither.sql", import.meta.url);
 const apiUrl = new URL("../app/api/research-map/route.ts", import.meta.url);
-const uiUrl = new URL("../app/research-app.tsx", import.meta.url);
 const cssUrl = new URL("../app/globals.css", import.meta.url);
 
 function basis() {
@@ -189,7 +189,7 @@ test("runtime bootstrap and the route revision migration are safe in either orde
 
 test("the route workbench keeps proposals provisional and labels inference separately", async () => {
   const [api, ui, css, component] = await Promise.all([
-    readFile(apiUrl, "utf8"), readFile(uiUrl, "utf8"), readFile(cssUrl, "utf8"),
+    readFile(apiUrl, "utf8"), readResearchAppSource(), readFile(cssUrl, "utf8"),
     readFile(new URL("../app/components/route-evolution-workbench.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(api, /insight\.ever_recommended = 1/);

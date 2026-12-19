@@ -122,7 +122,9 @@ test("learning, demo, share, and modal copy keep product facts ahead of interfac
     readFile(new URL("../app/demo/demo-workspace.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/share/[token]/page.tsx", import.meta.url), "utf8"),
   ]);
-  const learning = app.slice(app.indexOf('{(view === "learn"'), app.indexOf('{(view === "library"'));
+  const learningStart = app.indexOf('{(view === "learn"');
+  const learningEnd = app.indexOf("</main>", learningStart);
+  const learning = app.slice(learningStart, learningEnd);
 
   assert.match(app, /learnTitle: "学习路径"/);
   assert.match(learning, /<LearningPathHeader path=\{activeLearningState.path\}/);

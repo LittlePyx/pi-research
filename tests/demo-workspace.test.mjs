@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 const demoPageUrl = new URL("../app/demo/demo-workspace.tsx", import.meta.url);
 const demoDataUrl = new URL("../lib/demo-research.ts", import.meta.url);
-const appUrl = new URL("../app/research-app.tsx", import.meta.url);
 
 test("the public demo opens a populated read-only research journey", async () => {
   const [page, data, app] = await Promise.all([
     readFile(demoPageUrl, "utf8"),
     readFile(demoDataUrl, "utf8"),
-    readFile(appUrl, "utf8"),
+    readResearchAppSource(),
   ]);
 
   assert.match(page, /import ResearchApp from "..\/research-app"/);

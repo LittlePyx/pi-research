@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
-const appPath = new URL("../app/research-app.tsx", import.meta.url);
 const workbenchPath = new URL("../app/components/citation-flow-workbench.tsx", import.meta.url);
 const routePath = new URL("../app/api/research-map/route.ts", import.meta.url);
 const stylesPath = new URL("../app/components/route-citation-explorer.css", import.meta.url);
 
 test("citation API and workbench share one fail-closed verification contract", async () => {
-  const [app, route, workbench] = await Promise.all([readFile(appPath, "utf8"), readFile(routePath, "utf8"), readFile(workbenchPath, "utf8")]);
+  const [app, route, workbench] = await Promise.all([readResearchAppSource(), readFile(routePath, "utf8"), readFile(workbenchPath, "utf8")]);
 
   assert.match(route, /cachedEdges\.filter\(\(edge\) => edge\.kind === "similarity" \|\| isDatabaseVerifiedCitationEdge\(edge\)\)/);
   assert.match(route, /edge\.kind !== "citation" \|\| isDatabaseVerifiedCitationEdge\(edge\)/);
@@ -18,7 +18,7 @@ test("citation API and workbench share one fail-closed verification contract", a
 });
 
 test("citation flow keeps direction and provider provenance and reads external links in place", async () => {
-  const [app, workbench] = await Promise.all([readFile(appPath, "utf8"), readFile(workbenchPath, "utf8")]);
+  const [app, workbench] = await Promise.all([readResearchAppSource(), readFile(workbenchPath, "utf8")]);
   assert.match(workbench, /kind:outward\?'reference':'citation'/);
   assert.match(workbench, /citationEvidenceProviderLabel\(edge\.evidenceSource\)/);
   assert.match(workbench, /routePaperId:paper\.id/);

@@ -47,7 +47,7 @@ test("the route list keeps its next action and only offers maintenance when need
   assert.match(client, /下一步研究/);
   assert.match(client, /onClick=\{onAction\}/);
   assert.match(client, /const monitorReadyLabel = demo \?[\s\S]*? : monitorScanCompletionLabel\(monitor, locale\);/);
-  assert.equal(client.match(/monitorReadyLabel/g)?.length, 2);
+  assert.match(client, /monitor\?\.status === "ready" \? monitorReadyLabel : t\.neverScanned/);
   const routeList = client.slice(client.indexOf("<ResearchLeads tracks="),client.indexOf("routeBrowseTrack && <section"));
   assert.doesNotMatch(routeList, /更新记录|RouteUpdateRecords|评估队列/);
   assert.match(routeList, /secondaryAction=\{routeStructureAction\}/);

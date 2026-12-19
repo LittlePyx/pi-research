@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 test("discovery branches persist cursors, yield, and cooldown state", async () => {
   const [monitor, schema] = await Promise.all([
@@ -42,7 +43,7 @@ test("reading notes are deduplicated before LLM memory synthesis", async () => {
 
 test("research memory stays visible while operational quality telemetry stays internal", async () => {
   const [client, styles] = await Promise.all([
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
   assert.match(client, /const SHOW_INTERNAL_QUALITY_UI = false/);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 test("recommendation audit evidence is durable, indexed, and private to each research space", async () => {
   const [schema, repository, migration] = await Promise.all([
@@ -29,7 +30,7 @@ test("each LLM review records provenance, decision, duplicate appearances, and a
 });
 
 test("internal quality telemetry has no researcher-facing navigation entry", async () => {
-  const client = await readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8");
+  const client = await readResearchAppSource();
 
   assert.match(client, /const SHOW_INTERNAL_QUALITY_UI = false/);
   assert.match(client, /SHOW_INTERNAL_QUALITY_UI && monitor\?\.operationsDashboard/);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 import {
   claimResearchTrackIntelligence,
@@ -260,7 +261,7 @@ test("the additive migration backfills saved intelligence and leaves empty route
 test("the API advances one durable job per bounded request and the page never drains the whole queue", async () => {
   const [route, app, feedback, evidence, curation, dismissal] = await Promise.all([
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/api/feedback/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/research-map-evidence.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/research-map-curation.ts", import.meta.url), "utf8"),

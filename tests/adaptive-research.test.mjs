@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 test("daily discovery planning is cached and horizon-specific", async () => {
   const monitor = await readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8");
@@ -31,7 +32,7 @@ test("explicit and inferred preference evidence stay separate", async () => {
 test("new recommendations stay provisional until confirmed evidence updates route changes", async () => {
   const [monitor, client, evidence] = await Promise.all([
     readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../lib/research-map-evidence.ts", import.meta.url), "utf8"),
   ]);
   assert.match(monitor, /upsertPendingResearchMapEvidence/);

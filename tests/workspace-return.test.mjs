@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {readWorkspaceLocation,workspaceHash} from '../lib/workspace-navigation.ts';
+import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
 
-const source=readFileSync(new URL('../app/research-app.tsx',import.meta.url),'utf8');
+const source=readResearchAppSourceSync();
 const navigation=source.slice(source.indexOf('  const navigate = ('),source.indexOf('  const navigatePrimary ='));
 const code=ts.transpileModule(navigation,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 function harness(hash,overrides={}){

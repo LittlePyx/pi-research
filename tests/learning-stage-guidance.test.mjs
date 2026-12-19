@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 const source = await readFile(new URL('../app/components/learning-stage-guidance.tsx', import.meta.url), 'utf8');
 const mod = { exports: {} };
@@ -40,7 +41,7 @@ test('empty grounded fields create no empty explanation panels', () => {
 });
 
 test('learning stages retain grounded guidance and citation exploration has no stage editor', async () => {
-  const app = await readFile(new URL('../app/research-app.tsx', import.meta.url), 'utf8');
+  const app = await readResearchAppSource();
   const reading = await readFile(new URL('../app/components/citation-flow-workbench.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(reading, /<LearningStageWorkspace/);
   assert.match(reading, /onAgenda/);

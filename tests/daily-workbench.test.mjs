@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 test("LLM review produces evidence-disciplined reading intelligence", async () => {
   const [monitor, schema] = await Promise.all([
@@ -25,7 +26,7 @@ test("daily discovery can follow authors and measure source performance", async 
 test("library keeps reading progress and exports citation-manager formats", async () => {
   const [library, client] = await Promise.all([
     readFile(new URL("../app/api/library/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
   assert.match(library, /paper_reading_progress/);
   assert.match(library, /application\/x-bibtex/);
@@ -39,7 +40,7 @@ test("library keeps reading progress and exports citation-manager formats", asyn
 test("research direction intelligence identifies evidence gaps", async () => {
   const [route, client] = await Promise.all([
     readFile(new URL("../app/api/research-map/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
   assert.match(route, /evidenceGapZh/);
   assert.match(route, /nextSearchQuery/);

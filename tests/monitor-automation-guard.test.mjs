@@ -14,6 +14,7 @@ import {
 } from "../lib/monitor-automation.mjs";
 import { shouldBlockManualMonitorStart } from "../lib/monitor-runtime-control.mjs";
 import { SCHEDULED_MONITOR_SPACE_SQL } from "../lib/monitor-scheduler.mjs";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 const now = Date.parse("2026-08-21T08:00:00.000Z");
 const healthy = {
@@ -126,7 +127,7 @@ test("scheduled monitoring persists heartbeats and advances only a bounded check
     readFile(new URL("../lib/monitor-runtime-control.mjs", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/repository.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
 
   assert.match(worker, /SCHEDULED_ADVANCE_STEPS = 1/);

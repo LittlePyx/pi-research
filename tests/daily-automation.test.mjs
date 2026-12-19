@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { SCHEDULED_MONITOR_SPACE_SQL } from "../lib/monitor-scheduler.mjs";
+import { readResearchAppSource } from "./helpers/source-bundles.mjs";
 
 test("scheduled monitoring uses a durable single-run lock and retry lineage", async () => {
   const [monitor, schema, worker] = await Promise.all([
@@ -31,7 +32,7 @@ test("each completed scan persists an evidence-grounded bilingual daily brief", 
   const [monitor, schema, client] = await Promise.all([
     readFile(new URL("../app/api/monitor/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
   ]);
   assert.match(schema, /monitor_daily_briefs/);
   assert.match(monitor, /generateDailyBrief/);
@@ -57,7 +58,7 @@ test("daily brief generation is budgeted and does not block scan completion on L
 
 test("desktop and narrow layouts share one current-day count contract while stale briefs stay historical", async () => {
   const [client, styles] = await Promise.all([
-    readFile(new URL("../app/research-app.tsx", import.meta.url), "utf8"),
+    readResearchAppSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
   assert.match(client, /const todayNavigationCount = rankedMonitorPapers\.filter\(paper => !isReadReference\(paper\)\)\.length/);

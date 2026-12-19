@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {readWorkspaceLocation,workspaceHash} from '../lib/workspace-navigation.ts';
-const app=readFileSync(new URL('../app/research-app.tsx',import.meta.url),'utf8');
+import { readResearchAppSourceSync } from "./helpers/source-bundles.mjs";
+const app=readResearchAppSourceSync();
 const source=app.slice(app.indexOf('  const compareFromReading='),app.indexOf('  const openWorkbookPaper ='));
 const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 function harness(fetch,extra={}){
