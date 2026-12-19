@@ -4,6 +4,7 @@ import {editorialPaperFigure,figureDoi,verifiedPreprintFigures} from './editoria
 import {publisherPaperFigure} from './paper-publisher-figure';
 import {apsPaperFigures} from './aps-paper-figure';
 import {natureArticleUrl,naturePaperFigures} from './nature-paper-figure';
+import {createFigureExtractorRegistry,type FigureExtractor} from './figure-extractor-registry';
 
 export function paperFigureIdentity(paper:{doi:string|null;url:string;canonicalId?:string}) {
  const canonical=(paper.canonicalId||'').toLowerCase();
@@ -67,43 +68,50 @@ async function openAlexPreprint(db:FigureDatabase,doi:string,signal:AbortSignal)
  return preprints.length===1?{id:preprints[0],confirmed:false}:null;
 }
 
+const builtInFigureExtractors: FigureExtractor[] = [
+ {
+  id:'aps-direct',tier:'direct',priority:10,
+  match:({journalDoi})=>Boolean(journalDoi?.startsWith('10.1103/')),
+  extract:({db,journalDoi,paperUrl,signal})=>apsPaperFigures(journalDoi!,paperUrl,
+   url=>fetchExternalSource(url,{redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(2000)])},
+    {database:db,sourceKey:'aps-figure-'+(url.startsWith('https://link.')?'doi':'article'),maxRetries:0,maxInlineWaitMs:500})),
+ },
+ {
+  id:'nature-published',tier:'published',priority:10,
+  match:({journalDoi})=>Boolean(journalDoi&&natureArticleUrl(journalDoi)),
+  extract:({db,journalDoi,signal})=>naturePaperFigures(journalDoi!,url=>fetchExternalSource(url,
+   {redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])},
+   {database:db,sourceKey:'nature-article-figures',maxRetries:0,maxInlineWaitMs:500})),
+ },
+ {
+  id:'europe-pmc-published',tier:'published',priority:20,
+  match:({journalDoi})=>Boolean(journalDoi),
+  extract:({db,journalDoi,signal})=>publisherPaperFigure(journalDoi!,url=>fetchExternalSource(url,
+   {redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(3500)])},
+   {database:db,sourceKey:url.startsWith('https://pmc-oa-opendata.s3.amazonaws.com/')?'pmc-figure-open-archive':
+    url.includes('fullTextXML')?'europe-pmc-figure-fulltext':'europe-pmc-figure-search',maxRetries:0,maxInlineWaitMs:500})),
+ },
+ {
+  id:'verified-preprint',tier:'preprint',priority:10,
+  match:({journalDoi})=>Boolean(verifiedPreprintFigures(journalDoi)),
+  extract:async({journalDoi})=>verifiedPreprintFigures(journalDoi)??unavailableFigure,
+ },
+ {
+  id:'arxiv-preprint',tier:'preprint',priority:20,
+  match:({knownPreprint,journalDoi})=>Boolean(knownPreprint||journalDoi),
+  extract:async({db,journalDoi,knownPreprint,title,authors,signal})=>{
+   const related=knownPreprint||(journalDoi?await relatedPreprint(db,journalDoi,title,authors,signal):null);
+   return related?findPreprint(db,related.id,title,signal,related.confirmed,authors):unavailableFigure;
+  },
+ },
+];
+
+export const defaultFigureExtractorRegistry=createFigureExtractorRegistry(builtInFigureExtractors,lookupFailure);
+
 async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:FigurePreprint|null,title:string,authors:string,paperUrl:string,open:boolean):Promise<PaperFigureResult> {
  const signal=AbortSignal.timeout(8500);
  const journalDoi=doi&&!doi.startsWith('10.48550/arxiv.')?doi:null;
- const directAps=journalDoi?.startsWith('10.1103/')?await apsPaperFigures(journalDoi,paperUrl,
-  url=>fetchExternalSource(url,{redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(2000)])},
-   {database:db,sourceKey:'aps-figure-'+(url.startsWith('https://link.')?'doi':'article'),maxRetries:0,maxInlineWaitMs:500})).catch(lookupFailure):unavailableFigure;
- if(directAps.figure&&!open)return directAps;
- const openPublisher=(async()=>{
-  if(!journalDoi)return unavailableFigure;
-  let natureRetry=0;
-  if(natureArticleUrl(journalDoi)){
-   const nature=await naturePaperFigures(journalDoi,url=>fetchExternalSource(url,
-    {redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])},
-    {database:db,sourceKey:'nature-article-figures',maxRetries:0,maxInlineWaitMs:500})).catch(lookupFailure);
-   if(nature.figure)return nature;
-   natureRetry=nature.retryAfterMs||0;
-  }
-  const publisher=await publisherPaperFigure(journalDoi,url=>fetchExternalSource(url,{redirect:'manual',signal:AbortSignal.any([signal,AbortSignal.timeout(3500)])},
-    {database:db,sourceKey:url.startsWith('https://pmc-oa-opendata.s3.amazonaws.com/')?'pmc-figure-open-archive':
-     url.includes('fullTextXML')?'europe-pmc-figure-fulltext':'europe-pmc-figure-search',maxRetries:0,maxInlineWaitMs:500})).catch(lookupFailure);
-  return natureRetry&&!publisher.figure?{...publisher,retryAfterMs:Math.max(natureRetry,publisher.retryAfterMs||0)}:publisher;
- })();
- const openPreprint=(async()=>{
-  const verified=verifiedPreprintFigures(journalDoi);
-  if(verified)return verified;
-  const related=knownPreprint||(journalDoi?await relatedPreprint(db,journalDoi,title,authors,signal):null);
-  return related?findPreprint(db,related.id,title,signal,related.confirmed,authors):unavailableFigure;
- })().catch(lookupFailure);
- const [published,preprint]=await Promise.all([openPublisher,openPreprint]);
- if(published.figure&&(!open||published.figure.url.startsWith('https://cdn.ncbi.nlm.nih.gov/')))return published;
- if(preprint.figure)return {...preprint,pdf:directAps.pdf||published.pdf||preprint.pdf};
- const pdf=directAps.pdf||published.pdf||preprint.pdf;
- if(pdf)return {status:'source_only',figure:null,sourceNote:'public_pdf',sourceUrl:pdf.url,linkedFigures:directAps.linkedFigures,pdf};
- const retryAfterMs=Math.max(directAps.retryAfterMs||0,published.retryAfterMs||0,preprint.retryAfterMs||0)||undefined;
- const fallback=preprint.status==='source_only'?preprint:directAps.status==='source_only'?directAps:
-  preprint.status==='unavailable'||published.status==='source_only'?published:preprint;
- return {...fallback,retryAfterMs};
+ return defaultFigureExtractorRegistry.resolve({db,journalDoi,knownPreprint,title,authors,paperUrl,open,signal});
 }
 
 async function findPreprint(db:FigureDatabase,id:string,title:string,signal:AbortSignal,confirmed=false,firstAuthor=''):Promise<PaperFigureResult> {
