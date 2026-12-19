@@ -24,6 +24,7 @@ test("MCP server initializes, lists all Pi Research tools, and handles ping", as
       "pi_get_today_brief",
       "pi_get_research_memory",
       "pi_expand_citations",
+      "pi_get_paper_sections",
       "pi_export_library",
       "pi_save_reading_note",
       "pi_record_paper_feedback",
@@ -77,6 +78,14 @@ test("MCP server routes space-scoped library, brief, memory, and citation querie
     params: { name: "pi_expand_citations", arguments: { spaceId: "space-1", paperId: "p-42" } },
   });
   assert.deepEqual(calls[3], { path: "/api/library-graph", params: { spaceId: "space-1", paperId: "p-42" } });
+
+  await dispatch({
+    jsonrpc: "2.0",
+    id: 14,
+    method: "tools/call",
+    params: { name: "pi_get_paper_sections", arguments: { spaceId: "space-1", paperId: "p-42" } },
+  });
+  assert.deepEqual(calls[4], { path: "/api/paper-sections", params: { spaceId: "space-1", paperId: "p-42" } });
 });
 
 test("pi_verify_abstract_evidence runs offline deterministic preflight and returns error for missing args", async () => {

@@ -105,6 +105,25 @@ export const RESEARCH_ACTIONS_REGISTRY: readonly ResearchActionSpec[] = [
     }),
   },
   {
+    name: "pi_get_paper_sections",
+    description:
+      "Fetch live bounded full-text section excerpts (Introduction, Method, Experiments, Limitations) from arXiv HTML for a paper in a Pi Research space without persisting full text.",
+    transport: "http_get",
+    httpPath: "/api/paper-sections",
+    inputSchema: {
+      type: "object",
+      properties: {
+        spaceId: { type: "string", description: "Target Pi Research space ID." },
+        paperId: { type: "string", description: "Monitored paper ID or canonical ID in the space." },
+      },
+      required: ["spaceId", "paperId"],
+    },
+    buildQuery: (args) => ({
+      spaceId: requireNonEmptyString(args, "spaceId"),
+      paperId: requireNonEmptyString(args, "paperId"),
+    }),
+  },
+  {
     name: "pi_export_library",
     description:
       "Export papers and reading notes from a Pi Research space as Obsidian Markdown cards, BibTeX, RIS, or JSON.",
