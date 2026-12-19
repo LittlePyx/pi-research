@@ -1,6 +1,8 @@
 import {test,expect} from '@playwright/test';
 import sample from '../fixtures/library-comparison.json' with {type:'json'};
 
+test.beforeEach(async({request})=>{await request.get('/__acceptance/reset');});
+
 test('library browsing stays compact and comparison controls appear after choosing a route',async({page,isMobile})=>{
  if(isMobile)await page.setViewportSize({width:320,height:780});
  let routeRequests=0;
