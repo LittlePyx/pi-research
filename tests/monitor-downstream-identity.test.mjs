@@ -6,6 +6,7 @@ import * as identity from '../lib/canonical-response.mjs';
 import * as evidence from '../lib/evidence-verification.ts';
 import { ABSTRACT_SCOPE_RULE } from '../lib/abstract-integrity.ts';
 import * as draft from '../lib/recommendation-draft.mjs';
+import { workspaceChatCompletion } from '../lib/workspace-llm.ts';
 
 const source = await readMonitorSource({ stripExports: true });
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
@@ -18,9 +19,12 @@ function load(name, dependencies) {
     assert.ok(node, key);
     return node.getText(ast);
   });
+  const fetchImpl = dependencies?.fetch ?? fetch;
   const deps = { ABSTRACT_SCOPE_RULE, ...identity, ...evidence, ...draft, parseJsonObject: JSON.parse,
     MONITOR_MODEL: 'fixture', VERIFICATION_TIMEOUT_MS: 1000, VERIFICATION_CORRECTION_TIMEOUT_MS: 1000,
-    recordUsage: async () => {}, traceVerificationResponse: () => {}, ...dependencies };
+    recordUsage: async () => {}, traceVerificationResponse: () => {},
+    workspaceChatCompletion: (stage, apiKey, payload, options) => workspaceChatCompletion(stage, apiKey, payload, { ...options, fetchImpl }),
+    ...dependencies };
   const code = ts.transpileModule(nodes.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   return new Function(...Object.keys(deps), `${code}; return ${name};`)(...Object.values(deps));
 }

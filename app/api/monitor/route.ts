@@ -45,7 +45,9 @@ import {
 import { passiveBranchBoost } from "../../../lib/passive-engagement.mjs";
 import { mergeDailyBriefHistory } from "../../../lib/daily-brief-history.mjs";
 import { readPreferenceSignals, upsertPreferenceSignal } from "../../../lib/preference-memory";
-import { normalizedDeepSeekProbeError, resolveDeepSeekCredential, verifyDeepSeekCredential } from "../../../lib/model-credentials";
+import { normalizedDeepSeekProbeError, verifyDeepSeekCredential } from "../../../lib/model-credentials";
+import { runWithRequestModel } from "../../../lib/request-model-context";
+import { workspaceChatCompletion } from "../../../lib/workspace-llm";
 import { fetchExternalSource } from "../../../lib/external-source-throttle";
 import {
   hasCompleteRecommendationDraft,
@@ -1604,13 +1606,10 @@ async function ensureDailyQueryPlan(
     model = "deterministic-fallback";
   } else {
     try {
-      const response = await fetch("https://api.deepseek.com/chat/completions", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: MONITOR_MODEL,
-          messages: [
-            { role: "system", content: "You are Pi Research's daily academic discovery strategist. Return strict JSON and design retrieval queries, not paper recommendations." },
+      const response = await workspaceChatCompletion("screening", apiKey, {
+        model: MONITOR_MODEL,
+        messages: [
+          { role: "system", content: "You are Pi Research's daily academic discovery strategist. Return strict JSON and design retrieval queries, not paper recommendations." },
             { role: "user", content: [
               `Build today's query plan for ${space.name}: ${space.description}.`,
               `Exploration mode: ${preference.explorationMode}. Return exactly ${queryLimit} concise English bibliographic query strings per horizon.`,
@@ -1636,11 +1635,9 @@ async function ensureDailyQueryPlan(
           thinking: { type: "disabled" },
           reasoning_effort: "low",
           response_format: { type: "json_object" },
-          max_tokens: 1800,
-          stream: false,
-        }),
-        signal: AbortSignal.timeout(25_000),
-      });
+        max_tokens: 1800,
+        stream: false,
+      }, { signal: AbortSignal.timeout(25_000) });
       const data = await response.json() as DeepSeekResponse;
       if (!response.ok) throw new Error(data.error?.message || "DeepSeek query planning failed");
       await Promise.all([
@@ -1965,13 +1962,10 @@ async function verifyRecommendationBatch(input: {
   if (auditable.some((review) => (review.verificationReport?.correctionRequested === true) !== correctionMode)) {
     throw new Error("Recommendation verification batch mixed audit and correction phases");
   }
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${input.apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: MONITOR_MODEL,
-      messages: [
-        { role: "system", content: correctionMode
+  const response = await workspaceChatCompletion("verification", input.apiKey, {
+    model: MONITOR_MODEL,
+    messages: [
+      { role: "system", content: correctionMode
           ? "You are Pi Research's conservative recommendation editor. Correct only the supplied draft using the audit findings and numbered evidence units. Return strict JSON without hidden chain-of-thought."
           : "You are Pi Research's fast independent recommendation evidence verifier. Audit only against the supplied metadata and numbered evidence units. Return strict JSON without hidden chain-of-thought." },
         { role: "user", content: [
@@ -2009,11 +2003,9 @@ async function verifyRecommendationBatch(input: {
       thinking: { type: "disabled" },
       reasoning_effort: "low",
       response_format: { type: "json_object" },
-      max_tokens: correctionMode ? Math.min(4200, 1400 + auditable.length * 1500) : Math.min(4200, 1400 + auditable.length * 1000),
-      stream: false,
-    }),
-    signal: AbortSignal.timeout(correctionMode ? VERIFICATION_CORRECTION_TIMEOUT_MS : VERIFICATION_TIMEOUT_MS),
-  });
+    max_tokens: correctionMode ? Math.min(4200, 1400 + auditable.length * 1500) : Math.min(4200, 1400 + auditable.length * 1000),
+    stream: false,
+  }, { signal: AbortSignal.timeout(correctionMode ? VERIFICATION_CORRECTION_TIMEOUT_MS : VERIFICATION_TIMEOUT_MS) });
   const data = await response.json() as DeepSeekResponse;
   if (!response.ok) throw new Error(data.error?.message || "Recommendation evidence verification failed");
   if (!data.choices?.[0]?.message?.content?.trim()) throw new Error("Recommendation evidence verifier returned an empty response");
@@ -2222,25 +2214,20 @@ async function quickScreenBatch(
       // Fast screening persists returned IDs and leaves all others pending.
       // Reuse the existing retry slot with less work after a timeout; rescue
       // still requires its complete group and must not take this partial path.
-      const response = await fetch("https://api.deepseek.com/chat/completions", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: MONITOR_MODEL,
-          messages: [
-            { role: "system", content: deliberate
-              ? "You are Pi Research's careful evidence-disciplined second-pass paper triage editor. Return strict JSON."
-              : "You are Pi Research's fast evidence-disciplined paper triage editor. Return strict JSON." },
-            { role: "user", content: prompt },
-          ],
-          thinking: { type: deliberate && attempt === 0 ? "enabled" : "disabled" },
-          reasoning_effort: deliberate && attempt === 0 ? "medium" : "low",
-          response_format: { type: "json_object" },
-          max_tokens: maxTokens,
-          stream: false,
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const response = await workspaceChatCompletion("screening", apiKey, {
+        model: MONITOR_MODEL,
+        messages: [
+          { role: "system", content: deliberate
+            ? "You are Pi Research's careful evidence-disciplined second-pass paper triage editor. Return strict JSON."
+            : "You are Pi Research's fast evidence-disciplined paper triage editor. Return strict JSON." },
+          { role: "user", content: prompt },
+        ],
+        thinking: { type: deliberate && attempt === 0 ? "enabled" : "disabled" },
+        reasoning_effort: deliberate && attempt === 0 ? "medium" : "low",
+        response_format: { type: "json_object" },
+        max_tokens: maxTokens,
+        stream: false,
+      }, { signal: AbortSignal.timeout(timeoutMs) });
       trace.headers(response.status);
       const data = await response.json() as DeepSeekResponse;
       trace.body(data);
@@ -2695,23 +2682,18 @@ async function reviewCandidates(database: D1Database, space: SpaceRow, userId: s
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) {
       try {
-        const response = await fetch("https://api.deepseek.com/chat/completions", {
-          method: "POST",
-          headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: MONITOR_MODEL,
-            messages: [
-              { role: "system", content: "You are Pi Research's evidence-disciplined paper screening and briefing editor. Produce strict JSON." },
-              { role: "user", content: attempt === 0 ? prompt : compactRetryPrompt },
-            ],
-            thinking: { type: "disabled" },
-            reasoning_effort: "low",
-            response_format: { type: "json_object" },
-            max_tokens: Math.min(attempt === 0 ? 2600 : 1800, 650 + batch.length * (attempt === 0 ? 1750 : 1150)),
-            stream: false,
-          }),
-          signal: AbortSignal.timeout(attempt === 0 ? DEEP_REVIEW_PRIMARY_TIMEOUT_MS : DEEP_REVIEW_RETRY_TIMEOUT_MS),
-        });
+        const response = await workspaceChatCompletion("deep_review", apiKey, {
+          model: MONITOR_MODEL,
+          messages: [
+            { role: "system", content: "You are Pi Research's evidence-disciplined paper screening and briefing editor. Produce strict JSON." },
+            { role: "user", content: attempt === 0 ? prompt : compactRetryPrompt },
+          ],
+          thinking: { type: "disabled" },
+          reasoning_effort: "low",
+          response_format: { type: "json_object" },
+          max_tokens: Math.min(attempt === 0 ? 2600 : 1800, 650 + batch.length * (attempt === 0 ? 1750 : 1150)),
+          stream: false,
+        }, { signal: AbortSignal.timeout(attempt === 0 ? DEEP_REVIEW_PRIMARY_TIMEOUT_MS : DEEP_REVIEW_RETRY_TIMEOUT_MS) });
         const data = await response.json() as DeepSeekResponse;
         if (!response.ok) throw new Error(data.error?.message || "DeepSeek review failed");
         batchInputTokens = data.usage?.prompt_tokens || 0;
@@ -2899,13 +2881,10 @@ async function reconcileRecommendedReviewTracks(
   const candidateById = new Map(candidates.map((candidate) => [candidate.canonicalId, candidate]));
   const validTrackIds = new Set(tracks.results.map((track) => track.id));
   try {
-    const response = await fetch("https://api.deepseek.com/chat/completions", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: MONITOR_MODEL,
-        messages: [
-          { role: "system", content: "You are Pi Research's research-map routing editor. Return strict JSON grounded only in supplied paper and route evidence." },
+    const response = await workspaceChatCompletion("deep_review", apiKey, {
+      model: MONITOR_MODEL,
+      messages: [
+        { role: "system", content: "You are Pi Research's research-map routing editor. Return strict JSON grounded only in supplied paper and route evidence." },
           { role: "user", content: [
             "Return {\"assignments\":[...]} and review every supplied paper.",
             "Each assignment needs canonicalId, trackId, mapRole (foundation|milestone|frontier), rationaleZh, rationaleEn, confidence (0-100).",
@@ -2929,9 +2908,7 @@ async function reconcileRecommendedReviewTracks(
         response_format: { type: "json_object" },
         max_tokens: 3600,
         stream: false,
-      }),
-      signal: AbortSignal.timeout(30_000),
-    });
+      }, { signal: AbortSignal.timeout(30_000) });
     const data = await response.json() as DeepSeekResponse;
     if (!response.ok) throw new Error(data.error?.message || "DeepSeek route reconciliation failed");
     await Promise.all([
@@ -3218,13 +3195,10 @@ async function generateDailyBrief(
         abstract: candidate?.abstractText.slice(0, 12000) || "",
       };
     });
-    const response = await fetch("https://api.deepseek.com/chat/completions", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: MONITOR_MODEL,
-        messages: [
-          { role: "system", content: "You are Pi Research's daily research editor. Return strict JSON, stay evidence-disciplined, and synthesize only the supplied paper analyses. Treat their attached evidence state as authoritative." },
+    const response = await workspaceChatCompletion("deep_review", apiKey, {
+      model: MONITOR_MODEL,
+      messages: [
+        { role: "system", content: "You are Pi Research's daily research editor. Return strict JSON, stay evidence-disciplined, and synthesize only the supplied paper analyses. Treat their attached evidence state as authoritative." },
           { role: "user", content: [
             "Create a concise bilingual daily research brief for a long-term researcher.",
             "Return {headlineZh, headlineEn, overviewZh, overviewEn, signalsZh, signalsEn, readingPlanZh, readingPlanEn, watchlistZh, watchlistEn}.",
@@ -3246,9 +3220,7 @@ async function generateDailyBrief(
         response_format: { type: "json_object" },
         max_tokens: 3600,
         stream: false,
-      }),
-      signal: AbortSignal.timeout(50_000),
-    });
+      }, { signal: AbortSignal.timeout(50_000) });
     const data = await response.json() as DeepSeekResponse;
     if (!response.ok) throw new Error(data.error?.message || "DeepSeek daily brief failed");
     const content = data.choices?.[0]?.message?.content || "";
@@ -3344,13 +3316,10 @@ async function maybeGenerateWeeklyReview(database: D1Database, space: SpaceRow, 
     review = await fallback(!apiKey ? "DeepSeek is not configured" : "Weekly review analysis budget reached");
   } else {
     try {
-      const response = await fetch("https://api.deepseek.com/chat/completions", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: MONITOR_MODEL,
-          messages: [
-            { role: "system", content: "You are Pi Research's weekly research-review editor. Return strict bilingual JSON and infer only from supplied evidence." },
+      const response = await workspaceChatCompletion("deep_review", apiKey, {
+        model: MONITOR_MODEL,
+        messages: [
+          { role: "system", content: "You are Pi Research's weekly research-review editor. Return strict bilingual JSON and infer only from supplied evidence." },
             { role: "user", content: [
               "Return {titleZh,titleEn,overviewZh,overviewEn,gainsZh,gainsEn,gapsZh,gapsEn,nextStepsZh,nextStepsEn}.",
               "Each list must contain 2-5 concrete items. Separate demonstrated gains from unresolved gaps. Next steps must be actionable reading or research moves.",
@@ -3363,10 +3332,8 @@ async function maybeGenerateWeeklyReview(database: D1Database, space: SpaceRow, 
             ].join("\n") },
           ],
           thinking: { type: "enabled" }, reasoning_effort: "high", response_format: { type: "json_object" },
-          max_tokens: 6500, stream: false,
-        }),
-        signal: AbortSignal.timeout(75_000),
-      });
+        max_tokens: 6500, stream: false,
+      }, { signal: AbortSignal.timeout(75_000) });
       const data = await response.json() as DeepSeekResponse;
       if (!response.ok) throw new Error(data.error?.message || "DeepSeek weekly review failed");
       const parsed = parseJsonObject(data.choices?.[0]?.message?.content || "");
@@ -4865,6 +4832,7 @@ async function runIncrementalDeepReview(
 }
 
 async function runLegacyMonitor(request: Request) {
+  return runWithRequestModel(request, async ({ apiKey }) => {
   try {
     const payload = await request.json() as { spaceId?: string; force?: boolean; trigger?: ScanTrigger };
     const spaceId = payload.spaceId?.trim() || "";
@@ -4872,7 +4840,6 @@ async function runLegacyMonitor(request: Request) {
     const context = await ownedSpace(request, spaceId);
     if ("error" in context) return context.error;
     const { database, space, user } = context;
-    const apiKey = resolveDeepSeekCredential(request).apiKey;
     const trigger: ScanTrigger = payload.trigger === "scheduled" || payload.trigger === "manual" || payload.trigger === "visit"
       ? payload.trigger : payload.force ? "manual" : "visit";
     const preference = await ensurePreference(database, space);
@@ -5014,6 +4981,7 @@ async function runLegacyMonitor(request: Request) {
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "Unable to run monitoring" }, { status: 500 });
   }
+  });
 }
 
 async function readMonitorPipelineState(database:D1Database, space:SpaceRow, extra:Record<string,unknown>={}) {
@@ -5037,6 +5005,7 @@ async function readMonitorPipelineState(database:D1Database, space:SpaceRow, ext
 }
 
 export async function POST(request: Request) {
+  return runWithRequestModel(request, async ({ apiKey }) => {
   const readRunState = new URL(request.url).searchParams.get("pipeline") === "1" ? readMonitorPipelineState : readState;
   let payload: { spaceId?: string; force?: boolean; reviewPending?: boolean; dailyVisit?: boolean; trigger?: ScanTrigger; action?: "start" | "advance" | "enhance" | "legacy"; jobId?: string; idempotencyKey?: string; leaseToken?: string; leaseGeneration?: number };
   try {
@@ -5050,7 +5019,6 @@ export async function POST(request: Request) {
   const context = await ownedSpace(request, spaceId);
   if ("error" in context) return context.error;
   const { database, space, user } = context;
-  const apiKey = resolveDeepSeekCredential(request).apiKey;
   const action = payload.action || "start";
   const trigger: ScanTrigger = payload.trigger === "scheduled" || payload.trigger === "manual" || payload.trigger === "visit"
     ? payload.trigger : payload.force ? "manual" : "visit";
@@ -6990,6 +6958,7 @@ export async function POST(request: Request) {
       ).bind(advanceLockJobId, advanceLockToken).run().catch(() => undefined);
     }
   }
+  });
 }
 
 // Single-paper evidence refresh reuses the production audit/correction gate.

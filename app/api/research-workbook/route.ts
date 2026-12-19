@@ -1,7 +1,7 @@
 import {bindResultLinks} from '../../../lib/workbook-result-links';
 import { focusedWorkbookQuestion, storedWorkbookQuestion, workbookFocus, graphSelection } from "../../../lib/graph-task";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
-import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
+import { runWithRequestModel } from "../../../lib/request-model-context";
 import { requestWorkbookModel } from "../../../lib/workbook-model";
 import { WorkbookModelError, workbookFailure, workbookRetryDelay, workbookValidationCode, workbookRecoveryHint, workbookResponseDetail } from "../../../lib/workbook-recovery";
 import { WORKBOOK_POLICY, WORKBOOK_REVIEW_BATCH_SIZE, rankWorkbookSources, validateWorkbook, validateWorkbookArtifact, validateWorkbookReview, validateWorkbookReviewPart, workbookReviewFields, workbookReviewIssues, workbookRevision, type WorkbookSource, type WorkbookState } from "../../../lib/research-workbook";
@@ -206,6 +206,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  return runWithRequestModel(request, async ({ apiKey }) => {
   let active: { ctx: Context; id: string; token: string; stage: 'draft' | 'review'; started: number } | null = null;
   try {
     const body = await request.json() as Record<string, unknown>;
@@ -239,7 +240,7 @@ export async function POST(request: Request) {
       if (!saved.meta.changes) return Response.json({ error: "A newer artifact exists; reload before saving" }, { status: 409 });
       return projection(baseContext, row);
     }
-    const credential = resolveDeepSeekCredential(request);
+    const credential = { apiKey };
     if (!credential.apiKey) return Response.json({ error: "Connect the model to prepare this comparison", modelRequired: true }, { status: 428 });
     const candidates = await sources(ctx,[],Array.isArray(body.paperIds)?body.paperIds.filter((id):id is string=>typeof id==='string').slice(0,3):parse(row?.source_ids_json||'[]')||[]);
     if (action === "prepare") {
@@ -346,4 +347,5 @@ export async function POST(request: Request) {
     }
     return Response.json({ error: "Unable to update comparison workbook" }, { status: 422 });
   }
+  });
 }

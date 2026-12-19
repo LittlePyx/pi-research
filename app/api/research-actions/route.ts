@@ -1,6 +1,7 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { routeVerifiedAbstractClaims } from "../../../lib/verified-abstract-claims";
-import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
+import { runWithRequestModel } from "../../../lib/request-model-context";
+import { workspaceChatCompletion } from "../../../lib/workspace-llm";
 import {
   evidenceVerificationReport,
   sanitizeEvidenceVerificationDraft,
@@ -107,46 +108,36 @@ async function recordUsage(database: D1Database, scope: string, date: string, in
 }
 
 async function callDeepSeek(apiKey: string, prompt: string) {
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: MODEL,
-      messages: [
-        { role: "system", content: "You are Pi Research's evidence-disciplined research action executor. Produce a useful research deliverable, not generic advice. Return strict JSON only." },
-        { role: "user", content: prompt },
-      ],
-      thinking: { type: "enabled" },
-      reasoning_effort: "high",
-      response_format: { type: "json_object" },
-      max_tokens: 4800,
-      stream: false,
-    }),
-    signal: AbortSignal.timeout(55_000),
-  });
+  const response = await workspaceChatCompletion("deep_review", apiKey, {
+    model: MODEL,
+    messages: [
+      { role: "system", content: "You are Pi Research's evidence-disciplined research action executor. Produce a useful research deliverable, not generic advice. Return strict JSON only." },
+      { role: "user", content: prompt },
+    ],
+    thinking: { type: "enabled" },
+    reasoning_effort: "high",
+    response_format: { type: "json_object" },
+    max_tokens: 4800,
+    stream: false,
+  }, { signal: AbortSignal.timeout(55_000) });
   const data = await response.json() as DeepSeekResponse;
   if (!response.ok) throw new Error(data.error?.message || "Pi research action failed");
   return { parsed: parseObject(data.choices?.[0]?.message?.content || ""), usage: data.usage };
 }
 
 async function callEvidenceVerifier(apiKey: string, prompt: string) {
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: MODEL,
-      messages: [
-        { role: "system", content: "You are Pi Research's independent evidence verifier. Audit every substantive statement against the supplied evidence. Do not reward plausible wording, do not rubber-stamp the drafting model, and return strict JSON only." },
-        { role: "user", content: prompt },
-      ],
-      thinking: { type: "enabled" },
-      reasoning_effort: "high",
-      response_format: { type: "json_object" },
-      max_tokens: 4200,
-      stream: false,
-    }),
-    signal: AbortSignal.timeout(55_000),
-  });
+  const response = await workspaceChatCompletion("verification", apiKey, {
+    model: MODEL,
+    messages: [
+      { role: "system", content: "You are Pi Research's independent evidence verifier. Audit every substantive statement against the supplied evidence. Do not reward plausible wording, do not rubber-stamp the drafting model, and return strict JSON only." },
+      { role: "user", content: prompt },
+    ],
+    thinking: { type: "enabled" },
+    reasoning_effort: "high",
+    response_format: { type: "json_object" },
+    max_tokens: 4200,
+    stream: false,
+  }, { signal: AbortSignal.timeout(55_000) });
   const data = await response.json() as DeepSeekResponse;
   if (!response.ok) throw new Error(data.error?.message || "Pi evidence verification failed");
   return { parsed: parseObject(data.choices?.[0]?.message?.content || ""), usage: data.usage };
@@ -356,6 +347,7 @@ async function enqueueReading(database: D1Database, action: ActionContextRow, pa
 }
 
 export async function POST(request: Request) {
+  return runWithRequestModel(request, async ({ apiKey }) => {
   let runId = "";
   let database: D1Database | null = null;
   try {
@@ -368,7 +360,7 @@ export async function POST(request: Request) {
     if ("error" in context) return context.error;
     database = context.database;
     if (context.action.status !== "accepted") return Response.json({ error: "Accept this research action before Pi executes it" }, { status: 422 });
-    const credential = resolveDeepSeekCredential(request);
+    const credential = { apiKey };
     if (!credential.apiKey) return Response.json({ modelRequired: true, error: "DeepSeek is required" }, { status: 428 });
     const recentRunning = await database.prepare(
       "SELECT id, started_at FROM research_action_runs WHERE action_id = ? AND status IN ('queued','running') ORDER BY started_at DESC LIMIT 1",
@@ -487,4 +479,5 @@ export async function POST(request: Request) {
     ).bind(message.slice(0, 500), runId).run().catch(() => undefined);
     return Response.json({ error: message }, { status: message.includes("budget") ? 429 : 502 });
   }
+  });
 }

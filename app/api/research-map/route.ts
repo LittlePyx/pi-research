@@ -8,7 +8,8 @@ import { developmentUnboundedEnabled } from "../../../lib/development-policy.mjs
 import { researchGapQuestion, researchGapSubject, RESEARCH_GAP_SCOPE_PROMPT } from "../../../lib/research-gap-scope.mjs";
 import { buildArxivSearchQuery, parseArxivAtom } from "../../../lib/discovery/arxiv";
 import { crossrefPublicationDate } from "../../../lib/discovery/crossref";
-import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
+import { runWithRequestModel } from "../../../lib/request-model-context";
+import { workspaceChatCompletion } from "../../../lib/workspace-llm";
 import { fetchExternalSource } from "../../../lib/external-source-throttle";
 import { enqueueMonitorCandidates, likelySameResearchWork, RESEARCH_ROUTE_DISCOVERY_EFFECT_SQL, RESEARCH_ROUTE_PORTFOLIO_COUNTS_SQL, RESEARCH_ROUTE_REVIEW_QUEUE_COUNTS_SQL } from "../../../lib/monitor-candidate-queue";
 import { readPreferenceSignals } from "../../../lib/preference-memory";
@@ -733,18 +734,15 @@ async function callDeepSeek<T>(database: D1Database, workspaceId: string, system
     usageCount(database, workspaceScope, date),
   ]);
   if (globalCount >= GLOBAL_DAILY_LIMIT || workspaceCount >= WORKSPACE_DAILY_LIMIT) throw new Error("Research-map analysis budget reached for today");
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
-    method: "POST",
-    headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: MODEL,
-      messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
-      thinking: { type: options.thinking || "enabled" },
-      reasoning_effort: options.reasoningEffort || "high",
-      response_format: { type: "json_object" },
-      max_tokens: maxTokens,
-      stream: false,
-    }),
+  const response = await workspaceChatCompletion("deep_review", apiKey, {
+    model: MODEL,
+    messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+    thinking: { type: options.thinking || "enabled" },
+    reasoning_effort: options.reasoningEffort || "high",
+    response_format: { type: "json_object" },
+    max_tokens: maxTokens,
+    stream: false,
+  }, {
     signal: AbortSignal.timeout(Math.max(8_000, Math.min(55_000, options.timeoutMs || 52_000))),
   });
   const data = await response.json() as DeepSeekResponse;
@@ -2601,7 +2599,7 @@ export async function POST(request: Request) {
     }
 
     const workspaceId = user.userId.replace(/^anonymous:/, "");
-    const apiKey = resolveDeepSeekCredential(request).apiKey;
+    return await runWithRequestModel(request, async ({ apiKey }) => {
     const scheduledRetry = request.headers.get("x-pi-scheduled-route-retry") === "1";
     const memory = await importedMemory(database, space.id);
 
@@ -3040,6 +3038,7 @@ export async function POST(request: Request) {
       automaticGapExpanded: automaticGapExpanding,
       gapQuery: targetedExpanding ? targetedQuery : undefined,
     }));
+    });
   } catch (error) {
     if (error instanceof ResearchTrackPaperCurationError) {
       return Response.json({ error: error.message, code: error.code }, { status: error.code === "not_found" ? 404 : 409 });

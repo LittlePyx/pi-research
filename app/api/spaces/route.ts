@@ -1,5 +1,5 @@
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
-import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
+import { resolveModelProfile } from "../../../lib/model-credentials";
 import {spaceDeletionAvailable} from '../../../lib/space-deletion';
 import { quantumScope } from '../../../lib/quantum-experiment-preview.mjs';
 import { seedQuantumWorkspace } from '../../../lib/quantum-workspace';
@@ -41,16 +41,20 @@ export async function GET(request: Request) {
       .bind(user.userId)
       .all<SpaceRow>();
 
-    const credential = resolveDeepSeekCredential(request);
-    const modelConfigured = Boolean(credential.apiKey);
+    const credential = resolveModelProfile(request);
+    const modelConfigured = credential.source !== null;
+    const activeModel = credential.provider === "deepseek" && !credential.baseUrl && credential.model === "deepseek-flash"
+      ? (modelConfigured ? "deepseek-flash" : null)
+      : (modelConfigured ? credential.model : null);
     return Response.json({
       spaces: result.results.filter(row=>!row.deleted_at).map(toSpace),
       deletedSpaces:result.results.filter(row=>row.deleted_at).map(toSpace),deletionAvailable,
       user: {displayName:user.displayName},
       modelConfigured,
       modelConnectionState: modelConfigured ? "checking" : "unconfigured",
-      provider: modelConfigured ? "deepseek" : null,
-      model: modelConfigured ? "deepseek-flash" : null,
+      provider: modelConfigured ? credential.provider : null,
+      model: activeModel,
+      independentVerification: modelConfigured ? credential.independentVerification : false,
       modelCredentialSource: credential.source,
     },{headers:{'Cache-Control':'private, no-store'}});
   } catch (error) {

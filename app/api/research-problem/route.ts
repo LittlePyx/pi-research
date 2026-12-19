@@ -1,7 +1,8 @@
 import { sourceClaims } from "../../../lib/route-research-evidence";
 import { researchSynthesisInputRevision } from "../../../lib/research-synthesis";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
-import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
+import { resolveRequestModelToken, runWithRequestModel } from "../../../lib/request-model-context";
+import { workspaceChatCompletion } from "../../../lib/workspace-llm";
 import { enqueueResearchGapDiscovery } from "../../../lib/research-gap-discovery";
 import {
   cleanResearchProblemText,
@@ -234,17 +235,12 @@ async function assertBudget(database: D1Database, userId: string) {
 }
 
 async function callDeepSeek(apiKey: string, system: string, prompt: string, maxTokens: number) {
-  const response = await fetch("https://api.deepseek.com/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: MODEL,
-      messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
-      thinking: { type: "enabled" }, reasoning_effort: "high", response_format: { type: "json_object" },
-      max_tokens: maxTokens, stream: false,
-    }),
-    signal: AbortSignal.timeout(55_000),
-  });
+  const response = await workspaceChatCompletion("deep_review", apiKey, {
+    model: MODEL,
+    messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+    thinking: { type: "enabled" }, reasoning_effort: "high", response_format: { type: "json_object" },
+    max_tokens: maxTokens, stream: false,
+  }, { signal: AbortSignal.timeout(55_000) });
   const data = await response.json() as DeepSeekResponse;
   if (!response.ok) throw new Error(data.error?.message || "Pi research-problem analysis failed");
   return { parsed: parseObject(data.choices?.[0]?.message?.content || ""), usage: data.usage };
@@ -262,6 +258,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  return runWithRequestModel(request, async () => {
   try {
     const payload = await request.json() as Record<string, unknown>;
     const spaceId = cleanResearchProblemText(payload.spaceId, 120);
@@ -327,15 +324,15 @@ export async function POST(request: Request) {
     if (action === "assess" && current.assessment && !current.assessment.stale) {
       return Response.json({ problemState: { problem: current.problem, hypotheses: current.hypotheses, assessment: current.assessment, actions: current.actions, evidence: current.evidence }, cached: true });
     }
-    const credential = resolveDeepSeekCredential(request);
-    if (!credential.apiKey) return Response.json({ modelRequired: true, error: "DeepSeek is required" }, { status: 428 });
+    const apiKey = resolveRequestModelToken(request).apiKey;
+    if (!apiKey) return Response.json({ modelRequired: true, error: "DeepSeek is required" }, { status: 428 });
     const budget = await assertBudget(context.database, context.user.userId);
     const statementIds = new Set(current.rawSynthesis.statements.map((item) => item.id));
 
     if (action === "draft") {
       const locale = payload.workingLanguage === "en" ? "en" : "zh";
       const llm = await callDeepSeek(
-        credential.apiKey,
+        apiKey,
         "You are Pi Research's evidence-disciplined research-question editor. Turn a broad research direction into one user-reviewable working problem. Never present an AI proposal as a confirmed user belief. Return strict JSON only.",
         [
           `Working language: ${locale === "zh" ? "Chinese" : "English"}. All user-editable fields and hypotheses must use that language.`,
@@ -379,7 +376,7 @@ export async function POST(request: Request) {
     } else {
       const hypothesisIds = new Set(current.hypotheses.filter((item) => item.status === "confirmed").map((item) => item.id));
       const llm = await callDeepSeek(
-        credential.apiKey,
+        apiKey,
         "You are Pi Research's evidence-disciplined research-progress editor. Assess how new cross-paper evidence affects a user-confirmed problem without silently rewriting the problem or hypotheses. Return strict JSON only.",
         [
           `User-confirmed problem: ${JSON.stringify(current.problem)}`,
@@ -430,6 +427,7 @@ export async function POST(request: Request) {
     const message = error instanceof Error ? error.message : "Unable to update this research problem";
     return Response.json({ error: message }, { status: message.includes("budget") ? 429 : 502 });
   }
+  });
 }
 
 export async function PATCH(request: Request) {

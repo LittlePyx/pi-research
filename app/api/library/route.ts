@@ -1,6 +1,7 @@
 import {libraryExportRows} from '../monitor/route';
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
-import { resolveDeepSeekCredential } from "../../../lib/model-credentials";
+import { resolveRequestModelToken, runWithRequestModel } from "../../../lib/request-model-context";
+import { workspaceChatCompletion } from "../../../lib/workspace-llm";
 import { preferenceSignalStatement } from "../../../lib/preference-memory";
 import { readPaperFigureAuditPage } from "../../../lib/paper-figure-audit";
 import { reconcileResearchMapEvidenceStatements } from "../../../lib/research-map-evidence";
@@ -123,30 +124,26 @@ async function analyzeReadingNote(database: D1Database, space: { id: string; nam
   ).bind(space.id).all<{ id: string; title_zh: string; title_en: string; summary_en: string }>();
   const allowedTrackIds = new Set(tracks.results.map((track) => track.id));
   try {
-    const response = await fetch("https://api.deepseek.com/chat/completions", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: READING_MEMORY_MODEL,
-        messages: [
-          { role: "system", content: "You are Pi Research's research-memory editor. Convert a researcher's own reading note into durable, evidence-disciplined bilingual memory. Return strict JSON only. Never add a claim that is not supported by the note or supplied paper context." },
-          { role: "user", content: [
-            "Return {takeawayZh,takeawayEn,methodsZh,methodsEn,questionsZh,questionsEn,connectionsZh,connectionsEn,topicsZh,topicsEn,trackId}.",
-            "Takeaway must capture what the researcher can reuse, not re-summarize the abstract. Methods are reusable techniques. Questions are unresolved questions explicitly suggested by the note. Connections link the paper to the user's ongoing work. Topics are concise retrieval concepts for future recommendations.",
-            "Use 2-6 items per array and align Chinese/English arrays semantically. Use an exact supplied trackId only when directly supported; otherwise use an empty string.",
-            `Research space: ${space.name}`,
-            `Reading status: ${readingStatus}`,
-            `Paper context: ${JSON.stringify(paper)}`,
-            `Researcher note: ${note}`,
-            `Available research tracks: ${JSON.stringify(tracks.results)}`,
-          ].join("\n") },
-        ],
-        thinking: { type: "enabled" },
-        reasoning_effort: "high",
-        max_tokens: 1800,
-        stream: false,
-        user_id: "reading-memory-" + space.id,
-      }),
+    const response = await workspaceChatCompletion("deep_review", apiKey, {
+      model: READING_MEMORY_MODEL,
+      messages: [
+        { role: "system", content: "You are Pi Research's research-memory editor. Convert a researcher's own reading note into durable, evidence-disciplined bilingual memory. Return strict JSON only. Never add a claim that is not supported by the note or supplied paper context." },
+        { role: "user", content: [
+          "Return {takeawayZh,takeawayEn,methodsZh,methodsEn,questionsZh,questionsEn,connectionsZh,connectionsEn,topicsZh,topicsEn,trackId}.",
+          "Takeaway must capture what the researcher can reuse, not re-summarize the abstract. Methods are reusable techniques. Questions are unresolved questions explicitly suggested by the note. Connections link the paper to the user's ongoing work. Topics are concise retrieval concepts for future recommendations.",
+          "Use 2-6 items per array and align Chinese/English arrays semantically. Use an exact supplied trackId only when directly supported; otherwise use an empty string.",
+          `Research space: ${space.name}`,
+          `Reading status: ${readingStatus}`,
+          `Paper context: ${JSON.stringify(paper)}`,
+          `Researcher note: ${note}`,
+          `Available research tracks: ${JSON.stringify(tracks.results)}`,
+        ].join("\n") },
+      ],
+      thinking: { type: "enabled" },
+      reasoning_effort: "high",
+      max_tokens: 1800,
+      stream: false,
+      user_id: "reading-memory-" + space.id,
     });
     const data = await response.json() as { choices?: Array<{ message?: { content?: string | null } }>; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } };
     if (!response.ok) throw new Error(data.error?.message || "DeepSeek reading-memory analysis failed");
@@ -277,43 +274,45 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const payload = await request.json().catch(() => null) as { spaceId?: string; paperId?: string; status?: string; note?: string; analyze?: boolean } | null;
-  const spaceId = payload?.spaceId?.trim() || "";
-  const paperId = payload?.paperId?.trim() || "";
-  const status = payload?.status?.trim() || "";
-  const note = (payload?.note || "").trim().slice(0, 3000);
-  if (!spaceId || !paperId || !READING_STATUSES.has(status)) return Response.json({ error: "Invalid reading progress payload" }, { status: 400 });
-  const context = await ownedSpace(request, spaceId);
-  if (!context) return Response.json({ error: "Research space not found" }, { status: 404 });
-  const paper = await context.database.prepare(
-    `SELECT p.id, p.title, p.authors, p.venue, COALESCE(i.summary_zh, '') AS summary_zh,
-     COALESCE(i.summary_en, '') AS summary_en, COALESCE(i.problem_zh, '') AS problem_zh,
-     COALESCE(i.problem_en, '') AS problem_en, COALESCE(i.method_zh, '') AS method_zh,
-     COALESCE(i.method_en, '') AS method_en, COALESCE(i.contribution_zh, '') AS contribution_zh,
-     COALESCE(i.contribution_en, '') AS contribution_en, COALESCE(i.limitations_zh, '') AS limitations_zh,
-     COALESCE(i.limitations_en, '') AS limitations_en
-     FROM monitored_papers p LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
-     WHERE p.id = ? AND p.space_id = ? LIMIT 1`,
-  ).bind(paperId, spaceId).first<ReadingPaper>();
-  if (!paper) return Response.json({ error: "Paper not found" }, { status: 404 });
-  const now = new Date().toISOString();
-  const readingProgressStatement = context.database.prepare(
-    `INSERT INTO paper_reading_progress (id, space_id, paper_id, status, note, started_at, completed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(space_id, paper_id) DO UPDATE SET status = excluded.status, note = excluded.note,
-     started_at = CASE WHEN excluded.status = 'reading' THEN COALESCE(paper_reading_progress.started_at, excluded.started_at) ELSE paper_reading_progress.started_at END,
-     completed_at = CASE WHEN excluded.status IN ('read','mastered','cited') THEN CASE WHEN excluded.status = paper_reading_progress.status THEN COALESCE(paper_reading_progress.completed_at, excluded.completed_at) ELSE excluded.completed_at END ELSE NULL END,
-     updated_at = CURRENT_TIMESTAMP`,
-  ).bind(crypto.randomUUID(), spaceId, paperId, status, note, status === "reading" ? now : null,
-    ["read", "mastered", "cited"].includes(status) ? now : null);
-  await context.database.batch([
-    readingProgressStatement,
-    ...invalidateReadingNoteStatements(context.database, spaceId, paperId, await contentHash(note)),
-    ...reconcileResearchMapEvidenceStatements(context.database, spaceId, paperId),
-  ]);
-  const memoryAnalysis = payload?.analyze
-    ? note.length >= 40 ? await analyzeReadingNote(context.database, context.space, context.user.userId, paper, note, status, resolveDeepSeekCredential(request).apiKey)
-      : { status: "needs_more_context", cached: false }
-    : null;
-  return Response.json({ ok: true, status, note, memoryAnalysis });
+  return runWithRequestModel(request, async () => {
+    const payload = await request.json().catch(() => null) as { spaceId?: string; paperId?: string; status?: string; note?: string; analyze?: boolean } | null;
+    const spaceId = payload?.spaceId?.trim() || "";
+    const paperId = payload?.paperId?.trim() || "";
+    const status = payload?.status?.trim() || "";
+    const note = (payload?.note || "").trim().slice(0, 3000);
+    if (!spaceId || !paperId || !READING_STATUSES.has(status)) return Response.json({ error: "Invalid reading progress payload" }, { status: 400 });
+    const context = await ownedSpace(request, spaceId);
+    if (!context) return Response.json({ error: "Research space not found" }, { status: 404 });
+    const paper = await context.database.prepare(
+      `SELECT p.id, p.title, p.authors, p.venue, COALESCE(i.summary_zh, '') AS summary_zh,
+       COALESCE(i.summary_en, '') AS summary_en, COALESCE(i.problem_zh, '') AS problem_zh,
+       COALESCE(i.problem_en, '') AS problem_en, COALESCE(i.method_zh, '') AS method_zh,
+       COALESCE(i.method_en, '') AS method_en, COALESCE(i.contribution_zh, '') AS contribution_zh,
+       COALESCE(i.contribution_en, '') AS contribution_en, COALESCE(i.limitations_zh, '') AS limitations_zh,
+       COALESCE(i.limitations_en, '') AS limitations_en
+       FROM monitored_papers p LEFT JOIN paper_insights i ON i.paper_id = p.id AND i.space_id = p.space_id
+       WHERE p.id = ? AND p.space_id = ? LIMIT 1`,
+    ).bind(paperId, spaceId).first<ReadingPaper>();
+    if (!paper) return Response.json({ error: "Paper not found" }, { status: 404 });
+    const now = new Date().toISOString();
+    const readingProgressStatement = context.database.prepare(
+      `INSERT INTO paper_reading_progress (id, space_id, paper_id, status, note, started_at, completed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(space_id, paper_id) DO UPDATE SET status = excluded.status, note = excluded.note,
+       started_at = CASE WHEN excluded.status = 'reading' THEN COALESCE(paper_reading_progress.started_at, excluded.started_at) ELSE paper_reading_progress.started_at END,
+       completed_at = CASE WHEN excluded.status IN ('read','mastered','cited') THEN CASE WHEN excluded.status = paper_reading_progress.status THEN COALESCE(paper_reading_progress.completed_at, excluded.completed_at) ELSE excluded.completed_at END ELSE NULL END,
+       updated_at = CURRENT_TIMESTAMP`,
+    ).bind(crypto.randomUUID(), spaceId, paperId, status, note, status === "reading" ? now : null,
+      ["read", "mastered", "cited"].includes(status) ? now : null);
+    await context.database.batch([
+      readingProgressStatement,
+      ...invalidateReadingNoteStatements(context.database, spaceId, paperId, await contentHash(note)),
+      ...reconcileResearchMapEvidenceStatements(context.database, spaceId, paperId),
+    ]);
+    const memoryAnalysis = payload?.analyze
+      ? note.length >= 40 ? await analyzeReadingNote(context.database, context.space, context.user.userId, paper, note, status, resolveRequestModelToken(request).apiKey)
+        : { status: "needs_more_context", cached: false }
+      : null;
+    return Response.json({ ok: true, status, note, memoryAnalysis });
+  });
 }

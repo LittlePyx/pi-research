@@ -332,7 +332,7 @@ test("the route workspace reads existing maps without a query-string GET or mode
   assert.match(app, /async function readResearchMapState\(spaceId: string, signal/);
   assert.match(app, /JSON\.stringify\(\{ spaceId, action: "read" \}\)/);
   const readBranch = route.indexOf('if (payload.action === "read")');
-  const credentialResolution = route.indexOf("const apiKey = resolveDeepSeekCredential(request).apiKey", readBranch);
+  const credentialResolution = route.indexOf("runWithRequestModel(request,", readBranch);
   assert.ok(readBranch > 0);
   assert.ok(credentialResolution > readBranch);
 });

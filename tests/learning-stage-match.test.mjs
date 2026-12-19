@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
+import { workspaceChatCompletion } from "../lib/workspace-llm.ts";
 import { LEARNING_STAGE_ORDER } from "../lib/learning-path.ts";
 import { groundedStageEvidence, learningStageAccepts, learningStageSearchQuery } from "../lib/learning-stage-match.ts";
 import { groundedGuidanceReview, learningGuidanceText } from "../lib/learning-guidance.ts";
@@ -60,12 +61,13 @@ test("the real model-output parser keeps unsupported stages empty and does not f
   const wrong = { ...candidate, resource_id: "monitor:wrong", canonical_id: "wrong", title: "On some Sobolev and Pólya-Szegö type inequalities with weights and applications", paper_role: "milestone" };
   const modelStep = (id, quote) => ({ ...milestone, resourceIds: [id], resourceEvidence: { [id]: { role: "primary", quote, reason: "A primary contribution directly proving the stage's named breakthrough." } } });
   let response = { steps: [modelStep(wrong.resource_id, wrong.title)] };
+  const mockFetch = async () => Response.json({ choices: [{ message: { content: JSON.stringify(response) } }] });
   const dependencies = {
     LEARNING_STAGE_ORDER, groundedStageEvidence, learningStageAccepts, learningStageSearchQuery, groundedGuidanceReview, learningGuidanceText,
     safeAutomaticResearchGapQuery: (value) => typeof value === "string" ? value : "", baseLearningQuery: () => "Eldan stochastic localization KLS bounds",
     cleanText: (value, max = 900) => String(value || "").trim().slice(0, max), boundedMinutes: () => 90,
     unboundedDevelopmentRetries: () => true, MODEL: "test-model", GLOBAL_DAILY_LIMIT: 120, WORKSPACE_DAILY_LIMIT: 8,
-    fetch: async () => Response.json({ choices: [{ message: { content: JSON.stringify(response) } }] }),
+    workspaceChatCompletion: (stage, apiKey, payload, options) => workspaceChatCompletion(stage, apiKey, payload, { ...options, fetchImpl: mockFetch }),
   };
   const compiled = ts.transpileModule(section, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
   const build = new Function(...Object.keys(dependencies), compiled + "\nreturn buildDraft;")(...Object.values(dependencies));

@@ -6,11 +6,14 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createScreeningRequestTrace } from '../lib/screening-request-trace.mjs';
 import { matchScreeningRecords } from '../lib/screening-identity.mjs';
+import { workspaceChatCompletion } from '../lib/workspace-llm.ts';
 
 const source = await readMonitorSource({ stripExports: true });
 const ast = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true);
 function load(name, dependencies) {
+  const fetchImpl = dependencies?.fetch ?? fetch;
   dependencies = {
+    workspaceChatCompletion: (stage, apiKey, payload, options) => workspaceChatCompletion(stage, apiKey, payload, { ...options, fetchImpl }),
     matchScreeningRecords,
     createScreeningRequestTrace: input => createScreeningRequestTrace(input, { emit: () => {} }),
     recordReliabilityEvent: async () => {},
