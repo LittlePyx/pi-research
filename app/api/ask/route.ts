@@ -1,3 +1,4 @@
+import { arxivSectionFetch } from "../../../lib/arxiv-section-request";
 import {fetchBoundedArxivSections, type ArxivFullTextSections} from "../../../lib/arxiv-sections";
 import {usesBailian} from "../../../lib/model-credentials";
 import {publicationBlocked} from "../../../lib/verified-abstract-claims";
@@ -82,8 +83,8 @@ export async function POST(request: Request) {
     let liveSections:ArxivFullTextSections|null=null;
     type FocusedPaper={url:string;doi:string|null;canonical_id:string;title:string;abstractText:string;verification_json?:string|null};
     async function excerpts(p:FocusedPaper) {
-      if (publicationBlocked(p.title,p.abstractText,p.verification_json??null))return null;
-      return fetchBoundedArxivSections({url:p.url,doi:p.doi,canonicalId:p.canonical_id},{timeoutMs:3500});
+      if (publicationBlocked(p.title,p.abstractText,p.verification_json??""))return null;
+      return fetchBoundedArxivSections({url:p.url,doi:p.doi,canonicalId:p.canonical_id},{timeoutMs:3500, fetchImpl:arxivSectionFetch(database)});
     }
     let mode: "deepseek" | "preview" = "preview";
     let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };

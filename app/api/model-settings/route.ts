@@ -3,13 +3,11 @@ import {
   bailianCredential, usesBailian, BAILIAN_FLASH,
   clearModelProfileCookies, modelByokKeyCookie, modelProfileCookie,
   resolveModelProfile, defaultModelForProvider, normalizeSupportedProvider, validProviderApiKey,
-  sanitizeProviderBaseUrl, verifyProviderEndpoint, type BrowserModelProfile,
+  sanitizeProviderBaseUrl, verifyProviderEndpoint, type BrowserModelProfile, type ProviderCredential,
   DeepSeekProbeError,
   MODEL_NAME,
   modelKeyCookie,
   normalizedDeepSeekProbeError,
-
-
   verifyDeepSeekCredential,
 } from "../../../lib/model-credentials";
 
@@ -62,7 +60,7 @@ export async function GET(request: Request) {
   }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
-async function verifyProfile(profile: BrowserModelProfile & {apiKey:string}) {
+async function verifyProfile(profile:ProviderCredential) {
   if (usesBailian(profile.apiKey)) return verifyDeepSeekCredential(profile.apiKey);
   const models=await verifyProviderEndpoint(profile);
   if (profile.verifierModel && profile.verifierModel!==profile.model && (!profile.verifierProvider || profile.verifierProvider===profile.provider))
@@ -100,7 +98,7 @@ export async function POST(request: Request) {
     const availableModels=await verifyProfile({...profile,apiKey});
     const updates=[provider==="deepseek"?modelKeyCookie(apiKey,request):modelByokKeyCookie(apiKey,request)];
     if (!bailian && (provider!=="deepseek" || model!==MODEL_NAME || verifierModel)) updates.push(modelProfileCookie(profile,request));
-    return Response.json({configured:true,verified:true,source:"browser",provider:issuer,model,browserStored:true,
+    return Response.json({configured:true,verified:true,source:"browser",provider:issuer,model,baseUrl:baseUrl??null,browserStored:true,
       verifierModel:verifierModel||null,independentVerification:Boolean(verifierModel && verifierModel!==model),availableModels},
       {headers:settingsHeaders(request,updates)});
   } catch (error) {return probeFailure(error)}

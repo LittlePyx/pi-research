@@ -374,7 +374,9 @@ export async function fetchBoundedArxivSections(
       } catch {
         return null;
       }
-      if (nextUrl.protocol !== "https:" || nextUrl.hostname !== "arxiv.org" || !nextUrl.pathname.startsWith("/html/")) {
+      const targetId=arxivIdFromUrl(nextUrl.href);
+      if (nextUrl.origin!=="https://arxiv.org" || nextUrl.username || nextUrl.password || !nextUrl.pathname.startsWith("/html/") ||
+          !targetId || (targetId!==resolved.arxivId && targetId.replace(/v\d+$/i,"")!==resolved.arxivId)) {
         return null;
       }
       targetUrl = nextUrl.toString();

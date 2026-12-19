@@ -147,3 +147,17 @@ test("fetchBoundedArxivSections fails closed on non-HTML, 404, and network error
   );
   assert.equal(networkFail, null);
 });
+
+test("arXiv HTML redirects cannot switch papers or pinned versions", async () => {
+  for (const id of ["2401.12346v1", "2401.12345v2", "2401.12345"]) {
+    let calls = 0;
+    const result = await fetchBoundedArxivSections({ url: "https://arxiv.org/abs/2401.12345v1" }, {
+      fetchImpl: async () => {
+        calls++;
+        return new Response(null, { status: 302, headers: { location: "/html/" + id } });
+      },
+    });
+    assert.equal(result, null);
+    assert.equal(calls, 1);
+  }
+});

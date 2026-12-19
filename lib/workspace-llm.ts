@@ -58,7 +58,7 @@ function envKeyForProvider(provider: ModelProvider, env: Record<string, string |
   if (provider === "anthropic") return env.ANTHROPIC_API_KEY?.trim() || "";
   if (provider === "gemini") return env.GEMINI_API_KEY?.trim() || "";
   if (provider === "ollama") return env.OLLAMA_API_KEY?.trim() || "";
-  return env.PI_MODEL_API_KEY?.trim() || env.OPENAI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim() || "";
+  return env.PI_MODEL_API_KEY?.trim() || "";
 }
 
 /**

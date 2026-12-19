@@ -19,8 +19,8 @@ export type BrowserModelProfile = {
   verifierModel?: string;
 };
 
-export type ResolvedModelProfile = BrowserModelProfile & {
-  apiKey: string;
+export type ProviderCredential = BrowserModelProfile & {apiKey:string};
+export type ResolvedModelProfile = ProviderCredential & {
   source: "browser" | "server" | null;
   independentVerification: boolean;
 };
@@ -31,7 +31,7 @@ const PROVIDER_DEFAULTS: Record<SupportedModelProvider, { model: string; url: st
   anthropic: { model: "claude-sonnet-4-20250514", url: "https://api.anthropic.com/v1/messages" },
   gemini: { model: "gemini-2.5-flash", url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" },
   ollama: { model: "qwen2.5:14b", url: "http://127.0.0.1:11434/v1/chat/completions" },
-  openai_compatible: { model: MODEL_NAME, url: "https://api.deepseek.com/chat/completions" },
+  openai_compatible: { model: MODEL_NAME, url: "" },
 };
 
 export function normalizeSupportedProvider(value: unknown, fallback: SupportedModelProvider = "deepseek"): SupportedModelProvider {
@@ -184,6 +184,7 @@ export function clearModelProfileCookies(request: Request) {
 
 function providerEndpointUrl(provider: SupportedModelProvider, baseUrl?: string) {
   const custom = baseUrl?.trim().replace(/\/+$/, "");
+  if (provider === "openai_compatible" && !custom) throw new Error("invalid_base_url");
   if (!custom) return PROVIDER_DEFAULTS[provider].url;
   if (provider === "anthropic") return custom.endsWith("/messages") ? custom : `${custom}/messages`;
   return custom.endsWith("/chat/completions") ? custom : `${custom}/chat/completions`;
@@ -253,6 +254,7 @@ function parseBrowserProfileCookie(request: Request): BrowserModelProfile | null
       ? parsed.model.trim().slice(0, 120)
       : defaultModelForProvider(provider);
     const baseUrl = sanitizeProviderBaseUrl(provider, parsed.baseUrl);
+    if (provider === "openai_compatible" && !baseUrl) return null;
     const verifierProvider = parsed.verifierProvider
       ? normalizeSupportedProvider(parsed.verifierProvider, provider)
       : undefined;
@@ -342,7 +344,7 @@ export function resolveModelProfile(request: Request): ResolvedModelProfile {
       independentVerification: false,
     };
   }
-  if (envProvider !== "deepseek" && validProviderApiKey(envProvider, envKey)) {
+  if (envProvider !== "deepseek" && (envProvider !== "openai_compatible" || envBaseUrl) && validProviderApiKey(envProvider, envKey)) {
     return {
       provider: envProvider,
       model: envModel,

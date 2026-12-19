@@ -68,7 +68,7 @@ export const DEFAULT_PROVIDER_URLS: Record<ModelProvider, string> = {
   anthropic: "https://api.anthropic.com/v1/messages",
   gemini: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
   ollama: "http://127.0.0.1:11434/v1/chat/completions",
-  openai_compatible: "https://api.deepseek.com/chat/completions",
+  openai_compatible: "",
 };
 
 const VALID_PROVIDERS = new Set<ModelProvider>(["deepseek", "openai", "anthropic", "gemini", "ollama", "openai_compatible"]);
@@ -80,6 +80,7 @@ export function normalizeProvider(value: unknown, fallback: ModelProvider = "dee
 
 export function resolveProviderUrl(endpoint: Pick<ProviderEndpoint, "provider" | "baseUrl">) {
   const custom = endpoint.baseUrl?.trim().replace(/\/+$/, "");
+  if (endpoint.provider === "openai_compatible" && !custom) throw new Error("invalid_base_url");
   if (!custom) return DEFAULT_PROVIDER_URLS[endpoint.provider];
   if (endpoint.provider === "anthropic") {
     return custom.endsWith("/messages") ? custom : `${custom}/messages`;
@@ -114,7 +115,7 @@ function keyForProvider(provider: ModelProvider, env: Record<string, string | un
   if (provider === "openai") return env.OPENAI_API_KEY?.trim() || "";
   if (provider === "anthropic") return env.ANTHROPIC_API_KEY?.trim() || "";
   if (provider === "gemini") return env.GEMINI_API_KEY?.trim() || "";
-  if (provider === "openai_compatible") return env.PI_MODEL_API_KEY?.trim() || env.OPENAI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim() || "";
+  if (provider === "openai_compatible") return env.PI_MODEL_API_KEY?.trim() || "";
   return env.OLLAMA_API_KEY?.trim() || "";
 }
 

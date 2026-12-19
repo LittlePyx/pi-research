@@ -26,6 +26,12 @@ Browser-only use and legacy browser identities remain compatible; connecting an 
 
 Local identity tests use isolated Worker/D1 databases and fixture platform headers. The hosted sign-in redirect is owned by Sites; local previews do not provide that authentication service.
 
+## Release and recovery
+
+Keep the main branch and the deployed Site on the same Git commit. Check the active Site version and its source commit before starting a release. Fetch both histories and reconcile any divergence on an integration branch. Preserve unfinished workspace edits separately. Publish the tested commit to the existing Site, retain its identity, audience and database bindings, and compare the active source SHA with main after deployment.
+
+Use an isolated Worker and D1 for migration and write tests. Run `npm run typecheck`, `npm test`, `npm run test:discovery` and the relevant browser regressions. The upgrade test in `tests/upgrade-data-retention.test.mjs` checks existing records and relationships across schema changes. Record the prior deployable version before publishing. For code-only rollbacks, redeploy that version against the existing database after checking schema compatibility. Never replace production records with local fixtures.
+
 ## Local development
 
 Requirements: Node.js `>=22.13.0`.

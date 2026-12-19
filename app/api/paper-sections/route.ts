@@ -1,3 +1,4 @@
+import { arxivSectionFetch } from "../../../lib/arxiv-section-request";
 import {publicationBlocked} from "../../../lib/verified-abstract-claims";
 import { ensureSchema, getApiUser, getDatabase } from "../../../db/repository";
 import { fetchBoundedArxivSections } from "../../../lib/arxiv-sections";
@@ -49,13 +50,13 @@ export async function GET(request: Request) {
     .first<PaperRow>();
   if (!paper) return Response.json({ error: "Paper not found" }, { status: 404 });
 
-  if(publicationBlocked(paper.title,paper.abstract_text,paper.verification_json))
+  if(publicationBlocked(paper.title,paper.abstract_text,paper.verification_json??""))
     return Response.json({error:"Publication under review"},{status:409});
   const sections = await fetchBoundedArxivSections({
     url: paper.url,
     doi: paper.doi,
     canonicalId: paper.canonical_id,
-  });
+  }, { fetchImpl: arxivSectionFetch(database) });
 
   return Response.json(
     {

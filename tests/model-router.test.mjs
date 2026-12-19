@@ -1,3 +1,4 @@
+import * as transport from "../lib/deepseek-transport.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -118,7 +119,7 @@ test("model-settings route supports multi-provider BYOK, Ollama without key, ind
     return exports;
   }
 
-  const credentials = load("lib/model-credentials.ts", { "../db/repository": { getRuntimeEnv: () => ({}) } });
+  const credentials = load("lib/model-credentials.ts", { "./deepseek-transport.mjs":transport, "../db/repository": { getRuntimeEnv: () => ({}) } });
   const route = load("app/api/model-settings/route.ts", {
     "../../../db/repository": { getApiUser: () => ({ id: "user-1" }) },
     "../../../lib/model-credentials": credentials,
@@ -178,4 +179,10 @@ test("model-settings route supports multi-provider BYOK, Ollama without key, ind
   });
   const badUrlRes = await route.POST(badUrlReq);
   assert.equal(badUrlRes.status, 400);
+});
+
+test("a custom provider without an endpoint never falls back to another issuer", () => {
+  for (const baseUrl of [undefined, "  "]) {
+    assert.throws(() => resolveProviderUrl({ provider: "openai_compatible", baseUrl }), /invalid_base_url/);
+  }
 });
