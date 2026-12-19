@@ -3449,3 +3449,7 @@ main { min-width: 0; }
 @media (max-width: 640px) {
   .v2-background-review-status { padding: 16px; }
 }
+
+.pi-model-details label {display:grid;gap:4px;margin:10px 0;}
+.pi-model-details input {min-width:0;width:100%;padding:8px;border:1px solid #cbd5df;border-radius:4px;font:inherit;}
+.pi-ask-evidence-depth {font-size:.875rem;color:#465d72;overflow-wrap:anywhere;}

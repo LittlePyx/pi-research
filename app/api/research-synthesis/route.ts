@@ -101,7 +101,7 @@ async function requestSynthesisJson(
           stream: false,
         }),
         signal,
-      });
+      }, reviewing?'verification':'deep_review');
       if (!response.ok) throw new Error(`${phase} request failed (HTTP ${response.status})`);
       data = await response.json() as DeepSeekResponse;
     } catch (error) {

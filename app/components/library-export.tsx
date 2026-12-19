@@ -4,6 +4,7 @@ import {useActionDisclosure} from './use-action-disclosure';
 import {workspaceFetch} from '../../lib/workspace-request';
 
 const types={
+  markdown:'text/markdown',
   bibtex:'application/x-bibtex',
   ris:'application/x-research-info-systems',
   json:'application/json',
@@ -38,7 +39,7 @@ export function LibraryExport({spaceId,locale,figureAudit=false}:{spaceId:string
       const downloadUrl=URL.createObjectURL(blob),link=document.createElement('a');
       link.href=downloadUrl;
       link.download=format==='figure-audit'?'PiResearch-figure-audit.json':
-        'PiResearch'+(scope==='accepted'?'-saved':'')+'.'+(format==='bibtex'?'bib':format);
+        'PiResearch'+(scope==='accepted'?'-saved':'')+'.'+(format==='bibtex'?'bib':format==='markdown'?'md':format);
       link.click();
       setTimeout(()=>URL.revokeObjectURL(downloadUrl),30000);
       setState('ready');
@@ -51,6 +52,7 @@ export function LibraryExport({spaceId,locale,figureAudit=false}:{spaceId:string
     <button type="button" disabled={busy} onClick={()=>void download('bibtex','all')}>{zh?'全部文献 · BibTeX':'All papers · BibTeX'}</button>
     <button type="button" disabled={busy} onClick={()=>void download('ris','all')}>{zh?'全部文献 · RIS / Zotero':'All papers · RIS / Zotero'}</button>
     <button type="button" disabled={busy} onClick={()=>void download('bibtex','accepted')}>{zh?'收藏与阅读资料 · BibTeX':'Saved & reading · BibTeX'}</button>
+    <button type="button" disabled={busy} onClick={()=>void download('markdown','all')}>{zh?'全库文献与笔记 · Markdown / Obsidian':'All papers & notes · Markdown / Obsidian'}</button>
     {busy&&<p role="status">{zh?'正在整理导出资料…':'Preparing export…'}</p>}
     {state==='empty'&&<p role="status">{zh?'论文库中还没有可导出的文献。':'There are no papers in this library yet.'}</p>}
     {state==='unsaved'&&<p role="status">{zh?'还没有收藏或阅读中的文献。可选择「全部文献」导出。':'No saved or reading records yet. Try All papers.'}</p>}

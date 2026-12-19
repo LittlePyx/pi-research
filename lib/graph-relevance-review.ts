@@ -31,7 +31,7 @@ export async function reviewGraphEvidence(database: D1Database, spaceId: string,
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
           body: JSON.stringify({ model: MODEL_NAME, thinking: { type: "disabled" }, response_format: { type: "json_object" }, max_tokens: 6500,
             messages: [{ role: "system", content: prompt }, { role: "user", content: JSON.stringify(input) }] }),
-        });
+        }, phase==='audit'?'verification':'deep_review');
       } catch (error) {
         throw new GraphReviewError(error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name) ? "model_timeout" : "model_network", phase);
       }

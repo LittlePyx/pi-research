@@ -9,7 +9,7 @@ import {guestDirectory,workspaceDirectory,workspaceUnavailable} from '../../../l
 
 import {checkGuestSpaces, takeGuestSpaces} from "../../../lib/guest-spaces";
 import {spaceListFor} from "../../../lib/space-list-response";
-import {clearModelKeyCookie} from '../../../lib/model-credentials';
+import {clearModelProfileCookies} from '../../../lib/model-credentials';
 
 const privateHeaders = {'Cache-Control': 'private, no-store'};
 async function context(request: Request) {
@@ -49,7 +49,7 @@ function navigateSession(request:Request, action:string) {
   headers.append('Set-Cookie','pi_workspace_account='+attrs+'; HttpOnly; Max-Age=0');
   rotateBrowserView(headers,request);
   if (logout) {
-    headers.append('Set-Cookie',clearModelKeyCookie(request));
+    for(const cookie of clearModelProfileCookies(request))headers.append('Set-Cookie',cookie);
     headers.set('Clear-Site-Data','"cache", "storage"');
   }
   // Signing out clears browser storage. A fresh workspace can still
@@ -81,7 +81,7 @@ async function switchLockedAccount(request:Request) {
   if(!owner?.startsWith('anonymous:'))return Response.json({error:'Account workspace unavailable'},{status:503,headers:privateHeaders});
   const headers=workspaceCookies(request,owner.slice('anonymous:'.length),ctx.account.id);
   rotateBrowserView(headers,request);
-  headers.append('Set-Cookie',clearModelKeyCookie(request));
+  for(const cookie of clearModelProfileCookies(request))headers.append('Set-Cookie',cookie);
   headers.set('Clear-Site-Data','"cache", "storage"');
   headers.set('Location','/');
   return new Response(null,{status:303,headers});

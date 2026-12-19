@@ -17,7 +17,7 @@ export async function requestWorkbookModel(apiKey: string, prompt: string, revie
           ...(reviewer ? { thinking: { type: 'enabled' }, reasoning_effort: 'low' } : { thinking: { type: 'disabled' } }),
           response_format: { type: 'json_object' }, max_tokens: 12000, stream: false }),
         signal,
-      });
+      }, reviewer?'verification':'comparison');
       if (!response.ok) throw new WorkbookModelError(response.status === 401 || response.status === 403 ? 'model_auth' : response.status === 429 ? 'rate_limited' : 'model_unavailable', response.status);
       let data: { choices?: Array<{ finish_reason?: string; message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
       try { data = await response.json(); } catch (error) {

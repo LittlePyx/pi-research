@@ -91,7 +91,7 @@ export function WorkbookPractice({ userId, spaceId, trackId, workbookId, practic
       if (generation.current !== epoch) return;
       clearSessionDraft(draftKey, JSON.stringify(practice)); setState(data.workbook); setPractice(data.workbook.artifact!.value.practice!);
       setNotice(complete ? (zh ? '成果已保存，本项由你确认完成；阅读和掌握状态未改变。' : 'Result saved and task marked complete by you. Reading and mastery are unchanged.') : (zh ? '练习成果已保存。' : 'Exercise result saved.'));
-      onSelect(data.workbook.artifact!.value.practice!.activeId);
+      if(!returnAfter)onSelect(data.workbook.artifact!.value.practice!.activeId);
       onSaved?.();
       if(returnAfter)onBack(true);
     } catch (failure) {

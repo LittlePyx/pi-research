@@ -12,7 +12,7 @@ export function modelConnectionFailureState(error: unknown): "invalid" | "balanc
   return "unavailable";
 }
 
-export function modelConnectionProblemCopy(state: string, locale: "zh" | "en", issuer?: "bailian-cn" | "deepseek") {
+export function modelConnectionProblemCopy(state: string, locale: "zh" | "en", issuer?: import("./model-settings-request").ModelIssuer) {
   if (state === "invalid") {
     const zh = locale === "zh";
     const detail = issuer === "bailian-cn"

@@ -1,3 +1,5 @@
+import {resolveArxivHtmlUrl, type ArxivFullTextSections} from "../../lib/arxiv-sections";
+import {arxivSectionKeyLabel} from "../../lib/ask-evidence-presentation";
 import { readSavedJson, SavedReadError } from "../../lib/saved-read";
 import { PaperReviewRefresh, type ReviewRefreshStatus } from "./paper-review-refresh";
 import { hasMissingFormula, needsAbstractRecovery, isPossiblyTruncatedAbstract, isAbstractPlaceholder } from "../../lib/abstract-integrity";
@@ -148,8 +150,28 @@ export function PaperEvidenceCitation({spaceId,paperId,locale,originalUrl,figure
   </section>;
 }
 
-export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, stage, reason, onReviewStage, onReviewUpdated, figureTarget, showReview=true }: {
-  spaceId: string; paperId: string; savedAbstract?: string; locale: "zh" | "en"; stage?: string|null; reason: string; onReviewStage?: (paperId: string, stage: "queued") => void; onReviewUpdated?: () => Promise<void>; showReview?:boolean; figureTarget?:string;
+function LiveSections({spaceId,paperId,zh}:{spaceId:string;paperId:string;zh:boolean}) {
+  const [state,setState]=useState<"idle"|"loading"|"unavailable"|ArxivFullTextSections>("idle");
+  const load=async()=>{
+    setState("loading");
+    try {
+      const response=await fetch("/api/paper-sections?"+new URLSearchParams({spaceId,paperId}),{signal:AbortSignal.timeout(12000)});
+      if(!response.ok)throw Error("Unavailable");
+      const data=await response.json() as {sections?:ArxivFullTextSections};
+      setState(data.sections?.sections.length?data.sections:"unavailable");
+    } catch {setState("unavailable")}
+  };
+  return <section className="pi-live-sections">{typeof state==="string"?<>
+    <button type="button" disabled={state==="loading"} onClick={()=>void load()}>{state==="loading"?(zh?"正在读取…":"Loading…"):(zh?"读取 arXiv 正文节选":"Read arXiv excerpts")}</button>
+    {state==="unavailable"&&<p role="status">{zh?"暂时无法读取正文节选，可稍后重试。":"Excerpts unavailable. Try again later."}</p>}
+  </>:<>
+    <a href={state.htmlUrl} target="_blank" rel="noreferrer">{zh?"arXiv 正文节选":"Live arXiv excerpts"}</a>
+    {state.sections.map(section=><details key={section.key}><summary>{arxivSectionKeyLabel(section.key,zh?"zh":"en")} · {section.heading}</summary><p>{section.excerpt}</p></details>)}
+  </>}</section>;
+}
+
+export function PaperReadingContent({ spaceId, paperId, demo, paperUrl, doi, savedAbstract, locale, stage, reason, onReviewStage, onReviewUpdated, figureTarget, showReview=true }: {
+  spaceId: string; paperId: string; demo?:boolean;paperUrl?:string;doi?:string|null;savedAbstract?: string; locale: "zh" | "en"; stage?: string|null; reason: string; onReviewStage?: (paperId: string, stage: "queued") => void; onReviewUpdated?: () => Promise<void>; showReview?:boolean; figureTarget?:string;
 }) {
   const [readingPending,setReadingPending] = useState(true);
   const [abstract, setAbstract] = useState<string | null>(savedAbstract || null);
@@ -255,6 +277,7 @@ export function PaperReadingContent({ spaceId, paperId, savedAbstract, locale, s
       {recovery?.related && <section className="pi-related-abstract"><h3>{zh ? "找到另一 DOI 版本的摘要" : "Abstract found under another DOI"}</h3><p className="pi-paper-muted">{zh ? "题名及全部作者一致，但 DOI 不同。以下摘要单独提供核对，尚未用于这条记录的评审。" : "The title and all authors match, but the DOI differs. This abstract is provided separately and has not been used to review this record."}</p><p><MathText>{recovery.related.abstractText}</MathText></p><a href={recovery.related.sourceUrl} target="_blank" rel="noreferrer">{zh ? "核对摘要出处" : "Check abstract source"} · {recovery.related.doi} ↗</a></section>}
       {showAbstract&&(failed||(!publicationRestricted&&!searching&&abstract!==null&&needsAbstractRecovery(abstract)&&(recovery?.status!=='found'||truncated||placeholder)))&&<div className="pi-paper-abstract-actions"><button type="button" disabled={searching||(coolingDown&&!failed)} onClick={()=>{setFailed(false);setSearching(true);setAttempt(value=>value+1)}}>{searching?(zh?'正在读取…':'Reading…'):coolingDown&&!failed?(zh?'等待来源恢复':'Waiting for sources'):(zh?'重试读取':'Retry')}</button>{coolingDown&&<span>{zh?'可重试时间：':'Retry after: '}{new Date(recovery!.retry_at).toLocaleString(zh?'zh-CN':'en-US')}</span>}</div>}
     </section>
+    {!demo && !publicationRestricted && resolveArxivHtmlUrl({url:paperUrl,doi}) && <LiveSections key={spaceId+":"+paperId} spaceId={spaceId} paperId={paperId} zh={zh}/>}
     {checkReview && onReviewUpdated && <PaperReviewRefresh key={`${spaceId}:${paperId}:${attempt}`} spaceId={spaceId} paperId={paperId} locale={locale} onUpdated={onReviewUpdated} onReady={setReviewCurrent} initialStatus={reviewStatus} />}
     {showReview && !publicationRestricted && showAbstract && stage !== "recommended" && <section className="pi-paper-review"><h2>{zh ? "评审情况" : "Review status"}</h2>
       <p>{awaitingAbstract ? (abstract && !placeholder && !truncated && abstract.trim().length >= 120 ? (zh ? "摘要已补到，等待重新评审" : "Abstract recovered; awaiting review") : (zh ? "材料不足，暂无法完成评审" : "Materials incomplete; review cannot finish yet")) : stage === "reviewed" ? (zh ? "未通过本空间的推荐评审" : "Not selected for this workspace") : stage === "reviewing" ? (zh ? "正在核对评审结果" : "Review results are being checked") : stage === "queued" ? (zh ? "等待质量评审" : "Awaiting quality review") : (zh ? "尚未形成推荐评审结果" : "No recommendation review result yet")}</p>

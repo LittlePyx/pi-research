@@ -1,3 +1,4 @@
+import {extractOpenReviewPdf,extractBioRxivPdf} from "../../../lib/open-preprint-extractors";
 import {publisherPdfHost} from '../../../lib/registered-publication-pdf';
 import {archivePdfHost} from '../../../lib/alternate-figure-sources';
 import {ensureSchema,getApiUser,getDatabase} from '../../../db/repository';
@@ -24,9 +25,10 @@ async function serveFigurePdf(db:D1Database,url:string) {
  const cloud=/^https:\/\/pmc-oa-opendata\.s3\.amazonaws\.com\/(PMC\d+\.[1-9]\d*)\/\1\.pdf$/.test(url);
  const publisher=publisherPdfHost(url)||archivePdfHost(url);
  const aps=source.hostname==='harvest.aps.org'&&/^\/v2\/journals\/articles\/10\.1103\/[\w.-]+$/i.test(source.pathname);
+ const extraPreprint=(extractOpenReviewPdf(url)??extractBioRxivPdf(null,url))?.pdf?.url===url;
  const preprint=source.hostname==='arxiv.org'&&source.pathname.startsWith('/pdf/')&&Boolean(figureArxivId(url,null));
  const archive=source.hostname==='pmc.ncbi.nlm.nih.gov'&&/^\/articles\/PMC\d+\/pdf\/[\w.-]+\.pdf$/.test(source.pathname);
- if(source.protocol!=='https:'||source.port||source.username||source.password||(source.search&&!optica&&!publisher)||source.hash||!(optica||aps||preprint||archive||cloud||publisher))
+ if(source.protocol!=='https:'||source.port||source.username||source.password||(source.search&&!optica&&!publisher&&!extraPreprint)||source.hash||!(optica||aps||preprint||extraPreprint||archive||cloud||publisher))
   return pdfError(404,'unverified_source');
  // arxiv.org also occurs in the archive host list. A publisher's busy lease
  // must never prevent a separately verified copy on a different host.

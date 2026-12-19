@@ -57,3 +57,17 @@ test("a positive problem verdict still needs the right quantity in the cited res
   for (const n of ["1 万","一万","10000","一万两千","1.2万","十万","万"])
     assert.equal(review("要求逐年重建至少 "+n+" 年的夏季气温。",summer).passed,false,n);
 });
+
+test("question paraphrases keep the measured lifetime threshold and units",()=>{
+  for(const question of ["找出逻辑量子比特至少能存活100毫秒的实验。","哪些实验能让逻辑量子比特保持至少100毫秒？","Which experiments kept a logical qubit alive for 100 milliseconds or longer?","Which experiments kept a logical qubit alive for at least 100 ms?"]){
+    for(const [expected,quote] of [
+      [true,"We measured a logical qubit lifetime of 120 ms."],
+      [true,"We measured a logical qubit lifetime of 0.10 s."],
+      [false,"We measured a logical qubit lifetime of 12 ms."],
+      [false,"We measured a logical qubit lifetime of 120 μs."],
+      [false,"We predict a logical qubit lifetime of 120 ms in a future experiment."]]){
+      const checks=evidenceCriteria(question,true).map((_,i)=>({criterion:i+1,verdict:"supported",evidenceId:"a",quote}));
+      assert.equal(checkScopeEvidence(question,checks,[{id:"a",text:quote}],"",true).passed,expected,question+quote);
+    }
+  }
+});

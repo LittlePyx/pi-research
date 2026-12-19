@@ -3,7 +3,9 @@ import { workspaceFetch } from "./workspace-request";
 /** A negative reply from the settings endpoint, distinct from a lost response. */
 export class ModelSettingsRejection extends Error {}
 
-type ModelSettings = { configured?: boolean; verified?: boolean; source?: "browser" | "server" | null; provider?: "deepseek"|"bailian-cn"|null; model?: string | null; error?: string };
+export type ModelIssuer = import("./model-router").ModelProvider | "bailian-cn";
+
+type ModelSettings = { configured?: boolean; verified?: boolean; source?: "browser" | "server" | null; provider?: ModelIssuer|null; verifierModel?:string|null; independentVerification?:boolean; model?: string | null; error?: string };
 
 /** Bound both response headers and body, so a stalled request cannot lock the dialog. */
 export async function modelSettingsRequest(url: string, init?: RequestInit) {

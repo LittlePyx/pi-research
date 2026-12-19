@@ -1,3 +1,4 @@
+import { formatObsidianLibraryHeader, formatObsidianPaperCard } from "../../../lib/library-markdown-export";
 import { publicationText } from "../../../lib/publication-text";
 import { deepSeekFetch } from "../../../lib/deepseek-transport.mjs";
 import { shanghaiDateKey } from "../../../lib/monitor-automation.mjs";
@@ -220,7 +221,7 @@ export async function GET(request: Request) {
  const context=await ownedSpace(request,spaceId);
  if(!context)return Response.json({error:'Research space not found'},{status:404});
  const requested=params.get('format');
- const format=requested==='figure-audit'||requested==='json'||requested==='ris'?requested:'bibtex';
+ const format=requested==='figure-audit'||requested==='json'||requested==='ris'||requested==='markdown'?requested:'bibtex';
  const scope=format==='json'||params.get('scope')==='all'?'all':'accepted';
  const cutoff=(await context.database.prepare('SELECT MAX(rowid) AS cutoff FROM monitored_papers WHERE space_id=?').bind(spaceId).first<{cutoff:number}>())?.cutoff||0;
  const exportedAt=new Date().toISOString();
@@ -242,12 +243,14 @@ export async function GET(request: Request) {
    return;
   }
   if(format==='json')yield JSON.stringify({version:1,exportedAt,space:context!.space}).slice(0,-1)+',"papers":[';
+  if(format==='markdown')yield formatObsidianLibraryHeader(context!.space.name,exportedAt);
   let after='',index=0;
   for(;;) {
    const rows=await libraryExportRows(context!.database,spaceId,after,cutoff,scope);
    if(!rows.length)break;
    for(const p of rows) {
     if(format==='json')yield (index?',':'')+JSON.stringify(p);
+    else if(format==='markdown')yield formatObsidianPaperCard(p);
     else yield exportCitation(p,format);
     index++;
    }
@@ -258,8 +261,8 @@ export async function GET(request: Request) {
  const iterator=chunks(),encoder=new TextEncoder();
  const body=new ReadableStream<Uint8Array>({async pull(controller){try{const next=await iterator.next();if(next.done)controller.close();else controller.enqueue(encoder.encode(next.value))}catch(error){controller.error(error)}},async cancel(){await iterator.return();}});
  const safeName=context.space.name.replace(/[^a-zA-Z0-9_-]/g,'_')||'PiResearch';
- const filename=format==='figure-audit'?safeName+'-figure-audit.json':safeName+'.'+(format==='json'?'json':format==='ris'?'ris':'bib');
- return new Response(body,{headers:{'Content-Type':format==='json'||format==='figure-audit'?'application/json; charset=utf-8':format==='ris'?'application/x-research-info-systems; charset=utf-8':'application/x-bibtex; charset=utf-8','Content-Disposition':`attachment; filename="${filename}"`,'Cache-Control':'private, no-store'}});
+ const filename=format==='figure-audit'?safeName+'-figure-audit.json':safeName+'.'+(format==='json'?'json':format==='ris'?'ris':format==='markdown'?'md':'bib');
+ return new Response(body,{headers:{'Content-Type':format==='json'||format==='figure-audit'?'application/json; charset=utf-8':format==='ris'?'application/x-research-info-systems; charset=utf-8':format==='markdown'?'text/markdown; charset=utf-8':'application/x-bibtex; charset=utf-8','Content-Disposition':`attachment; filename="${filename}"`,'Cache-Control':'private, no-store'}});
 }
 
 export async function PATCH(request: Request) {
@@ -267,7 +270,9 @@ export async function PATCH(request: Request) {
   const spaceId = payload?.spaceId?.trim() || "";
   const paperId = payload?.paperId?.trim() || "";
   const status = payload?.status?.trim() || "";
-  const note = (payload?.note || "").trim().slice(0, 3000);
+  const editNote = payload?.note !== undefined;
+  if (editNote && typeof payload?.note !== "string") return Response.json({error:"Invalid reading note"},{status:400});
+  const inputNote = (payload?.note ?? "").trim().slice(0, 3000);
   if (!spaceId || !paperId || !READING_STATUSES.has(status)) return Response.json({ error: "Invalid reading progress payload" }, { status: 400 });
   const context = await ownedSpace(request, spaceId);
   if (!context) return Response.json({ error: "Research space not found" }, { status: 404 });
@@ -286,17 +291,21 @@ export async function PATCH(request: Request) {
   const readingProgressStatement = context.database.prepare(
     `INSERT INTO paper_reading_progress (id, space_id, paper_id, status, note, started_at, completed_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(space_id, paper_id) DO UPDATE SET status = excluded.status, note = excluded.note,
+     ON CONFLICT(space_id, paper_id) DO UPDATE SET status = excluded.status,
+     note = CASE WHEN ? THEN excluded.note ELSE paper_reading_progress.note END,
      started_at = CASE WHEN excluded.status = 'reading' THEN COALESCE(paper_reading_progress.started_at, excluded.started_at) ELSE paper_reading_progress.started_at END,
      completed_at = CASE WHEN excluded.status IN ('read','mastered','cited') THEN CASE WHEN excluded.status = paper_reading_progress.status THEN COALESCE(paper_reading_progress.completed_at, excluded.completed_at) ELSE excluded.completed_at END ELSE NULL END,
      updated_at = CURRENT_TIMESTAMP`,
-  ).bind(crypto.randomUUID(), spaceId, paperId, status, note, status === "reading" ? now : null,
-    ["read", "mastered", "cited"].includes(status) ? now : null);
-  await context.database.batch([
+  ).bind(crypto.randomUUID(), spaceId, paperId, status, inputNote, status === "reading" ? now : null,
+    ["read", "mastered", "cited"].includes(status) ? now : null, Number(editNote));
+  // Resolve the note inside the same transaction so a status-only write cannot replay an older draft.
+  const results = await context.database.batch<{note: string}>([
     readingProgressStatement,
-    ...invalidateReadingNoteStatements(context.database, spaceId, paperId, await contentHash(note)),
+    ...(editNote ? invalidateReadingNoteStatements(context.database, spaceId, paperId, await contentHash(inputNote)) : []),
     ...reconcileResearchMapEvidenceStatements(context.database, spaceId, paperId),
+    context.database.prepare("SELECT note FROM paper_reading_progress WHERE space_id=? AND paper_id=?").bind(spaceId,paperId),
   ]);
+  const note = results.at(-1)?.results[0]?.note ?? "";
   const memoryAnalysis = payload?.analyze
     ? note.length >= 40 ? await analyzeReadingNote(context.database, context.space, context.user.userId, paper, note, status, resolveDeepSeekCredential(request).apiKey)
       : { status: "needs_more_context", cached: false }

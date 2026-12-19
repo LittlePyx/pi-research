@@ -19,6 +19,7 @@ import {paperUserStateView} from '../../../lib/paper-user-state.mjs';
 import { readingNoteHash } from "../../../lib/reading-note-consistency.mjs";
 import { currentReadingMemories } from "../../../lib/current-reading-memories";
 import { PROBLEM_QUERY_POLICY, parseProblemQueries, protectProblemQueries, problemSourceKey, supplementTopics, type ProblemQueries } from "../../../lib/problem-query-plan";
+import { resolveModelProfile, verifyProviderEndpoint, usesBailian } from "../../../lib/model-credentials";
 import { ABSTRACT_SCOPE_RULE, MEASUREMENT_DRAFT_RULE, needsAbstractRecovery } from "../../../lib/abstract-integrity";
 import { mathematicalFactRules } from "../../../lib/discovery/qualified-bounds";
 import { coverageFactRules } from "../../../lib/discovery/coverage-evidence";
@@ -2803,7 +2804,7 @@ async function ensureDailyQueryPlan(
           stream: false,
         }),
         signal: AbortSignal.timeout(25_000),
-      });
+      }, 'screening');
       if (response.status === 402) throw new Error(DEEPSEEK_BALANCE_ERROR);
       const data = await response.json() as DeepSeekResponse;
       if (!response.ok) throw new Error(data.error?.message || "DeepSeek query planning failed");
@@ -3222,7 +3223,7 @@ async function verifyRecommendationBatch(input: {
       stream: false,
     }),
     signal: AbortSignal.timeout(correctionMode ? VERIFICATION_CORRECTION_TIMEOUT_MS : VERIFICATION_TIMEOUT_MS),
-  });
+  }, 'verification');
   if (response.status === 402) throw new Error(DEEPSEEK_BALANCE_ERROR);
   const data = await response.json() as DeepSeekResponse;
   if (!response.ok) throw new Error(data.error?.message || "Recommendation evidence verification failed");
@@ -3484,7 +3485,7 @@ async function quickScreenBatch(
           stream: false,
         }),
         signal: AbortSignal.timeout(timeoutMs),
-      });
+      }, 'screening');
       trace.headers(response.status);
       if (response.status === 402) throw new Error(DEEPSEEK_BALANCE_ERROR);
       const data = await response.json() as DeepSeekResponse;
@@ -7647,7 +7648,9 @@ export async function POST(request: Request) {
     current_source?: string;
   }, lease?: { lockToken: string; jobId: string; leaseGeneration: number }) => {
     try {
-      await verifyDeepSeekCredential(apiKey);
+      const activeProfile=resolveModelProfile(request);
+      if(activeProfile.provider==="deepseek" && (usesBailian(apiKey) || activeProfile.model===MONITOR_MODEL)) await verifyDeepSeekCredential(apiKey);
+      else await verifyProviderEndpoint(activeProfile);
       return null;
     } catch (error) {
       return rejectUnavailableModel(error, job, lease);

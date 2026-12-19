@@ -1,3 +1,5 @@
+import {extractOpenReviewPdf,extractBioRxivPdf} from "./open-preprint-extractors";
+import {createFigureExtractorRegistry,UNAVAILABLE_FIGURE} from "./figure-extractor-registry";
 import {requestLocal} from './request-local.ts';
 import {publisherPdfHost,registeredPublicationPdf} from './registered-publication-pdf';
 import {selectPaperFigures} from './paper-figure';
@@ -129,9 +131,19 @@ function openAlexPreprint(work:OpenWork,doi:string) {
  return preprints.length===1?{id:preprints[0],confirmed:false}:null;
 }
 
+const extraPreprints=createFigureExtractorRegistry([
+ {id:"openreview",tier:"preprint",priority:1,match:c=>!!extractOpenReviewPdf(c.paperUrl),
+  extract:async c=>extractOpenReviewPdf(c.paperUrl)??UNAVAILABLE_FIGURE},
+ {id:"rxiv",tier:"preprint",priority:2,match:c=>!!extractBioRxivPdf(c.journalDoi,c.paperUrl),
+  extract:async c=>extractBioRxivPdf(c.journalDoi,c.paperUrl)??UNAVAILABLE_FIGURE}
+]);
 async function findFigures(db:FigureDatabase,doi:string|null,knownPreprint:FigurePreprint|null,title:string,authors:string,paperUrl:string,open:boolean):Promise<PaperFigureResult> {
  const signal=AbortSignal.timeout(8500);
  const deadline=Date.now()+11_000;
+ if(!knownPreprint && (!doi || doi.startsWith("10.1101/"))){
+  const extra=await extraPreprints.resolveTier("preprint",{db,journalDoi:doi,knownPreprint,title,authors,paperUrl,open,signal});
+  if(extra.pdf)return {...extra,alternatePdfs:[]};
+ }
  if(!doi&&!knownPreprint){
   if(!title.trim()||!authors.trim())return unavailableFigure;
   const query=new URLSearchParams({'query.bibliographic':title.slice(0,300),'query.author':authors.split(',')[0].slice(0,100),rows:'5',select:'DOI,title,type,author'});
@@ -281,7 +293,7 @@ async function findPreprint(db:FigureDatabase,id:string,title:string,signal:Abor
 }
 
 function resolutionIdentity(doi:string|null,knownPreprint:FigurePreprint|null,title:string,authors:string,paperUrl:string,open:boolean){
- return JSON.stringify([doi,knownPreprint,title,authors,doi?.startsWith('10.1103/')?paperUrl:null,open]);
+ return JSON.stringify([doi,knownPreprint,title,authors,doi?.startsWith('10.1103/')?paperUrl:(extractOpenReviewPdf(paperUrl)??extractBioRxivPdf(doi,paperUrl))?.pdf?.url??null,open]);
 }
 
 async function resolutionKey(key:string){

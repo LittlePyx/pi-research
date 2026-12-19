@@ -25,7 +25,7 @@ export function spaceListFor(request:Request, rows:SpaceRow[], deletionAvailable
     user: {displayName},
     modelConfigured,
     modelConnectionState: modelConfigured ? "configured" : "unconfigured",
-    provider: modelConfigured ? (usesBailian(credential.apiKey)?"bailian-cn":"deepseek") : null,
+    provider: modelConfigured ? (usesBailian(credential.apiKey)?"bailian-cn":credential.provider) : null,
     model: modelConfigured ? credential.model : null,
     modelCredentialSource: credential.source,
   };

@@ -14,7 +14,7 @@ const unrelated=/\b(?:physical|photon|bare|uncorrected|pulse|latency|cycle|initi
 type Direction="gt"|"ge"|"lt"|"le"|"eq";
 function comparison(before:string,after:string):Direction {
   const left=before.replace(/(?:约|大约|\babout|\bapproximately|提升|提高|延长|增加|达到|增长|了|为|至|到|[\s(（])*$/iu,"");
-  if (/(?:不低于|不少于|至少|不短于|下限|下界|\blower (?:limit|bound)(?: of)?|≥|>=|\bat least|\bminimum(?: of)?|\bno (?:less|shorter) than)$/iu.test(left) || /^\s*以上/u.test(after))return "ge";
+  if (/(?:不低于|不少于|至少|不短于|下限|下界|\blower (?:limit|bound)(?: of)?|≥|>=|\bat least|\bminimum(?: of)?|\bno (?:less|shorter) than)$/iu.test(left) || /^\s*(?:以上|or longer\b|or more\b)/iu.test(after))return "ge";
   if (/达到(?:了)?\s*$/u.test(before))return "ge";
   if (/(?:不超过|不高于|至多|最多|上限|上界|\bupper (?:bound|limit)(?: of)?|\b(?:limited|up) to|≤|<=|\bat most|\bmaximum(?: of)?|\bno (?:more|longer) than)$/iu.test(left)||/^\s*以下/u.test(after))return "le";
   if (/(?:超过|大于|高于|长于|>|超|\b(?:more|greater|longer) than|\bexceed(?:s|ed|ing)?|\babove|\bover)$/iu.test(left))return "gt";
@@ -91,6 +91,10 @@ function tiedToLifetime(s:string,m:Quantity,loss:boolean) {
 }
 
 export function missingLifetimeResult(request:string,excerpts:string[]) {
+  // Normalize duration requests only. Never turn a target or a prediction in evidence into a measurement.
+  request=request
+    .replace(/\b(?:kept|keep|keeping) (?:a |the )?logical (qubit|state|memory) alive\b/giu,"logical $1 lifetime")
+    .replace(/逻辑(?:量子)?(?:比特|态)(?:的)?(?:能|可)?(至少|至多|不低于|不超过)?(?:能|可)?(?:存活|保持|维持)(?=\s*(?:至少|至多|不低于|不超过|超过|达到|[\d一二三四五六七八九十百]))/gu,"逻辑寿命$1");
   if(!lifetime.test(request))return false;
   const needs=readings(request).filter(n=>!n.percent||change.test(request));
   if(!needs.length)return false;

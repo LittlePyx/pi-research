@@ -1,3 +1,4 @@
+import {createPiMcpDispatcher} from '../lib/mcp-server.ts';
 import assert from 'node:assert/strict';
 import {glob} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
@@ -41,6 +42,18 @@ test('reading-note edits, clears and overlapping analysis preserve only current 
    ...[['old','reading_note',`p:${hashA}:reading_topic:0`],['disabled','reading_note',`p:${hashA}:reading_method:0`],['explicit','paper_feedback','p:method_fit'],['other','paper_feedback','other:method_fit']].map(([id,type,source])=>insert('research_preference_signals',{id,space_id:'s',layer:type==='reading_note'?'inferred':'explicit',kind:'method',label_zh:id,label_en:id,source_type:type,source_id:source,active:id==='disabled'?0:1})),
    {sql:"INSERT INTO monitor_query_plans (id,space_id,plan_date,exploration_mode) VALUES ('cache','s',date('now','+8 hours'),'balanced')"},
   ]);
+  const dispatch=createPiMcpDispatcher({
+   postJson:(path,body)=>request(path,body),
+   patchJson:(path,body)=>request(path,body,'PATCH')
+  });
+  const tool=async(name,args)=>{
+   const {result}=await dispatch({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:{spaceId:'s',paperId:'p',...args}}});
+   assert.ok(!result.isError);
+   return JSON.parse(result.content[0].text);
+  };
+  const statusOnly=await tool('pi_save_reading_note',{status:'queued'});
+  assert.equal(statusOnly.note,noteA);
+  assert.equal((await sql([{sql:"SELECT note FROM paper_reading_progress WHERE paper_id='p'"}]))[0].results[0].note,noteA);
   await patch(noteA);
   let rows=await sql([{sql:'SELECT id,active FROM research_preference_signals ORDER BY id'},{sql:'SELECT COUNT(*) n FROM monitor_query_plans'}]);
   assert.equal(rows[0].results.find(r=>r.id==='old').active,1);assert.equal(rows[0].results.find(r=>r.id==='disabled').active,0);assert.equal(rows[1].results[0].n,1);
@@ -74,5 +87,11 @@ test('reading-note edits, clears and overlapping analysis preserve only current 
   const clearDuring=await start(noteB);await patch('');finish(4,'After clear');
   assert.equal((await clearDuring.pending).memoryAnalysis.status,'stale');
   assert.equal((await readPreferenceSignals(db,'s')).some(r=>r.sourceType==='reading_note'),false);
+  for(const feedback of ['save','later','relevant','not_relevant']){
+   const result=await tool('pi_record_paper_feedback',{paperId:'other',feedback});
+   assert.equal(result.ok,true,JSON.stringify(result));
+  }
+  await tool('pi_save_reading_note',{status:'read',note:'final draft'});
+  assert.equal((await tool('pi_save_reading_note',{status:'read',note:''})).note,'');
  } finally {for(const reply of replies)reply(new Response('{}'));await mf.dispose();}
 });

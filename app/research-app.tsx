@@ -89,6 +89,8 @@ import { shouldBlockManualMonitorStart } from "../lib/monitor-runtime-control.mj
 import { shanghaiDateKey, todayMonitorWakeAt } from "../lib/monitor-automation.mjs";
 import { dateDescribesPreprint, activityDay, activityDateTime, activityTimestamp, publicationDateLabel } from "../lib/workspace-time";
 import {primaryTechRxivDoi} from "../lib/registry-doi";
+import type { ModelIssuer } from "../lib/model-settings-request";
+import {formatAskEvidenceBadge, formatAskModelSummary, type AskEvidenceDepth} from "../lib/ask-evidence-presentation";
 import { modelConnectionFailureState, modelConnectionProblemCopy } from "../lib/model-connection-state";
 import { ModelSettingsRejection, modelSettingsRequest } from "../lib/model-settings-request";
 import { activateModalFocus, dialogButton } from "../lib/modal-focus";
@@ -2509,8 +2511,12 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const [checkingModel, setCheckingModel] = useState(false);
   const modelAvailable = modelConnectionState === "configured" || modelConnectionState === "connected";
-  const [modelKeyProvider,setModelKeyProvider]=useState<"deepseek"|"bailian-cn">("deepseek");
-  const [savedProvider,setSavedProvider]=useState<"deepseek"|"bailian-cn">("deepseek");
+  const [draftModelName,setDraftModelName]=useState("");
+  const [draftVerifier,setDraftVerifier]=useState("");
+  const [draftBaseUrl,setDraftBaseUrl]=useState("");
+  const clearModelDraft=()=>{setDraftModelName("");setDraftVerifier("");setDraftBaseUrl("")};
+  const [modelKeyProvider,setModelKeyProvider]=useState<ModelIssuer>("deepseek");
+  const [savedProvider,setSavedProvider]=useState<ModelIssuer>("deepseek");
   const [modelApiKey, setModelApiKey] = useState("");
   const [modelSettingsError, setModelSettingsError] = useState("");
   const [askOpen, setAskOpen] = useState(false);
@@ -2522,6 +2528,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [answerMode, setAnswerMode] = useState<"deepseek" | "preview" | null>(null);
+  const [answerSource,setAnswerSource]=useState<{provider?:string; evidenceDepth?:AskEvidenceDepth;fullTextAnchors?:string[]}>({});
+  const answerEvidence=answerMode==="deepseek"?formatAskEvidenceBadge({...answerSource,locale}):null;
   const [answerModel, setAnswerModel] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [saved, setSaved] = useState<Record<string, boolean>>({});
@@ -4214,12 +4222,13 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
         body: JSON.stringify({ spaceId: activeSpace.id, question, locale, ...askContext }),
         signal: AbortSignal.timeout(60000),
       });
-      const data = await response.json().catch(() => ({})) as { answer?: string; mode?: "deepseek" | "preview"; model?: string | null; code?: string };
+      const data = await response.json().catch(() => ({})) as { provider?:string; evidenceDepth?: AskEvidenceDepth; fullTextAnchors?: string[]; answer?: string; mode?: "deepseek" | "preview"; model?: string | null; code?: string };
       if (requestNumber !== askRequest.current) return;
       if (!response.ok || !data.answer) throw new Error(data.code || (response.status === 401 ? "session_expired" : "request_failed"));
       clearSessionDraft(sessionDraftKey(user.userId, activeSpace.id, "ask"), JSON.stringify({ question, context: askContext }));
       setAnswer(data.answer);
       setAnswerMode(data.mode || "preview");
+      setAnswerSource({provider:data.provider,evidenceDepth:data.evidenceDepth,fullTextAnchors:data.fullTextAnchors});
       setAnswerModel(data.model || null);
       if (data.mode === "deepseek") {
         setModelConnectionState("connected");
@@ -5812,7 +5821,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
 
   const saveModelCredential = async () => {
     const apiKey = modelApiKey.trim();
-    if (!apiKey || checkingModel) return;
+    if ((!apiKey && modelKeyProvider!=="ollama") || checkingModel) return;
     setCheckingModel(true);
     if (!modelCredentialSource) setModelConnectionState("checking");
     setModelSettingsError("");
@@ -5820,7 +5829,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
       const { response, data } = await modelSettingsRequest("/api/model-settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apiKey,provider:modelKeyProvider }),
+        body: JSON.stringify({ apiKey,provider:modelKeyProvider,model:draftModelName,verifierModel:draftVerifier,baseUrl:draftBaseUrl }),
       });
       if (!response.ok) throw new Error(data.error || "DeepSeek connection failed");
       setModelConnectionState("connected");
@@ -5893,6 +5902,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
   const credentialFailureRecovered = Boolean(modelConnectionState === "connected" && monitor?.status === "error" && isModelCredentialFailure(failedScanError));
   const closeModelSettings = () => {
     setModelSettingsOpen(false);
+    clearModelDraft();
     if(modelCredentialSource)setModelKeyProvider(savedProvider);
     setModelApiKey("");
     setModelSettingsError("");
@@ -6969,7 +6979,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                       <h2>{locale==="zh"?"已保存的摘要":"Saved abstract"}</h2>
                       <p><MathText>{selectedMonitorPaper.savedAbstract}</MathText></p>
                     </section> : undefined}>
-                    <PaperReadingPanel panel="reading" savedAbstract={selectedMonitorPaper.savedAbstract} figureTarget={importedPaper?"pi-import-figures":undefined} showReview={false} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} stage={selectedMonitorPaper.qualityStage} reason={selectedMonitorPaper.screeningReason} onReviewStage={updateOpenedPaperReviewStage} onReviewUpdated={demo ? undefined : refreshOpenedPaperReview} />
+                    <PaperReadingPanel panel="reading" demo={demo} paperUrl={selectedMonitorPaper.url} doi={selectedMonitorPaper.doi} savedAbstract={selectedMonitorPaper.savedAbstract} figureTarget={importedPaper?"pi-import-figures":undefined} showReview={false} spaceId={activeSpace.id} paperId={selectedMonitorPaper.id} locale={locale} stage={selectedMonitorPaper.qualityStage} reason={selectedMonitorPaper.screeningReason} onReviewStage={updateOpenedPaperReviewStage} onReviewUpdated={demo ? undefined : refreshOpenedPaperReview} />
                   </DeferredWorkspacePanel>
                 </div>}
                 {!showFigureFirst && readerFigure}
@@ -7089,7 +7099,8 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
           <button className="v2-modal-backdrop" type="button" aria-label={t.close} onClick={closeModelSettings} />
           <ModelSettingsPanel title={locale === "zh" ? "模型设置" : "Model settings"} locale={locale} demo={demo}
             model={modelDisplayName(connectedModel || "deepseek-flash")} status={modelConnectionCopy.modal} connected={modelConnectionState === "connected"}
-            provider={modelKeyProvider} onProvider={provider=>{setModelKeyProvider(provider);setModelApiKey("");setModelSettingsError("")}} onConnect={workspaceSession?.mode==="account"?undefined:()=>{closeModelSettings();setSpaceSection("identity");setSpaceDialog(true)}}
+            modelName={draftModelName} verifier={draftVerifier} baseUrl={draftBaseUrl} onModel={setDraftModelName} onVerifier={setDraftVerifier} onBaseUrl={setDraftBaseUrl}
+            provider={modelKeyProvider} onProvider={provider=>{clearModelDraft();setModelKeyProvider(provider);setModelApiKey("");setModelSettingsError("")}} onConnect={workspaceSession?.mode==="account"?undefined:()=>{closeModelSettings();setSpaceSection("identity");setSpaceDialog(true)}}
             credentialSource={modelCredentialSource} busy={checkingModel} apiKey={modelApiKey} error={modelSettingsError}
             recovered={credentialFailureRecovered} recoveryDetail={locale === "zh" ? `${monitor?.scanJob?.discoveredCount || 0} 篇候选和 ${monitor?.scanJob?.reviewedCount || 0}/${monitor?.scanJob?.candidateCount || 0} 篇筛选进度均已保留。` : `${monitor?.scanJob?.discoveredCount || 0} candidates and ${monitor?.scanJob?.reviewedCount || 0}/${monitor?.scanJob?.candidateCount || 0} screening progress retained.`}
             onClose={closeModelSettings} onCheck={() => void refreshModelStatus()} onKey={value => { setModelApiKey(value); setModelSettingsError(""); }}
@@ -7169,7 +7180,7 @@ export default function ResearchApp({ user, demo = false, startup, initialLocale
                 ? <button type="button" onClick={() => setAskOpen(false)}>{locale === "zh" ? "返回研究进展" : "Back to research progress"}</button>
                 : <button type="button" disabled={asking} onClick={() => void submitQuestion()}>{locale === "zh" ? "重新回答" : "Retry"}</button>}
             </div>}
-            {answer && <div className="v2-answer"><div><InterfaceIcon name="synthesis" className="pi-state-mark" /><p className="v2-kicker">{answerMode === "deepseek" ? t.modelAnswer : t.previewMode}</p><small>{answerMode === "deepseek" ? modelDisplayName(answerModel || connectedModel) : t.setupRequired}</small></div><Suspense fallback={<p role="status">{locale === "zh" ? "正在排版回答…" : "Formatting answer…"}</p>}><AnswerMarkdown>{answer}</AnswerMarkdown></Suspense><div><i />{t.isolated}</div></div>}
+            {answer && <div className="v2-answer"><div><InterfaceIcon name="synthesis" className="pi-state-mark" /><p className="v2-kicker">{answerMode === "deepseek" ? t.modelAnswer : t.previewMode}</p><small>{answerMode === "deepseek" ? formatAskModelSummary({provider:answerSource.provider,model:modelDisplayName(answerModel || connectedModel),locale}) : t.setupRequired}</small></div>{answerEvidence&&<p className="pi-ask-evidence-depth" role="status">{answerEvidence.label} {answerEvidence.detail}</p>}<Suspense fallback={<p role="status">{locale === "zh" ? "正在排版回答…" : "Formatting answer…"}</p>}><AnswerMarkdown>{answer}</AnswerMarkdown></Suspense><div><i />{t.isolated}</div></div>}
             {!answer && !asking && !askError && <div className="v2-ask-suggestions">{[t.askExample, locale === "zh" ? "这篇论文与我收藏的结果有什么直接关系？" : "How does this paper relate to results I saved?", locale === "zh" ? "这个方向最近真正改变了什么？" : "What actually changed in this field recently?"].map((item) => <button type="button" key={item} onClick={() => setQuestion(item)}>↗ {item}</button>)}</div>}
           </div>
         </div>

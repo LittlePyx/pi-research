@@ -21,7 +21,7 @@ export type WorkspaceStartup = {
     deletionAvailable?: boolean;
     modelConfigured?: boolean;
     model?: string | null;
-    provider?: "deepseek" | "bailian-cn" | null;
+    provider?: import("./model-settings-request").ModelIssuer | null;
     modelCredentialSource?: "browser" | "server" | null;
   };
   invitation?: string;

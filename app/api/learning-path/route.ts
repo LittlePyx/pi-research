@@ -657,7 +657,7 @@ async function buildDraft(database: D1Database, workspaceId: string, space: Spac
             { role: "user", content: JSON.stringify({ learningTarget: target, learningOutcome: objective, stages: reviewSteps, output: { reviews: [{ kind: "exact supplied kind", verdict: "supported|unsupported|insufficient", citations: [{ canonicalId: "exact supplied canonicalId", quote: "35-700 characters copied exactly from a supporting abstract" }] }] } }) },
           ],
         }),
-      });
+      }, 'verification');
       const reviewBody = await reviewResponse.json() as DeepSeekResponse;
       await Promise.all([
         recordUsage(database, "learning-path:global", date, reviewBody.usage?.prompt_tokens || 0, reviewBody.usage?.completion_tokens || 0),

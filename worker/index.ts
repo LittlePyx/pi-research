@@ -1,3 +1,4 @@
+import {runWithRequestModel} from "../lib/request-model-context";
 import {entryDocument} from "../lib/entry-document";
 import {startEntryRead, withEntryTime} from "../lib/entry-timing";
 import { retryMissingEntry } from "../lib/missing-entry";
@@ -66,7 +67,9 @@ async function workspaceHandler(request:Request,env:Env,ctx:ExecutionContext){
   throw error;
  }
  const url = new URL(request.url);
- const pending = nativeHandler.fetch(request,env,ctx);
+ const pending = url.pathname.startsWith("/api/") && request.method!=="GET" && url.pathname!=="/api/model-settings"
+   ? runWithRequestModel(request,async()=>nativeHandler.fetch(request,env,ctx))
+   : nativeHandler.fetch(request,env,ctx);
  // A quick navigation can disconnect the caller while the bounded PDF fetch
  // holds a source lease. Finish it in this invocation so the lease is released.
  if(request.method==='GET'&&url.pathname==='/api/paper-figure'&&url.searchParams.get('pdf')==='1')

@@ -145,7 +145,7 @@ async function callEvidenceVerifier(apiKey: string, prompt: string) {
       stream: false,
     }),
     signal: AbortSignal.timeout(55_000),
-  });
+  }, 'verification');
   const data = await response.json() as DeepSeekResponse;
   if (!response.ok) throw new Error(data.error?.message || "Pi evidence verification failed");
   return { parsed: parseObject(data.choices?.[0]?.message?.content || ""), usage: data.usage };
