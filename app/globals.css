@@ -5422,3 +5422,8 @@ button:disabled { cursor: not-allowed; }
   .v2-more-preview > span { -webkit-line-clamp: 2; }
   .v2-background-review-status { padding: 16px; }
 }
+.pi-ask-evidence-depth { margin: 12px 0 0; padding: 8px 12px; border: 1px solid #c6d6e2; border-radius: 6px; background: rgba(255, 255, 255, 0.72); display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; font-size: 12px; line-height: 1.55; color: #3c566b; }
+.pi-ask-evidence-depth[data-tone="fulltext"] { border-color: #9ec0ae; background: rgba(235, 245, 239, 0.85); color: #2d5540; }
+.pi-ask-evidence-depth strong { font-weight: 600; }
+.pi-ask-evidence-depth span { color: #567084; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.pi-ask-evidence-depth[data-tone="fulltext"] span { color: #3c6b53; }

@@ -226,6 +226,9 @@ export function useResearchAppController(user: User, demo = false) {
   const [answer, setAnswer] = useState("");
   const [answerMode, setAnswerMode] = useState<"deepseek" | "preview" | null>(null);
   const [answerModel, setAnswerModel] = useState<string | null>(null);
+  const [answerProvider, setAnswerProvider] = useState<string | null>(null);
+  const [answerEvidenceDepth, setAnswerEvidenceDepth] = useState<"fulltext_sections" | "abstract_only" | null>(null);
+  const [answerFullTextAnchors, setAnswerFullTextAnchors] = useState<string[]>([]);
   const [asking, setAsking] = useState(false);
   const [saved, setSaved] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<string | { tone: "success"; message: string }>("");
@@ -1737,6 +1740,9 @@ export function useResearchAppController(user: User, demo = false) {
     navigate("today", null, { space: space.id });
     setAnswer("");
     setAnswerModel(null);
+    setAnswerProvider(null);
+    setAnswerEvidenceDepth(null);
+    setAnswerFullTextAnchors([]);
     askRequest.current++;
     setAsking(false);
     setAskContext({});
@@ -1810,6 +1816,9 @@ export function useResearchAppController(user: User, demo = false) {
     setAnswer("");
     setAnswerMode(null);
     setAnswerModel(null);
+    setAnswerProvider(null);
+    setAnswerEvidenceDepth(null);
+    setAnswerFullTextAnchors([]);
     try {
       const response = await fetch("/api/ask", {
         method: "POST",
@@ -1817,13 +1826,24 @@ export function useResearchAppController(user: User, demo = false) {
         body: JSON.stringify({ spaceId: activeSpace.id, question, locale, ...askContext }),
         signal: AbortSignal.timeout(60000),
       });
-      const data = await response.json().catch(() => ({})) as { answer?: string; mode?: "deepseek" | "preview"; model?: string | null; code?: string };
+      const data = await response.json().catch(() => ({})) as {
+        answer?: string;
+        mode?: "deepseek" | "preview";
+        model?: string | null;
+        provider?: string | null;
+        evidenceDepth?: "fulltext_sections" | "abstract_only";
+        fullTextAnchors?: string[];
+        code?: string;
+      };
       if (requestNumber !== askRequest.current) return;
       if (!response.ok || !data.answer) throw new Error(data.code || (response.status === 401 ? "session_expired" : "request_failed"));
       clearSessionDraft(sessionDraftKey(user.userId, activeSpace.id, "ask"), JSON.stringify({ question, context: askContext }));
       setAnswer(data.answer);
       setAnswerMode(data.mode || "preview");
       setAnswerModel(data.model || null);
+      setAnswerProvider(data.provider || null);
+      setAnswerEvidenceDepth(data.evidenceDepth || null);
+      setAnswerFullTextAnchors(Array.isArray(data.fullTextAnchors) ? data.fullTextAnchors.filter((item): item is string => typeof item === "string") : []);
       if (data.mode === "deepseek") {
         setModelConnectionState("connected");
         setConnectedModel(data.model || connectedModel);
@@ -3381,8 +3401,11 @@ export function useResearchAppController(user: User, demo = false) {
     analyzeResearchImport,
     analyzingImport,
     answer,
+    answerEvidenceDepth,
+    answerFullTextAnchors,
     answerMode,
     answerModel,
+    answerProvider,
     askAboutMonitorPaper,
     askAboutNetworkPaper,
     askAboutResearchRoute,
